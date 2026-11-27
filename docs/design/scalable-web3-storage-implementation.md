@@ -1243,6 +1243,10 @@ impl<T: Config> Pallet<T> {
     /// Stake can only increase; to withdraw stake, use `deregister_provider`.
     /// Higher stake improves stake/bytes ratio, allowing more agreements.
     /// 
+    /// The resulting stake must be at least `MinProviderStake` and at least
+    /// `MinStakePerByte` × committed bytes. A slashed provider (zero stake)
+    /// therefore cannot block `remove_slashed` with a small top-up.
+    /// 
     /// Parameters:
     /// - `amount`: Additional stake to lock
     #[pallet::weight(...)]
@@ -1631,6 +1635,7 @@ impl<T: Config> Pallet<T> {
     /// **Price change rules:**
     /// - If provider's current price <= agreement's locked price: anyone can extend
     /// - If provider's current price > agreement's locked price: only owner can extend
+    /// - For a replica the same rule also applies to the sync price
     /// This enables permissionless persistence for frozen buckets while protecting
     /// owners from unwanted price increases.
     /// 
@@ -1948,12 +1953,15 @@ impl<T: Config> Pallet<T> {
     /// **Matching logic:**
     /// The chain checks positions in order: current snapshot first, then historical
     /// positions 0-5. The first position where the replica's claimed root matches
-    /// the on-chain root is used. This means replicas are credited for the most
-    /// recent state they've synced to, even if they also have older roots.
+    /// the on-chain root and passes the first rate-limiting check is used. This
+    /// means replicas are credited for the most recent state they've synced to, even if they also have older roots.
     /// 
     /// **Rate limiting:**
     /// Two checks prevent excessive sync confirmations:
-    /// 1. The matched root must differ from `last_sync.commitment.mmr_root` (must be new state)
+    /// 1. The matched commitment must be newer than `last_sync.commitment` by the
+    ///    rule a checkpoint follows (same start: more leaves; later start: the end
+    ///    does not move back). A different root is not enough: a replica could
+    ///    alternate between two published roots.
     /// 2. `current_block >= last_sync.block + min_sync_interval` (per-agreement)
     /// 
     /// The first check ensures payment only for actual sync work. The second

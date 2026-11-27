@@ -247,7 +247,7 @@
       "title": "While active",
       "items": [
         "top_up_agreement (owner only) raises max_bytes for the remaining duration",
-        "extend_agreement: anyone if the current price is at or below the locked price, else owner only; fails once expired",
+        "extend_agreement: anyone if the current price (and a replica's sync price) is at or below the locked one, else owner only; fails once expired",
         "set_extensions_blocked lets the provider refuse extensions for one bucket",
         "transfer_agreement_ownership moves the escrow hold to the new owner; the storage deposit and bucket membership stay"
       ]
