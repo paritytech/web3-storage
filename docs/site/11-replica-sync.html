@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"happy-path","label":"Chain-first sync","focus":["snapshot","read_chain","fetch_peaks","verify","traverse","fetch_nodes","confirm","sync_check"],"note":"The replica reads the trusted root from the chain and verifies every fetched node against it."},{"id":"untrusted-sources","label":"Untrusted sources","focus":["peak_source","node_source","verify","mismatch"],"note":"Any primary or replica of the bucket can serve. The replica rejects a source whose peaks do not hash to the chain root."},{"id":"payment","label":"Confirmation and payment","focus":["confirm","sync_check","sync_balance"],"note":"confirm_replica_sync pays sync_price from sync_balance when the root is new and min_sync_interval has passed."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"happy-path","label":"Chain-first sync","focus":["snapshot","read_chain","fetch_peaks","verify","traverse","fetch_nodes","confirm","sync_check"],"note":"The replica reads the trusted root from the chain and verifies every fetched node against it."},{"id":"untrusted-sources","label":"Untrusted sources","focus":["peak_source","node_source","verify","mismatch"],"note":"Any primary or replica of the bucket can serve. The replica rejects a source whose peaks do not hash to the chain root."},{"id":"payment","label":"Confirmation and payment","focus":["confirm","sync_check","sync_balance"],"note":"confirm_replica_sync pays sync_price from sync_balance when the commitment is newer than last_sync and min_sync_interval has passed."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -659,8 +659,8 @@
         </div>
         <ul>
           <li>&bull; roots: current snapshot plus 6 historical_roots positions (primes 3, 7, 11, 23, 47, 113)</li>
-          <li>&bull; The first matching position is credited: position_matched 0 is current, 1-6 historical</li>
-          <li>&bull; Rejected unless the root differs from last_sync and min_sync_interval has passed</li>
+          <li>&bull; The first matching position newer than last_sync is credited: position_matched 0 is current, 1-6 historical</li>
+          <li>&bull; Rejected unless the matched commitment is newer than last_sync and min_sync_interval has passed</li>
           <li>&bull; last_sync records the matched commitment (root, start_seq, leaf_count), for historical positions too; challenge_replica binds proofs to it</li>
           <li>&bull; Anyone can fund syncs with top_up_replica_sync_balance</li>
         </ul>

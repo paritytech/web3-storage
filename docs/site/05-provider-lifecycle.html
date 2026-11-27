@@ -551,7 +551,7 @@
         </div>
         <ul>
           <li>&bull; stake &gt;= MinProviderStake</li>
-          <li>&bull; add_stake only increases stake</li>
+          <li>&bull; add_stake only increases stake; the result must reach MinProviderStake and MinStakePerByte × committed bytes</li>
           <li>&bull; if max_capacity &gt; 0: stake &gt;= max_capacity * MinStakePerByte</li>
           <li>&bull; if max_capacity &gt; 0: min_agreement_bytes &lt;= max_capacity</li>
           <li>&bull; register_provider also holds a storage deposit; complete_deregister releases it</li>
