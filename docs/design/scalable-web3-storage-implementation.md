@@ -1612,7 +1612,8 @@ impl<T: Config> Pallet<T> {
     /// Fails if calculated payment > max_payment.
     /// Fails if the provider's `committed_bytes` would exceed a non-zero
     /// `max_capacity` (`CapacityExceeded`) or the bytes its stake backs at
-    /// `MinStakePerByte` (`InsufficientStakeForBytes`).
+    /// `MinStakePerByte` (`InsufficientStakeForBytes`), or would overflow
+    /// (`ArithmeticOverflow`).
     #[pallet::weight(...)]
     pub fn top_up_agreement(
         origin: OriginFor<T>,

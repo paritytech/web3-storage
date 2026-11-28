@@ -1787,7 +1787,8 @@ pub mod pallet {
         /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
         ///
         /// Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the
-        /// provider's capacity or stake does not cover the added bytes.
+        /// provider's capacity or stake does not cover the added bytes, and
+        /// with `ArithmeticOverflow` if its `committed_bytes` would overflow.
         #[pallet::call_index(28)]
         #[pallet::weight(T::WeightInfo::top_up_agreement())]
         pub fn top_up_agreement(
