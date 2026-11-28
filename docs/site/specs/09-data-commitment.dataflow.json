@@ -211,7 +211,7 @@
       "from": "historical",
       "to": "replica_confirm",
       "label": "confirm_replica_sync(roots)",
-      "classification": "matched root is new",
+      "classification": "matched commitment is newer than last_sync",
       "labelDy": 53
     }
   ],
