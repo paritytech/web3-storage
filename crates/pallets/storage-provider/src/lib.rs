@@ -1619,7 +1619,7 @@ pub mod pallet {
             // Update provider committed_bytes
             Providers::<T>::mutate(&provider, |maybe_provider| {
                 if let Some(info) = maybe_provider {
-                    info.committed_bytes = info.committed_bytes.saturating_sub(agreement.max_bytes);
+                    Self::release_bytes(info, agreement.max_bytes);
                 }
             });
 
@@ -1821,8 +1821,14 @@ pub mod pallet {
                         return Err(Error::<T>::AgreementExpired.into());
                     };
 
-                    let new_committed =
-                        Self::ensure_can_commit_bytes(&provider_info, additional_bytes)?;
+                    // Capacity and stake check and the counter update, on
+                    // the same provider record.
+                    Providers::<T>::try_mutate(&provider, |maybe_provider| {
+                        let info = maybe_provider
+                            .as_mut()
+                            .ok_or(Error::<T>::ProviderNotFound)?;
+                        Self::commit_bytes(info, additional_bytes)
+                    })?;
 
                     // Calculate payment for additional bytes over remaining duration
                     let payment = Self::calculate_payment(
@@ -1849,13 +1855,6 @@ pub mod pallet {
                         .payment_locked
                         .checked_add(&payment)
                         .ok_or(Error::<T>::ArithmeticOverflow)?;
-
-                    // Update provider committed_bytes
-                    Providers::<T>::mutate(&provider, |maybe_provider| {
-                        if let Some(provider_info) = maybe_provider {
-                            provider_info.committed_bytes = new_committed;
-                        }
-                    });
 
                     Self::deposit_event(Event::AgreementToppedUp {
                         bucket_id,
