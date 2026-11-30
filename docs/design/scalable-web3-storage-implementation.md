@@ -1247,8 +1247,7 @@ impl<T: Config> Pallet<T> {
     /// 
     /// The resulting stake must be at least `MinProviderStake`, so a slashed
     /// provider (zero stake) cannot make its stake non-zero with a smaller
-    /// top-up. A top-up that reaches `MinProviderStake` still makes
-    /// `remove_slashed` fail (`ProviderNotSlashed`).
+    /// top-up.
     /// 
     /// Parameters:
     /// - `amount`: Additional stake to lock
