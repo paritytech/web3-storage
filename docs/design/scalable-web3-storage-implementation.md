@@ -150,6 +150,12 @@ When `expires_at` is reached:
 6. Once the agreement is removed, the node rejects every request to the
    bucket with `403 no_agreement`; it deletes no local data
 
+A provider node that was offline sees none of this as events. After a restart
+or a chain reconnect it rebuilds its local bucket rows from its on-chain
+agreements in one sweep: it creates missing rows, applies the current quotas,
+and logs expired agreements and local buckets without an agreement. The sweep
+deletes nothing; erasure stays with the garbage collector.
+
 **Bucket without providers:** ending the last agreement removes the provider
 from `bucket.primary_providers` and deletes the agreement, not the bucket.
 The bucket, its members, `snapshot` and `frozen_start_seq` remain on-chain.
@@ -2188,6 +2194,10 @@ Rules:
   `403 agreement_expired`. Until the node has read the anchor block from the
   chain it cannot check expiry, so these three answer
   `503 chain_state_not_ready`.
+- Until the first agreement sweep after startup succeeds (see "Agreement
+  expiry"), every endpoint except `GET /health` and `GET /info` answers
+  `503 provider_syncing`; `GET /health` answers `503` with status `syncing`
+  and `GET /info` reports `readiness.caught_up`.
 - A member whose `Role` the provider cannot decode is not authorized — the
   lookup fails rather than falling back to a lesser role.
 
