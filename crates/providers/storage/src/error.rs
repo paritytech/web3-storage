@@ -134,4 +134,14 @@ pub enum Error {
     /// refuses rather than reporting phantom missing data.
     #[error("Incompatible on-disk format: {0}")]
     IncompatibleFormat(String),
+
+    /// The store records another chain. Connect to that chain, or use another
+    /// storage path.
+    #[error("Store belongs to chain {expected:?}, not to chain {connected:?}")]
+    ChainMismatch {
+        /// Genesis hash recorded in the store.
+        expected: H256,
+        /// Genesis hash the store was opened with.
+        connected: H256,
+    },
 }

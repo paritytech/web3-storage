@@ -7,7 +7,7 @@
 //!
 //! [`types`]: super::types
 
-use super::types::FORMAT_VERSION;
+use super::types::{NodeKind, RefcountEntry, FORMAT_VERSION};
 use super::{
     canonical_size, BucketInfo, BucketState, ChunkTreeNode, CommitOutcome, DeletionReceipt,
     EraseOutcome, GarbageCollectorConfiguration, NodeShape, PrunedRange, PrunedRangeInfo,
@@ -63,16 +63,15 @@ const COLUMN_FAMILIES: [&str; 10] = [
     CF_GC_CONFIGURATION,
 ];
 
-mod refcounts;
-
-use refcounts::{decode_refcount, encode_refcount, NodeKind, RefcountEntry};
-
 /// RocksDB key for the persisted format version.
 const KEY_FORMAT_VERSION: &[u8] = b"format_version";
 
 /// Key in [`CF_GC_CONFIGURATION`]: the highest finalized block number the
 /// garbage collector has read chain state at.
 const KEY_LAST_SCANNED_BLOCK: &[u8] = b"last_scanned_block";
+
+/// RocksDB key in `CF_METADATA` for the genesis hash of the chain this store serves.
+const KEY_CHAIN_GENESIS_HASH: &[u8] = b"chain_genesis_hash";
 
 /// How long a writer waits for another writer on the same bucket before
 /// failing with [`Error::BucketBusy`]. A `commit` holds the bucket for the
@@ -196,8 +195,14 @@ fn decode_last_scanned_block(raw: &[u8]) -> Result<u64, Error> {
 }
 
 impl DiskStorage {
-    /// Create a new disk storage instance.
-    pub fn new(path: impl AsRef<Path>) -> Result<Self, Error> {
+    /// Open the store at `path`. With `genesis_hash`, the store records that
+    /// chain on its first open and later fails with [`Error::ChainMismatch`]
+    /// for any other chain.
+    ///
+    /// Only the genesis hash identifies the chain, so a chain restarted from
+    /// the same runtime and genesis config passes. Use a new storage path for
+    /// it.
+    pub fn open(path: impl AsRef<Path>, genesis_hash: Option<H256>) -> Result<Self, Error> {
         let mut txn_db_opts = TransactionDBOptions::default();
         txn_db_opts.set_txn_lock_timeout(BUCKET_LOCK_TIMEOUT_MS);
         txn_db_opts.set_default_lock_timeout(BUCKET_LOCK_TIMEOUT_MS);
@@ -209,6 +214,9 @@ impl DiskStorage {
         )?;
 
         Self::check_format_version(&db)?;
+        if let Some(genesis_hash) = genesis_hash {
+            Self::bind_chain(&db, path.as_ref(), genesis_hash)?;
+        }
 
         Ok(Self {
             db: Arc::new(db),
@@ -234,7 +242,7 @@ impl DiskStorage {
             .ok_or(Error::ColumnFamilyMissing(CF_NODE_REFS))?;
         self.db
             .get_cf(&cf, hash.as_bytes())?
-            .map(|value| decode_refcount(&value))
+            .map(|value| Ok(RefcountEntry::decode_all(&mut &value[..])?))
             .transpose()
     }
 
@@ -251,7 +259,7 @@ impl DiskStorage {
             .ok_or(Error::ColumnFamilyMissing(CF_NODE_REFS))?;
         txn.get_for_update_cf(&cf, hash.as_bytes(), true)
             .map_err(|error| bucket_write_error(bucket_id, error))?
-            .map(|value| decode_refcount(&value))
+            .map(|value| Ok(RefcountEntry::decode_all(&mut &value[..])?))
             .transpose()
     }
 
@@ -273,6 +281,34 @@ impl DiskStorage {
         opts.create_if_missing(true);
         opts.create_missing_column_families(true);
         opts
+    }
+
+    /// Record `genesis_hash`, or fail if the store records another chain.
+    fn bind_chain(db: &TransactionDB, path: &Path, genesis_hash: H256) -> Result<(), Error> {
+        let cf = db
+            .cf_handle(CF_METADATA)
+            .ok_or(Error::ColumnFamilyMissing(CF_METADATA))?;
+        match db.get_cf(&cf, KEY_CHAIN_GENESIS_HASH)? {
+            Some(raw) => {
+                let stored = H256(raw.as_slice().try_into().map_err(|_| {
+                    Error::IncompatibleFormat("corrupt chain_genesis_hash value".to_string())
+                })?);
+                if stored != genesis_hash {
+                    return Err(Error::ChainMismatch {
+                        expected: stored,
+                        connected: genesis_hash,
+                    });
+                }
+            }
+            None => {
+                db.put_cf(&cf, KEY_CHAIN_GENESIS_HASH, genesis_hash.as_bytes())?;
+                tracing::info!(
+                    "Storage at {} is now bound to chain {genesis_hash:?}",
+                    path.display()
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Verify the on-disk format version, seeding it on a genuinely fresh
@@ -615,7 +651,7 @@ impl DiskStorage {
                     ChunkTreeNode::Internal { .. } => NodeKind::Internal,
                 },
             };
-            txn.put_cf(&cf_refcounts, key, encode_refcount(&entry))
+            txn.put_cf(&cf_refcounts, key, entry.encode())
                 .map_err(|error| bucket_write_error(bucket_id, error))?;
             self.put_bucket(&txn, bucket_id, &bucket)?;
             txn.commit()?;
@@ -792,7 +828,7 @@ impl DiskStorage {
                 count: entry.count.saturating_add(n),
                 ..entry
             };
-            txn.put_cf(cf_refcounts, hash.as_bytes(), encode_refcount(&updated))
+            txn.put_cf(cf_refcounts, hash.as_bytes(), updated.encode())
                 .map_err(|error| bucket_write_error(bucket_id, error))?;
         }
         self.put_bucket(&txn, bucket_id, &bucket)?;
@@ -1300,7 +1336,7 @@ impl DiskStorage {
                     count: new_count,
                     ..entry
                 };
-                txn.put_cf(cf_refcounts, hash.as_bytes(), encode_refcount(&updated))
+                txn.put_cf(cf_refcounts, hash.as_bytes(), updated.encode())
                     .map_err(write_error)?;
             }
         }
@@ -1560,7 +1596,7 @@ mod tests {
     use storage_primitives::{hash_leaf, verify_merkle_proof, MmrProof};
     use tempfile::TempDir;
 
-    /// Open the database at `path` directly, bypassing `DiskStorage::new` and
+    /// Open the database at `path` directly, bypassing `DiskStorage::open` and
     /// its format-version check.
     fn open_raw(path: &Path) -> DB {
         DB::open_cf(&DiskStorage::db_options(), path, COLUMN_FAMILIES).unwrap()
@@ -1687,7 +1723,7 @@ mod tests {
     /// A database with bucket 1 of `quota` bytes.
     fn storage_with_bucket(quota: u64) -> (DiskStorage, TempDir) {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, quota).unwrap();
         (storage, dir)
     }
@@ -1718,7 +1754,7 @@ mod tests {
         );
 
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
 
         // CF_BUCKETS: key = bucket_id as u64 little-endian, value = SCALE(BucketState).
         let bucket_id: BucketId = 0x0102030405060708;
@@ -2241,7 +2277,7 @@ mod tests {
     #[test]
     fn a_fresh_database_records_the_current_format_version() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
 
         let cf = storage.db.cf_handle(CF_METADATA).unwrap();
         let raw = storage
@@ -2258,16 +2294,17 @@ mod tests {
     #[test]
     fn reopening_a_database_this_build_created_succeeds() {
         let dir = TempDir::new().unwrap();
-        DiskStorage::new(dir.path()).unwrap();
-        DiskStorage::new(dir.path()).expect("reopening this build's own database must succeed");
+        DiskStorage::open(dir.path(), None).unwrap();
+        DiskStorage::open(dir.path(), None)
+            .expect("reopening this build's own database must succeed");
     }
 
     #[test]
     fn opening_a_database_with_a_different_format_version_fails() {
         let dir = TempDir::new().unwrap();
-        DiskStorage::new(dir.path()).unwrap();
+        DiskStorage::open(dir.path(), None).unwrap();
 
-        // Corrupt the recorded version directly, bypassing DiskStorage::new.
+        // Corrupt the recorded version directly, bypassing DiskStorage::open.
         let db = open_raw(dir.path());
         let cf = db.cf_handle(CF_METADATA).unwrap();
         db.put_cf(&cf, KEY_FORMAT_VERSION, 9999u32.to_le_bytes())
@@ -2275,7 +2312,7 @@ mod tests {
         drop(db);
 
         assert!(matches!(
-            DiskStorage::new(dir.path()),
+            DiskStorage::open(dir.path(), None),
             Err(Error::IncompatibleFormat(_))
         ));
     }
@@ -2283,7 +2320,7 @@ mod tests {
     #[test]
     fn the_garbage_collector_configuration_starts_at_its_default() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
 
         assert_eq!(
             storage.garbage_collector_configuration().unwrap(),
@@ -2294,7 +2331,7 @@ mod tests {
     #[test]
     fn setting_the_garbage_collector_configuration_replaces_it() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
 
         for block in [5, 9, 3] {
             let configuration = GarbageCollectorConfiguration {
@@ -2313,7 +2350,7 @@ mod tests {
     #[test]
     fn the_last_scanned_block_is_stored_in_the_garbage_collector_column_family() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage
             .set_garbage_collector_configuration(&GarbageCollectorConfiguration {
                 last_scanned_block: 7,
@@ -2334,7 +2371,7 @@ mod tests {
     #[test]
     fn a_corrupt_last_scanned_block_is_an_incompatible_format_error() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let cf = storage.db.cf_handle(CF_GC_CONFIGURATION).unwrap();
         storage
             .db
@@ -2348,9 +2385,50 @@ mod tests {
     }
 
     #[test]
+    fn open_records_the_chain_matches_it_and_rejects_another_chain() {
+        let dir = TempDir::new().unwrap();
+        let expected = H256::repeat_byte(0xaa);
+        let other = H256::repeat_byte(0xbb);
+
+        drop(DiskStorage::open(dir.path(), Some(expected)).unwrap());
+        drop(DiskStorage::open(dir.path(), Some(expected)).unwrap());
+        let result = DiskStorage::open(dir.path(), Some(other));
+        let Err(Error::ChainMismatch {
+            expected: recorded,
+            connected,
+        }) = result
+        else {
+            panic!("expected a chain mismatch, got {:?}", result.err());
+        };
+        assert_eq!((recorded, connected), (expected, other));
+
+        // The rejected chain did not replace the recorded one, and opening
+        // without a chain skips the check.
+        drop(DiskStorage::open(dir.path(), Some(expected)).unwrap());
+        drop(DiskStorage::open(dir.path(), None).unwrap());
+    }
+
+    #[test]
+    fn open_rejects_a_corrupt_recorded_chain() {
+        let dir = TempDir::new().unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
+        let cf = storage.db.cf_handle(CF_METADATA).unwrap();
+        storage
+            .db
+            .put_cf(&cf, KEY_CHAIN_GENESIS_HASH, [0u8; 31])
+            .unwrap();
+        drop(storage);
+
+        assert!(matches!(
+            DiskStorage::open(dir.path(), Some(H256::repeat_byte(0xaa))),
+            Err(Error::IncompatibleFormat(_))
+        ));
+    }
+
+    #[test]
     fn the_garbage_collector_configuration_remains_after_reopening_the_database() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let configuration = GarbageCollectorConfiguration {
             last_scanned_block: 42,
         };
@@ -2359,11 +2437,29 @@ mod tests {
             .unwrap();
         drop(storage);
 
-        let reopened = DiskStorage::new(dir.path()).unwrap();
+        let reopened = DiskStorage::open(dir.path(), None).unwrap();
         assert_eq!(
             reopened.garbage_collector_configuration().unwrap(),
             configuration
         );
+    }
+
+    /// A store with data but no recorded chain records the chain on its first
+    /// open and keeps the data.
+    #[test]
+    fn open_records_the_chain_for_a_store_with_data_but_no_recorded_chain() {
+        let (storage, dir) = storage_with_bucket(1024);
+        drop(storage);
+        let expected = H256::repeat_byte(0xaa);
+
+        let storage = DiskStorage::open(dir.path(), Some(expected)).unwrap();
+        assert!(storage.get_bucket(1).unwrap().is_some());
+        drop(storage);
+
+        assert!(matches!(
+            DiskStorage::open(dir.path(), Some(H256::repeat_byte(0xbb))),
+            Err(Error::ChainMismatch { expected: e, .. }) if e == expected
+        ));
     }
 
     /// Roots built by the provider equal the values the primitives and the
@@ -2371,7 +2467,7 @@ mod tests {
     #[test]
     fn provider_roots_match_the_shared_hash_vectors() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, 1_000_000).unwrap();
 
         let mut leaves = Vec::new();
@@ -2412,7 +2508,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
 
         // Simulate a database written before format versioning existed: real
-        // data, but no format_version key - bypassing DiskStorage::new so no
+        // data, but no format_version key - bypassing DiskStorage::open so no
         // version ever gets recorded.
         let db = open_raw(dir.path());
         let cf = db.cf_handle(CF_BUCKETS).unwrap();
@@ -2421,7 +2517,7 @@ mod tests {
         drop(db);
 
         assert!(matches!(
-            DiskStorage::new(dir.path()),
+            DiskStorage::open(dir.path(), None),
             Err(Error::IncompatibleFormat(_))
         ));
     }
@@ -2479,7 +2575,7 @@ mod tests {
         // Stands for: the client asked about a bucket id that genuinely
         // does not exist.
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
 
         let err = storage
             .get_mmr_proof_for_commitment(42, &Commitment::default(), 0)
@@ -2608,7 +2704,7 @@ mod tests {
     #[test]
     fn proof_for_older_commitment_matches_cited_root() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, u64::MAX).unwrap();
 
         // Three commits; the challenge cites the root after the second.
@@ -2689,7 +2785,7 @@ mod tests {
     #[test]
     fn proof_after_prune_rebases_leaf_index() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 3);
         let expected = live_leaves(&storage, 1)[2].clone();
 
@@ -2715,7 +2811,7 @@ mod tests {
     #[test]
     fn older_commitment_stays_provable_after_erase() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let roots = bucket_with_leaves(&storage, 1, 2);
         let cited = Commitment {
             mmr_root: storage.get_bucket(1).unwrap().unwrap().mmr_root,
@@ -2817,7 +2913,7 @@ mod tests {
     #[test]
     fn shared_chunk_across_buckets_counts_twice_charges_once() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, u64::MAX).unwrap();
         storage.init_bucket(2, u64::MAX).unwrap();
 
@@ -2966,7 +3062,7 @@ mod tests {
     #[test]
     fn erase_keeps_shared_nodes_and_credits_the_charged_bucket() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, u64::MAX).unwrap();
         storage.init_bucket(2, u64::MAX).unwrap();
 
@@ -3023,7 +3119,7 @@ mod tests {
     #[test]
     fn commit_fails_when_an_erase_deletes_a_walked_node() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, u64::MAX).unwrap();
         let hash = stash_and_reupload(&storage);
         let before = storage.get_bucket(1).unwrap().unwrap();
@@ -3044,7 +3140,7 @@ mod tests {
     #[test]
     fn erase_keeps_a_node_committed_again_before_it() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, u64::MAX).unwrap();
         let hash = stash_and_reupload(&storage);
 
@@ -3059,7 +3155,7 @@ mod tests {
     #[test]
     fn erase_is_idempotent() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 2);
         storage.delete_before(1, 1).unwrap();
 
@@ -3072,7 +3168,7 @@ mod tests {
     #[test]
     fn erase_counts_every_leaf_of_the_range_as_erased() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 3);
         storage.delete_before(1, 2).unwrap();
         assert_eq!(
@@ -3215,7 +3311,7 @@ mod tests {
     #[test]
     fn erase_keeps_a_node_committed_again_after_the_walk() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let roots = bucket_with_leaves(&storage, 1, 2);
         storage.delete_before(1, 1).unwrap();
         let range = pruned_range(&storage, 1, 0).unwrap();
@@ -3234,7 +3330,7 @@ mod tests {
     #[test]
     fn erase_applies_after_bucket_writes_since_the_walk() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let roots = bucket_with_leaves(&storage, 1, 3);
         storage.delete_before(1, 1).unwrap();
         let range = pruned_range(&storage, 1, 0).unwrap();
@@ -3321,7 +3417,7 @@ mod tests {
     #[test]
     fn store_node_does_not_read_any_leaf() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 2);
         corrupt(&storage, CF_LEAVES, &seq_key(1, 0));
         corrupt(&storage, CF_LEAVES, &seq_key(1, 1));
@@ -3344,7 +3440,7 @@ mod tests {
     #[test]
     fn commit_writes_one_leaf_record_and_reads_no_old_leaf() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 3);
         for seq in 0..3 {
             assert!(
@@ -3368,7 +3464,7 @@ mod tests {
     #[test]
     fn prune_writes_one_range_record_and_keeps_every_leaf() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
 
         // SCALE(PrunedRange): first_seq = 0, new_start_seq = 2, erased_leaves = 0
@@ -3387,7 +3483,7 @@ mod tests {
     #[test]
     fn a_receipt_is_stored_under_its_new_start_seq() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
 
         let receipt = receipt_for(&storage, 2);
@@ -3447,7 +3543,7 @@ mod tests {
     #[test]
     fn a_forged_receipt_is_rejected_and_not_stored() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
 
         let err = storage
@@ -3465,7 +3561,7 @@ mod tests {
     #[test]
     fn a_receipt_signed_by_another_key_is_rejected() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
         let other = sp_core::sr25519::Pair::from_seed(&[8u8; 32]);
         let receipt = DeletionReceipt {
@@ -3484,7 +3580,7 @@ mod tests {
     #[test]
     fn a_receipt_signed_for_another_bucket_or_range_is_rejected() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
         let admin = admin_pair();
         let root = H256::repeat_byte(1);
@@ -3514,7 +3610,7 @@ mod tests {
     #[test]
     fn a_forged_replacement_keeps_the_stored_receipt() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
         let receipt = receipt_for(&storage, 2);
         storage.attach_deletion_receipt(1, receipt.clone()).unwrap();
@@ -3537,7 +3633,7 @@ mod tests {
     #[test]
     fn a_receipt_needs_a_pruned_range_ending_at_its_new_start_seq() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
 
         let err = storage
@@ -3553,7 +3649,7 @@ mod tests {
     #[test]
     fn a_receipt_is_replaced_after_its_range_is_erased() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
         storage
             .attach_deletion_receipt(1, receipt_for(&storage, 2))
@@ -3579,7 +3675,7 @@ mod tests {
     #[test]
     fn a_receipt_over_another_root_is_rejected_and_not_stored() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 3);
         let expected = storage.delete_before(1, 2).unwrap().mmr_root;
         let wrong = H256::repeat_byte(9);
@@ -3602,7 +3698,7 @@ mod tests {
     #[test]
     fn a_replacement_over_another_root_is_rejected_after_erasure() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
         let receipt = receipt_for(&storage, 2);
         storage.attach_deletion_receipt(1, receipt.clone()).unwrap();
@@ -3625,7 +3721,7 @@ mod tests {
     #[test]
     fn a_range_without_a_recorded_root_accepts_any_signed_root() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
         // A range pruned by a build that did not record roots.
         storage
@@ -3648,7 +3744,7 @@ mod tests {
     #[test]
     fn a_condemned_bucket_rejects_a_receipt() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         stash_leaves(&storage, 3, 2);
         storage.condemn_bucket(1).unwrap();
 
@@ -3662,7 +3758,7 @@ mod tests {
     #[test]
     fn total_size_restarts_when_every_leaf_is_pruned() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 2);
         storage.delete_before(1, 2).unwrap();
         let data = vec![9u8; 8];
@@ -3679,7 +3775,7 @@ mod tests {
     #[test]
     fn row_peaks_match_the_mmr_over_the_live_leaves() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 7);
         storage.delete_before(1, 3).unwrap();
         let live = || {
@@ -3718,7 +3814,7 @@ mod tests {
     #[test]
     fn a_failed_batch_keeps_the_batches_already_erased() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(1);
         let roots = stash_leaves(&storage, 3, 3);
@@ -3740,12 +3836,13 @@ mod tests {
             .put_cf(
                 &cf,
                 roots[2].as_bytes(),
-                encode_refcount(&RefcountEntry {
+                RefcountEntry {
                     count: 1,
                     charged_bucket: 1,
                     size: 8,
                     kind: NodeKind::Chunk,
-                }),
+                }
+                .encode(),
             )
             .unwrap();
         let outcome = storage.erase_pruned_range(1, 0).unwrap();
@@ -3760,7 +3857,7 @@ mod tests {
         // Leaves 0 and 2 share one node, which bucket 2 also commits.
         fn run(budget: usize) -> Vec<Option<(u64, u64, u64)>> {
             let dir = TempDir::new().unwrap();
-            let storage = DiskStorage::new(dir.path())
+            let storage = DiskStorage::open(dir.path(), None)
                 .unwrap()
                 .with_erase_batch_nodes(budget);
             let roots = bucket_with_leaves(&storage, 1, 2);
@@ -3791,7 +3888,7 @@ mod tests {
     #[test]
     fn a_commit_between_batches_succeeds_and_the_erase_completes() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(1);
         let roots = stash_leaves(&storage, 3, 2);
@@ -3818,7 +3915,7 @@ mod tests {
     #[test]
     fn condemned_bucket_row_goes_with_the_last_batch() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(1);
         bucket_with_leaves(&storage, 1, 2);
@@ -3859,7 +3956,7 @@ mod tests {
     #[test]
     fn removing_a_bucket_removes_every_record_of_it() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(1);
 
@@ -3891,7 +3988,7 @@ mod tests {
         }
 
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 4);
         assert_in_sync(&storage, 4);
         storage.delete_before(1, 1).unwrap();
@@ -3929,7 +4026,7 @@ mod tests {
     #[test]
     fn bucket_removal_deletes_at_most_one_batch_per_transaction() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(2);
         interrupted_removal(&storage);
@@ -3948,7 +4045,7 @@ mod tests {
     #[test]
     fn condemning_again_resumes_an_interrupted_removal() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(2);
         interrupted_removal(&storage);
@@ -3962,7 +4059,7 @@ mod tests {
     #[test]
     fn a_batch_applied_after_the_range_advanced_is_a_no_op() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(1);
         let roots = stash_leaves(&storage, 2, 2);
@@ -4013,7 +4110,7 @@ mod tests {
     #[test]
     fn concurrent_erases_of_one_range_delete_each_node_once() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_erase_batch_nodes(1);
         let roots = stash_leaves(&storage, 6, 6);
@@ -4035,7 +4132,7 @@ mod tests {
     #[test]
     fn condemn_then_erase_removes_bucket_row() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let roots = bucket_with_leaves(&storage, 1, 2);
 
         storage.condemn_bucket(1).unwrap();
@@ -4069,7 +4166,7 @@ mod tests {
         // range is erased, not once the range list is empty; otherwise a
         // bucket pruned before its teardown would stay on disk forever.
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 2);
         storage.delete_before(1, 1).unwrap();
         storage.erase_pruned_range(1, 0).unwrap();
@@ -4093,7 +4190,7 @@ mod tests {
     #[test]
     fn store_node_on_condemned_bucket_is_rejected() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let roots = bucket_with_leaves(&storage, 1, 1);
         storage.condemn_bucket(1).unwrap();
         let before = storage.get_bucket(1).unwrap().unwrap();
@@ -4122,7 +4219,7 @@ mod tests {
     #[test]
     fn commit_on_condemned_bucket_is_rejected() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 1);
 
         // Stored before condemnation, committed after it.
@@ -4176,12 +4273,12 @@ mod tests {
     fn bucket_quota_survives_reopen() {
         let dir = TempDir::new().unwrap();
         {
-            let storage = DiskStorage::new(dir.path()).unwrap();
+            let storage = DiskStorage::open(dir.path(), None).unwrap();
             storage.init_bucket(1, u64::MAX).unwrap();
             storage.init_bucket_or_set_quota(1, 100).unwrap();
         }
 
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let data = vec![7u8; 128];
         let hash = hash_leaf(&data);
         assert!(matches!(
@@ -4193,7 +4290,7 @@ mod tests {
     #[test]
     fn proof_for_commitment_past_the_local_end_is_leaves_not_held() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 1);
 
         // Cites two leaves; this store only holds one (e.g. a replica that
@@ -4224,7 +4321,7 @@ mod tests {
         let path = dir.path().join("not_a_directory");
         std::fs::write(&path, b"not a rocksdb database").unwrap();
 
-        let Err(err) = DiskStorage::new(&path) else {
+        let Err(err) = DiskStorage::open(&path, None) else {
             panic!("opening a non-directory path must fail");
         };
         assert!(
@@ -4287,7 +4384,7 @@ mod tests {
     #[test]
     fn traversal_rejects_tree_over_node_budget() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path())
+        let storage = DiskStorage::open(dir.path(), None)
             .unwrap()
             .with_max_tree_walk_visits(100);
         storage.init_bucket(BUCKET, u64::MAX).unwrap();
@@ -4418,7 +4515,7 @@ mod tests {
     #[test]
     fn traversal_fails_on_missing_node() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         let missing = H256::repeat_byte(7);
 
         assert!(matches!(
@@ -4437,7 +4534,7 @@ mod tests {
     #[test]
     fn lock_cycle_fails_fast_with_busy() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         for bucket_id in [1u64, 2] {
             storage.init_bucket(bucket_id, u64::MAX).unwrap();
         }
@@ -4481,7 +4578,7 @@ mod tests {
         const NODE_LEN: u64 = 8;
 
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         for bucket_id in [1, 2] {
             storage.init_bucket(bucket_id, u64::MAX).unwrap();
         }
@@ -4514,7 +4611,7 @@ mod tests {
     #[test]
     fn delete_before_rejects_rewind_and_overshoot() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 3);
 
         storage.delete_before(1, 2).unwrap();
@@ -4544,7 +4641,7 @@ mod tests {
     #[test]
     fn delete_before_noop_at_current_start_seq() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 2);
         let before = storage.get_bucket(1).unwrap().unwrap();
 
@@ -4558,7 +4655,7 @@ mod tests {
     #[test]
     fn delete_before_prunes_prefix_and_rebuilds_mmr() {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         bucket_with_leaves(&storage, 1, 3);
         let before = storage.get_bucket(1).unwrap().unwrap();
 

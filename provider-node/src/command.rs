@@ -8,6 +8,7 @@ use crate::{
     chain_state_coordinator::ChainStateCoordinator,
     cli::{Cli, DEFAULT_PROVIDER_ID},
     membership::{BlockEventInvalidations, ChainMembershipResolver},
+    storage::{chain_mismatch_message, open_storage},
     subxt_client::SubxtChainClient,
     BackendGcStorage, BlockEventGcSource, ChainStateCoordinatorHandle, ChallengeResponder,
     ChallengeResponderConfig, ChallengeResponderHandle, ReplicaSyncCoordinator,
@@ -18,8 +19,11 @@ use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
 use provider_garbage_collector::{GcCoordinator, GcCoordinatorConfig, GcCoordinatorHandle};
 use provider_http::{create_router, ProviderDeps, ProviderState};
+use provider_types::ChainClientError;
 use sp_core::crypto::{AccountId32, Ss58Codec};
+use sp_core::H256;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,19 +53,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // background coordinators.
     let (events_tx, _) = broadcast::channel::<BlockEvent>(EVENT_CHANNEL_CAPACITY);
 
-    // Connect eagerly so auth lookups and the one-shot multiaddr sync work
-    // right away; failure is non-fatal (the coordinator retries in the
-    // background and republishes).
-    match chain_connection::connect(&transport).await {
-        Ok(handle) => {
-            chain_tx.send_replace(Some(handle));
-        }
-        Err(e) => tracing::warn!("Chain unreachable at startup ({e}); retrying in the background"),
-    }
-
-    let backend = cli.storage.spec();
-    tracing::info!("Storage backend: {backend}");
-    let storage = backend.build()?;
+    // Connect first: the store is checked against the chain when it opens,
+    // and auth lookups and the multiaddr sync need the connection.
+    let connect_timeout = Duration::from_secs(cli.rpc.chain_connect_timeout);
+    let handle = chain_connection::connect(&transport, connect_timeout).await?;
+    let genesis_hash = H256(handle.api.genesis_hash().0);
+    let storage = open_storage(&cli.storage, genesis_hash)?;
+    chain_tx.send_replace(Some(handle));
 
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed (whatever the signing scheme), else --provider-id.
@@ -165,9 +163,14 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let challenge_events = events_tx.subscribe();
     let gc_events = events_tx.subscribe();
 
-    // Start optional background services (failures are non-fatal)
-    let follower = Arc::new(SubxtChainFollower::new(transport, chain_tx));
-    let _chain_state_handle = start_chain_state_coordinator(follower, events_tx, state.clone());
+    // Optional services: a startup failure here does not stop the node.
+    let follower = Arc::new(SubxtChainFollower::new(
+        transport,
+        connect_timeout,
+        chain_tx,
+        genesis_hash,
+    ));
+    let chain_state_handle = start_chain_state_coordinator(follower, events_tx, state.clone());
     let _replica_sync_handle =
         start_replica_sync_coordinator(&cli, chain_client.as_ref(), replica_events, state.clone())
             .await;
@@ -194,13 +197,38 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
     let app = create_router(state);
-    axum::serve(
+    let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    );
+    // The chain-state coordinator stops only on a chain mismatch or a panic;
+    // both end the node.
+    let storage_path = &cli.storage.storage_path;
+    tokio::select! {
+        result = serve => result?,
+        error = chain_state_fatal_error(chain_state_handle, storage_path) => return Err(error),
+    }
 
     Ok(())
+}
+
+/// Resolves with the error that stopped the chain-state coordinator, or never
+/// when there is no coordinator.
+async fn chain_state_fatal_error(
+    handle: Option<ChainStateCoordinatorHandle>,
+    storage_path: &Path,
+) -> Box<dyn std::error::Error> {
+    match handle {
+        Some(handle) => match handle.fatal_error().await {
+            Ok(ChainClientError::ChainMismatch {
+                expected,
+                connected,
+            }) => chain_mismatch_message(expected, connected, storage_path).into(),
+            Ok(e) => e.into(),
+            Err(e) => e.into(),
+        },
+        None => std::future::pending().await,
+    }
 }
 
 /// Start the chain-state coordinator, which keeps

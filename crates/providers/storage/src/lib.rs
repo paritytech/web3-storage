@@ -35,7 +35,7 @@ pub fn temp_rocksdb() -> TempBackend {
     let storage = StorageBackendSpec::RocksDb {
         path: dir.path().to_path_buf(),
     }
-    .build()
+    .build(None)
     .expect("RocksDB opens");
     (storage, dir)
 }
