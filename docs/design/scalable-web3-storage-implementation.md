@@ -558,6 +558,8 @@ pub struct Bucket<T: Config> {
     /// On each checkpoint, if current_block / prime != stored quotient, the entry
     /// is updated with (new_quotient, new_snapshot_commitment). This means each
     /// position remembers the commitment from the last time its prime boundary was crossed.
+    /// The whole commitment, not just the root: `confirm_replica_sync` checks that
+    /// it advances over the replica's `last_sync`.
     /// 
     /// Primes ensure positions don't align, maximizing coverage. A slow replica
     /// can match against older positions; `position_matched` in events tracks this.
@@ -660,7 +662,7 @@ pub enum ProviderRole<T: Config> {
         sync_price: BalanceOf<T>,
         /// Minimum blocks between sync confirmations for this agreement.
         /// Set at agreement creation based on expected bucket activity.
-        /// 0 means no time-based limit (only the newer-commitment check applies).
+        /// 0 means no time-based limit (only the advance check applies).
         min_sync_interval: BlockNumberFor<T>,
         /// Last confirmed sync. None if the replica hasn't confirmed sync yet.
         last_sync: Option<ReplicaSyncRecord<BlockNumberFor<T>>>,
@@ -713,7 +715,7 @@ pub struct ReplicaTerms<Balance, BlockNumber> {
     /// pallet draws down `sync_price` from this on each accepted sync.
     pub sync_balance: Balance,
     /// Minimum blocks between sync confirmations the provider commits to.
-    /// 0 means no time-based limit (only the newer-commitment check applies).
+    /// 0 means no time-based limit (only the advance check applies).
     pub min_sync_interval: BlockNumber,
     /// Price per sync locked at creation/last extension.
     pub sync_price: Balance,
@@ -1960,16 +1962,19 @@ impl<T: Config> Pallet<T> {
     /// **Matching logic:**
     /// The chain checks positions in order: current snapshot first, then historical
     /// positions 0-5. The first position where the replica's claimed root matches
-    /// the on-chain root and the on-chain commitment is newer than
+    /// the on-chain root and the on-chain commitment advances over
     /// `last_sync.commitment` is used. This means replicas are credited for the
     /// most recent state they've synced to, even if they also have older roots.
     /// 
     /// **Rate limiting:**
     /// Two checks prevent excessive sync confirmations:
-    /// 1. The matched commitment must be newer than `last_sync.commitment`, by the
-    ///    same rule as a checkpoint (see "Checkpoints only move forward"). A
-    ///    different root is not enough: a replica could alternate between two
-    ///    published roots.
+    /// 1. The matched root's commitment must advance over `last_sync.commitment`
+    ///    (`Commitment::moves_forward_from`): a larger `leaf_count` at the same
+    ///    `start_seq`, or a larger `start_seq` whose end does not move back, so a
+    ///    deletion is confirmable and paid. The matched commitment and
+    ///    `last_sync.commitment` both come from chain state, so no proof is
+    ///    needed. The same or an older state still present in `historical_roots`
+    ///    is never paid again.
     /// 2. `current_block >= last_sync.block + min_sync_interval` (per-agreement)
     /// 
     /// The first check ensures payment only for actual sync work. The second

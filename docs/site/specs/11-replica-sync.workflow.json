@@ -7,7 +7,7 @@
     "views": [
       { "id": "happy-path", "label": "Chain-first sync", "focus": ["snapshot", "read_chain", "fetch_peaks", "verify", "traverse", "fetch_nodes", "confirm", "sync_check"], "note": "The replica reads the trusted root from the chain and verifies every fetched node against it." },
       { "id": "untrusted-sources", "label": "Untrusted sources", "focus": ["peak_source", "node_source", "verify", "mismatch"], "note": "Any primary or replica of the bucket can serve. The replica rejects a source whose peaks do not hash to the chain root." },
-      { "id": "payment", "label": "Confirmation and payment", "focus": ["confirm", "sync_check", "sync_balance"], "note": "confirm_replica_sync pays sync_price from sync_balance when the commitment is newer than last_sync and min_sync_interval has passed." }
+      { "id": "payment", "label": "Confirmation and payment", "focus": ["confirm", "sync_check", "sync_balance"], "note": "confirm_replica_sync pays sync_price from sync_balance when the root is new and min_sync_interval has passed." }
     ]
   },
   "lanes": [
@@ -53,7 +53,7 @@
   "cards": [
     { "dot": "cyan", "title": "Chain first", "items": ["The replica reads the MMR root from the chain, not from a provider", "It checks peaks against that root before the traversal starts", "A source that serves wrong data fails the first hash check"] },
     { "dot": "emerald", "title": "Top-down walk", "items": ["A matching hash skips the whole subtree", "Unchanged subtrees are detected at their first node", "Sync state is the set of missing nodes, so a sync can resume", "POST /exists checks which nodes a provider has"] },
-    { "dot": "amber", "title": "confirm_replica_sync", "items": ["roots: current snapshot plus 6 historical_roots positions (primes 3, 7, 11, 23, 47, 113)", "The first matching position newer than last_sync is credited: position_matched 0 is current, 1-6 historical", "Rejected unless the matched commitment is newer than last_sync and min_sync_interval has passed", "last_sync records the matched commitment (root, start_seq, leaf_count), for historical positions too; challenge_replica binds proofs to it", "Anyone can fund syncs with top_up_replica_sync_balance"] },
+    { "dot": "amber", "title": "confirm_replica_sync", "items": ["roots: current snapshot plus 6 historical_roots positions (primes 3, 7, 11, 23, 47, 113)", "The first matching position that advances over last_sync is credited: position_matched 0 is current, 1-6 historical", "Rejected unless the matched root's commitment advances over last_sync (larger leaf_count at the same start_seq, or a larger start_seq whose end does not move back) and min_sync_interval has passed", "last_sync records the matched commitment (root, start_seq, leaf_count), for historical positions too; challenge_replica binds proofs to it", "Anyone can fund syncs with top_up_replica_sync_balance"] },
     { "dot": "violet", "title": "Private buckets", "items": ["Primaries reject GET /mmr_peaks: a replica provider is not a member", "The replica syncs from other replicas instead", "Replicas serve everyone, on public and private buckets"] }
   ]
 }

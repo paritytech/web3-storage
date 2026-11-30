@@ -15905,9 +15905,7 @@ pub mod api {
             #[doc = ""]
             #[doc = "Parameters:"]
             #[doc = "- `multiaddr`: Network address for clients to connect"]
-            #[doc = "- `public_key`: Public key for signature verification, raw bytes: 32"]
-            #[doc = "  (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length"]
-            #[doc = "  fails with `InvalidPublicKey`."]
+            #[doc = "- `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)"]
             #[doc = "- `stake`: Initial stake to lock"]
             pub struct RegisterProvider {
                 pub multiaddr: register_provider::Multiaddr,
@@ -15945,10 +15943,6 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Lock more stake for the calling provider. Stake caps the bytes and"]
             #[doc = "capacity a provider may commit to."]
-            #[doc = ""]
-            #[doc = "Fails if the resulting stake is below `MinProviderStake`"]
-            #[doc = "(`InsufficientStake`) or below `MinStakePerByte` times the"]
-            #[doc = "provider's committed bytes (`InsufficientStakeForBytes`)."]
             pub struct AddStake {
                 pub amount: add_stake::Amount,
             }
@@ -16578,17 +16572,14 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-            #[doc = "provider or burn part of it."]
+            #[doc = "Owner only. Settle and close an agreement, choosing whether the"]
+            #[doc = "remaining escrow goes to the provider or is (partly) burned."]
             #[doc = ""]
-            #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
-            #[doc = "  agreements only (`CannotTerminateReplica`). The admin need not"]
-            #[doc = "  own the agreement."]
-            #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-            #[doc = "  `SettlementTimeout`; after that the provider calls"]
-            #[doc = "  `claim_expired_agreement`."]
-            #[doc = ""]
-            #[doc = "Fails while a challenge against the agreement is pending."]
+            #[doc = "Before expiry the owner must also be a bucket admin, and only"]
+            #[doc = "primary agreements can be ended early. After expiry the owner has"]
+            #[doc = "`SettlementTimeout` to call this; then only the provider can"]
+            #[doc = "settle, via `claim_expired_agreement`. Blocked while a challenge"]
+            #[doc = "against the agreement is pending."]
             pub struct EndAgreement {
                 pub bucket_id: end_agreement::BucketId,
                 pub provider: end_agreement::Provider,
@@ -16748,8 +16739,6 @@ pub mod api {
             #[doc = "Price change rules:"]
             #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
             #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
-            #[doc = "  (`NotAgreementOwner`)"]
-            #[doc = "- For a replica the same rule also applies to the sync price"]
             #[doc = ""]
             #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
             #[doc = "owners from unwanted price increases."]
@@ -16829,10 +16818,11 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Anyone may call. Add late signatures from primary providers to the"]
-            #[doc = "current snapshot; each added primary becomes challengeable for it."]
-            #[doc = "Signers already recorded are skipped without verification. Emits"]
-            #[doc = "`BucketCheckpointed` only if a signer is added."]
+            #[doc = "Writer or admin. Add signatures from primary providers that signed"]
+            #[doc = "the current snapshot late. A primary added after the checkpoint"]
+            #[doc = "becomes challengeable for this snapshot once its signature is added"]
+            #[doc = "here. Signers already in the bitfield are skipped without"]
+            #[doc = "verification."]
             pub struct ExtendCheckpoint {
                 pub bucket_id: extend_checkpoint::BucketId,
                 pub additional_signatures: extend_checkpoint::AdditionalSignatures,
@@ -17092,9 +17082,10 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
             #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-            #[doc = "current snapshot or recent history and is newer than the root of"]
+            #[doc = "current snapshot or recent history and is newer than the state of"]
             #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
-            #[doc = "paid `sync_price` from its sync balance. Rate-limited by"]
+            #[doc = "paid `sync_price` from its sync balance. With several matching"]
+            #[doc = "roots, the first one that is newer counts. Rate-limited by"]
             #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
             #[doc = "block reaches the agreement's `expires_at`."]
             pub struct ConfirmReplicaSync {
@@ -17156,9 +17147,7 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Parameters:"]
                     #[doc = "- `multiaddr`: Network address for clients to connect"]
-                    #[doc = "- `public_key`: Public key for signature verification, raw bytes: 32"]
-                    #[doc = "  (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length"]
-                    #[doc = "  fails with `InvalidPublicKey`."]
+                    #[doc = "- `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)"]
                     #[doc = "- `stake`: Initial stake to lock"]
                     pub fn register_provider(
                         &self,
@@ -17185,10 +17174,6 @@ pub mod api {
                     }
                     #[doc = "Lock more stake for the calling provider. Stake caps the bytes and"]
                     #[doc = "capacity a provider may commit to."]
-                    #[doc = ""]
-                    #[doc = "Fails if the resulting stake is below `MinProviderStake`"]
-                    #[doc = "(`InsufficientStake`) or below `MinStakePerByte` times the"]
-                    #[doc = "provider's committed bytes (`InsufficientStakeForBytes`)."]
                     pub fn add_stake(
                         &self,
                         amount: super::add_stake::Amount,
@@ -17670,17 +17655,14 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Owner only. Settle and close an agreement, choosing whether the"]
+                    #[doc = "remaining escrow goes to the provider or is (partly) burned."]
                     #[doc = ""]
-                    #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
-                    #[doc = "  agreements only (`CannotTerminateReplica`). The admin need not"]
-                    #[doc = "  own the agreement."]
-                    #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-                    #[doc = "  `SettlementTimeout`; after that the provider calls"]
-                    #[doc = "  `claim_expired_agreement`."]
-                    #[doc = ""]
-                    #[doc = "Fails while a challenge against the agreement is pending."]
+                    #[doc = "Before expiry the owner must also be a bucket admin, and only"]
+                    #[doc = "primary agreements can be ended early. After expiry the owner has"]
+                    #[doc = "`SettlementTimeout` to call this; then only the provider can"]
+                    #[doc = "settle, via `claim_expired_agreement`. Blocked while a challenge"]
+                    #[doc = "against the agreement is pending."]
                     pub fn end_agreement(
                         &self,
                         bucket_id: super::end_agreement::BucketId,
@@ -17810,8 +17792,6 @@ pub mod api {
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
                     #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
-                    #[doc = "  (`NotAgreementOwner`)"]
-                    #[doc = "- For a replica the same rule also applies to the sync price"]
                     #[doc = ""]
                     #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
                     #[doc = "owners from unwanted price increases."]
@@ -17873,10 +17853,11 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Anyone may call. Add late signatures from primary providers to the"]
-                    #[doc = "current snapshot; each added primary becomes challengeable for it."]
-                    #[doc = "Signers already recorded are skipped without verification. Emits"]
-                    #[doc = "`BucketCheckpointed` only if a signer is added."]
+                    #[doc = "Writer or admin. Add signatures from primary providers that signed"]
+                    #[doc = "the current snapshot late. A primary added after the checkpoint"]
+                    #[doc = "becomes challengeable for this snapshot once its signature is added"]
+                    #[doc = "here. Signers already in the bitfield are skipped without"]
+                    #[doc = "verification."]
                     pub fn extend_checkpoint(
                         &self,
                         bucket_id: super::extend_checkpoint::BucketId,
@@ -18072,9 +18053,10 @@ pub mod api {
                     }
                     #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
                     #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-                    #[doc = "current snapshot or recent history and is newer than the root of"]
+                    #[doc = "current snapshot or recent history and is newer than the state of"]
                     #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
-                    #[doc = "paid `sync_price` from its sync balance. Rate-limited by"]
+                    #[doc = "paid `sync_price` from its sync balance. With several matching"]
+                    #[doc = "roots, the first one that is newer counts. Rate-limited by"]
                     #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
                     #[doc = "block reaches the agreement's `expires_at`."]
                     pub fn confirm_replica_sync(
@@ -27237,9 +27219,7 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Parameters:"]
                     #[doc = "- `multiaddr`: Network address for clients to connect"]
-                    #[doc = "- `public_key`: Public key for signature verification, raw bytes: 32"]
-                    #[doc = "  (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length"]
-                    #[doc = "  fails with `InvalidPublicKey`."]
+                    #[doc = "- `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)"]
                     #[doc = "- `stake`: Initial stake to lock"]
                     register_provider {
                         multiaddr: runtime_types::bounded_collections::bounded_vec::BoundedVec<
@@ -27253,10 +27233,6 @@ pub mod api {
                     #[codec(index = 1)]
                     #[doc = "Lock more stake for the calling provider. Stake caps the bytes and"]
                     #[doc = "capacity a provider may commit to."]
-                    #[doc = ""]
-                    #[doc = "Fails if the resulting stake is below `MinProviderStake`"]
-                    #[doc = "(`InsufficientStake`) or below `MinStakePerByte` times the"]
-                    #[doc = "provider's committed bytes (`InsufficientStakeForBytes`)."]
                     add_stake { amount: ::core::primitive::u128 },
                     #[codec(index = 2)]
                     #[doc = "Announce intent to deregister."]
@@ -27479,17 +27455,14 @@ pub mod api {
                         sig: runtime_types::sp_runtime::MultiSignature,
                     },
                     #[codec(index = 25)]
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Owner only. Settle and close an agreement, choosing whether the"]
+                    #[doc = "remaining escrow goes to the provider or is (partly) burned."]
                     #[doc = ""]
-                    #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
-                    #[doc = "  agreements only (`CannotTerminateReplica`). The admin need not"]
-                    #[doc = "  own the agreement."]
-                    #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-                    #[doc = "  `SettlementTimeout`; after that the provider calls"]
-                    #[doc = "  `claim_expired_agreement`."]
-                    #[doc = ""]
-                    #[doc = "Fails while a challenge against the agreement is pending."]
+                    #[doc = "Before expiry the owner must also be a bucket admin, and only"]
+                    #[doc = "primary agreements can be ended early. After expiry the owner has"]
+                    #[doc = "`SettlementTimeout` to call this; then only the provider can"]
+                    #[doc = "settle, via `claim_expired_agreement`. Blocked while a challenge"]
+                    #[doc = "against the agreement is pending."]
                     end_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27552,8 +27525,6 @@ pub mod api {
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
                     #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
-                    #[doc = "  (`NotAgreementOwner`)"]
-                    #[doc = "- For a replica the same rule also applies to the sync price"]
                     #[doc = ""]
                     #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
                     #[doc = "owners from unwanted price increases."]
@@ -27583,10 +27554,11 @@ pub mod api {
                         )>,
                     },
                     #[codec(index = 31)]
-                    #[doc = "Anyone may call. Add late signatures from primary providers to the"]
-                    #[doc = "current snapshot; each added primary becomes challengeable for it."]
-                    #[doc = "Signers already recorded are skipped without verification. Emits"]
-                    #[doc = "`BucketCheckpointed` only if a signer is added."]
+                    #[doc = "Writer or admin. Add signatures from primary providers that signed"]
+                    #[doc = "the current snapshot late. A primary added after the checkpoint"]
+                    #[doc = "becomes challengeable for this snapshot once its signature is added"]
+                    #[doc = "here. Signers already in the bitfield are skipped without"]
+                    #[doc = "verification."]
                     extend_checkpoint {
                         bucket_id: ::core::primitive::u64,
                         additional_signatures:
@@ -27681,9 +27653,10 @@ pub mod api {
                     #[codec(index = 50)]
                     #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
                     #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-                    #[doc = "current snapshot or recent history and is newer than the root of"]
+                    #[doc = "current snapshot or recent history and is newer than the state of"]
                     #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
-                    #[doc = "paid `sync_price` from its sync balance. Rate-limited by"]
+                    #[doc = "paid `sync_price` from its sync balance. With several matching"]
+                    #[doc = "roots, the first one that is newer counts. Rate-limited by"]
                     #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
                     #[doc = "block reaches the agreement's `expires_at`."]
                     confirm_replica_sync {
@@ -27867,7 +27840,9 @@ pub mod api {
                     #[codec(index = 43)]
                     #[doc = "None of the submitted roots match the bucket's current snapshot or"]
                     #[doc = "its recent root history, or none is newer than the replica's"]
-                    #[doc = "previous sync; sync to a newer checkpoint and retry."]
+                    #[doc = "previous sync; submit a published root from a newer checkpoint."]
+                    #[doc = "`challenge_replica` returns it for a replica with no confirmed"]
+                    #[doc = "sync."]
                     InvalidSyncRoot,
                     #[codec(index = 44)]
                     #[doc = "The sync balance cannot cover one more `sync_price`; top it up with"]
