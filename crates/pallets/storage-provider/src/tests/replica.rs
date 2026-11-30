@@ -281,8 +281,8 @@ fn top_up_replica_sync_balance_fails_not_replica() {
     });
 }
 
-/// A higher provider sync price needs the owner's consent to an extension,
-/// as a higher price per byte does.
+/// Only the owner can extend when the provider's sync price is higher than
+/// the agreement's.
 #[test]
 fn extend_agreement_with_higher_sync_price_is_owner_only() {
     new_test_ext().execute_with(|| {

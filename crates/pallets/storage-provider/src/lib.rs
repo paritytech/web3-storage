@@ -1693,8 +1693,8 @@ pub mod pallet {
         /// provider or burn part of it.
         ///
         /// - Before expiry: any bucket admin (`NotBucketAdmin`), primary
-        ///   agreements only (`CannotTerminateReplica`). The admin need not
-        ///   own the agreement.
+        ///   agreements only (`CannotTerminateReplica`). The admin does not
+        ///   have to be the agreement owner.
         /// - After expiry: the agreement owner (`NotAgreementOwner`), within
         ///   `SettlementTimeout`; after that the provider calls
         ///   `claim_expired_agreement`.
@@ -2217,7 +2217,6 @@ pub mod pallet {
                 T::MaxPrimaryProviders,
             >,
         ) -> DispatchResult {
-            // Permissionless per the design: it only adds verified signatures.
             ensure_signed(origin)?;
 
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {

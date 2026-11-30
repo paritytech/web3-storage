@@ -82,7 +82,7 @@ fn add_stake_works() {
 }
 
 /// A slashed provider cannot make its stake non-zero with a top-up below
-/// `MinProviderStake`, so `remove_slashed` stays available to its clients.
+/// `MinProviderStake`, so `remove_slashed` still succeeds.
 #[test]
 fn add_stake_rejects_a_top_up_below_min_provider_stake() {
     new_test_ext().execute_with(|| {

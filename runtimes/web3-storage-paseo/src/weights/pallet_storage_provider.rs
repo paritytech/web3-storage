@@ -151,9 +151,10 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		//  Measured:  `583`
 		//  Estimated: `3869`
 		// Minimum execution time: 56_779_000 picoseconds.
+		// TODO: needs re-benchmarking (one more storage read: `MinProviderStake`)
 		Weight::from_parts(61_123_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
-			.saturating_add(T::DbWeight::get().reads(3))
+			.saturating_add(T::DbWeight::get().reads(4))
 			.saturating_add(T::DbWeight::get().writes(3))
 	}
 	/// Storage: `StorageProvider::Providers` (r:1 w:0)
