@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"stake","label":"Provider stake","focus":["provider_acct","stake","treasury","challenger_out"],"note":"An unanswered challenge slashes the full stake to the Treasury; the challenger is made whole from the slash."},{"id":"agreement","label":"Agreement payment","focus":["owner_acct","payment","sync_hold","provider_out","replica_out","treasury","owner_out"],"note":"The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement."},{"id":"challenge","label":"Challenge deposit","focus":["challenger_acct","deposit","provider_out","challenger_out"],"note":"The deposit reimburses the provider's response fee; the excess returns to the challenger."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"stake","label":"Provider stake","focus":["provider_acct","stake","treasury"],"note":"An unanswered challenge slashes the provider's whole held stake to OnSlash. The slash pays the challenger nothing."},{"id":"agreement","label":"Agreement payment","focus":["owner_acct","payment","sync_hold","provider_out","replica_out","treasury","owner_out"],"note":"The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement, extension or refund."},{"id":"challenge","label":"Challenge deposit","focus":["challenger_acct","deposit","provider_out","challenger_out"],"note":"The fixed ChallengeDeposit reimburses the provider's response fee; the rest returns to the challenger."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -216,18 +216,17 @@
         <text x="960" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">05 / Burn / slash</text>
 
         <!-- Flow paths -->
-        <path data-edge-from="provider_acct" data-edge-to="stake" data-edge-label="register_provider, add_stake" data-edge-key="0" data-edge-id="stake-in" data-composition-points="156,157;259,157" d="M 156 157 L 259 157" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="provider_acct" data-edge-to="stake" data-edge-label="register_provider, set_stake" data-edge-key="0" data-edge-id="stake-in" data-composition-points="156,157;259,157" d="M 156 157 L 259 157" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="challenger_acct" data-edge-to="deposit" data-edge-label="challenge_*" data-edge-key="1" data-edge-id="deposit-in" data-composition-points="156,271;259,271" d="M 156 271 L 259 271" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="owner_acct" data-edge-to="payment" data-edge-label="redeem terms" data-edge-key="2" data-edge-id="escrow-in" data-composition-points="156,385;259,385" d="M 156 385 L 259 385" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="owner_acct" data-edge-to="sync_hold" data-edge-label="sync_balance" data-edge-key="3" data-edge-id="sync-in" data-composition-points="100,414;100,499;259,499" d="M 100 414 L 100 499 L 259 499" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="stake" data-edge-to="challenger_out" data-edge-label="tx fees from slash" data-edge-key="4" data-edge-id="made-whole" data-composition-points="371,157;689,157" d="M 371 157 L 689 157" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="stake" data-edge-to="treasury" data-edge-label="slash: full stake" data-edge-key="5" data-edge-id="slash" data-composition-points="315,128;315,105;960,105;960,356" d="M 315 128 L 315 105 L 960 105 L 960 356" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="deposit" data-edge-to="challenger_out" data-edge-label="excess deposit" data-edge-key="6" data-edge-id="excess" data-composition-points="315,242;315,214;745,214;745,186" d="M 315 242 L 315 214 L 745 214 L 745 186" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="deposit" data-edge-to="provider_out" data-edge-label="response fee reimbursed" data-edge-key="7" data-edge-id="fee" data-composition-points="371,271;689,271" d="M 371 271 L 689 271" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="payment" data-edge-to="provider_out" data-edge-label="Pay / Burn remainder / claim" data-edge-key="8" data-edge-id="pay" data-composition-points="315,356;315,328;745,328;745,300" d="M 315 356 L 315 328 L 745 328 L 745 300" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="payment" data-edge-to="treasury" data-edge-label="Burn { burn_percent }" data-edge-key="9" data-edge-id="burn" data-composition-points="315,414;315,442;850,442;850,385;904,385" d="M 315 414 L 315 442 L 850 442 L 850 385 L 904 385" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="payment" data-edge-to="owner_out" data-edge-label="remove_slashed" data-edge-key="10" data-edge-id="refund" data-composition-points="371,385;689,385" d="M 371 385 L 689 385" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="sync_hold" data-edge-to="replica_out" data-edge-label="sync_price" data-edge-key="11" data-edge-id="sync-pay" data-composition-points="371,499;689,499" d="M 371 499 L 689 499" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="stake" data-edge-to="treasury" data-edge-label="slash: whole held stake" data-edge-key="4" data-edge-id="slash" data-composition-points="315,128;315,105;960,105;960,356" d="M 315 128 L 315 105 L 960 105 L 960 356" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="deposit" data-edge-to="challenger_out" data-edge-label="deposit refund" data-edge-key="5" data-edge-id="excess" data-composition-points="315,242;315,214;745,214;745,186" d="M 315 242 L 315 214 L 745 214 L 745 186" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="deposit" data-edge-to="provider_out" data-edge-label="response fee reimbursed" data-edge-key="6" data-edge-id="fee" data-composition-points="371,271;689,271" d="M 371 271 L 689 271" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="payment" data-edge-to="provider_out" data-edge-label="Pay / claim / elapsed period" data-edge-key="7" data-edge-id="pay" data-composition-points="315,356;315,328;745,328;745,300" d="M 315 356 L 315 328 L 745 328 L 745 300" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="payment" data-edge-to="treasury" data-edge-label="EndAction::Burn" data-edge-key="8" data-edge-id="burn" data-composition-points="315,414;315,442;850,442;850,385;904,385" d="M 315 414 L 315 442 L 850 442 L 850 385 L 904 385" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="payment" data-edge-to="owner_out" data-edge-label="refund_agreement" data-edge-key="9" data-edge-id="refund" data-composition-points="371,385;689,385" d="M 371 385 L 689 385" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="sync_hold" data-edge-to="replica_out" data-edge-label="sync_price" data-edge-key="10" data-edge-id="sync-pay" data-composition-points="371,499;689,499" d="M 371 499 L 689 499" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
 
         <!-- Nodes -->
         <g id="node-provider_acct" data-node-id="provider_acct" data-node-label="Provider" tabindex="0" role="button" aria-label="Focus Provider, free balance, 01 / Free balance" aria-pressed="false" data-node-kind="external" data-node-sublabel="free balance" data-node-context="01 / Free balance">
@@ -366,27 +365,27 @@
           <text data-detail="context" x="745" y="507" class="t-muted" font-size="7" text-anchor="middle">free balance</text>
         </g>
 
-        <g id="node-treasury" data-node-id="treasury" data-node-label="Treasury" tabindex="0" role="button" aria-label="Focus Treasury, burn and slash, 05 / Burn / slash" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="burn and slash" data-node-context="05 / Burn / slash">
-          <title>Treasury · burn and slash · 05 / Burn / slash</title>
+        <g id="node-treasury" data-node-id="treasury" data-node-label="OnSlash / OnBurn" tabindex="0" role="button" aria-label="Focus OnSlash / OnBurn, runtime handlers, 05 / Burn / slash" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="runtime handlers" data-node-context="05 / Burn / slash">
+          <title>OnSlash / OnBurn · runtime handlers · 05 / Burn / slash</title>
           <rect x="904" y="356" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="904" y="356" width="112" height="58" rx="6" class="c-cloud" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(910 362) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="960" y="377" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Treasury</text>
-          <text data-detail="context" x="960" y="393" class="t-muted" font-size="7" text-anchor="middle">burn and slash</text>
+          <text data-node-label="" data-detail-anchor="" x="960" y="377" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">OnSlash / OnBurn</text>
+          <text data-detail="context" x="960" y="393" class="t-muted" font-size="7" text-anchor="middle">runtime handlers</text>
         </g>
 
         <!-- Flow labels -->
-        <g data-detail="context" data-edge-from="provider_acct" data-edge-to="stake" data-edge-label="register_provider, add_stake" data-edge-key="0" data-edge-id="stake-in">
+        <g data-detail="context" data-edge-from="provider_acct" data-edge-to="stake" data-edge-label="register_provider, set_stake" data-edge-key="0" data-edge-id="stake-in">
           <rect x="84.65" y="94" width="222.7" height="27" rx="4" class="c-mask"/>
-          <text x="196" y="105" class="t-backend" font-size="8" text-anchor="middle">register_provider, add_stake</text>
+          <text x="196" y="105" class="t-backend" font-size="8" text-anchor="middle">register_provider, set_stake</text>
         <text data-detail="fine" x="196" y="116" class="t-dim" font-size="7" text-anchor="middle">register: stake + storage deposit + ED free</text>
         </g>
         <g data-detail="context" data-edge-from="challenger_acct" data-edge-to="deposit" data-edge-label="challenge_*" data-edge-key="1" data-edge-id="deposit-in">
-          <rect x="133.4" y="203" width="149.2" height="27" rx="4" class="c-mask"/>
+          <rect x="148.1" y="203" width="119.8" height="27" rx="4" class="c-mask"/>
           <text x="208" y="214" class="t-backend" font-size="8" text-anchor="middle">challenge_*</text>
-        <text data-detail="fine" x="208" y="225" class="t-dim" font-size="7" text-anchor="middle">over-estimated response cost</text>
+        <text data-detail="fine" x="208" y="225" class="t-dim" font-size="7" text-anchor="middle">fixed ChallengeDeposit</text>
         </g>
         <g data-detail="context" data-edge-from="owner_acct" data-edge-to="payment" data-edge-label="redeem terms" data-edge-key="2" data-edge-id="escrow-in">
           <rect x="111.35" y="317" width="193.3" height="27" rx="4" class="c-mask"/>
@@ -398,45 +397,40 @@
           <text x="180" y="499" class="t-backend" font-size="8" text-anchor="middle">sync_balance</text>
         <text data-detail="fine" x="180" y="510" class="t-dim" font-size="7" text-anchor="middle">add_replica_provider</text>
         </g>
-        <g data-detail="context" data-edge-from="stake" data-edge-to="challenger_out" data-edge-label="tx fees from slash" data-edge-key="4" data-edge-id="made-whole">
-          <rect x="479.9" y="136" width="100.2" height="27" rx="4" class="c-mask"/>
-          <text x="530" y="147" class="t-security" font-size="8" text-anchor="middle">tx fees from slash</text>
-        <text data-detail="fine" x="530" y="158" class="t-dim" font-size="7" text-anchor="middle">no reward</text>
-        </g>
-        <g data-detail="context" data-edge-from="stake" data-edge-to="treasury" data-edge-label="slash: full stake" data-edge-key="5" data-edge-id="slash">
-          <rect x="585" y="94" width="110" height="27" rx="4" class="c-mask"/>
-          <text x="640" y="105" class="t-security" font-size="8" text-anchor="middle">slash: full stake</text>
+        <g data-detail="context" data-edge-from="stake" data-edge-to="treasury" data-edge-label="slash: whole held stake" data-edge-key="4" data-edge-id="slash">
+          <rect x="577.65" y="94" width="124.7" height="27" rx="4" class="c-mask"/>
+          <text x="640" y="105" class="t-security" font-size="8" text-anchor="middle">slash: whole held stake</text>
         <text data-detail="fine" x="640" y="116" class="t-dim" font-size="7" text-anchor="middle">unanswered challenge</text>
         </g>
-        <g data-detail="context" data-edge-from="deposit" data-edge-to="challenger_out" data-edge-label="excess deposit" data-edge-key="6" data-edge-id="excess">
-          <rect x="475" y="203" width="110" height="27" rx="4" class="c-mask"/>
-          <text x="530" y="214" class="t-muted" font-size="8" text-anchor="middle">excess deposit</text>
-        <text data-detail="fine" x="530" y="225" class="t-dim" font-size="7" text-anchor="middle">refund on resolution</text>
+        <g data-detail="context" data-edge-from="deposit" data-edge-to="challenger_out" data-edge-label="deposit refund" data-edge-key="5" data-edge-id="excess">
+          <rect x="465.2" y="203" width="129.6" height="27" rx="4" class="c-mask"/>
+          <text x="530" y="214" class="t-muted" font-size="8" text-anchor="middle">deposit refund</text>
+        <text data-detail="fine" x="530" y="225" class="t-dim" font-size="7" text-anchor="middle">minus the reimbursed fee</text>
         </g>
-        <g data-detail="context" data-edge-from="deposit" data-edge-to="provider_out" data-edge-label="response fee reimbursed" data-edge-key="7" data-edge-id="fee">
+        <g data-detail="context" data-edge-from="deposit" data-edge-to="provider_out" data-edge-label="response fee reimbursed" data-edge-key="6" data-edge-id="fee">
           <rect x="450.5" y="250" width="159" height="27" rx="4" class="c-mask"/>
           <text x="530" y="261" class="t-muted" font-size="8" text-anchor="middle">response fee reimbursed</text>
         <text data-detail="fine" x="530" y="272" class="t-dim" font-size="7" text-anchor="middle">public 100% / authorized split</text>
         </g>
-        <g data-detail="context" data-edge-from="payment" data-edge-to="provider_out" data-edge-label="Pay / Burn remainder / claim" data-edge-key="8" data-edge-id="pay">
-          <rect x="445.6" y="317" width="168.8" height="27" rx="4" class="c-mask"/>
-          <text x="530" y="328" class="t-backend" font-size="8" text-anchor="middle">Pay / Burn remainder / claim</text>
-        <text data-detail="fine" x="530" y="339" class="t-dim" font-size="7" text-anchor="middle">extend_agreement: elapsed period</text>
+        <g data-detail="context" data-edge-from="payment" data-edge-to="provider_out" data-edge-label="Pay / claim / elapsed period" data-edge-key="7" data-edge-id="pay">
+          <rect x="455.4" y="317" width="149.2" height="27" rx="4" class="c-mask"/>
+          <text x="530" y="328" class="t-backend" font-size="8" text-anchor="middle">Pay / claim / elapsed period</text>
+        <text data-detail="fine" x="530" y="339" class="t-dim" font-size="7" text-anchor="middle">virtual: equal member shares</text>
         </g>
-        <g data-detail="context" data-edge-from="payment" data-edge-to="treasury" data-edge-label="Burn { burn_percent }" data-edge-key="9" data-edge-id="burn">
-          <rect x="542.55" y="431" width="114.9" height="27" rx="4" class="c-mask"/>
-          <text x="600" y="442" class="t-muted" font-size="8" text-anchor="middle">Burn { burn_percent }</text>
-        <text data-detail="fine" x="600" y="453" class="t-dim" font-size="7" text-anchor="middle">end_agreement</text>
+        <g data-detail="context" data-edge-from="payment" data-edge-to="treasury" data-edge-label="EndAction::Burn" data-edge-key="8" data-edge-id="burn">
+          <rect x="545" y="431" width="110" height="27" rx="4" class="c-mask"/>
+          <text x="600" y="442" class="t-muted" font-size="8" text-anchor="middle">EndAction::Burn</text>
+        <text data-detail="fine" x="600" y="453" class="t-dim" font-size="7" text-anchor="middle">whole payment_locked</text>
         </g>
-        <g data-detail="context" data-edge-from="payment" data-edge-to="owner_out" data-edge-label="remove_slashed" data-edge-key="10" data-edge-id="refund">
+        <g data-detail="context" data-edge-from="payment" data-edge-to="owner_out" data-edge-label="refund_agreement" data-edge-key="9" data-edge-id="refund">
           <rect x="482.35" y="364" width="95.3" height="27" rx="4" class="c-mask"/>
-          <text x="530" y="375" class="t-muted" font-size="8" text-anchor="middle">remove_slashed</text>
+          <text x="530" y="375" class="t-muted" font-size="8" text-anchor="middle">refund_agreement</text>
         <text data-detail="fine" x="530" y="386" class="t-dim" font-size="7" text-anchor="middle">remaining payment</text>
         </g>
-        <g data-detail="context" data-edge-from="sync_hold" data-edge-to="replica_out" data-edge-label="sync_price" data-edge-key="11" data-edge-id="sync-pay">
-          <rect x="465.2" y="478" width="129.6" height="27" rx="4" class="c-mask"/>
+        <g data-detail="context" data-edge-from="sync_hold" data-edge-to="replica_out" data-edge-label="sync_price" data-edge-key="10" data-edge-id="sync-pay">
+          <rect x="452.95" y="478" width="154.1" height="27" rx="4" class="c-mask"/>
           <text x="530" y="489" class="t-backend" font-size="8" text-anchor="middle">sync_price</text>
-        <text data-detail="fine" x="530" y="500" class="t-dim" font-size="7" text-anchor="middle">per confirm_replica_sync</text>
+        <text data-detail="fine" x="530" y="500" class="t-dim" font-size="7" text-anchor="middle">per paid confirm_replica_sync</text>
         </g>
 
         <!-- Legend -->
@@ -651,9 +645,9 @@
           <h3>Four hold reasons</h3>
         </div>
         <ul>
-          <li>&bull; ProviderStake: provider collateral</li>
+          <li>&bull; ProviderStake: provider collateral; the only hold that a slash reduces</li>
           <li>&bull; AgreementPayment: fee and sync_balance, on the owner; moves on transfer_agreement_ownership</li>
-          <li>&bull; ChallengeDeposit: challenger deposit</li>
+          <li>&bull; ChallengeDeposit: the fixed ChallengeDeposit constant, held on the challenger for each challenge</li>
           <li>&bull; StorageDeposit: one per provider, bucket, member and agreement record, on the account that created it; released when the record is removed</li>
         </ul>
       </div>
@@ -664,10 +658,27 @@
           <h3>Stake and challenges</h3>
         </div>
         <ul>
-          <li>&bull; Unanswered challenge: resolve_expired_challenge slashes the full stake to the Treasury</li>
-          <li>&bull; Challenger made whole from the slash, no reward</li>
-          <li>&bull; Any response leaves the stake untouched; an invalid one is rejected</li>
-          <li>&bull; complete_deregister releases the stake</li>
+          <li>&bull; Unanswered challenge: resolve_expired_challenge sends the whole held stake of a physical provider to OnSlash</li>
+          <li>&bull; Virtual provider: each liable member loses the per_provider_stake the challenge snapshotted</li>
+          <li>&bull; The challenger&#39;s deposit is refunded in full; the slash pays the challenger nothing</li>
+          <li>&bull; A valid response leaves the stake untouched; an invalid one is rejected</li>
+          <li>&bull; set_stake sets the stake for new agreements; after a lowering the old amount stays held until the agreements made under it expire and no challenge is open</li>
+          <li>&bull; deregister_provider releases the stake</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>Agreement payment</h3>
+        </div>
+        <ul>
+          <li>&bull; The owner pays price_per_byte × max_bytes × duration at the provider&#39;s current price; expected_version pins that price</li>
+          <li>&bull; EndAction::Pay and claim_expired_agreement pay payment_locked to the provider; extend_agreement and replacement activation pay the elapsed period</li>
+          <li>&bull; A virtual provider&#39;s payouts go in equal shares to the members the agreement snapshotted</li>
+          <li>&bull; EndAction::Burn sends payment_locked to OnBurn; the owner also pays BurnPremium from free balance to OnBurn</li>
+          <li>&bull; refund_agreement (provider only) returns the remaining payment to the owner</li>
+          <li>&bull; The runtime configures OnSlash and OnBurn; a Polkadot system parachain forwards both to the DAP on Asset Hub</li>
         </ul>
       </div>
 
@@ -677,9 +688,10 @@
           <h3>Who pays the response cost</h3>
         </div>
         <ul>
-          <li>&bull; Provider pays the fee from its own account</li>
+          <li>&bull; Provider pays the fee from its own account, not from its stake</li>
           <li>&bull; Public challenger: deposit reimburses 100%</li>
           <li>&bull; Authorized: split by response time, challenger pays at least 50%</li>
+          <li>&bull; Cancelled challenge, or a challenge on a deleted bucket: deposit refunded in full</li>
         </ul>
       </div>
     </div>

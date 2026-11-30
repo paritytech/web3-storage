@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"happy-path","label":"Chain-first sync","focus":["snapshot","read_chain","fetch_peaks","verify","traverse","fetch_nodes","confirm","sync_check"],"note":"The replica reads the trusted root from the chain and verifies every fetched node against it."},{"id":"untrusted-sources","label":"Untrusted sources","focus":["peak_source","node_source","verify","mismatch"],"note":"Any primary or replica of the bucket can serve. The replica rejects a source whose peaks do not hash to the chain root."},{"id":"payment","label":"Confirmation and payment","focus":["confirm","sync_check","sync_balance"],"note":"confirm_replica_sync pays sync_price from sync_balance when the root is new and min_sync_interval has passed."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"happy-path","label":"Chain-first sync","focus":["snapshot","read_chain","fetch_peaks","verify","traverse","fetch_nodes","confirm","sync_check"],"note":"The replica reads the trusted root from the chain and verifies every fetched node against it."},{"id":"untrusted-sources","label":"Untrusted sources","focus":["peak_source","node_source","verify","mismatch"],"note":"Any primary or replica of the bucket can serve. The replica rejects a source whose peaks do not give the mmr_root from the chain."},{"id":"payment","label":"Confirmation and payment","focus":["confirm","sync_check","sync_balance"],"note":"confirm_replica_sync pays sync_price from sync_balance when the matched commitment advances over last_sync and min_sync_interval has passed."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -174,7 +174,7 @@
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="WEB3 STORAGE / PLATE 04">
-      <svg viewBox="0 0 1230 660" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase">
+      <svg viewBox="0 0 1235 660" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase">
         <title id="archify-diagram-title">Replica Sync</title>
         <desc id="archify-diagram-description">A workflow diagram.</desc>
         <!-- Definitions -->
@@ -200,17 +200,17 @@
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Swimlanes -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1174" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1179" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="74" class="t-dim" font-size="10" font-weight="600">01 / Chain</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="1174" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="1179" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="200" class="t-dim" font-size="10" font-weight="600">02 / Replica Provider</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="1174" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="1179" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="326" class="t-dim" font-size="10" font-weight="600">03 / Data Sources</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="430" width="1174" height="106" rx="10" class="c-lane" stroke-width="1"/>
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-3-exception" x="46" y="436" width="1162" height="94" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-3" x="40" y="430" width="1179" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-3-exception" x="46" y="436" width="1167" height="94" rx="8" class="c-security-group" stroke-width="1"/>
         <text x="54" y="452" class="t-security" font-size="10" font-weight="600">EX / Recovery</text>
 
         <!-- Phase headers -->
@@ -220,26 +220,26 @@
         <line x1="412.99999999999994" y1="35" x2="720.5999999999999" y2="35" class="a-emphasis" stroke-width="1.1"/>
         <rect x="412.99999999999994" y="27" width="307.6" height="16" rx="4" class="c-mask"/>
         <text x="566.8" y="39" class="t-backend" font-size="8" font-weight="600" text-anchor="middle">Verify and walk</text>
-        <line x1="858.8" y1="35" x2="1176.3999999999999" y2="35" class="a-default" stroke-width="1.1"/>
-        <rect x="858.8" y="27" width="317.5999999999999" height="16" rx="4" class="c-mask"/>
-        <text x="1017.5999999999999" y="39" class="t-muted" font-size="8" font-weight="600" text-anchor="middle">Fetch and confirm</text>
+        <line x1="863.6000000000001" y1="35" x2="1181.2000000000003" y2="35" class="a-default" stroke-width="1.1"/>
+        <rect x="863.6000000000001" y="27" width="317.6" height="16" rx="4" class="c-mask"/>
+        <text x="1022.4000000000001" y="39" class="t-muted" font-size="8" font-weight="600" text-anchor="middle">Fetch and confirm</text>
 
         <!-- Workflow groups -->
 
 
         <!-- Edge paths -->
         <path data-edge-from="fetch_peaks" data-edge-to="verify" data-edge-key="0" data-edge-id="check-peaks" data-composition-points="291,272;291,288;459,288;459,272" d="M 291 272 L 291 288 L 459 288 L 459 272" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="sync_balance" data-edge-to="sync_check" data-edge-label="funds" data-edge-key="1" data-edge-id="fund" data-composition-points="974.8,120;1055.3999999999999,120" d="M 974.8 120 L 1055.3999999999999 120" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="node_source" data-edge-to="fetch_nodes" data-edge-label="nodes" data-edge-key="2" data-edge-id="nodes-served" data-composition-points="904.8,346;904.8,272" d="M 904.8 346 L 904.8 272" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="sync_balance" data-edge-to="sync_check" data-edge-label="funds" data-edge-key="1" data-edge-id="fund" data-composition-points="979.6,120;1060.2,120" d="M 979.6 120 L 1060.2 120" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="node_source" data-edge-to="fetch_nodes" data-edge-label="nodes" data-edge-key="2" data-edge-id="nodes-served" data-composition-points="909.6,346;909.6,272" d="M 909.6 346 L 909.6 272" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="verify" data-edge-to="mismatch" data-edge-label="hash mismatch" data-edge-key="3" data-edge-id="peaks-bad" data-composition-points="459,272;459,357;545,357;545,498;529,498" d="M 459 272 L 459 357 L 545 357 L 545 498 L 529 498" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="verify" data-edge-to="traverse" data-edge-label="root matches" data-edge-key="4" data-edge-id="peaks-ok" data-composition-points="459,272;459,288;674.6,288;674.6,272" d="M 459 272 L 459 288 L 674.6 288 L 674.6 272" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="peak_source" data-edge-to="fetch_peaks" data-edge-label="peaks" data-edge-key="5" data-edge-id="peaks-served" data-composition-points="291,346;291,272" d="M 291 346 L 291 272" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="mismatch" data-edge-to="fetch_peaks" data-edge-label="try another holder" data-edge-key="6" data-edge-id="retry-source" data-composition-points="459,524;459,552;377,552;377,246;361,246" d="M 459 524 L 459 552 L 377 552 L 377 246 L 361 246" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="read_chain" data-edge-to="fetch_peaks" data-edge-key="7" data-edge-id="start-sync" data-composition-points="123,272;123,288;291,288;291,272" d="M 123 272 L 123 288 L 291 288 L 291 272" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="confirm" data-edge-to="sync_check" data-edge-key="8" data-edge-id="submit" data-composition-points="1130.3999999999999,220;1130.3999999999999,154" d="M 1130.3999999999999 220 L 1130.3999999999999 154" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="fetch_nodes" data-edge-to="confirm" data-edge-label="all verified" data-edge-key="9" data-edge-id="sync-done" data-composition-points="979.8,246;1055.3999999999999,246" d="M 979.8 246 L 1055.3999999999999 246" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="confirm" data-edge-to="sync_check" data-edge-key="8" data-edge-id="submit" data-composition-points="1135.2,220;1135.2,154" d="M 1135.2 220 L 1135.2 154" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="fetch_nodes" data-edge-to="confirm" data-edge-label="all verified" data-edge-key="9" data-edge-id="sync-done" data-composition-points="984.6,246;1060.2,246" d="M 984.6 246 L 1060.2 246" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="snapshot" data-edge-to="read_chain" data-edge-label="trusted root" data-edge-key="10" data-edge-id="trusted-root" data-composition-points="123,146;123,168;37,168;37,246;53,246" d="M 123 146 L 123 168 L 37 168 L 37 246 L 53 246" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="traverse" data-edge-to="fetch_nodes" data-edge-label="missing hashes" data-edge-key="11" data-edge-id="walk-down" data-composition-points="744.6,246;829.8,246" d="M 744.6 246 L 829.8 246" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="traverse" data-edge-to="fetch_nodes" data-edge-label="leaf data_roots" data-edge-key="11" data-edge-id="walk-down" data-composition-points="744.6,246;834.6,246" d="M 744.6 246 L 834.6 246" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
 
         <!-- Nodes -->
         <g id="node-snapshot" data-node-id="snapshot" data-node-label="Bucket State" tabindex="0" role="button" aria-label="Focus Bucket State, snapshot, historical_roots, Chain › Trusted root" aria-pressed="false" data-node-kind="database" data-node-sublabel="snapshot, historical_roots" data-node-context="Chain › Trusted root">
@@ -256,27 +256,27 @@
 
         <g id="node-sync_balance" data-node-id="sync_balance" data-node-label="sync_balance" tabindex="0" role="button" aria-label="Focus sync_balance, held on owner, Chain › Fetch and confirm" aria-pressed="false" data-node-kind="database" data-node-sublabel="held on owner" data-node-context="Chain › Fetch and confirm">
           <title>sync_balance · held on owner · Chain › Fetch and confirm</title>
-          <rect x="834.8" y="94" width="140" height="52" rx="6" class="c-mask"/>
-          <rect x="834.8" y="94" width="140" height="52" rx="6" class="c-database" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(840.8 100) scale(0.6875)">
+          <rect x="839.6" y="94" width="140" height="52" rx="6" class="c-mask"/>
+          <rect x="839.6" y="94" width="140" height="52" rx="6" class="c-database" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(845.6 100) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="904.8" y="115" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">sync_balance</text>
-          <text data-detail="context" x="904.8" y="132" class="t-muted" font-size="8" text-anchor="middle">held on owner</text>
+          <text data-node-label="" data-detail-anchor="" x="909.6" y="115" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">sync_balance</text>
+          <text data-detail="context" x="909.6" y="132" class="t-muted" font-size="8" text-anchor="middle">held on owner</text>
         </g>
 
         <g id="node-sync_check" data-node-id="sync_check" data-node-label="Match and Pay" tabindex="0" role="button" aria-label="Focus Match and Pay, sync_price per sync, Chain › Fetch and confirm" aria-pressed="false" data-node-kind="security" data-node-sublabel="sync_price per sync" data-node-tag="ReplicaSynced" data-node-context="Chain › Fetch and confirm">
           <title>Match and Pay · sync_price per sync · Chain › Fetch and confirm · ReplicaSynced</title>
-          <rect x="1055.3999999999999" y="86" width="150" height="68" rx="6" class="c-mask"/>
-          <rect x="1055.3999999999999" y="86" width="150" height="68" rx="6" class="c-security" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(1061.3999999999999 92) scale(0.6875)">
+          <rect x="1060.2" y="86" width="150" height="68" rx="6" class="c-mask"/>
+          <rect x="1060.2" y="86" width="150" height="68" rx="6" class="c-security" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(1066.2 92) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="1130.3999999999999" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Match and Pay</text>
-          <text data-detail="context" x="1130.3999999999999" y="124" class="t-muted" font-size="8" text-anchor="middle">sync_price per sync</text>
-        <text data-detail="fine" x="1130.3999999999999" y="142" class="t-security" font-size="7" text-anchor="middle">ReplicaSynced</text>
+          <text data-node-label="" data-detail-anchor="" x="1135.2" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Match and Pay</text>
+          <text data-detail="context" x="1135.2" y="124" class="t-muted" font-size="8" text-anchor="middle">sync_price per sync</text>
+        <text data-detail="fine" x="1135.2" y="142" class="t-security" font-size="7" text-anchor="middle">ReplicaSynced</text>
         </g>
 
         <g id="node-read_chain" data-node-id="read_chain" data-node-label="Read Chain State" tabindex="0" role="button" aria-label="Focus Read Chain State, runtime API, Replica Provider › Trusted root" aria-pressed="false" data-node-kind="backend" data-node-sublabel="runtime API" data-node-context="Replica Provider › Trusted root">
@@ -301,8 +301,8 @@
           <text data-detail="context" x="291" y="258" class="t-muted" font-size="8" text-anchor="middle">GET /mmr_peaks</text>
         </g>
 
-        <g id="node-verify" data-node-id="verify" data-node-label="Verify Peaks" tabindex="0" role="button" aria-label="Focus Verify Peaks, hash(peaks) == root, Replica Provider › Verify and walk" aria-pressed="false" data-node-kind="security" data-node-sublabel="hash(peaks) == root" data-node-context="Replica Provider › Verify and walk">
-          <title>Verify Peaks · hash(peaks) == root · Replica Provider › Verify and walk</title>
+        <g id="node-verify" data-node-id="verify" data-node-label="Verify Peaks" tabindex="0" role="button" aria-label="Focus Verify Peaks, peaks give mmr_root, Replica Provider › Verify and walk" aria-pressed="false" data-node-kind="security" data-node-sublabel="peaks give mmr_root" data-node-context="Replica Provider › Verify and walk">
+          <title>Verify Peaks · peaks give mmr_root · Replica Provider › Verify and walk</title>
           <rect x="389" y="220" width="140" height="52" rx="6" class="c-mask"/>
           <rect x="389" y="220" width="140" height="52" rx="6" class="c-security" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(395 226) scale(0.6875)">
@@ -310,62 +310,62 @@
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="459" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Verify Peaks</text>
-          <text data-detail="context" x="459" y="258" class="t-muted" font-size="8" text-anchor="middle">hash(peaks) == root</text>
+          <text data-detail="context" x="459" y="258" class="t-muted" font-size="8" text-anchor="middle">peaks give mmr_root</text>
         </g>
 
-        <g id="node-traverse" data-node-id="traverse" data-node-label="Top-Down Walk" tabindex="0" role="button" aria-label="Focus Top-Down Walk, GET /node, child links, Replica Provider › Verify and walk" aria-pressed="false" data-node-kind="backend" data-node-sublabel="GET /node, child links" data-node-context="Replica Provider › Verify and walk">
-          <title>Top-Down Walk · GET /node, child links · Replica Provider › Verify and walk</title>
+        <g id="node-traverse" data-node-id="traverse" data-node-label="Walk MMR" tabindex="0" role="button" aria-label="Focus Walk MMR, POST /fetch_mmr_nodes, Replica Provider › Verify and walk" aria-pressed="false" data-node-kind="backend" data-node-sublabel="POST /fetch_mmr_nodes" data-node-context="Replica Provider › Verify and walk">
+          <title>Walk MMR · POST /fetch_mmr_nodes · Replica Provider › Verify and walk</title>
           <rect x="604.6" y="220" width="140" height="52" rx="6" class="c-mask"/>
           <rect x="604.6" y="220" width="140" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(610.6 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="674.6" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Top-Down Walk</text>
-          <text data-detail="context" x="674.6" y="258" class="t-muted" font-size="8" text-anchor="middle">GET /node, child links</text>
+          <text data-node-label="" data-detail-anchor="" x="674.6" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Walk MMR</text>
+          <text data-detail="context" x="674.6" y="258" class="t-muted" font-size="8" text-anchor="middle">POST /fetch_mmr_nodes</text>
         </g>
 
-        <g id="node-fetch_nodes" data-node-id="fetch_nodes" data-node-label="Fetch Missing Nodes" tabindex="0" role="button" aria-label="Focus Fetch Missing Nodes, POST /fetch_nodes, Replica Provider › Fetch and confirm" aria-pressed="false" data-node-kind="backend" data-node-sublabel="POST /fetch_nodes" data-node-context="Replica Provider › Fetch and confirm">
-          <title>Fetch Missing Nodes · POST /fetch_nodes · Replica Provider › Fetch and confirm</title>
-          <rect x="829.8" y="220" width="150" height="52" rx="6" class="c-mask"/>
-          <rect x="829.8" y="220" width="150" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(835.8 226) scale(0.6875)">
+        <g id="node-fetch_nodes" data-node-id="fetch_nodes" data-node-label="Walk Chunk Trees" tabindex="0" role="button" aria-label="Focus Walk Chunk Trees, POST /fetch_nodes, Replica Provider › Fetch and confirm" aria-pressed="false" data-node-kind="backend" data-node-sublabel="POST /fetch_nodes" data-node-context="Replica Provider › Fetch and confirm">
+          <title>Walk Chunk Trees · POST /fetch_nodes · Replica Provider › Fetch and confirm</title>
+          <rect x="834.6" y="220" width="150" height="52" rx="6" class="c-mask"/>
+          <rect x="834.6" y="220" width="150" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(840.6 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="904.8" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Fetch Missing Nodes</text>
-          <text data-detail="context" x="904.8" y="258" class="t-muted" font-size="8" text-anchor="middle">POST /fetch_nodes</text>
+          <text data-node-label="" data-detail-anchor="" x="909.6" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Walk Chunk Trees</text>
+          <text data-detail="context" x="909.6" y="258" class="t-muted" font-size="8" text-anchor="middle">POST /fetch_nodes</text>
         </g>
 
-        <g id="node-confirm" data-node-id="confirm" data-node-label="confirm_replica_sync" tabindex="0" role="button" aria-label="Focus confirm_replica_sync, roots[7] + signature, Replica Provider › Fetch and confirm" aria-pressed="false" data-node-kind="backend" data-node-sublabel="roots[7] + signature" data-node-context="Replica Provider › Fetch and confirm">
-          <title>confirm_replica_sync · roots[7] + signature · Replica Provider › Fetch and confirm</title>
-          <rect x="1055.3999999999999" y="220" width="150" height="52" rx="6" class="c-mask"/>
-          <rect x="1055.3999999999999" y="220" width="150" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1061.3999999999999 226) scale(0.6875)">
+        <g id="node-confirm" data-node-id="confirm" data-node-label="confirm_replica_sync" tabindex="0" role="button" aria-label="Focus confirm_replica_sync, roots[7] + signatures, Replica Provider › Fetch and confirm" aria-pressed="false" data-node-kind="backend" data-node-sublabel="roots[7] + signatures" data-node-context="Replica Provider › Fetch and confirm">
+          <title>confirm_replica_sync · roots[7] + signatures · Replica Provider › Fetch and confirm</title>
+          <rect x="1060.2" y="220" width="150" height="52" rx="6" class="c-mask"/>
+          <rect x="1060.2" y="220" width="150" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1066.2 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="1130.3999999999999" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">confirm_replica_sync</text>
-          <text data-detail="context" x="1130.3999999999999" y="258" class="t-muted" font-size="8" text-anchor="middle">roots[7] + signature</text>
+          <text data-node-label="" data-detail-anchor="" x="1135.2" y="241" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">confirm_replica_sync</text>
+          <text data-detail="context" x="1135.2" y="258" class="t-muted" font-size="8" text-anchor="middle">roots[7] + signatures</text>
         </g>
 
-        <g id="node-peak_source" data-node-id="peak_source" data-node-label="Peak Source" tabindex="0" role="button" aria-label="Focus Peak Source, primaries, then replicas, Data Sources › Trusted root" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="primaries, then replicas" data-node-context="Data Sources › Trusted root">
-          <title>Peak Source · primaries, then replicas · Data Sources › Trusted root</title>
+        <g id="node-peak_source" data-node-id="peak_source" data-node-label="MMR Source" tabindex="0" role="button" aria-label="Focus MMR Source, private: replicas only, Data Sources › Trusted root" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="private: replicas only" data-node-context="Data Sources › Trusted root">
+          <title>MMR Source · private: replicas only · Data Sources › Trusted root</title>
           <rect x="216" y="346" width="150" height="52" rx="6" class="c-mask"/>
           <rect x="216" y="346" width="150" height="52" rx="6" class="c-cloud" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(222 352) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="291" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Peak Source</text>
-          <text data-detail="context" x="291" y="384" class="t-muted" font-size="8" text-anchor="middle">primaries, then replicas</text>
+          <text data-node-label="" data-detail-anchor="" x="291" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">MMR Source</text>
+          <text data-detail="context" x="291" y="384" class="t-muted" font-size="8" text-anchor="middle">private: replicas only</text>
         </g>
 
-        <g id="node-node_source" data-node-id="node_source" data-node-label="Node Source" tabindex="0" role="button" aria-label="Focus Node Source, primary or replica, Data Sources › Fetch and confirm" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="primary or replica" data-node-context="Data Sources › Fetch and confirm">
-          <title>Node Source · primary or replica · Data Sources › Fetch and confirm</title>
-          <rect x="834.8" y="346" width="140" height="52" rx="6" class="c-mask"/>
-          <rect x="834.8" y="346" width="140" height="52" rx="6" class="c-cloud" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(840.8 352) scale(0.6875)">
+        <g id="node-node_source" data-node-id="node_source" data-node-label="Chunk-Tree Source" tabindex="0" role="button" aria-label="Focus Chunk-Tree Source, primary or replica, Data Sources › Fetch and confirm" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="primary or replica" data-node-context="Data Sources › Fetch and confirm">
+          <title>Chunk-Tree Source · primary or replica · Data Sources › Fetch and confirm</title>
+          <rect x="839.6" y="346" width="140" height="52" rx="6" class="c-mask"/>
+          <rect x="839.6" y="346" width="140" height="52" rx="6" class="c-cloud" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(845.6 352) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="904.8" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Node Source</text>
-          <text data-detail="context" x="904.8" y="384" class="t-muted" font-size="8" text-anchor="middle">primary or replica</text>
+          <text data-node-label="" data-detail-anchor="" x="909.6" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Chunk-Tree Source</text>
+          <text data-detail="context" x="909.6" y="384" class="t-muted" font-size="8" text-anchor="middle">primary or replica</text>
         </g>
 
         <g id="node-mismatch" data-node-id="mismatch" data-node-label="Peak Mismatch" tabindex="0" role="button" aria-label="Focus Peak Mismatch, source rejected, Recovery › Verify and walk" aria-pressed="false" data-node-kind="security" data-node-sublabel="source rejected" data-node-context="Recovery › Verify and walk">
@@ -383,12 +383,12 @@
         <!-- Edge labels -->
 
         <g data-detail="context" data-edge-from="sync_balance" data-edge-to="sync_check" data-edge-label="funds" data-edge-key="1" data-edge-id="fund">
-          <rect x="998.0999999999999" y="100" width="34" height="14" rx="3" class="c-mask"/>
-          <text x="1015.0999999999999" y="110" class="t-muted" font-size="8" text-anchor="middle">funds</text>
+          <rect x="1002.9000000000001" y="100" width="34" height="14" rx="3" class="c-mask"/>
+          <text x="1019.9000000000001" y="110" class="t-muted" font-size="8" text-anchor="middle">funds</text>
         </g>
         <g data-detail="context" data-edge-from="node_source" data-edge-to="fetch_nodes" data-edge-label="nodes" data-edge-key="2" data-edge-id="nodes-served">
-          <rect x="887.8" y="326" width="34" height="14" rx="3" class="c-mask"/>
-          <text x="904.8" y="336" class="t-database" font-size="8" text-anchor="middle">nodes</text>
+          <rect x="892.6" y="326" width="34" height="14" rx="3" class="c-mask"/>
+          <text x="909.6" y="336" class="t-database" font-size="8" text-anchor="middle">nodes</text>
         </g>
         <g data-detail="context" data-edge-from="verify" data-edge-to="mismatch" data-edge-label="hash mismatch" data-edge-key="3" data-edge-id="peaks-bad">
           <rect x="465.8" y="337" width="72.4" height="14" rx="3" class="c-mask"/>
@@ -409,16 +409,16 @@
 
 
         <g data-detail="context" data-edge-from="fetch_nodes" data-edge-to="confirm" data-edge-label="all verified" data-edge-key="9" data-edge-id="sync-done">
-          <rect x="983.8" y="226" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="1017.5999999999999" y="236" class="t-backend" font-size="8" text-anchor="middle">all verified</text>
+          <rect x="988.6000000000001" y="226" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="1022.4000000000001" y="236" class="t-backend" font-size="8" text-anchor="middle">all verified</text>
         </g>
         <g data-detail="context" data-edge-from="snapshot" data-edge-to="read_chain" data-edge-label="trusted root" data-edge-key="10" data-edge-id="trusted-root">
           <rect x="46.2" y="148" width="67.6" height="14" rx="3" class="c-mask"/>
           <text x="80" y="158" class="t-backend" font-size="8" text-anchor="middle">trusted root</text>
         </g>
-        <g data-detail="context" data-edge-from="traverse" data-edge-to="fetch_nodes" data-edge-label="missing hashes" data-edge-key="11" data-edge-id="walk-down">
-          <rect x="748.6" y="226" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="787.2" y="236" class="t-muted" font-size="8" text-anchor="middle">missing hashes</text>
+        <g data-detail="context" data-edge-from="traverse" data-edge-to="fetch_nodes" data-edge-label="leaf data_roots" data-edge-key="11" data-edge-id="walk-down">
+          <rect x="748.6" y="226" width="82" height="14" rx="3" class="c-mask"/>
+          <text x="789.6" y="236" class="t-muted" font-size="8" text-anchor="middle">leaf data_roots</text>
         </g>
 
         <!-- Legend -->
@@ -633,9 +633,9 @@
           <h3>Chain first</h3>
         </div>
         <ul>
-          <li>&bull; The replica reads the MMR root from the chain, not from a provider</li>
-          <li>&bull; It checks peaks against that root before the traversal starts</li>
-          <li>&bull; A source that serves wrong data fails the first hash check</li>
+          <li>&bull; The replica reads the snapshot&#39;s commitment (mmr_root, start_seq, leaf_count) from the chain, not from a provider</li>
+          <li>&bull; Before the walk it checks peaks.len() == popcount(leaf_count) and mmr_root(start_seq, leaf_count, peaks) == mmr_root</li>
+          <li>&bull; It checks every fetched node against its hash, with the hash prefix of the node&#39;s kind</li>
         </ul>
       </div>
 
@@ -645,10 +645,10 @@
           <h3>Top-down walk</h3>
         </div>
         <ul>
-          <li>&bull; A matching hash skips the whole subtree</li>
-          <li>&bull; Unchanged subtrees are detected at their first node</li>
+          <li>&bull; From each peak: MMR nodes, then MMR leaves, then each leaf&#39;s chunk tree under its data_root</li>
+          <li>&bull; MMR nodes and leaves: POST /fetch_mmr_nodes. Chunk-tree nodes and chunks: POST /fetch_nodes or GET /node</li>
+          <li>&bull; A node the replica already stores skips its whole subtree</li>
           <li>&bull; Sync state is the set of missing nodes, so a sync can resume</li>
-          <li>&bull; POST /exists checks which nodes a provider has</li>
         </ul>
       </div>
 
@@ -660,7 +660,9 @@
         <ul>
           <li>&bull; roots: current snapshot plus 6 historical_roots positions (primes 3, 7, 11, 23, 47, 113)</li>
           <li>&bull; The first matching position that advances over last_sync is credited: position_matched 0 is current, 1-6 historical</li>
-          <li>&bull; Rejected unless the matched root&#39;s commitment advances over last_sync (larger leaf_count at the same start_seq, or a larger start_seq whose end does not move back) and min_sync_interval has passed</li>
+          <li>&bull; The matched commitment must advance over last_sync: a larger leaf_count at the same start_seq, or a larger start_seq</li>
+          <li>&bull; min_sync_interval must have passed and the agreement must not have expired (AgreementExpired)</li>
+          <li>&bull; The replica signs ReplicaSyncPayload: version, genesis_hash, bucket_id, agreement_id, roots</li>
           <li>&bull; last_sync records the matched commitment (root, start_seq, leaf_count), for historical positions too; challenge_replica binds proofs to it</li>
           <li>&bull; Anyone can fund syncs with top_up_replica_sync_balance</li>
         </ul>
@@ -672,9 +674,23 @@
           <h3>Private buckets</h3>
         </div>
         <ul>
-          <li>&bull; Primaries reject GET /mmr_peaks: a replica provider is not a member</li>
-          <li>&bull; The replica syncs from other replicas instead</li>
+          <li>&bull; Primaries reject GET /mmr_peaks and POST /fetch_mmr_nodes: both gate at Reader, and a replica provider is not a member</li>
+          <li>&bull; The replica fetches peaks, MMR nodes and leaves from other replicas</li>
+          <li>&bull; Primaries still serve chunk-tree nodes and chunks: POST /fetch_nodes is a capability read</li>
           <li>&bull; Replicas serve everyone, on public and private buckets</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot rose"></div>
+          <h3>Replica role</h3>
+        </div>
+        <ul>
+          <li>&bull; A replica accepts no uploads, commits or deletes: PUT /node, POST /commit and POST /delete answer 403 not_primary</li>
+          <li>&bull; It never signs a CommitmentPayload; it is liable for its last confirmed sync</li>
+          <li>&bull; Virtual provider: a member proposes roots, collects at least k member signatures over ReplicaSyncPayload and submits</li>
+          <li>&bull; The pallet stores the signers in last_sync_signers and pays sync_price equally to the snapshotted members</li>
         </ul>
       </div>
     </div>
