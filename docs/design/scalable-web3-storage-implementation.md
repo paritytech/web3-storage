@@ -628,7 +628,8 @@ pub struct StorageAgreement<T: Config> {
     pub extensions_blocked: bool,
     /// Provider role for this bucket.
     pub role: ProviderRole<T>,
-    /// Block when agreement became active (for statistics)
+    /// Block at which the current payment period started: agreement creation
+    /// or the last extension.
     pub started_at: BlockNumberFor<T>,
     /// The account that opened the agreement and paid `deposit`. Fixed at
     /// creation; `transfer_agreement_ownership` does not change it.
@@ -1626,10 +1627,12 @@ impl<T: Config> Pallet<T> {
     /// Extend agreement duration (immediate, no provider approval needed).
     /// Only while the agreement is live — an expired one settles via
     /// `end_agreement` / `claim_expired_agreement`, never here.
-    /// 1. Settles current period: pays provider for elapsed time out of
-    ///    escrow, capped at the agreement's `payment_locked`
+    /// 1. Settles current period: pays provider
+    ///    `payment_locked × elapsed / term`, rounded down. The term starts at
+    ///    agreement creation or the last extension and ends at the end date;
+    ///    elapsed is the blocks of the term before now
     /// 2. Calculates and locks new payment for extension at current provider prices
-    /// 3. Updates end date to now + additional_duration
+    /// 3. Adds additional_duration to the end date
     /// 4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices
     /// 
     /// **Price change rules:**
@@ -1644,7 +1647,8 @@ impl<T: Config> Pallet<T> {
     /// 
     /// Also fails if:
     /// - The agreement has expired (`AgreementExpired`)
-    /// - Duration below provider's min_duration or above max_duration
+    /// - additional_duration is zero, or the term remaining after the call
+    ///   (new end date − now) is below provider's min_duration or above max_duration
     /// - Provider has globally paused extensions (settings.accepting_extensions == false)
     /// - Provider has blocked extensions for this specific bucket (agreement.extensions_blocked == true)
     #[pallet::weight(...)]
