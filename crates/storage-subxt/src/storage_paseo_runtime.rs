@@ -4113,9 +4113,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                98u8, 153u8, 157u8, 130u8, 140u8, 161u8, 178u8, 96u8, 51u8, 16u8, 96u8, 11u8, 1u8,
-                132u8, 18u8, 169u8, 67u8, 28u8, 251u8, 167u8, 7u8, 84u8, 82u8, 98u8, 210u8, 40u8,
-                84u8, 67u8, 44u8, 88u8, 98u8, 174u8,
+                174u8, 120u8, 240u8, 19u8, 187u8, 64u8, 76u8, 237u8, 26u8, 195u8, 205u8, 159u8,
+                78u8, 234u8, 60u8, 159u8, 225u8, 195u8, 96u8, 133u8, 8u8, 73u8, 251u8, 219u8, 62u8,
+                53u8, 161u8, 130u8, 98u8, 249u8, 195u8, 208u8,
             ]
     }
     pub mod system {
@@ -17082,8 +17082,10 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
             #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-            #[doc = "current snapshot or recent history, the replica is paid"]
-            #[doc = "`sync_price` from its sync balance. Rate-limited by"]
+            #[doc = "current snapshot or recent history and is newer than the state of"]
+            #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
+            #[doc = "paid `sync_price` from its sync balance. With several matching"]
+            #[doc = "roots, the first one that is newer counts. Rate-limited by"]
             #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
             #[doc = "block reaches the agreement's `expires_at`."]
             pub struct ConfirmReplicaSync {
@@ -18051,8 +18053,10 @@ pub mod api {
                     }
                     #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
                     #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-                    #[doc = "current snapshot or recent history, the replica is paid"]
-                    #[doc = "`sync_price` from its sync balance. Rate-limited by"]
+                    #[doc = "current snapshot or recent history and is newer than the state of"]
+                    #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
+                    #[doc = "paid `sync_price` from its sync balance. With several matching"]
+                    #[doc = "roots, the first one that is newer counts. Rate-limited by"]
                     #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
                     #[doc = "block reaches the agreement's `expires_at`."]
                     pub fn confirm_replica_sync(
@@ -21122,10 +21126,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            7u8, 58u8, 97u8, 112u8, 76u8, 8u8, 33u8, 156u8, 116u8, 37u8, 156u8,
-                            222u8, 54u8, 219u8, 242u8, 37u8, 107u8, 204u8, 241u8, 98u8, 113u8,
-                            217u8, 87u8, 193u8, 240u8, 170u8, 245u8, 128u8, 31u8, 70u8, 119u8,
-                            80u8,
+                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
+                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
+                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
                         ],
                     )
                 }
@@ -27650,8 +27653,10 @@ pub mod api {
                     #[codec(index = 50)]
                     #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
                     #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-                    #[doc = "current snapshot or recent history, the replica is paid"]
-                    #[doc = "`sync_price` from its sync balance. Rate-limited by"]
+                    #[doc = "current snapshot or recent history and is newer than the state of"]
+                    #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
+                    #[doc = "paid `sync_price` from its sync balance. With several matching"]
+                    #[doc = "roots, the first one that is newer counts. Rate-limited by"]
                     #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
                     #[doc = "block reaches the agreement's `expires_at`."]
                     confirm_replica_sync {
@@ -27834,7 +27839,10 @@ pub mod api {
                     SyncTooFrequent,
                     #[codec(index = 43)]
                     #[doc = "None of the submitted roots match the bucket's current snapshot or"]
-                    #[doc = "its recent root history."]
+                    #[doc = "its recent root history, or none is newer than the replica's"]
+                    #[doc = "previous sync; submit a published root from a newer checkpoint."]
+                    #[doc = "`challenge_replica` returns it for a replica with no confirmed"]
+                    #[doc = "sync."]
                     InvalidSyncRoot,
                     #[codec(index = 44)]
                     #[doc = "The sync balance cannot cover one more `sync_price`; top it up with"]

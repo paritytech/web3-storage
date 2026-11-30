@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use storage_primitives::agreement_term::ReplicaTerms;
+use sp_core::H256;
+use storage_primitives::{agreement_term::ReplicaTerms, Commitment};
 
 fn setup_provider_with_replicas(provider: u64, stake: u64) {
     register_provider_with_settings(
@@ -611,11 +612,12 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
             sign_sync_roots(2, &roots),
         ));
 
-        // Update snapshot to a new root so we don't hit InvalidSyncRoot
+        // Move the snapshot forward so the sync is not rejected as a repeat.
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 if let Some(snapshot) = &mut bucket.snapshot {
                     snapshot.commitment.mmr_root = sp_core::H256::repeat_byte(0xCD);
+                    snapshot.commitment.leaf_count = 11;
                 }
             }
         });
@@ -812,7 +814,7 @@ fn confirm_replica_sync_emits_event() {
 }
 
 #[test]
-fn confirm_replica_sync_after_interval_with_new_root() {
+fn confirm_replica_sync_after_interval_with_newer_commitment() {
     new_test_ext().execute_with(|| {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_replica_with_snapshot();
@@ -832,6 +834,7 @@ fn confirm_replica_sync_after_interval_with_new_root() {
             if let Some(bucket) = maybe_bucket {
                 if let Some(snapshot) = &mut bucket.snapshot {
                     snapshot.commitment.mmr_root = sp_core::H256::repeat_byte(0xCD);
+                    snapshot.commitment.leaf_count = 11;
                 }
             }
         });
@@ -839,7 +842,7 @@ fn confirm_replica_sync_after_interval_with_new_root() {
         // Advance past min_sync_interval (10)
         run_to_block(12);
 
-        // Second sync with new root should succeed
+        // The second sync succeeds because the commitment is newer.
         let mut roots2 = [None; 7];
         roots2[0] = Some(sp_core::H256::repeat_byte(0xCD));
         assert_ok!(StorageProvider::confirm_replica_sync(
@@ -1051,6 +1054,260 @@ fn add_replica_provider_fails_when_below_min_agreement_bytes() {
                 sig
             ),
             Error::<Test>::MaxBytesBelowMinimum
+        );
+    });
+}
+
+/// Two checkpoints at anchor blocks 3 and 4: the second replaces the
+/// snapshot but not `historical_roots[0]`, which keeps the first commitment.
+/// Returns `(bucket_id, older, current)`.
+fn bucket_with_an_older_historical_root() -> (u64, Commitment, Commitment) {
+    let (bucket_id, older, current) = bucket_with_two_checkpoints(3, 4);
+    let bucket = Buckets::<Test>::get(bucket_id).unwrap();
+    assert_eq!(bucket.snapshot.unwrap().commitment, current);
+    assert_eq!(bucket.historical_roots[0].1, older);
+    (bucket_id, older, current)
+}
+
+/// A bucket with checkpoints at anchor blocks `first_block` and
+/// `second_block`, and a replica agreement for provider 2. Returns
+/// `(bucket_id, first, second)`.
+fn bucket_with_two_checkpoints(
+    first_block: u64,
+    second_block: u64,
+) -> (u64, Commitment, Commitment) {
+    register_provider(3, 200);
+    setup_provider_with_replicas(2, 200);
+    let bucket_id = setup_agreement(3, 1, 50, 200);
+    let first = Commitment {
+        mmr_root: H256::repeat_byte(0x01),
+        start_seq: 0,
+        leaf_count: 5,
+    };
+    let second = Commitment {
+        mmr_root: H256::repeat_byte(0x02),
+        start_seq: 0,
+        leaf_count: 10,
+    };
+    System::set_block_number(first_block);
+    assert_ok!(StorageProvider::checkpoint(
+        RuntimeOrigin::signed(1),
+        bucket_id,
+        first,
+        sign_commitment(bucket_id, first, &[3]),
+    ));
+    System::set_block_number(second_block);
+    assert_ok!(StorageProvider::checkpoint(
+        RuntimeOrigin::signed(1),
+        bucket_id,
+        second,
+        sign_commitment(bucket_id, second, &[3]),
+    ));
+    setup_replica_agreement(
+        2,
+        1,
+        bucket_id,
+        50,
+        200,
+        ReplicaTerms {
+            sync_balance: 500,
+            min_sync_interval: 10,
+            sync_price: 10,
+        },
+    );
+    (bucket_id, first, second)
+}
+
+fn replica_sync_balance(bucket_id: u64, provider: u64) -> u64 {
+    match StorageAgreements::<Test>::get(bucket_id, provider)
+        .unwrap()
+        .role
+    {
+        ProviderRole::Replica { sync_balance, .. } => sync_balance,
+        ProviderRole::Primary => panic!("expected replica"),
+    }
+}
+
+#[test]
+fn confirm_replica_sync_rejects_an_older_root_after_a_newer_one() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, older, current) = bucket_with_an_older_historical_root();
+
+        let mut roots = [None; 7];
+        roots[0] = Some(current.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 490);
+
+        // The older root is still matchable at position 1 but is not a new
+        // state for this replica, so it is not paid again.
+        run_to_block(14);
+        let mut roots = [None; 7];
+        roots[1] = Some(older.mmr_root);
+        assert_noop!(
+            StorageProvider::confirm_replica_sync(
+                RuntimeOrigin::signed(2),
+                bucket_id,
+                roots,
+                sign_sync_roots(2, &roots),
+            ),
+            Error::<Test>::InvalidSyncRoot
+        );
+        assert_eq!(replica_sync_balance(bucket_id, 2), 490);
+    });
+}
+
+#[test]
+fn confirm_replica_sync_pays_a_lagging_replica_for_each_step_forward() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, older, current) = bucket_with_an_older_historical_root();
+
+        // A replica behind the tip confirms the older historical root first.
+        let mut roots = [None; 7];
+        roots[1] = Some(older.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 490);
+
+        // Catching up with the current snapshot is paid once more.
+        run_to_block(14);
+        let mut roots = [None; 7];
+        roots[0] = Some(current.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 480);
+    });
+}
+
+#[test]
+fn confirm_replica_sync_pays_for_a_deletion_that_keeps_the_end() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, _older, current) = bucket_with_an_older_historical_root();
+
+        let mut roots = [None; 7];
+        roots[0] = Some(current.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 490);
+
+        // A deletion checkpoint: the start moves to 5, the end stays at 10.
+        let deleted = Commitment {
+            mmr_root: H256::repeat_byte(0x03),
+            start_seq: 5,
+            leaf_count: 5,
+        };
+        run_to_block(14);
+        assert_ok!(StorageProvider::checkpoint(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            deleted,
+            sign_commitment(bucket_id, deleted, &[3]),
+        ));
+
+        let mut roots = [None; 7];
+        roots[0] = Some(deleted.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 480);
+    });
+}
+
+/// With several roots submitted, an older match in an earlier position does
+/// not hide a newer match in a later one.
+#[test]
+fn confirm_replica_sync_skips_an_older_match_for_a_newer_one() {
+    new_test_ext().execute_with(|| {
+        // Checkpoints at anchor blocks 6 and 7: position 1 (prime 3) keeps
+        // the first commitment, position 2 (prime 7) gets the second.
+        let (bucket_id, older, newer) = bucket_with_two_checkpoints(6, 7);
+        let bucket = Buckets::<Test>::get(bucket_id).unwrap();
+        assert_eq!(bucket.historical_roots[0].1, older);
+        assert_eq!(bucket.historical_roots[1].1, newer);
+
+        let mut roots = [None; 7];
+        roots[1] = Some(older.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 490);
+
+        run_to_block(17);
+        let mut roots = [None; 7];
+        roots[1] = Some(older.mmr_root);
+        roots[2] = Some(newer.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 480);
+        System::assert_has_event(RuntimeEvent::StorageProvider(crate::Event::ReplicaSynced {
+            bucket_id,
+            provider: 2,
+            mmr_root: newer.mmr_root,
+            position_matched: 2,
+            sync_payment: 10,
+        }));
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert!(matches!(
+            agreement.role,
+            ProviderRole::Replica { last_sync: Some(record), .. } if record.commitment == newer
+        ));
+    });
+}
+
+/// No submitted root is newer than the last sync: the snapshot match and the
+/// historical match are both skipped.
+#[test]
+fn confirm_replica_sync_rejects_when_no_root_is_newer() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, older, current) = bucket_with_an_older_historical_root();
+
+        let mut roots = [None; 7];
+        roots[0] = Some(current.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+
+        run_to_block(14);
+        let mut roots = [None; 7];
+        roots[0] = Some(current.mmr_root);
+        roots[1] = Some(older.mmr_root);
+        assert_noop!(
+            StorageProvider::confirm_replica_sync(
+                RuntimeOrigin::signed(2),
+                bucket_id,
+                roots,
+                sign_sync_roots(2, &roots),
+            ),
+            Error::<Test>::InvalidSyncRoot
         );
     });
 }
