@@ -246,7 +246,7 @@
       "dot": "emerald",
       "title": "While active",
       "items": [
-        "top_up_agreement (owner only) raises max_bytes for the remaining duration",
+        "top_up_agreement (owner only) raises max_bytes for the remaining duration, within the provider's capacity and stake",
         "extend_agreement: anyone if the current price is at or below the locked price, else owner only; fails once expired",
         "set_extensions_blocked lets the provider refuse extensions for one bucket",
         "transfer_agreement_ownership moves the escrow hold to the new owner; the storage deposit and bucket membership stay"

@@ -4113,9 +4113,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                42u8, 212u8, 92u8, 10u8, 187u8, 133u8, 167u8, 235u8, 59u8, 172u8, 220u8, 134u8,
-                108u8, 212u8, 241u8, 105u8, 168u8, 184u8, 9u8, 182u8, 34u8, 57u8, 117u8, 70u8,
-                221u8, 130u8, 250u8, 23u8, 29u8, 204u8, 193u8, 241u8,
+                98u8, 153u8, 157u8, 130u8, 140u8, 161u8, 178u8, 96u8, 51u8, 16u8, 96u8, 11u8, 1u8,
+                132u8, 18u8, 169u8, 67u8, 28u8, 251u8, 167u8, 7u8, 84u8, 82u8, 98u8, 210u8, 40u8,
+                84u8, 67u8, 44u8, 88u8, 98u8, 174u8,
             ]
     }
     pub mod system {
@@ -16643,6 +16643,10 @@ pub mod api {
             #[doc = ""]
             #[doc = "Increases max_bytes, does not change duration."]
             #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
+            #[doc = ""]
+            #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
+            #[doc = "provider's capacity or stake does not cover the added bytes, and"]
+            #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
             pub struct TopUpAgreement {
                 pub bucket_id: top_up_agreement::BucketId,
                 pub provider: top_up_agreement::Provider,
@@ -17704,6 +17708,10 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Increases max_bytes, does not change duration."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
+                    #[doc = ""]
+                    #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
+                    #[doc = "provider's capacity or stake does not cover the added bytes, and"]
+                    #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
                     pub fn top_up_agreement(
                         &self,
                         bucket_id: super::top_up_agreement::BucketId,
@@ -21114,10 +21122,10 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            202u8, 196u8, 178u8, 139u8, 1u8, 79u8, 215u8, 113u8, 139u8, 234u8,
-                            105u8, 11u8, 114u8, 125u8, 179u8, 184u8, 101u8, 241u8, 61u8, 46u8,
-                            177u8, 3u8, 62u8, 253u8, 150u8, 226u8, 95u8, 14u8, 70u8, 21u8, 24u8,
-                            24u8,
+                            7u8, 58u8, 97u8, 112u8, 76u8, 8u8, 33u8, 156u8, 116u8, 37u8, 156u8,
+                            222u8, 54u8, 219u8, 242u8, 37u8, 107u8, 204u8, 241u8, 98u8, 113u8,
+                            217u8, 87u8, 193u8, 240u8, 170u8, 245u8, 128u8, 31u8, 70u8, 119u8,
+                            80u8,
                         ],
                     )
                 }
@@ -27467,6 +27475,10 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Increases max_bytes, does not change duration."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
+                    #[doc = ""]
+                    #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
+                    #[doc = "provider's capacity or stake does not cover the added bytes, and"]
+                    #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
                     top_up_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27703,7 +27715,8 @@ pub mod api {
                     #[doc = "Cannot set max_capacity below current committed_bytes."]
                     CapacityBelowCommitted,
                     #[codec(index = 10)]
-                    #[doc = "Provider capacity exceeded on accept (committed + request > max_capacity)."]
+                    #[doc = "A new agreement or a top-up would raise the provider's"]
+                    #[doc = "`committed_bytes` above its `max_capacity`; request fewer bytes."]
                     CapacityExceeded,
                     #[codec(index = 11)]
                     #[doc = "Stake insufficient to back declared capacity."]
