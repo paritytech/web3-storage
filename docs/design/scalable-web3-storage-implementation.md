@@ -1963,7 +1963,8 @@ impl<T: Config> Pallet<T> {
     /// 1. The matched root's commitment must advance over `last_sync.commitment`
     ///    (`Commitment::moves_forward_from`): a larger `leaf_count` at the same
     ///    `start_seq`, or a larger `start_seq` whose end does not move back, so a
-    ///    deletion is confirmable and paid. Both are canonical, so no proof is
+    ///    deletion is confirmable and paid. The matched commitment and
+    ///    `last_sync.commitment` both come from chain state, so no proof is
     ///    needed. The same or an older state still present in `historical_roots`
     ///    is never paid again.
     /// 2. `current_block >= last_sync.block + min_sync_interval` (per-agreement)
