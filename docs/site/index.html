@@ -12,9 +12,8 @@
 <header class="top">
   <h1>Capacity - Scalable Web3 Storage</h1>
   <p class="lede">
-    Diagrams derived from the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage.md">protocol design</a>,
-    the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage-implementation.md">technical specification</a>
-    and the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/001-virtual-provider-extension.md">virtual provider extension</a>;
+    Diagrams derived from the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage.md">protocol design</a>
+    and the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage-implementation.md">technical specification</a>;
     where they disagree, the design is correct. Building a client: <a href="dapp-guide.html">dApp guide</a>.
   </p>
 </header>
@@ -24,20 +23,20 @@
   <a class="card" href="01-system-architecture.html">
     <div class="head"><span class="num">01</span><span class="kind">architecture</span></div>
     <h3>System architecture</h3>
-    <p>Clients, primary and replica providers, challengers, the storage pallet and the anchor clock. Shows which actions stay off-chain and which reach the chain.</p>
+    <p>Clients, primary and replica providers, challengers, the storage pallet and the anchor clock; which actions stay off-chain.</p>
     <span class="src">Design: Architecture Overview; Two Classes of Providers; Bucket Visibility &amp; Access; The Chain as Credible Threat. Implementation: Off-Chain: Provider Node API</span>
   </a>
   <a class="card" href="02-onchain-state.html">
     <div class="head"><span class="num">02</span><span class="kind">architecture</span></div>
     <h3>On-chain state</h3>
-    <p>The storage pallet's storage items (providers and virtual providers, buckets, agreements with their stake snapshot and pending replacement, agreement nonces, challenges and what they copy at creation) and how they reference each other.</p>
-    <span class="src">Implementation: Data Structures; Storage Items; Changeable Stake; Pallet Config; Funds on Hold; Runtime API. Virtual providers: On-Chain Changes</span>
+    <p>Pallet storage items and how they reference each other.</p>
+    <span class="src">Implementation: Storage Items; Pallet Config; Funds on Hold; Runtime API</span>
   </a>
   <a class="card" href="03-funds-flow.html">
     <div class="head"><span class="num">03</span><span class="kind">dataflow</span></div>
     <h3>Funds flow</h3>
-    <p>Where money moves: stake, agreement payment, sync balance and challenge deposit holds, and what settlement, burn, slash, a provider refund and a replacement do with them.</p>
-    <span class="src">Design: Economic Model; Storage Agreements; The Burn Option; The Challenge Game. Implementation: Funds on Hold; Changeable Stake; Replacement agreements; Challenge Protocol</span>
+    <p>Holds (stake, agreement payment, sync balance, challenge deposit, storage deposit) and how settlement, burn, slash and refunds move them.</p>
+    <span class="src">Design: Economic Model; The Burn Option; The Challenge Game. Implementation: Funds on Hold; Challenge Protocol</span>
   </a>
 </div>
 
@@ -46,8 +45,8 @@
   <a class="card" href="04-dapp-integration.html">
     <div class="head"><span class="num">04</span><span class="kind">workflow</span></div>
     <h3>dApp integration flow</h3>
-    <p>The steps a dApp runs from choosing providers to settlement, with branches for a provider that does not serve and for adding a replica.</p>
-    <span class="src">Design: Selecting Providers; Automated Verification; When to Challenge. Implementation: Runtime API; Term Pinning; Extrinsics; Multi-Provider Coordination; Off-Chain: Provider Node API</span>
+    <p>From provider selection to settlement, with branches for a provider that does not serve and for adding a replica.</p>
+    <span class="src">Design: Selecting Providers; Automated Verification; When to Challenge. Implementation: Runtime API; Extrinsics; Multi-Provider Coordination; Off-Chain: Provider Node API</span>
   </a>
 </div>
 
@@ -56,20 +55,20 @@
   <a class="card" href="05-provider-lifecycle.html">
     <div class="head"><span class="num">05</span><span class="kind">lifecycle</span></div>
     <h3>Provider lifecycle</h3>
-    <p>Register with stake, raise or lower it while every agreement keeps the stake it was struck under, serve agreements, the slash path, and the one-step exit once the last agreement has ended and no challenge is open.</p>
-    <span class="src">Implementation: Extrinsics (provider management); Changeable Stake; Pallet Config; Funds on Hold</span>
+    <p>Register with stake, serve agreements, two-step exit; stake stays slashable until every open challenge resolves.</p>
+    <span class="src">Implementation: Extrinsics (provider management); Pallet Config; Funds on Hold</span>
   </a>
   <a class="card" href="06-bucket-and-providers.html">
     <div class="head"><span class="num">06</span><span class="kind">sequence</span></div>
     <h3>Bucket creation and provider assignment</h3>
-    <p><code>create_bucket</code>, <code>create_bucket_with_primary</code>, <code>add_primary_provider</code> and <code>add_replica_provider</code>: the provider signs a quote for a bucket off-chain, the client redeems it in one call with the provider's terms version pinned.</p>
-    <span class="src">Implementation: Provider Lifecycle in Bucket; Agreement Nonces; Term Pinning; Provider Public Key &amp; Signature Type; Extrinsics (storage agreements); POST /negotiate</span>
+    <p><code>create_bucket</code>, <code>create_bucket_with_primary</code>, <code>add_primary_provider</code>, <code>add_replica_provider</code>: a provider-signed quote redeemed in one call.</p>
+    <span class="src">Implementation: Provider Lifecycle in Bucket; Agreement Nonces; Extrinsics (storage agreements); POST /negotiate</span>
   </a>
   <a class="card" href="07-bucket-lifecycle.html">
     <div class="head"><span class="num">07</span><span class="kind">lifecycle</span></div>
     <h3>Bucket lifecycle</h3>
-    <p>A bucket from creation to frozen, and the bucket that remains on-chain after its last agreement ends and can get new providers later.</p>
-    <span class="src">Design: Buckets: Stable Identity in a Fluid Provider Market. Implementation: Bucket Semantics; Provider Lifecycle in Bucket</span>
+    <p>Creation, freezing, the bucket without agreements (kept on-chain, can get new providers), deletion.</p>
+    <span class="src">Design: Buckets: Stable Identity in a Fluid Provider Market. Implementation: Bucket Semantics; Provider Lifecycle in Bucket; Extrinsics (bucket management)</span>
   </a>
 </div>
 
@@ -78,14 +77,14 @@
   <a class="card" href="08-write-commit-checkpoint.html">
     <div class="head"><span class="num">08</span><span class="kind">sequence</span></div>
     <h3>Upload, commit, checkpoint</h3>
-    <p>Why upload and commit are separate, what the provider signature guarantees before any chain write, and what a checkpoint may change: repeat the snapshot, append with a consistency proof, or delete.</p>
-    <span class="src">Design: The Chain as Credible Threat. Implementation: Storage Model; Multi-Provider Coordination; Provider Public Key &amp; Signature Type; Extrinsics (checkpoints); Merkle Proofs; Off-Chain: Provider Node API</span>
+    <p>Upload and commit off-chain (provider signature, no transaction), then checkpoint the root on-chain.</p>
+    <span class="src">Design: The Chain as Credible Threat. Implementation: Storage Model; Multi-Provider Coordination; Off-Chain: Provider Node API</span>
   </a>
   <a class="card" href="09-data-commitment.html">
     <div class="head"><span class="num">09</span><span class="kind">dataflow</span></div>
     <h3>From bytes to on-chain commitment</h3>
-    <p>Chunks and internal nodes to a <code>data_root</code>, the per-bucket MMR, the on-chain snapshot, and the proofs that tie a chunk to a committed root.</p>
-    <span class="src">Design: Data Model. Implementation: Storage Model; Data Structures; Signed Commitment; Merkle Proofs</span>
+    <p>Chunks to <code>data_root</code>, MMR leaf, on-chain snapshot; the chunk and MMR proofs between them.</p>
+    <span class="src">Design: Data Model. Implementation: Data Structures</span>
   </a>
 </div>
 
@@ -94,7 +93,7 @@
   <a class="card" href="10-read-and-verify.html">
     <div class="head"><span class="num">10</span><span class="kind">sequence</span></div>
     <h3>Read and verify</h3>
-    <p>Find the bucket's providers on-chain, read with a signed request on a private bucket, check every chunk against its hash and proof, and move to another provider when one fails.</p>
+    <p>Providers from chain, MMR proof (signed request on a private bucket), chunk reads by <code>data_root</code>, per-chunk verification, failover.</p>
     <span class="src">Design: The Chain as Credible Threat; Bucket Visibility &amp; Access; Automated Verification. Implementation: Authentication &amp; RBAC; Read; Runtime API</span>
   </a>
 </div>
@@ -104,20 +103,20 @@
   <a class="card" href="11-replica-sync.html">
     <div class="head"><span class="num">11</span><span class="kind">workflow</span></div>
     <h3>Replica sync</h3>
-    <p>Take the trusted root from the chain, verify peaks, fetch missing nodes top-down, then confirm on-chain to receive the per-sync payment. Each paid confirmation advances over the previous one.</p>
-    <span class="src">Implementation: Replica Sync API; confirm_replica_sync; Transaction extension for raced calls. Virtual providers: Replicas</span>
+    <p>Trusted root from chain, peaks from a primary (or a replica, on a private bucket), top-down fetch, <code>confirm_replica_sync</code> for the per-sync payment.</p>
+    <span class="src">Design: Bucket Visibility &amp; Access. Implementation: Replica Sync API; confirm_replica_sync</span>
   </a>
   <a class="card" href="12-challenge-protocol.html">
     <div class="head"><span class="num">12</span><span class="kind">workflow</span></div>
     <h3>Challenge protocol</h3>
-    <p>The three challenge modes, the private-bucket gate, the response window, the four response types, and who pays what on each outcome.</p>
-    <span class="src">Design: The Challenge Game. Implementation: Challenge Protocol; Verification; Extrinsics (challenges); Changeable Stake; Transaction extension for raced calls. Virtual providers: Challenges</span>
+    <p>Three challenge modes, the private-bucket gate, the response window, the four response types, and who pays on each outcome.</p>
+    <span class="src">Design: The Challenge Game. Implementation: Challenge Protocol; Extrinsics (challenges)</span>
   </a>
   <a class="card" href="13-challenge-sequence.html">
     <div class="head"><span class="num">13</span><span class="kind">sequence</span></div>
     <h3>Challenge, response and slash</h3>
-    <p>The same protocol in time order: the evidence a client keeps, challenge creation, the provider's response, and the <code>resolve_expired_challenge</code> call that slashes a provider that did not respond.</p>
-    <span class="src">Design: The Challenge Game. Implementation: Challenge Protocol; Extrinsics (challenges); Changeable Stake; Commit</span>
+    <p>Kept evidence, challenge, response, and <code>resolve_expired_challenge</code> slashing a provider that did not respond.</p>
+    <span class="src">Design: The Challenge Game. Implementation: Challenge Protocol; Extrinsics (challenges); Commit</span>
   </a>
 </div>
 
@@ -126,24 +125,14 @@
   <a class="card" href="14-change-provider.html">
     <div class="head"><span class="num">14</span><span class="kind">sequence</span></div>
     <h3>Changing a primary provider</h3>
-    <p>Add a second primary before the first agreement ends, move the data through the client, checkpoint with the new primary, then let the old agreement end. For a virtual provider, a replacement agreement swaps the member set without a gap.</p>
-    <span class="src">Implementation: Provider Lifecycle in Bucket; Multi-Provider Coordination; Replacement agreements. Design: Provider-to-Provider Fetch. Virtual providers: Changing a live agreement's member set</span>
+    <p>Add the new primary, copy the data through the client, checkpoint with the new primary, end the old agreement.</p>
+    <span class="src">Implementation: Provider Lifecycle in Bucket; Multi-Provider Coordination. Design: Provider-to-Provider Fetch</span>
   </a>
   <a class="card" href="15-agreement-settlement.html">
     <div class="head"><span class="num">15</span><span class="kind">lifecycle</span></div>
     <h3>Agreement settlement</h3>
-    <p>Extension, the provider refund, expiry, the settlement window, pay or burn with its premium, the provider claim after the timeout, and the removal of a slashed provider.</p>
-    <span class="src">Design: Storage Agreements; The Burn Option. Implementation: Provider Lifecycle in Bucket; Replacement agreements; Extrinsics (storage agreements)</span>
-  </a>
-</div>
-
-<h2 class="group">Virtual providers</h2>
-<div class="grid">
-  <a class="card" href="16-virtual-provider.html">
-    <div class="head"><span class="num">16</span><span class="kind">architecture</span></div>
-    <h3>Virtual provider</h3>
-    <p>One synthetic provider account backed by several physical providers: threshold-signed commitments, the member set snapshotted into each agreement, per-member slashing with a cascade, equal-split payment and seniority-majority governance.</p>
-    <span class="src">Virtual Provider Extension: Model; Members are registered physical providers; Stake and Slashing; Commitments: Threshold Signatures; Challenges; Payment; Membership Governance; On-Chain Changes</span>
+    <p>Extension, expiry, settlement window, pay or burn (with premium), provider claim after the timeout, blocking by open challenges.</p>
+    <span class="src">Design: Storage Agreements; The Burn Option. Implementation: Provider Lifecycle in Bucket; Extrinsics (storage agreements)</span>
   </a>
 </div>
 

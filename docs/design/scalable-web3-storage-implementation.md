@@ -524,10 +524,10 @@ pub struct ProviderSettings<T: Config> {
     /// Whether accepting extensions on existing agreements
     pub accepting_extensions: bool,
     /// Self-declared advisory capacity ceiling in bytes. `0` means unlimited.
-    /// When non-zero, the provider will not accept agreements that push
-    /// `committed_bytes` past it. This is a courtesy signal only — the provider
-    /// sets it and could misreport it. No stake check is tied to it, nor to
-    /// `committed_bytes` (see "Stake vs. capacity").
+    /// When non-zero, the pallet rejects agreements and top-ups that push
+    /// `committed_bytes` past it. This is a courtesy signal only — the
+    /// provider sets it and could misreport it. No stake check is tied to it,
+    /// nor to `committed_bytes` (see "Stake vs. capacity").
     pub max_capacity: u64,
     /// Smallest agreement size, in bytes, that the provider accepts, for
     /// primary and replica agreements. `0` means no minimum. Redeem calls
@@ -2262,6 +2262,8 @@ impl<T: Config> Pallet<T> {
     /// (see "Term Pinning") — the pin replaces a `max_payment` bound here too.
     /// Fails with `ReplacementPending` while a replacement is pending (its
     /// payment was computed for the current `max_bytes`).
+    /// Fails with `CapacityExceeded` if the provider's `committed_bytes` would
+    /// exceed a non-zero `max_capacity`.
     #[pallet::weight(...)]
     pub fn top_up_agreement(
         origin: OriginFor<T>,

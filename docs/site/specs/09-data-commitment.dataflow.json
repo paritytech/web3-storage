@@ -39,7 +39,7 @@
           "proof",
           "replica_confirm"
         ],
-        "note": "Challenges and replica sync confirmations verify against the committed roots; a commitment is void once its agreement ends."
+        "note": "Challenges and replica sync confirmations verify against the committed roots."
       }
     ],
     "legend": {
@@ -126,10 +126,10 @@
       "id": "historical",
       "type": "database",
       "label": "historical_roots",
-      "sublabel": "(quotient, Commitment)",
+      "sublabel": "3, 7, 11, 23, 47, 113",
       "stage": 3,
       "row": 2,
-      "tag": "primes 3, 7, 11, 23, 47, 113"
+      "tag": "commitments, prime intervals"
     },
     {
       "id": "proof",
@@ -143,7 +143,7 @@
       "id": "replica_confirm",
       "type": "backend",
       "label": "Replica Sync",
-      "sublabel": "signed ReplicaSyncPayload",
+      "sublabel": "signed roots array",
       "stage": 4,
       "row": 2
     }
@@ -177,7 +177,7 @@
       "from": "data_root",
       "to": "mmr",
       "label": "POST /commit appends MmrLeaf",
-      "classification": "signed CommitmentPayload",
+      "classification": "CommitmentPayload signed",
       "variant": "emphasis",
       "labelDy": 24
     },
@@ -194,7 +194,7 @@
       "from": "snapshot",
       "to": "historical",
       "label": "checkpoint updates at prime intervals",
-      "classification": "whole commitment stored",
+      "classification": "anti-race",
       "labelDy": 140
     },
     {
@@ -211,7 +211,7 @@
       "from": "historical",
       "to": "replica_confirm",
       "label": "confirm_replica_sync(roots)",
-      "classification": "advances over last_sync",
+      "classification": "matched root is new",
       "labelDy": 53
     }
   ],
@@ -220,38 +220,28 @@
       "dot": "cyan",
       "title": "Content addressing",
       "items": [
-        "Chunks and internal nodes are both addressed by hash",
+        "Binary RFC 9162 tree over 256 KiB chunks, no padding; chunk count = ceil(data_size / CHUNK_SIZE)",
+        "Chunk hash blake2_256(0x00 ++ data), node hash blake2_256(0x01 ++ left ++ right)",
         "Upload is bottom-up: children must exist before the parent",
-        "If the root hash exists, the whole tree is present"
+        "POST /commit rejects another shape or chunk size: non_canonical_tree"
       ]
     },
     {
       "dot": "emerald",
       "title": "One MMR per bucket",
       "items": [
-        "Append adds a leaf; freeze locks start_seq",
-        "Delete: a new MMR starts at the current end (start_seq + leaf_count); the kept leaves are appended again with new sequence numbers",
-        "Canonical range: [start_seq, start_seq + leaf_count); an append checkpoint proves the old MMR is a prefix (MmrConsistencyProof)",
+        "Append adds a leaf; delete raises start_seq; freeze locks start_seq",
+        "Canonical range: [start_seq, start_seq + leaf_count)",
         "Non-canonical [A, A+N) is prunable once canonical [B, B+M) has B+M > A+N"
-      ]
-    },
-    {
-      "dot": "amber",
-      "title": "Signed CommitmentPayload",
-      "items": [
-        "CommitmentPayload { version (2), genesis_hash, bucket_id, agreement_id, commitment }; BucketId is a u64 newtype, AgreementId a u32 newtype",
-        "genesis_hash is in the signed preimage only: it is never transmitted, the chain reconstructs it with its own genesis hash, so a signature verifies on one chain only",
-        "agreement_id binds the commitment to one agreement; when that agreement ends, the commitment is void"
       ]
     },
     {
       "dot": "rose",
       "title": "What a proof must show",
       "items": [
-        "chunk_proof (MerkleProof): the chunk is in the leaf's data_root",
-        "mmr_proof (MmrProof): peaks, leaf and leaf_proof to the mmr_root",
-        "If either check fails, the response is rejected with InvalidProof and the challenge stays open",
-        "Every proof list is bounded: at most 64 tree levels and 64 MMR peaks (MaxProofDepth)"
+        "chunk_proof (RFC 9162 sibling hashes): the chunk is in the leaf's data_root",
+        "mmr_proof (MmrProof): leaf and items to the mmr_root; leaf_index and leaf_count come from the challenge",
+        "If either check fails, the response is rejected with InvalidProof and the challenge stays open"
       ]
     }
   ]

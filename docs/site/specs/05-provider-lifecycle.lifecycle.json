@@ -19,16 +19,18 @@
           "idle",
           "deregistered"
         ],
-        "note": "The ordered path from staking in to releasing the stake. set_stake changes the stake for new agreements at any point on it."
+        "note": "The ordered path from staking in to releasing the stake."
       },
       {
-        "id": "one-step-exit",
-        "label": "One-step exit",
+        "id": "two-step-exit",
+        "label": "Two-step exit",
         "focus": [
           "idle",
-          "deregistered"
+          "announced",
+          "deregistered",
+          "slashed"
         ],
-        "note": "deregister_provider fails while committed_bytes > 0 or pending_challenges > 0; then it releases the stake at once."
+        "note": "complete_deregister runs after DeregisterAnnouncementPeriod with PendingChallenges == 0; cancel_deregister returns to Idle."
       },
       {
         "id": "slash-path",
@@ -38,7 +40,7 @@
           "slashed",
           "removed"
         ],
-        "note": "Only a timeout slashes: after the deadline, anyone calls resolve_expired_challenge and the entire stake is slashed."
+        "note": "An unanswered challenge slashes the entire stake. Exit Announced stays slashable too."
       }
     ],
     "legend": {
@@ -56,7 +58,7 @@
     },
     {
       "id": "terminal",
-      "label": "Cleanup"
+      "label": "Exit and cleanup"
     }
   ],
   "states": [
@@ -73,7 +75,7 @@
       "id": "registered",
       "type": "active",
       "label": "Registered",
-      "sublabel": "stake held, version = 0",
+      "sublabel": "stake held",
       "lane": "main",
       "col": 1,
       "step": "02",
@@ -102,11 +104,20 @@
       "id": "deregistered",
       "type": "success",
       "label": "Deregistered",
-      "sublabel": "stake released at once",
+      "sublabel": "stake released",
+      "lane": "terminal",
+      "col": 2,
+      "step": "05",
+      "yOffset": -60
+    },
+    {
+      "id": "announced",
+      "type": "waiting",
+      "label": "Exit Announced",
+      "sublabel": "settings frozen",
       "lane": "gates",
       "col": 1,
-      "step": "05",
-      "tag": "ProviderDeregistered"
+      "tag": "still slashable"
     },
     {
       "id": "slashed",
@@ -124,7 +135,6 @@
       "sublabel": "payment to owner",
       "lane": "terminal",
       "col": 0,
-      "tag": "SlashedProviderRemoved",
       "yOffset": -60
     }
   ],
@@ -151,30 +161,45 @@
       "labelDy": -25
     },
     {
-      "id": "deregister",
+      "id": "announce",
       "from": "idle",
-      "to": "deregistered",
+      "to": "announced",
       "label": "deregister_provider",
       "fromSide": "bottom",
       "toSide": "top",
-      "variant": "emphasis",
       "labelAt": [
-        640,
-        233
+        478,
+        240
       ]
+    },
+    {
+      "id": "complete",
+      "from": "announced",
+      "to": "deregistered",
+      "label": "complete_deregister",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "cancel",
+      "from": "announced",
+      "to": "idle",
+      "label": "cancel_deregister",
+      "fromSide": "right",
+      "toSide": "right",
+      "route": "right-channel",
+      "channelX": 660
     },
     {
       "id": "slash",
       "from": "serving",
       "to": "slashed",
-      "label": "resolve_expired_challenge",
+      "label": "no response by the deadline",
       "variant": "security",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        305,
-        233
-      ]
+      "labelDy": 24
     },
     {
       "id": "cleanup",
@@ -183,42 +208,37 @@
       "label": "remove_slashed (anyone)",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        310,
-        356
-      ]
+      "labelDy": 24
     }
   ],
   "cards": [
     {
       "dot": "emerald",
-      "title": "Entry and stake",
+      "title": "Entry and settings",
       "items": [
-        "register_provider: stake >= MinProviderStake; no stake-per-byte rule, max_capacity is advisory",
-        "set_stake raises at any time; lowering needs an inactive higher_stake_lock (StakeStillLocked otherwise) and bumps version",
-        "Each agreement snapshots the stake at creation; the old figure stays locked until cur_until, the latest expiry struck under it, and while a challenge against the provider is open",
-        "A registered physical provider may also join a virtual provider (join_virtual)"
+        "stake >= MinProviderStake",
+        "add_stake only increases stake",
+        "if max_capacity > 0: stake >= max_capacity * MinStakePerByte",
+        "if max_capacity > 0: min_agreement_bytes <= max_capacity",
+        "register_provider also holds a storage deposit; complete_deregister releases it"
       ]
     },
     {
       "dot": "amber",
-      "title": "One-step exit",
+      "title": "Two-step exit",
       "items": [
-        "deregister_provider fails while committed_bytes > 0 (agreements not settled) or pending_challenges > 0; a member also needs no Active and no active Leaving entry. Then the stake is released immediately",
-        "To offboard, stop accepting new agreements and extensions (accepting_primary = false, replica_sync_price = None, accepting_extensions, set_extensions_blocked) and let agreements expire",
-        "An open challenge keeps the stake locked, not the payment; the provider may call resolve_expired_challenge against itself to release its locks",
-        "refund_agreement returns the remaining payment to the owner; the agreement stays live and challengeable"
+        "Announce needs committed_bytes == 0",
+        "DeregisterAnnouncementPeriod > ChallengeTimeout",
+        "Completion needs PendingChallenges == 0; the provider may call resolve_expired_challenge itself"
       ]
     },
     {
       "dot": "rose",
-      "title": "Slash path and terms",
+      "title": "Slash path",
       "items": [
-        "Only a timeout slashes: an invalid response is rejected and the challenge stays open until the deadline",
-        "After the deadline anyone calls resolve_expired_challenge: entire stake to the Treasury, challenger deposit refunded",
-        "remove_slashed (anyone, physical providers only): valid on a live agreement whose snapshotted stake is above locked_stake; the remaining payment returns to the owner",
-        "Below MinProviderStake the provider takes no new or extended agreement until it raises its stake (StakeBelowMinimum)",
-        "Worse terms bump ProviderInfo.version (price up, replica_sync_price up, stake down, a slash); clients pin it as expected_version"
+        "An unanswered challenge slashes the entire stake",
+        "Exit Announced is still slashable",
+        "remove_slashed returns payment to owner once no challenge is open"
       ]
     }
   ]
