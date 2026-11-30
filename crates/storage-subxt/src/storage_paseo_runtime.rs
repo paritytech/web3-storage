@@ -4113,9 +4113,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                98u8, 153u8, 157u8, 130u8, 140u8, 161u8, 178u8, 96u8, 51u8, 16u8, 96u8, 11u8, 1u8,
-                132u8, 18u8, 169u8, 67u8, 28u8, 251u8, 167u8, 7u8, 84u8, 82u8, 98u8, 210u8, 40u8,
-                84u8, 67u8, 44u8, 88u8, 98u8, 174u8,
+                160u8, 2u8, 236u8, 98u8, 102u8, 120u8, 17u8, 125u8, 216u8, 163u8, 136u8, 204u8,
+                65u8, 122u8, 152u8, 243u8, 8u8, 223u8, 145u8, 101u8, 59u8, 247u8, 26u8, 141u8,
+                25u8, 196u8, 100u8, 17u8, 206u8, 139u8, 23u8, 115u8,
             ]
     }
     pub mod system {
@@ -16731,10 +16731,17 @@ pub mod api {
             #[doc = "`end_agreement` / `claim_expired_agreement`."]
             #[doc = ""]
             #[doc = "This:"]
-            #[doc = "1. Settles current period: releases payment to provider for elapsed time"]
+            #[doc = "1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded"]
+            #[doc = "   down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks"]
+            #[doc = "   from `started_at` to now"]
             #[doc = "2. Calculates and locks new payment for extension at current provider prices"]
-            #[doc = "3. Updates end date to now + additional_duration"]
+            #[doc = "3. Adds `additional_duration` to the end date"]
             #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
+            #[doc = ""]
+            #[doc = "Fails with `DurationTooShort` if `additional_duration` is zero. The"]
+            #[doc = "provider's `min_duration` and `max_duration` apply to the term that"]
+            #[doc = "remains after the call, from the current block to the new end date"]
+            #[doc = "(`DurationTooShort`, `DurationTooLong`)."]
             #[doc = ""]
             #[doc = "Price change rules:"]
             #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
@@ -17782,10 +17789,17 @@ pub mod api {
                     #[doc = "`end_agreement` / `claim_expired_agreement`."]
                     #[doc = ""]
                     #[doc = "This:"]
-                    #[doc = "1. Settles current period: releases payment to provider for elapsed time"]
+                    #[doc = "1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded"]
+                    #[doc = "   down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks"]
+                    #[doc = "   from `started_at` to now"]
                     #[doc = "2. Calculates and locks new payment for extension at current provider prices"]
-                    #[doc = "3. Updates end date to now + additional_duration"]
+                    #[doc = "3. Adds `additional_duration` to the end date"]
                     #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
+                    #[doc = ""]
+                    #[doc = "Fails with `DurationTooShort` if `additional_duration` is zero. The"]
+                    #[doc = "provider's `min_duration` and `max_duration` apply to the term that"]
+                    #[doc = "remains after the call, from the current block to the new end date"]
+                    #[doc = "(`DurationTooShort`, `DurationTooLong`)."]
                     #[doc = ""]
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
@@ -21122,10 +21136,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            7u8, 58u8, 97u8, 112u8, 76u8, 8u8, 33u8, 156u8, 116u8, 37u8, 156u8,
-                            222u8, 54u8, 219u8, 242u8, 37u8, 107u8, 204u8, 241u8, 98u8, 113u8,
-                            217u8, 87u8, 193u8, 240u8, 170u8, 245u8, 128u8, 31u8, 70u8, 119u8,
-                            80u8,
+                            18u8, 244u8, 69u8, 93u8, 103u8, 205u8, 99u8, 170u8, 241u8, 104u8, 61u8,
+                            219u8, 162u8, 177u8, 31u8, 82u8, 136u8, 195u8, 182u8, 97u8, 85u8,
+                            137u8, 79u8, 59u8, 142u8, 71u8, 8u8, 27u8, 28u8, 201u8, 24u8, 138u8,
                         ],
                     )
                 }
@@ -27514,10 +27527,17 @@ pub mod api {
                     #[doc = "`end_agreement` / `claim_expired_agreement`."]
                     #[doc = ""]
                     #[doc = "This:"]
-                    #[doc = "1. Settles current period: releases payment to provider for elapsed time"]
+                    #[doc = "1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded"]
+                    #[doc = "   down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks"]
+                    #[doc = "   from `started_at` to now"]
                     #[doc = "2. Calculates and locks new payment for extension at current provider prices"]
-                    #[doc = "3. Updates end date to now + additional_duration"]
+                    #[doc = "3. Adds `additional_duration` to the end date"]
                     #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
+                    #[doc = ""]
+                    #[doc = "Fails with `DurationTooShort` if `additional_duration` is zero. The"]
+                    #[doc = "provider's `min_duration` and `max_duration` apply to the term that"]
+                    #[doc = "remains after the call, from the current block to the new end date"]
+                    #[doc = "(`DurationTooShort`, `DurationTooLong`)."]
                     #[doc = ""]
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
@@ -27809,10 +27829,14 @@ pub mod api {
                     #[doc = "The new owner is the current owner."]
                     TransferToSelf,
                     #[codec(index = 36)]
-                    #[doc = "The duration is below the provider's `min_duration`."]
+                    #[doc = "The duration is below the provider's `min_duration`, or an"]
+                    #[doc = "extension is zero blocks long. For an extension the duration is"]
+                    #[doc = "the term remaining after the call: extend by more blocks."]
                     DurationTooShort,
                     #[codec(index = 37)]
-                    #[doc = "The duration is above the provider's `max_duration`."]
+                    #[doc = "The duration is above the provider's `max_duration`. For an"]
+                    #[doc = "extension the duration is the term remaining after the call:"]
+                    #[doc = "extend by fewer blocks, or later."]
                     DurationTooLong,
                     #[codec(index = 38)]
                     #[doc = "`price_per_byte × bytes × duration` exceeds the caller's"]
