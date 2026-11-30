@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"main-path","label":"Creation to freeze","focus":["absent","empty","assigned","checkpointed","frozen"],"note":"Two creation paths, then checkpoint and the irreversible freeze."},{"id":"no-providers","label":"Bucket without providers","focus":["checkpointed","frozen","unserved","assigned"],"note":"Ending the last agreement keeps the bucket; the admin can add a new primary."},{"id":"visibility","label":"Visibility","focus":["public","private"],"note":"set_bucket_visibility flips Public and Private in both directions at any state."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"main-path","label":"Creation to freeze","focus":["absent","empty","assigned","checkpointed","frozen"],"note":"Two creation paths, then checkpoint and the irreversible freeze."},{"id":"no-providers","label":"Bucket without providers","focus":["checkpointed","frozen","unserved","assigned"],"note":"Ending the last agreement keeps the bucket. An admin can add a new primary; the last member can delete the bucket."},{"id":"visibility","label":"Visibility","focus":["public","private"],"note":"set_bucket_visibility flips Public and Private in both directions at any state."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -203,7 +203,7 @@
         <path d="M 72 112 L 928 112" class="a-default" stroke-width="0.8" stroke-dasharray="3,8"/>
         <text x="72" y="100" class="t-dim" font-size="10" font-weight="600">01 / Bucket state</text>
         <path d="M 72 264 L 928 264" class="a-default" stroke-width="0.8" stroke-dasharray="3,8"/>
-        <text x="72" y="252" class="t-dim" font-size="10" font-weight="600">02 / Agreements ended</text>
+        <text x="72" y="252" class="t-dim" font-size="10" font-weight="600">02 / No agreements</text>
         <path d="M 72 436 L 928 436" class="a-default" stroke-width="0.8" stroke-dasharray="3,8"/>
         <text x="72" y="424" class="t-dim" font-size="10" font-weight="600">03 / Visibility</text>
 
@@ -287,15 +287,15 @@
         <text data-detail="fine" x="710" y="177" class="t-database" font-size="7" text-anchor="middle">append-only</text>
         </g>
 
-        <g id="node-unserved" data-node-id="unserved" data-node-label="No Providers" tabindex="0" role="button" aria-label="Focus No Providers, members, snapshot kept, Agreements ended" aria-pressed="false" data-node-kind="waiting" data-node-sublabel="members, snapshot kept" data-node-tag="on-chain" data-node-context="Agreements ended">
-          <title>No Providers · members, snapshot kept · Agreements ended · on-chain</title>
+        <g id="node-unserved" data-node-id="unserved" data-node-label="No Providers" tabindex="0" role="button" aria-label="Focus No Providers, kept until delete_bucket, No agreements" aria-pressed="false" data-node-kind="waiting" data-node-sublabel="kept until delete_bucket" data-node-tag="on-chain" data-node-context="No agreements">
+          <title>No Providers · kept until delete_bucket · No agreements · on-chain</title>
           <rect x="493" y="278" width="126" height="58" rx="7" class="c-mask"/>
           <rect x="493" y="278" width="126" height="58" rx="7" class="c-cloud" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="waiting" class="semantic-sigil s-cloud" transform="translate(602 284) scale(0.6875)">
             <path d="M4 2.5h8M4 13.5h8M5 3c0 2.8 2 3.2 3 5-1 1.8-3 2.2-3 5M11 3c0 2.8-2 3.2-3 5 1 1.8 3 2.2 3 5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="556" y="299" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">No Providers</text>
-          <text data-detail="context" x="556" y="315" class="t-muted" font-size="7" text-anchor="middle">members, snapshot kept</text>
+          <text data-detail="context" x="556" y="315" class="t-muted" font-size="7" text-anchor="middle">kept until delete_bucket</text>
         <text data-detail="fine" x="556" y="325" class="t-cloud" font-size="7" text-anchor="middle">on-chain</text>
         </g>
 
@@ -581,9 +581,10 @@
           <h3>Creation</h3>
         </div>
         <ul>
-          <li>&bull; create_bucket: anyone; caller is sole admin and pays the bucket and member storage deposits; bucket_id never changes</li>
+          <li>&bull; create_bucket: anyone; the caller is sole admin and pays the bucket and member storage deposits; bucket_id never changes; min_providers is 1 to MaxPrimarySlots</li>
           <li>&bull; create_bucket_with_primary: bucket and first primary in one call, min_providers = 1</li>
-          <li>&bull; add_primary_provider: bucket admin, below MaxPrimaryProviders</li>
+          <li>&bull; add_primary_provider: bucket admin; the slot layout stays within MaxPrimarySlots signing slots. A physical primary fills one slot, a virtual primary one slot per member</li>
+          <li>&bull; Members exist in the BucketMembers map (bucket, account), at most MaxMembers; the admin that adds a member pays the entry&#39;s storage deposit</li>
         </ul>
       </div>
 
@@ -593,23 +594,25 @@
           <h3>Checkpoint and freeze</h3>
         </div>
         <ul>
-          <li>&bull; checkpoint needs min_providers primary signatures and records primary_signers</li>
-          <li>&bull; A checkpoint never moves back: start_seq never decreases; the end advances, and after a deletion may also stay (SnapshotNotForward)</li>
-          <li>&bull; freeze_bucket: admin only, irreversible, needs a snapshot with min_providers acknowledgments</li>
-          <li>&bull; Frozen: start_seq stays at frozen_start_seq; only the end advances</li>
+          <li>&bull; checkpoint needs min_providers signed slots and stores the signers in primary_signers</li>
+          <li>&bull; A checkpoint equals the snapshot, appends to it (same start_seq, larger leaf_count, consistency proof) or, for an admin, starts a new MMR at the snapshot&#39;s end (deletion); the pallet rejects any other commitment (SnapshotNotForward)</li>
+          <li>&bull; freeze_bucket: admin only, irreversible; needs a snapshot (NoSnapshot) with at least min_providers signers in slots of agreements that have not expired (MinProvidersNotMet)</li>
+          <li>&bull; Frozen: start_seq stays at frozen_start_seq (SnapshotViolatesFrozen); checkpoints only append</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div class="card-dot slate"></div>
-          <h3>Without providers</h3>
+          <h3>Without agreements</h3>
         </div>
         <ul>
-          <li>&bull; Ending the last agreement deletes the agreement, not the bucket</li>
+          <li>&bull; Settling the last agreement removes the agreement, not the bucket</li>
           <li>&bull; Members, snapshot and frozen_start_seq remain; a frozen bucket stays frozen</li>
           <li>&bull; add_primary_provider works on a bucket with zero primaries and on a frozen bucket</li>
-          <li>&bull; delete_bucket (admin) removes a bucket with no agreements and no open challenge and releases its storage deposits</li>
+          <li>&bull; delete_bucket: the bucket has no storage agreement, primary or replica (BucketNotEmpty), and the caller is its only member (BucketHasMembers). This applies to a frozen bucket too</li>
+          <li>&bull; Every other member is removed first; other admins remove themselves. Open challenges do not block deletion</li>
+          <li>&bull; delete_bucket releases the member deposit to its depositor and the bucket deposit to Bucket.creator, and emits BucketDeleted</li>
         </ul>
       </div>
 
@@ -622,7 +625,7 @@
           <li>&bull; Admin only, both directions, no precondition on replicas</li>
           <li>&bull; Public to Private: gates new appends; replicated data stays public</li>
           <li>&bull; Private to Public: the disclosure cannot be undone</li>
-          <li>&bull; On-chain effect: Private limits primary challenges to members and primary-agreement owners</li>
+          <li>&bull; On-chain effect: on a Private bucket only members may challenge a primary (NotAuthorizedForPrivateBucket); anyone may challenge a replica</li>
         </ul>
       </div>
     </div>

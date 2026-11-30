@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"main-path","label":"Pay path","focus":["quoted","active","expired","settlement","paid"],"note":"From provider-signed terms to payment after expiry."},{"id":"owner-choice","label":"Pay or burn","focus":["settlement","paid","burned","claimed"],"note":"The owner settles within SettlementTimeout; after that the provider claims."},{"id":"early-exits","label":"Before expiry","focus":["active","ended-early"],"note":"Only a bucket admin can end a primary agreement before expiry."},{"id":"challenge-guard","label":"Challenge guard","focus":["expired","blocked","settlement"],"note":"An unresolved challenge blocks end_agreement and claim_expired_agreement."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"main-path","label":"Pay path","focus":["quoted","active","expired","settlement","paid"],"note":"From provider-signed terms to payment after expiry."},{"id":"owner-choice","label":"Pay or burn","focus":["settlement","paid","burned","claimed"],"note":"The owner settles within SettlementTimeout. After that anyone calls claim_expired_agreement, which pays the provider."},{"id":"before-expiry","label":"Before expiry","focus":["active","refunded","replaced","expired"],"note":"A refund returns the payment and the agreement stays live. Only a replacement on a virtual provider ends an agreement before expiry."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -203,9 +203,9 @@
         <path d="M 72 112 L 928 112" class="a-default" stroke-width="0.8" stroke-dasharray="3,8"/>
         <text x="72" y="100" class="t-dim" font-size="10" font-weight="600">01 / Agreement</text>
         <path d="M 72 264 L 928 264" class="a-default" stroke-width="0.8" stroke-dasharray="3,8"/>
-        <text x="72" y="252" class="t-dim" font-size="10" font-weight="600">02 / Guard and burn</text>
+        <text x="72" y="252" class="t-dim" font-size="10" font-weight="600">02 / Refund and burn</text>
         <path d="M 72 436 L 928 436" class="a-default" stroke-width="0.8" stroke-dasharray="3,8"/>
-        <text x="72" y="424" class="t-dim" font-size="10" font-weight="600">03 / Admin and provider exits</text>
+        <text x="72" y="424" class="t-dim" font-size="10" font-weight="600">03 / Replacement and claim</text>
 
         <!-- Primary lifecycle rail -->
         <path d="M 154 157 L 748 157" class="a-emphasis" stroke-width="2.2" marker-end="url(#arrowhead-emphasis)"/>
@@ -217,9 +217,9 @@
         <path data-edge-from="settlement" data-edge-to="paid" data-edge-label="owner: end_agreement(Pay)" data-edge-key="3" data-edge-id="pay" data-composition-points="615,157;651,157" d="M 615 157 L 651 157" class="a-emphasis" stroke-width="2" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="settlement" data-edge-to="burned" data-edge-label="owner: end_agreement(Burn)" data-edge-key="4" data-edge-id="burn" data-composition-points="556,188;556,307;647,307" d="M 556 188 L 556 297 Q 556 307 566 307 L 647 307" class="a-security" stroke-width="1.1" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="settlement" data-edge-to="claimed" data-edge-label="after SettlementTimeout: claim" data-edge-key="5" data-edge-id="timeout" data-composition-points="556,188;556,450" d="M 556 188 L 556 450" class="a-default" stroke-width="1.1" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="expired" data-edge-to="blocked" data-edge-label="pending challenge" data-edge-key="6" data-edge-id="hold" data-composition-points="402,188;402,278" d="M 402 188 L 402 278" class="a-security" stroke-width="1.1" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="blocked" data-edge-to="settlement" data-edge-label="challenge resolved" data-edge-key="7" data-edge-id="clear" data-composition-points="465,307;556,307;556,188" d="M 465 307 L 546 307 Q 556 307 556 297 L 556 188" class="a-dashed" stroke-width="1.1" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="active" data-edge-to="ended-early" data-edge-label="admin: end_agreement" data-edge-key="8" data-edge-id="terminate" data-composition-points="248,188;248,479;343,479" d="M 248 188 L 248 469 Q 248 479 258 479 L 343 479" class="a-security" stroke-width="1.1" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="active" data-edge-to="refunded" data-edge-label="refund_agreement" data-edge-key="6" data-edge-id="refund" data-composition-points="248,188;248,307;339,307" d="M 248 188 L 248 297 Q 248 307 258 307 L 339 307" class="a-dashed" stroke-width="1.1" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="refunded" data-edge-to="expired" data-edge-label="duration elapses" data-edge-key="7" data-edge-id="refund-expire" data-composition-points="402,278;402,188" d="M 402 278 L 402 188" class="a-dashed" stroke-width="1.1" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="active" data-edge-to="replaced" data-edge-label="successor activates" data-edge-key="8" data-edge-id="replace" data-composition-points="248,188;248,479;343,479" d="M 248 188 L 248 469 Q 248 479 258 479 L 343 479" class="a-default" stroke-width="1.1" marker-end="url(#arrowhead)"/>
 
         <!-- States -->
         <g id="node-quoted" data-node-id="quoted" data-node-label="Terms Quoted" tabindex="0" role="button" aria-label="Focus Terms Quoted, signed, valid_until, Agreement" aria-pressed="false" data-node-kind="start" data-node-sublabel="signed, valid_until" data-node-context="Agreement">
@@ -287,19 +287,20 @@
           <text data-detail="context" x="710" y="163" class="t-muted" font-size="7" text-anchor="middle">AgreementEnded</text>
         </g>
 
-        <g id="node-blocked" data-node-id="blocked" data-node-label="Settlement Blocked" tabindex="0" role="button" aria-label="Focus Settlement Blocked, AgreementHasPendingChallenge, Guard and burn" aria-pressed="false" data-node-kind="waiting" data-node-sublabel="AgreementHasPendingChallenge" data-node-context="Guard and burn">
-          <title>Settlement Blocked · AgreementHasPendingChallenge · Guard and burn</title>
+        <g id="node-refunded" data-node-id="refunded" data-node-label="Refunded" tabindex="0" role="button" aria-label="Focus Refunded, AgreementRefunded, Refund and burn" aria-pressed="false" data-node-kind="waiting" data-node-sublabel="AgreementRefunded" data-node-tag="live, unpaid" data-node-context="Refund and burn">
+          <title>Refunded · AgreementRefunded · Refund and burn · live, unpaid</title>
           <rect x="339" y="278" width="126" height="58" rx="7" class="c-mask"/>
           <rect x="339" y="278" width="126" height="58" rx="7" class="c-cloud" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="waiting" class="semantic-sigil s-cloud" transform="translate(448 284) scale(0.6875)">
             <path d="M4 2.5h8M4 13.5h8M5 3c0 2.8 2 3.2 3 5-1 1.8-3 2.2-3 5M11 3c0 2.8-2 3.2-3 5 1 1.8 3 2.2 3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="402" y="299" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Settlement Blocked</text>
-          <text data-detail="context" x="402" y="315" class="t-muted" font-size="7" text-anchor="middle">AgreementHasPendingChallenge</text>
+          <text data-node-label="" data-detail-anchor="" x="402" y="299" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Refunded</text>
+          <text data-detail="context" x="402" y="315" class="t-muted" font-size="7" text-anchor="middle">AgreementRefunded</text>
+        <text data-detail="fine" x="402" y="325" class="t-cloud" font-size="7" text-anchor="middle">live, unpaid</text>
         </g>
 
-        <g id="node-burned" data-node-id="burned" data-node-label="Burned" tabindex="0" role="button" aria-label="Focus Burned, burn_percent to Treasury, Guard and burn" aria-pressed="false" data-node-kind="failure" data-node-sublabel="burn_percent to Treasury" data-node-context="Guard and burn">
-          <title>Burned · burn_percent to Treasury · Guard and burn</title>
+        <g id="node-burned" data-node-id="burned" data-node-label="Burned" tabindex="0" role="button" aria-label="Focus Burned, payment to OnBurn, Refund and burn" aria-pressed="false" data-node-kind="failure" data-node-sublabel="payment to OnBurn" data-node-context="Refund and burn">
+          <title>Burned · payment to OnBurn · Refund and burn</title>
           <rect x="647" y="278" width="126" height="58" rx="7" class="c-mask"/>
           <rect x="647" y="278" width="126" height="58" rx="7" class="c-security" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="failure" class="semantic-sigil s-security" transform="translate(756 284) scale(0.6875)">
@@ -307,31 +308,33 @@
             <path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="710" y="299" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Burned</text>
-          <text data-detail="context" x="710" y="315" class="t-muted" font-size="7" text-anchor="middle">burn_percent to Treasury</text>
+          <text data-detail="context" x="710" y="315" class="t-muted" font-size="7" text-anchor="middle">payment to OnBurn</text>
         </g>
 
-        <g id="node-ended-early" data-node-id="ended-early" data-node-label="Ended Early" tabindex="0" role="button" aria-label="Focus Ended Early, PrimaryAgreementEndedEarly, Admin and provider exits" aria-pressed="false" data-node-kind="neutral" data-node-sublabel="PrimaryAgreementEndedEarly" data-node-context="Admin and provider exits">
-          <title>Ended Early · PrimaryAgreementEndedEarly · Admin and provider exits</title>
+        <g id="node-replaced" data-node-id="replaced" data-node-label="Replaced" tabindex="0" role="button" aria-label="Focus Replaced, ReplacementActivated, Replacement and claim" aria-pressed="false" data-node-kind="neutral" data-node-sublabel="ReplacementActivated" data-node-tag="virtual only" data-node-context="Replacement and claim">
+          <title>Replaced · ReplacementActivated · Replacement and claim · virtual only</title>
           <rect x="343" y="450" width="118" height="58" rx="7" class="c-mask"/>
           <rect x="343" y="450" width="118" height="58" rx="7" class="c-external" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="neutral" class="semantic-sigil s-external" transform="translate(444 456) scale(0.6875)">
             <rect x="3" y="3" width="10" height="10" rx="2"/>
             <circle cx="8" cy="8" r="1.2" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="402" y="471" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Ended Early</text>
-          <text data-detail="context" x="402" y="487" class="t-muted" font-size="7" text-anchor="middle">PrimaryAgreementEndedEarly</text>
+          <text data-node-label="" data-detail-anchor="" x="402" y="471" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Replaced</text>
+          <text data-detail="context" x="402" y="487" class="t-muted" font-size="7" text-anchor="middle">ReplacementActivated</text>
+        <text data-detail="fine" x="402" y="497" class="t-muted" font-size="7" text-anchor="middle">virtual only</text>
         </g>
 
-        <g id="node-claimed" data-node-id="claimed" data-node-label="Claimed By Provider" tabindex="0" role="button" aria-label="Focus Claimed By Provider, AgreementExpiredClaimed, Admin and provider exits" aria-pressed="false" data-node-kind="neutral" data-node-sublabel="AgreementExpiredClaimed" data-node-context="Admin and provider exits">
-          <title>Claimed By Provider · AgreementExpiredClaimed · Admin and provider exits</title>
+        <g id="node-claimed" data-node-id="claimed" data-node-label="Claimed" tabindex="0" role="button" aria-label="Focus Claimed, AgreementExpiredClaimed, Replacement and claim" aria-pressed="false" data-node-kind="neutral" data-node-sublabel="AgreementExpiredClaimed" data-node-tag="anyone" data-node-context="Replacement and claim">
+          <title>Claimed · AgreementExpiredClaimed · Replacement and claim · anyone</title>
           <rect x="497" y="450" width="118" height="58" rx="7" class="c-mask"/>
           <rect x="497" y="450" width="118" height="58" rx="7" class="c-external" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="neutral" class="semantic-sigil s-external" transform="translate(598 456) scale(0.6875)">
             <rect x="3" y="3" width="10" height="10" rx="2"/>
             <circle cx="8" cy="8" r="1.2" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="556" y="471" class="t-primary" font-size="9.6" font-weight="600" text-anchor="middle">Claimed By Provider</text>
+          <text data-node-label="" data-detail-anchor="" x="556" y="471" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Claimed</text>
           <text data-detail="context" x="556" y="487" class="t-muted" font-size="7" text-anchor="middle">AgreementExpiredClaimed</text>
+        <text data-detail="fine" x="556" y="497" class="t-muted" font-size="7" text-anchor="middle">anyone</text>
         </g>
 
         <!-- Transition labels -->
@@ -359,17 +362,17 @@
           <rect x="476.5" y="389" width="159" height="16" rx="4" class="c-mask"/>
           <text x="556" y="400" class="t-muted" font-size="8" text-anchor="middle">after SettlementTimeout: claim</text>
         </g>
-        <g data-detail="context" data-edge-from="expired" data-edge-to="blocked" data-edge-label="pending challenge" data-edge-key="6" data-edge-id="hold">
-          <rect x="354.35" y="191" width="95.30000000000001" height="16" rx="4" class="c-mask"/>
-          <text x="402" y="202" class="t-security" font-size="8" text-anchor="middle">pending challenge</text>
+        <g data-detail="context" data-edge-from="active" data-edge-to="refunded" data-edge-label="refund_agreement" data-edge-key="6" data-edge-id="refund">
+          <rect x="274.8" y="258" width="90.4" height="16" rx="4" class="c-mask"/>
+          <text x="320" y="269" class="t-messagebus" font-size="8" text-anchor="middle">refund_agreement</text>
         </g>
-        <g data-detail="context" data-edge-from="blocked" data-edge-to="settlement" data-edge-label="challenge resolved" data-edge-key="7" data-edge-id="clear">
-          <rect x="449.9" y="254" width="100.2" height="16" rx="4" class="c-mask"/>
-          <text x="500" y="265" class="t-messagebus" font-size="8" text-anchor="middle">challenge resolved</text>
+        <g data-detail="context" data-edge-from="refunded" data-edge-to="expired" data-edge-label="duration elapses" data-edge-key="7" data-edge-id="refund-expire">
+          <rect x="411.8" y="227" width="90.4" height="16" rx="4" class="c-mask"/>
+          <text x="457" y="238" class="t-messagebus" font-size="8" text-anchor="middle">duration elapses</text>
         </g>
-        <g data-detail="context" data-edge-from="active" data-edge-to="ended-early" data-edge-label="admin: end_agreement" data-edge-key="8" data-edge-id="terminate">
-          <rect x="257" y="389" width="110" height="16" rx="4" class="c-mask"/>
-          <text x="312" y="400" class="t-security" font-size="8" text-anchor="middle">admin: end_agreement</text>
+        <g data-detail="context" data-edge-from="active" data-edge-to="replaced" data-edge-label="successor activates" data-edge-key="8" data-edge-id="replace">
+          <rect x="141.45" y="472" width="105.10000000000001" height="16" rx="4" class="c-mask"/>
+          <text x="194" y="483" class="t-muted" font-size="8" text-anchor="middle">successor activates</text>
         </g>
 
         <!-- Legend -->
@@ -596,10 +599,11 @@
           <h3>While active</h3>
         </div>
         <ul>
-          <li>&bull; top_up_agreement (owner only) raises max_bytes for the remaining duration, within the provider&#39;s capacity and stake</li>
-          <li>&bull; extend_agreement: anyone if the current price is at or below the locked price, else owner only; fails once expired</li>
-          <li>&bull; set_extensions_blocked lets the provider refuse extensions for one bucket</li>
-          <li>&bull; transfer_agreement_ownership moves the escrow hold to the new owner; the storage deposit and bucket membership stay</li>
+          <li>&bull; The quote contains no price. Each call that binds the owner to the provider&#39;s terms takes expected_version and fails with ProviderVersionMismatch if the provider&#39;s version changed</li>
+          <li>&bull; top_up_agreement (owner only) raises max_bytes for the remaining duration at the current price, within a non-zero max_capacity</li>
+          <li>&bull; extend_agreement (owner only) pays the provider for the elapsed period, holds the payment for additional_duration at the current price and snapshots the provider&#39;s stake again; it fails once the agreement expired</li>
+          <li>&bull; The provider rejects extensions with accepting_extensions = false, or for one bucket with set_extensions_blocked</li>
+          <li>&bull; transfer_agreement_ownership moves the escrow hold to the new owner; a primary agreement&#39;s new owner must be a bucket admin; the storage deposit and bucket membership stay</li>
         </ul>
       </div>
 
@@ -609,23 +613,27 @@
           <h3>Pay or burn</h3>
         </div>
         <ul>
-          <li>&bull; EndAction::Burn { burn_percent } burns that share to Treasury and pays the rest</li>
-          <li>&bull; A burn also charges the owner a governance-set premium; without the funds the burn fails</li>
-          <li>&bull; After SettlementTimeout the provider calls claim_expired_agreement and the owner loses the burn option</li>
+          <li>&bull; EndAction::Pay pays the whole payment_locked to the provider; for a virtual provider, in equal shares to the members the agreement snapshotted</li>
+          <li>&bull; EndAction::Burn sends the whole payment_locked to OnBurn and charges the owner BurnPremium from free balance; without the funds the burn fails</li>
+          <li>&bull; After SettlementTimeout anyone calls claim_expired_agreement; the provider is paid and the owner has forfeited the burn</li>
+          <li>&bull; Settlement removes the agreement record, lowers the provider&#39;s committed_bytes and releases the storage deposit to the depositor</li>
+          <li>&bull; An open challenge blocks none of settlement, refund, extension or replacement activation</li>
+          <li>&bull; From expires_at a primary&#39;s node rejects uploads and commits (403 agreement_expired); once the agreement is removed it answers 403 no_agreement</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div class="card-dot rose"></div>
-          <h3>Early exits and guards</h3>
+          <h3>Refund and replacement</h3>
         </div>
         <ul>
-          <li>&bull; Before expiry only a bucket admin can end an agreement, and only a primary; the full remaining payment is paid or burned</li>
-          <li>&bull; Replica agreements cannot be ended early</li>
-          <li>&bull; AgreementHasPendingChallenge blocks end_agreement, claim_expired_agreement and remove_slashed</li>
-          <li>&bull; Anyone can call remove_slashed; the remaining payment returns to the owner</li>
-          <li>&bull; From expires_at the provider node rejects writes (agreement_expired); once the agreement is removed it rejects every request (no_agreement)</li>
+          <li>&bull; refund_agreement (provider only, before settlement) returns the remaining payment_locked to the owner; the agreement stays live and challengeable until expiry, and settlement then pays and burns nothing</li>
+          <li>&bull; A virtual provider&#39;s refund needs approvals from a seniority majority of its current members</li>
+          <li>&bull; create_replacement (owner only, virtual providers only) stores a pending successor with a new agreement_id and holds the payment for additional_duration</li>
+          <li>&bull; The successor activates at the first checkpoint with k signatures of its members (primary) or the first confirm_replica_sync with activate_replacement (replica); the old members are paid for the elapsed period and the rest of the payment moves to the successor</li>
+          <li>&bull; While a successor is pending, extend_agreement, top_up_agreement and transfer_agreement_ownership fail with ReplacementPending</li>
+          <li>&bull; If the old agreement expires first, the successor does not activate (ReplacementExpired) and its payment returns to the owner</li>
         </ul>
       </div>
     </div>
