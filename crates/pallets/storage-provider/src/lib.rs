@@ -900,9 +900,10 @@ pub mod pallet {
         /// sync.
         SyncTooFrequent,
         /// None of the submitted roots match the bucket's current snapshot or
-        /// its recent root history, or the matched state does not advance
-        /// over the replica's last confirmed sync. Resubmit after the
-        /// bucket's next checkpoint.
+        /// its recent root history, or none is newer than the replica's
+        /// previous sync; submit a root from a newer checkpoint.
+        /// `challenge_replica` returns it for a replica with no confirmed
+        /// sync.
         InvalidSyncRoot,
         /// The sync balance cannot cover one more `sync_price`; top it up with
         /// `top_up_replica_sync_balance`.
@@ -2668,11 +2669,12 @@ pub mod pallet {
 
         /// Replica provider only. Attest, with a signature over `roots`, that
         /// the replica holds the bucket at one of them. If a root matches the
-        /// current snapshot or recent history and that state advances over
-        /// the last confirmed sync, the replica is paid `sync_price` from its
-        /// sync balance. Rate-limited by `min_sync_interval`. Fails with
-        /// `AgreementExpired` once the anchor block reaches the agreement's
-        /// `expires_at`.
+        /// current snapshot or recent history and is newer than the root of
+        /// the previous sync (`InvalidSyncRoot` otherwise), the replica is
+        /// paid `sync_price` from its sync balance. With several matching
+        /// roots, the first one that is newer counts. Rate-limited by
+        /// `min_sync_interval`. Fails with `AgreementExpired` once the anchor
+        /// block reaches the agreement's `expires_at`.
         #[pallet::call_index(50)]
         #[pallet::weight(T::WeightInfo::confirm_replica_sync())]
         pub fn confirm_replica_sync(
@@ -2686,8 +2688,8 @@ pub mod pallet {
             // The replica attests which roots it actually holds by signing
             // the SCALE-encoded `roots` array with its registered key.
             // There is no nonce: a replayed confirmation re-attests the same
-            // roots, and the new-root / sync-interval checks below already
-            // make that a no-op.
+            // roots, and the newer-commitment and sync-interval checks below
+            // reject it.
             Self::verify_signature(&signature, &roots.encode(), &who)?;
 
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
@@ -2727,18 +2729,11 @@ pub mod pallet {
                         ensure!(anchor_block >= min_next_block, Error::<T>::SyncTooFrequent);
                     }
 
-                    let matched = Self::find_matching_root(&bucket, &roots)?;
-
-                    // Pay only for catching up with a newer state. Every
-                    // matched root is a canonical state the checkpoint rule
-                    // ordered, so `moves_forward_from` rejects the same state
-                    // and any older one still kept in `historical_roots`.
-                    if let Some(record) = last_sync {
-                        ensure!(
-                            matched.commitment.moves_forward_from(&record.commitment),
-                            Error::<T>::InvalidSyncRoot
-                        );
-                    }
+                    let matched = Self::find_matching_root(
+                        &bucket,
+                        &roots,
+                        last_sync.as_ref().map(|record| &record.commitment),
+                    )?;
 
                     // Pay for sync
                     ensure!(

@@ -1220,3 +1220,50 @@ fn confirm_replica_sync_pays_for_a_deletion_that_keeps_the_end() {
         assert_eq!(replica_sync_balance(bucket_id, 2), 480);
     });
 }
+
+/// With several roots submitted, an older match in an earlier position does
+/// not hide a newer match in a later one.
+#[test]
+fn confirm_replica_sync_skips_an_older_match_for_a_newer_one() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, older, current) = bucket_with_an_older_historical_root();
+
+        // The replica first confirms the older state.
+        let mut roots = [None; 7];
+        roots[1] = Some(older.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+
+        // A state newer than the snapshot's predecessor, published in a later
+        // historical position than the older one.
+        let newer = Commitment {
+            mmr_root: H256::repeat_byte(0x03),
+            start_seq: current.start_seq,
+            leaf_count: current.leaf_count + 1,
+        };
+        Buckets::<Test>::mutate(bucket_id, |bucket| {
+            bucket.as_mut().unwrap().historical_roots[1] = (1, newer);
+        });
+
+        run_to_block(14);
+        let mut roots = [None; 7];
+        roots[1] = Some(older.mmr_root);
+        roots[2] = Some(newer.mmr_root);
+        assert_ok!(StorageProvider::confirm_replica_sync(
+            RuntimeOrigin::signed(2),
+            bucket_id,
+            roots,
+            sign_sync_roots(2, &roots),
+        ));
+        assert_eq!(replica_sync_balance(bucket_id, 2), 480);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert!(matches!(
+            agreement.role,
+            ProviderRole::Replica { last_sync: Some(record), .. } if record.commitment == newer
+        ));
+    });
+}
