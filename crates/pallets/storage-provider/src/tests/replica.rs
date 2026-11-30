@@ -1079,12 +1079,12 @@ fn bucket_with_two_checkpoints(
     register_provider(3, 200);
     setup_provider_with_replicas(2, 200);
     let bucket_id = setup_agreement(3, 1, 50, 200);
-    let older = Commitment {
+    let first = Commitment {
         mmr_root: H256::repeat_byte(0x01),
         start_seq: 0,
         leaf_count: 5,
     };
-    let current = Commitment {
+    let second = Commitment {
         mmr_root: H256::repeat_byte(0x02),
         start_seq: 0,
         leaf_count: 10,
@@ -1093,15 +1093,15 @@ fn bucket_with_two_checkpoints(
     assert_ok!(StorageProvider::checkpoint(
         RuntimeOrigin::signed(1),
         bucket_id,
-        older,
-        sign_commitment(bucket_id, older, &[3]),
+        first,
+        sign_commitment(bucket_id, first, &[3]),
     ));
     System::set_block_number(second_block);
     assert_ok!(StorageProvider::checkpoint(
         RuntimeOrigin::signed(1),
         bucket_id,
-        current,
-        sign_commitment(bucket_id, current, &[3]),
+        second,
+        sign_commitment(bucket_id, second, &[3]),
     ));
     setup_replica_agreement(
         2,
@@ -1115,7 +1115,7 @@ fn bucket_with_two_checkpoints(
             sync_price: 10,
         },
     );
-    (bucket_id, older, current)
+    (bucket_id, first, second)
 }
 
 fn replica_sync_balance(bucket_id: u64, provider: u64) -> u64 {
@@ -1283,7 +1283,7 @@ fn confirm_replica_sync_skips_an_older_match_for_a_newer_one() {
 /// No submitted root is newer than the last sync: the snapshot match and the
 /// historical match are both skipped.
 #[test]
-fn confirm_replica_sync_rejects_roots_that_are_all_not_newer() {
+fn confirm_replica_sync_rejects_when_no_root_is_newer() {
     new_test_ext().execute_with(|| {
         let (bucket_id, older, current) = bucket_with_an_older_historical_root();
 
