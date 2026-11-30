@@ -901,7 +901,7 @@ pub mod pallet {
         SyncTooFrequent,
         /// None of the submitted roots match the bucket's current snapshot or
         /// its recent root history, or none is newer than the replica's
-        /// previous sync; submit a root from a newer checkpoint.
+        /// previous sync; submit a published root from a newer checkpoint.
         /// `challenge_replica` returns it for a replica with no confirmed
         /// sync.
         InvalidSyncRoot,
@@ -2669,7 +2669,7 @@ pub mod pallet {
 
         /// Replica provider only. Attest, with a signature over `roots`, that
         /// the replica holds the bucket at one of them. If a root matches the
-        /// current snapshot or recent history and is newer than the root of
+        /// current snapshot or recent history and is newer than the state of
         /// the previous sync (`InvalidSyncRoot` otherwise), the replica is
         /// paid `sync_price` from its sync balance. With several matching
         /// roots, the first one that is newer counts. Rate-limited by
@@ -2688,8 +2688,8 @@ pub mod pallet {
             // The replica attests which roots it actually holds by signing
             // the SCALE-encoded `roots` array with its registered key.
             // There is no nonce: a replayed confirmation re-attests the same
-            // roots, and the newer-commitment and sync-interval checks below
-            // reject it.
+            // roots. It is paid only if the sync interval has passed and one
+            // of those roots is newer than the last sync.
             Self::verify_signature(&signature, &roots.encode(), &who)?;
 
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
