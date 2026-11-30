@@ -1954,8 +1954,9 @@ impl<T: Config> Pallet<T> {
     /// **Matching logic:**
     /// The chain checks positions in order: current snapshot first, then historical
     /// positions 0-5. The first position where the replica's claimed root matches
-    /// the on-chain root is used. This means replicas are credited for the most
-    /// recent state they've synced to, even if they also have older roots.
+    /// the on-chain root and the on-chain commitment advances over
+    /// `last_sync.commitment` is used. This means replicas are credited for the
+    /// most recent state they've synced to, even if they also have older roots.
     /// 
     /// **Rate limiting:**
     /// Two checks prevent excessive sync confirmations:
