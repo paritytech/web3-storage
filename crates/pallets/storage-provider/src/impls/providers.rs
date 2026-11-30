@@ -3,7 +3,6 @@
 use crate::*;
 use frame_support::pallet_prelude::*;
 use frame_support::traits::Consideration;
-use sp_runtime::traits::CheckedMul;
 
 impl<T: Config> Pallet<T> {
     /// Reject any path that would create a new commitment for a
@@ -43,13 +42,8 @@ impl<T: Config> Pallet<T> {
             );
 
             // Validate stake backs declared capacity
-            use sp_runtime::traits::SaturatedConversion;
-            let capacity_as_balance: BalanceOf<T> = settings.max_capacity.saturated_into();
-            let required_stake = T::MinStakePerByte::get()
-                .checked_mul(&capacity_as_balance)
-                .ok_or(Error::<T>::ArithmeticOverflow)?;
             ensure!(
-                stake >= required_stake,
+                stake >= Self::required_stake_for_bytes(settings.max_capacity)?,
                 Error::<T>::InsufficientStakeForCapacity
             );
         }

@@ -288,18 +288,7 @@ fn extend_agreement_with_higher_sync_price_is_owner_only() {
         setup_provider_with_replicas(2, 200);
         register_provider(3, 200);
         let bucket_id = setup_agreement(3, 1, 50, 200);
-        setup_replica_agreement(
-            2,
-            1,
-            bucket_id,
-            50,
-            200,
-            ReplicaTerms {
-                sync_balance: 100,
-                min_sync_interval: 10,
-                sync_price: 10,
-            },
-        );
+        setup_replica_agreement(2, 1, bucket_id, 50, 200, replica_params());
 
         // At the unchanged sync price a non-owner can still extend.
         assert_ok!(StorageProvider::extend_agreement(

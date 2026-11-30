@@ -2260,7 +2260,6 @@ pub mod pallet {
                 // Update snapshot
                 snapshot.primary_signers = primary_signers;
 
-                // No event when nothing changed.
                 if !added_providers.is_empty() {
                     Self::deposit_event(Event::BucketCheckpointed {
                         bucket_id,
@@ -2753,7 +2752,6 @@ pub mod pallet {
                         ensure!(anchor_block >= min_next_block, Error::<T>::SyncTooFrequent);
                     }
 
-                    // Must be newer than the last synced commitment.
                     let matched = Self::find_matching_root(
                         &bucket,
                         &roots,
