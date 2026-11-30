@@ -1619,7 +1619,7 @@ pub mod pallet {
             // Update provider committed_bytes
             Providers::<T>::mutate(&provider, |maybe_provider| {
                 if let Some(info) = maybe_provider {
-                    Self::release_bytes(info, agreement.max_bytes);
+                    Self::subtract_committed_bytes(info, agreement.max_bytes);
                 }
             });
 
@@ -1800,72 +1800,68 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            let provider_info =
-                Providers::<T>::get(&provider).ok_or(Error::<T>::ProviderNotFound)?;
-            Self::ensure_provider_active(&provider_info)?;
+            Providers::<T>::try_mutate(&provider, |maybe_provider| -> DispatchResult {
+                let provider_info = maybe_provider
+                    .as_mut()
+                    .ok_or(Error::<T>::ProviderNotFound)?;
+                Self::ensure_provider_active(provider_info)?;
 
-            StorageAgreements::<T>::try_mutate(
-                bucket_id,
-                &provider,
-                |maybe_agreement| -> DispatchResult {
-                    let agreement = maybe_agreement
-                        .as_mut()
-                        .ok_or(Error::<T>::AgreementNotFound)?;
-
-                    ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
-
-                    let anchor_block = Self::current_anchor_block();
-                    let remaining_duration = if anchor_block < agreement.expires_at {
-                        agreement.expires_at.saturating_sub(anchor_block)
-                    } else {
-                        return Err(Error::<T>::AgreementExpired.into());
-                    };
-
-                    // Capacity and stake check and the counter update, on
-                    // the same provider record.
-                    Providers::<T>::try_mutate(&provider, |maybe_provider| {
-                        let info = maybe_provider
+                StorageAgreements::<T>::try_mutate(
+                    bucket_id,
+                    &provider,
+                    |maybe_agreement| -> DispatchResult {
+                        let agreement = maybe_agreement
                             .as_mut()
-                            .ok_or(Error::<T>::ProviderNotFound)?;
-                        Self::commit_bytes(info, additional_bytes)
-                    })?;
+                            .ok_or(Error::<T>::AgreementNotFound)?;
 
-                    // Calculate payment for additional bytes over remaining duration
-                    let payment = Self::calculate_payment(
-                        provider_info.settings.price_per_byte,
-                        additional_bytes,
-                        remaining_duration,
-                    )?;
+                        ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
 
-                    ensure!(payment <= max_payment, Error::<T>::PaymentExceedsMax);
+                        let anchor_block = Self::current_anchor_block();
+                        let remaining_duration = if anchor_block < agreement.expires_at {
+                            agreement.expires_at.saturating_sub(anchor_block)
+                        } else {
+                            return Err(Error::<T>::AgreementExpired.into());
+                        };
 
-                    // Owner-gated above, so `who == agreement.owner`; routed
-                    // through `hold_payment_from` anyway so every escrow in
-                    // the pallet reaches the owner by the same rule.
-                    Self::hold_payment_from(&who, &agreement.owner, payment)?;
+                        Self::add_committed_bytes(provider_info, additional_bytes)?;
 
-                    // Update agreement
-                    let new_max_bytes = agreement
-                        .max_bytes
-                        .checked_add(additional_bytes)
-                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                        // Calculate payment for additional bytes over remaining duration
+                        let payment = Self::calculate_payment(
+                            provider_info.settings.price_per_byte,
+                            additional_bytes,
+                            remaining_duration,
+                        )?;
 
-                    agreement.max_bytes = new_max_bytes;
-                    agreement.payment_locked = agreement
-                        .payment_locked
-                        .checked_add(&payment)
-                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                        ensure!(payment <= max_payment, Error::<T>::PaymentExceedsMax);
 
-                    Self::deposit_event(Event::AgreementToppedUp {
-                        bucket_id,
-                        provider: provider.clone(),
-                        amount: payment,
-                        new_max_bytes,
-                    });
+                        // Owner-gated above, so `who == agreement.owner`; routed
+                        // through `hold_payment_from` anyway so every escrow in
+                        // the pallet reaches the owner by the same rule.
+                        Self::hold_payment_from(&who, &agreement.owner, payment)?;
 
-                    Ok(())
-                },
-            )
+                        // Update agreement
+                        let new_max_bytes = agreement
+                            .max_bytes
+                            .checked_add(additional_bytes)
+                            .ok_or(Error::<T>::ArithmeticOverflow)?;
+
+                        agreement.max_bytes = new_max_bytes;
+                        agreement.payment_locked = agreement
+                            .payment_locked
+                            .checked_add(&payment)
+                            .ok_or(Error::<T>::ArithmeticOverflow)?;
+
+                        Self::deposit_event(Event::AgreementToppedUp {
+                            bucket_id,
+                            provider: provider.clone(),
+                            amount: payment,
+                            new_max_bytes,
+                        });
+
+                        Ok(())
+                    },
+                )
+            })
         }
 
         /// Transfer the agreement to `new_owner` (current owner only). The

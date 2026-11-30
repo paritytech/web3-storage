@@ -73,7 +73,7 @@ impl<T: Config> Pallet<T> {
         // Update provider stats
         Providers::<T>::mutate(provider, |maybe_provider| {
             if let Some(provider_info) = maybe_provider {
-                Self::release_bytes(provider_info, agreement.max_bytes);
+                Self::subtract_committed_bytes(provider_info, agreement.max_bytes);
                 provider_info.stats.lifetime_revenue = provider_info
                     .stats
                     .lifetime_revenue
@@ -348,14 +348,18 @@ impl<T: Config> Pallet<T> {
             terms.max_bytes >= provider_info.settings.min_agreement_bytes,
             Error::<T>::MaxBytesBelowMinimum
         );
+        // `insert_agreement` repeats this check when it writes the counter.
+        // Checking here returns a capacity or stake error before the payment
+        // hold can fail.
         Self::ensure_can_commit_bytes(provider_info, terms.max_bytes)?;
         Ok(())
     }
 
     /// Adds `additional_bytes` to the provider's `committed_bytes` after the
-    /// checks of `ensure_can_commit_bytes`. Every raise of `committed_bytes`
-    /// goes through here, so the check and the write use the same record.
-    pub(crate) fn commit_bytes(
+    /// checks of `ensure_can_commit_bytes`. Every extrinsic that raises
+    /// `committed_bytes` uses this, so the check and the write use the same
+    /// record.
+    pub(crate) fn add_committed_bytes(
         provider_info: &mut ProviderInfo<T>,
         additional_bytes: u64,
     ) -> DispatchResult {
@@ -366,9 +370,10 @@ impl<T: Config> Pallet<T> {
 
     /// Subtracts the `max_bytes` of a removed agreement from the provider's
     /// `committed_bytes`. The counter is the sum of the provider's agreements,
-    /// so an underflow is a bug: it fails debug builds and tests, and
-    /// saturates in production so the agreement can still be removed.
-    pub(crate) fn release_bytes(provider_info: &mut ProviderInfo<T>, bytes: u64) {
+    /// so an underflow is a bug: it panics when debug assertions are enabled.
+    /// Otherwise it logs an error and sets the counter to 0, so the agreement
+    /// can still be removed.
+    pub(crate) fn subtract_committed_bytes(provider_info: &mut ProviderInfo<T>, bytes: u64) {
         provider_info.committed_bytes = provider_info
             .committed_bytes
             .defensive_saturating_sub(bytes);
@@ -433,14 +438,15 @@ impl<T: Config> Pallet<T> {
         let expires_at = anchor_block.saturating_add(terms.duration);
 
         Providers::<T>::try_mutate(provider, |maybe_provider| -> DispatchResult {
-            if let Some(p) = maybe_provider {
-                Self::commit_bytes(p, terms.max_bytes)?;
-                p.stats.agreements_total = p.stats.agreements_total.saturating_add(1);
-                p.stats.total_bytes_committed = p
-                    .stats
-                    .total_bytes_committed
-                    .saturating_add(terms.max_bytes);
-            }
+            let p = maybe_provider
+                .as_mut()
+                .ok_or(Error::<T>::ProviderNotFound)?;
+            Self::add_committed_bytes(p, terms.max_bytes)?;
+            p.stats.agreements_total = p.stats.agreements_total.saturating_add(1);
+            p.stats.total_bytes_committed = p
+                .stats
+                .total_bytes_committed
+                .saturating_add(terms.max_bytes);
             Ok(())
         })?;
 

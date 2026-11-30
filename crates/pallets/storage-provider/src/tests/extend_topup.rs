@@ -297,6 +297,17 @@ fn top_up_agreement_fails_payment_exceeds_max() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "Defensive failure")]
+fn subtract_committed_bytes_panics_on_underflow() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let mut provider = Providers::<Test>::get(2).unwrap();
+        StorageProvider::subtract_committed_bytes(&mut provider, 1);
+    });
+}
+
+#[test]
 fn extend_agreement_fails_after_expiry() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
