@@ -11,7 +11,7 @@
 
 | Version | Changes |
 |---------|---------|
-| 2.9 | Virtual providers, and the rework of stake, agreements, signatures, checkpoints and challenges they need; Layer-0 hashing, MMR proofs and the provider API specified in detail.<br>**Virtual providers:** a group of physical providers acts as one provider. Commitments need a threshold of member signatures, each agreement snapshots the members it holds liable, a failure slashes the signers, and the group governs itself by seniority. Replacement agreements swap members without downtime. **Read**: [Virtual Provider Extension](./001-virtual-provider-extension.md).<br>**Stake and agreements:** stake can change; each agreement snapshots the stake it was made at, and open challenges keep it locked. Quotes carry no price; the client pins the provider's terms with `expected_version`. Only the owner extends an agreement, a provider can refund, and slashed and burned funds go to configurable handlers. **Read**: "Provider Stake", "Storage Agreements" here; impl "Changeable Stake", "Term Pinning", "Replacement agreements".<br>**Signatures and checkpoints:** every provider signature names its agreement and the chain; calls accept several provider signatures, as virtual providers need; checkpoints count signed slots instead of providers, and an appending checkpoint proves that it extends the previous state. **Read**: impl `CommitmentPayload`, `checkpoint`, "Commit".<br>**MMR and hashing:** each hash kind has its own prefix, the MMR root binds its range, the leaf format drops `total_size`, and proofs carry only hashes. **Read**: "MMR Commitments" here; impl "Hash Prefixes", "MMR Leaf", "MMR Proof".<br>**Provider API:** providers store only canonical chunk trees; the client names the state a commit builds on and computes the result itself, so the provider returns only signatures; a new primary catches up from an empty MMR; MMR reads and pruning are specified. **Read**: impl "Off-Chain: Provider Node API", "Commit", "Storage Model".<br>**Challenges:** a challenge stores everything its resolution needs and names its leaf by sequence number, so agreements and payments continue while it is open; the challenge deposit is fixed and duplicate responses are free; a challenge on a deleted bucket settles as a cancellation; `challenge_offchain` accepts only leaves past the snapshot's end, and only an off-chain challenge can be answered with `Superseded`; a provider may challenge itself, and only members can challenge a private bucket's primary. **Read**: "The Challenge Game" here; impl "Challenge Protocol", comment "Who may challenge" in "Extrinsics".<br>**Replicas and buckets:** a replica sync must advance the state; bucket members move to their own map, and only the last member can delete a bucket. **Read**: impl `confirm_replica_sync`, `BucketMembers`, `delete_bucket`.<br>**Removed:** provider-initiated checkpoints, on-chain provider discovery, `remove_slashed` and some calls and runtime APIs; some calls and events are renamed. **Read**: impl "Runtime API", "Events". |
+| 2.9 | Virtual providers, and the rework of stake, agreements, signatures, checkpoints and challenges they need; Layer-0 hashing, MMR proofs and the provider API specified in detail.<br>**Virtual providers:** a group of physical providers acts as one provider. Commitments need a threshold of member signatures, each agreement snapshots the members it holds liable, a failure slashes the signers, and the group governs itself by seniority. Replacement agreements swap members without downtime. **Read**: [Virtual Provider Extension](./001-virtual-provider-extension.md).<br>**Stake and agreements:** stake can change; each agreement snapshots the stake it was made at, and open challenges keep it locked. Quotes carry no price; the client pins the provider's terms with `expected_version`. Only the owner extends an agreement, a provider can refund, and slashed and burned funds go to configurable handlers. **Read**: "Provider Stake", "Storage Agreements" here; impl "Changeable Stake", "Term Pinning", "Replacement agreements".<br>**Signatures and checkpoints:** every provider signature names its agreement and the chain; calls accept several provider signatures, as virtual providers need; checkpoints count signed slots instead of providers, and an appending checkpoint proves that it extends the previous state. **Read**: impl `CommitmentPayload`, `checkpoint`, "Commit".<br>**MMR and hashing:** each hash kind has its own prefix, the MMR root binds its range, the leaf format drops `total_size`, and proofs carry only hashes. **Read**: "MMR Commitments" here; impl "Hash Prefixes", "MMR Leaf", "MMR Proof".<br>**Provider API:** providers store only canonical chunk trees; the client names the state a commit builds on and computes the result itself, so the provider returns only signatures; a new primary catches up from an empty MMR; MMR reads and pruning are specified; small refinements of the node's errors and read limits. **Read**: impl "Off-Chain: Provider Node API", "Commit", "Storage Model", "Authentication & RBAC".<br>**Challenges:** a challenge stores everything its resolution needs and names its leaf by sequence number, so agreements and payments continue while it is open; the challenge deposit is fixed and duplicate responses are free; a challenge on a deleted bucket settles as a cancellation; `challenge_offchain` accepts only leaves past the snapshot's end, and only an off-chain challenge can be answered with `Superseded`; a provider may challenge itself, and only members can challenge a private bucket's primary. **Read**: "The Challenge Game" here; impl "Challenge Protocol", comment "Who may challenge" in "Extrinsics".<br>**Replicas and buckets:** a replica sync must advance the state; a replica accepts no writes, commits or deletes; bucket members move to their own map, and only the last member can delete a bucket. **Read**: impl "Adding a replica provider", `confirm_replica_sync`, `BucketMembers`, `delete_bucket`.<br>**Removed:** provider-initiated checkpoints, on-chain provider discovery, `remove_slashed`, the Reader exemption for the provider's own account, and some calls and runtime APIs; some calls and events are renamed. **Read**: impl "Runtime API", "Events", "Authentication & RBAC". |
 | 2.8 | Introduced storage deposits and `delete_bucket`. |
 | 2.7 | Layer-0 read access spelled out: bucket-bound reads gate at Reader on primaries; hash-keyed lookups (`/node`, `/read`, `/chunk_proof`, `/fetch_nodes`) take a bucket id but are **capability reads** — possession of the hash grants the bytes, with the enumeration surfaces gated; operator self-read allowance. **Read**: "Read access at Layer 0" under Bucket Visibility & Access. |
 | 2.6 | Chunk tree fixed: a binary RFC 9162 Merkle tree over 256 KiB chunks (only the last chunk is shorter), chunk and node hashes with different prefixes, no padding, chunk count derived from the leaf's `data_size`, empty data rejected, a `chunk_index` at or beyond the chunk count answered with the leaf alone. `MmrLeaf` starts with `leaf_version`, which defines the leaf's fields, `CHUNK_SIZE` and the tree shape. Proofs carry only hashes: `MmrProof { leaf, items }` with `polkadot-ckb-merkle-mountain-range` as the reference implementation and the leaf position taken from the challenge, a chunk proof is the sibling list, `GET /mmr_proof` returns `items` and `GET /chunk_proof` a sibling list. **Read**: "Content-Addressed Chunks", "MMR Commitments"; "Hash Prefixes", "Chunk Tree", "MMR Leaf", "MMR Proof", `POST /commit`, `GET /mmr_proof`, `GET /chunk_proof` and `verify_challenge_response` in [Implementation Details](./scalable-web3-storage-implementation.md). |
@@ -426,8 +426,8 @@ membership of any role confers the authorized challenger tier, see
 [The Challenge Game](#the-challenge-game)).
 
 **Replicas always serve everyone—visibility concerns primaries only.** For a
-replica, `private` changes nothing except where it syncs from (other replicas
-or any data holder, instead of the primaries). Deliberate: this is the source
+replica, `private` changes nothing except where it syncs from (other replicas,
+instead of the primaries). Deliberate: this is the source
 of the anti-censorship guarantee below.
 
 **`private` is access control, not confidentiality.** The chain cannot observe
@@ -483,30 +483,23 @@ hashes are not a read capability.
 Gating hash-keyed reads at Reader would need per-bucket storage, or an index
 of each node's buckets over a shared store.
 
-Two serving allowances follow from roles, not membership: a **replica** serves
-every read to everyone (the rule above — visibility binds primaries only), and
-a provider's **own account** passes any Reader check on its own node — the
-operator already has the disk, and provider accounts are never members, so its
-tooling (fetching its own proofs to answer a challenge) has no other identity.
-Neither grants writes.
-
 #### No on-chain gate on replica creation
 
 The obvious rule—reject a replica agreement unless a sync source exists (bucket
 public, or a replica already there)—is deliberately absent, for three reasons:
 
-1. **The chain cannot see the sources.** Chunks self-verify against the
-   committed MMR root, so any data holder can seed a replica, by sync or by
-   push—the client itself, an ex-replica, a stranger who fetched while public.
+1. **The chain cannot see whether a source serves.** A replica syncs from the
+   bucket's primaries or other replicas, and the chain cannot tell whether any
+   of them will serve it.
    On-chain agreements are a poor proxy: the rule would reject fulfillable
    agreements and admit doomed ones (the one listed replica may be dead, or
    expire tomorrow).
 2. **It would help the censor.** Private bucket, last replica agreement
    expires: new replicas forbidden forever—by the chain itself.
 3. **Fulfillability is the funder's business.** The client pays, submits the
-   provider-signed terms last, and alone knows the sourcing plan (it may push
-   the data itself). Client software should warn when no source is visible
-   on-chain (private, zero replicas).
+   provider-signed terms last, and alone knows the sourcing plan. Client
+   software should warn when no source is visible on-chain (private, zero
+   replicas).
 
 A born-private bucket is thus the strongest privacy configuration not because
 anything forbids replicas, but because no honest source for one exists—and if

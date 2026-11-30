@@ -3,7 +3,7 @@
 /**
  * PAPI-based integration test for web3-storage.
  *
- * Single-script orchestration of the end-to-end Layer 0 flow:
+ * Single-script orchestration of the end-to-end storage flow:
  *  1. Setup provider, bucket, and agreement (on-chain)
  *  2. Upload data to the provider (HTTP) and verify it
  *  3. Submit two challenges and respond to both
@@ -220,7 +220,7 @@ async function main() {
     const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, client);
     console.log("  Checkpoint mmr_root:", ck.mmr_root);
     console.log("  Checkpoint leaf_count:", ck.leaf_count);
-    await submitClientCheckpoint(api, client, provider, bucketId, ck);
+    await submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }]);
     console.log("  Checkpoint submitted");
 
     console.log("\n=== Step 6: On-chain checkpoint challenge ===");

@@ -3,37 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scalable Web3 Storage</title>
-<meta name="description" content="Architecture and workflow diagrams for Scalable Web3 Storage, and a guide for dApp developers.">
+<title>Capacity - Scalable Web3 Storage</title>
+<meta name="description" content="Capacity protocol diagrams and dApp developer guide.">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
 <main>
 <header class="top">
-  <h1>Scalable Web3 Storage</h1>
+  <h1>Capacity - Scalable Web3 Storage</h1>
   <p class="lede">
-    Storage providers lock stake and store bucket data off-chain. Clients read and write directly with providers,
-    and use the chain for setup, checkpoints and disputes. Every page here is derived from the design documents
-    <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage.md">scalable-web3-storage.md</a> (v2.6),
-    <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage-implementation.md">scalable-web3-storage-implementation.md</a> and
-    <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/001-virtual-provider-extension.md">001-virtual-provider-extension.md</a>.
-    Where a page and the design disagree, the design is correct.
+    Diagrams derived from the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage.md">protocol design</a>,
+    the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/scalable-web3-storage-implementation.md">technical specification</a>
+    and the <a href="https://github.com/paritytech/web3-storage/blob/dev/docs/design/001-virtual-provider-extension.md">virtual provider extension</a>;
+    where they disagree, the design is correct. Building a client: <a href="dapp-guide.html">dApp guide</a>.
   </p>
-  <div class="audiences">
-    <a class="audience" href="#diagrams">
-      <h2>Protocol developers</h2>
-      <p>Sixteen diagrams in five forms (architecture, workflow, sequence, data flow, lifecycle): providers, buckets, agreements, on-chain state, funds, commitments, replica sync, challenges, settlement and virtual providers.</p>
-      <span class="go">Diagrams below</span>
-    </a>
-    <a class="audience" href="dapp-guide.html">
-      <h2>dApp developers</h2>
-      <p>How to store and read data from an application: create a bucket, get a provider quote, upload, commit, checkpoint, read, verify, and what each step costs.</p>
-      <span class="go">Open the dApp guide</span>
-    </a>
-  </div>
 </header>
-
-<div id="diagrams"></div>
 
 <h2 class="group">Overview</h2>
 <div class="grid">
@@ -126,7 +110,7 @@
   <a class="card" href="12-challenge-protocol.html">
     <div class="head"><span class="num">12</span><span class="kind">workflow</span></div>
     <h3>Challenge protocol</h3>
-    <p>The three challenge modes, the private-bucket gate, the response window, the three valid responses, and who pays what on each outcome.</p>
+    <p>The three challenge modes, the private-bucket gate, the response window, the four response types, and who pays what on each outcome.</p>
     <span class="src">Design: The Challenge Game. Implementation: Challenge Protocol; Verification; Extrinsics (challenges); Changeable Stake; Transaction extension for raced calls. Virtual providers: Challenges</span>
   </a>
   <a class="card" href="13-challenge-sequence.html">

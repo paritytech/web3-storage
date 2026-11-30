@@ -134,9 +134,13 @@ signs a checkpoint while the old one is still bound.
    funding and interval) off-chain and signs them
 2. Anyone calls `add_replica_provider` with the signed terms on an
    existing bucket → `StorageAgreement` created with `ProviderRole::Replica`
-3. Replica syncs data autonomously from primaries, other replicas, or any data
-   holder willing to push it (everything is content-addressed and self-verifying)
-4. Replica calls `confirm_replica_sync` on-chain → receives per-sync payment, becomes challengeable
+3. Replica syncs data autonomously from primaries or other replicas. It
+   accepts no commits or deletes and never signs a `CommitmentPayload`.
+   Implementations or future versions may let the agreement owner upload the
+   data of a checkpointed state, to recover a replica when no other sync
+   source is left. This document does not specify such an upload
+4. Once the replica stores the whole state, it calls `confirm_replica_sync`
+   on-chain → receives per-sync payment, becomes challengeable
 
 **Binding contract:**
 
@@ -153,6 +157,8 @@ When `expires_at` is reached:
 2. Client calls `end_agreement` with pay/burn decision within settlement window
 3. Provider is no longer bound to store data, except while a challenge it must answer is open (see "Off-Chain: Provider Node API")
 4. Provider won't be included in future checkpoints
+5. For the provider node's answers after expiry and after removal, see
+   "Authentication & RBAC", Rules
 
 **Bucket without providers:** ending the last agreement removes the provider
 from `bucket.primary_providers` and deletes the agreement, not the bucket.
@@ -523,9 +529,10 @@ pub struct ProviderSettings<T: Config> {
     /// sets it and could misreport it. No stake check is tied to it, nor to
     /// `committed_bytes` (see "Stake vs. capacity").
     pub max_capacity: u64,
-    /// Minimum `max_bytes` per agreement, primary or replica. `0` means no
-    /// minimum. Redeem calls reject `terms.max_bytes` below this value.
-    pub min_bytes: u64,
+    /// Smallest agreement size, in bytes, that the provider accepts, for
+    /// primary and replica agreements. `0` means no minimum. Redeem calls
+    /// reject `terms.max_bytes` below this value.
+    pub min_agreement_bytes: u64,
 }
 
 /// Monotonically increasing bucket ID counter. Ensures stable, unique IDs.
@@ -825,7 +832,7 @@ pub enum ProviderRole<T: Config> {
     },
 }
 
-/// Defined in `storage_primitives`.
+/// Defined in the pallet.
 pub struct ReplicaSyncRecord<BlockNumber> {
     /// Commitment the replica confirmed (root + covered range).
     pub commitment: Commitment,
@@ -928,7 +935,7 @@ pub type NextChallengeIndex<T: Config> =
 
 /// Challenge identifier combining deadline and index.
 /// Keyed by deadline so expiry is checkable from the id alone.
-/// Defined in `storage_primitives`, generic over `BlockNumber`.
+/// Defined in the pallet, generic over `BlockNumber`.
 pub struct ChallengeId<BlockNumber> {
     /// Block by which provider must respond
     pub deadline: BlockNumber,
@@ -1877,8 +1884,8 @@ impl<T: Config> Pallet<T> {
     /// - If `max_capacity > 0`: must be `>= committed_bytes`
     ///   (`CapacityBelowCommitted`). `max_capacity` is a self-declared *advisory*
     ///   ceiling only.
-    /// - If `max_capacity > 0`: `min_bytes` must be `<= max_capacity`
-    ///   (`MinBytesExceedsMaxCapacity`).
+    /// - If `max_capacity > 0`: `min_agreement_bytes` must be `<= max_capacity`
+    ///   (`MinAgreementBytesExceedsMaxCapacity`).
     /// - Bumps `version` iff `price_per_byte` or `replica_sync_price` increased
     ///   (`None` → `Some` counts as an increase). Other settings (durations,
     ///   capacity, `accepting_*`) are checked directly against a quote's
@@ -2133,7 +2140,7 @@ impl<T: Config> Pallet<T> {
     // - the provider must be registered with `stake >= MinProviderStake`
     //   (`StakeBelowMinimum`), within its duration bounds, and the added `terms.max_bytes` must fit
     //   its declared capacity (`CapacityExceeded`)
-    // - `terms.max_bytes` must be `>= settings.min_bytes` (`MaxBytesBelowMinimum`)
+    // - `terms.max_bytes` must be `>= settings.min_agreement_bytes` (`MaxBytesBelowMinimum`)
     //
     // Payment `provider.settings.price_per_byte * terms.max_bytes *
     // terms.duration` is held on the owner. The price is read from the
@@ -2600,6 +2607,8 @@ impl<T: Config> Pallet<T> {
     ///   leaf of an earlier canonical MMR is below the new `start_seq`
     ///   (`Deleted`).
     ///
+    /// The call rejects any other commitment (`SnapshotNotForward`).
+    ///
     /// Every checkpoint, an identical one included, meets the signature rules
     /// on its own and replaces the snapshot's `primary_signers`.
     /// A bucket without a snapshot counts as an empty MMR at `start_seq` 0
@@ -2612,7 +2621,8 @@ impl<T: Config> Pallet<T> {
     /// A primary prunes deleted data only once a deletion checkpoint is
     /// on-chain. For a replica, see "Commitment liability".
     /// A commitment with `leaf_count` above 2^48 does not decode (`LeafCount`).
-    /// For frozen buckets: start_seq must equal frozen_start_seq (append only).
+    /// For frozen buckets: start_seq must equal frozen_start_seq (append only;
+    /// `SnapshotViolatesFrozen` otherwise).
     pub fn checkpoint(
         origin: OriginFor<T>,
         bucket_id: BucketId,
@@ -3093,9 +3103,10 @@ Endpoints that take an `agreement_id` (`/commit`, `/commitment`,
 `/checkpoint-signature`, `/delete`) accept only the node's primary agreements
 for the bucket that have not expired, a pending successor of a primary
 agreement included. A pending successor counts as expired once its old
-agreement has expired, because it can no longer activate. Any other
-`agreement_id`, a replica agreement or an expired agreement included, fails
-with `unknown_agreement`. A replica proves its state only through
+agreement has expired, because it can no longer activate. An expired primary
+agreement of the node fails with `403 agreement_expired`, a replica agreement
+of the node with `403 not_primary`. Any other `agreement_id` fails with
+`unknown_agreement`. A replica proves its state only through
 `confirm_replica_sync` (`ReplicaSyncPayload`). The reads it uses to sync take
 no `agreement_id` ("Replica Sync API"). For a virtual provider, the collection round uses the
 snapshot and `k` of the named agreement.
@@ -3105,6 +3116,8 @@ primary or replica, or while a challenge it must answer is open (against its
 provider, or with this node in the challenge's `virtual_liability.snapshot`).
 A challenge on a deleted bucket needs no answer.
 An agreement exists from creation until it settles, also after it expires.
+The node builds its challenge responses from its local storage and does not
+use this API for them.
 
 ### Authentication & RBAC
 
@@ -3121,7 +3134,7 @@ The provider node verifies an sr25519 signature locally. It resolves the
 caller's role via a TTL-cached point read of the chain's
 `BucketMembers(bucket_id, caller)` entry.
 
-Three Reader-level exemptions, all resolved from the same cached lookup:
+Two Reader-level exemptions, both resolved from the same cached lookup:
 
 - **Public buckets** serve every bucket-bound read anonymously.
 - **Replica-held buckets**: when one of the node's agreements for the bucket
@@ -3130,18 +3143,12 @@ Three Reader-level exemptions, all resolved from the same cached lookup:
   gates primaries only (design doc, "Bucket Visibility & Access"). Resolved
   from those agreements' `StorageAgreements` entries, cached and invalidated
   alongside the membership entries.
-- **Operator self-auth**: a request signed by the node's *own* provider
-  account passes any Reader check. Provider accounts are never bucket
-  members, and the operator can read the node's disk anyway; this is what
-  lets the provider's own tooling (e.g. the dashboard building a challenge
-  response) fetch `/mmr_proof` on a private bucket. It never grants Writer
-  or Admin.
 
 **Hash-keyed reads are capability reads.** `GET /node`, `GET /read`,
 `GET /chunk_proof` and `POST /fetch_nodes` are keyed by a blake2-256 hash or
 data root and take a `bucket_id`. They serve only chunks and chunk-tree
-nodes. The node answers 404 `bucket_not_found` for a bucket it does not store,
-and serves the rest without authentication, because the node store might be a
+nodes. The node answers 403 `no_agreement` for a bucket it has no agreement
+on, and serves the rest without authentication, because the node store might be a
 single content-addressed namespace with cross-bucket dedup, so the node cannot
 tell whether a hash belongs to the named bucket. Possession of the hash is the
 capability. This might be reconsidered in future versions. Hashes of private data are unguessable, and every enumeration
@@ -3182,6 +3189,18 @@ Rules:
   delay. If a refetch then fails, the cached entries are served for up to
   `--auth-max-stale` (default 5 minutes) before the request is refused with
   `503 membership_unavailable`.
+- Every endpoint that takes a `bucket_id` requires this node to have an
+  agreement on the bucket, otherwise `403 no_agreement`. On a bucket where the
+  node has primary agreements, `PUT /node` also requires one of them to be
+  unexpired, otherwise `403 agreement_expired`; for the endpoints that take an
+  `agreement_id`, see the `agreement_id` paragraph in "Off-Chain: Provider
+  Node API". Until the node has read the anchor block from the chain it cannot
+  check expiry, so the endpoints that check it answer
+  `503 chain_state_not_ready`.
+- On a bucket where the node has only a replica agreement, `PUT /node`,
+  `POST /commit` and `POST /delete` answer `403 not_primary`, whatever the
+  `agreement_id`. This document does not specify owner uploads to a replica
+  ("Adding a replica provider", step 3).
 - A member whose `Role` the provider cannot decode is not authorized — the
   lookup fails rather than falling back to a lesser role.
 
@@ -3224,6 +3243,14 @@ Response (400 Bad Request):
 { "error": "chunk_too_large", "size": 300000, "max": 262144 }
 { "error": "children_missing", "missing": ["0xchild2..."] }
 { "error": "non_canonical_node" }         // accepts_internal is false
+
+Response (403 Forbidden):
+{ "error": "no_agreement", "details": { "bucket_id": 1234 } }
+// the node has no storage agreement on this bucket, so it has no quota for it
+{ "error": "agreement_expired", "details": { "bucket_id": 1234 } }
+// every primary agreement of this node on the bucket reached expires_at, so it takes no more writes
+{ "error": "not_primary" }
+// the node has only a replica agreement on this bucket (see Authentication & RBAC)
 
 Response (507 Insufficient Storage):
 { "error": "quota_exceeded", "used": 1000000, "max": 1000000 }
@@ -3355,10 +3382,15 @@ Response (200 OK):
 }
 
 Response (400 Bad Request):
-{ "error": "unknown_agreement" }                // agreement_id not accepted ("Off-Chain: Provider Node API")
+{ "error": "unknown_agreement" }                // not an agreement of this node for the bucket ("Off-Chain: Provider Node API")
 { "error": "unknown_base" }                     // no stored peaks for base, base is not a prefix of the snapshot's MMR the provider stores, and base is not the empty MMR at the snapshot's start_seq
 { "error": "root_not_found", "missing": ["0xroot2..."] }
 { "error": "unsupported_leaf_version", "supported": [1] }
+
+Response (403 Forbidden):
+{ "error": "no_agreement", "details": { "bucket_id": 1234 } }
+{ "error": "agreement_expired", "details": { "bucket_id": 1234 } }
+{ "error": "not_primary" }
 
 Response (409 Conflict):
 { "error": "base_superseded" }   // result's start_seq differs from the snapshot's, the snapshot is not a prefix of a result at least as long, or the result is shorter than the current snapshot and the provider stores the snapshot
@@ -3481,11 +3513,24 @@ Read Chunks
 ───────────
 GET /read?bucket_id=1&data_root=0x...&offset=0&length=2097152
 
-Capability read: keyed by data root, unauthenticated; 404 for a bucket the
-node does not store (see Authentication & RBAC).
+Capability read: keyed by data root, unauthenticated; 403 `no_agreement` for a
+bucket the node has no agreement on (see Authentication & RBAC).
+
+Returns the whole chunks that cover offset..offset + length, each with its
+proof. Every chunk except the last has the leaf version's `CHUNK_SIZE` bytes.
+The provider builds the response in memory and limits it (by default 4 MiB or
+1024 chunks in the reference node). `start_chunk` is the index of the first
+returned chunk, `chunk_count` the provider's count of chunks under the data
+root.
+
+The client takes the chunk count from the leaf's data_size, not from
+chunk_count, checks each proof against data_root, and continues from the byte
+after the last returned chunk.
 
 Response:
 {
+  "start_chunk": 0,
+  "chunk_count": 12,
   "chunks": [
     { "hash": "0xabc...", "data": "<base64>", "proof": [...] },
     ...
@@ -3556,8 +3601,8 @@ Download Node
 ─────────────
 GET /node?bucket_id=1&hash=0x...
 
-Capability read: keyed by hash, unauthenticated. 404 for a bucket the node
-does not store (see Authentication & RBAC).
+Capability read: keyed by hash, unauthenticated. 403 `no_agreement` for a
+bucket the node has no agreement on (see Authentication & RBAC).
 
 Response (200 OK), a chunk:
 { "hash": "0xabc...", "data": "<base64 encoded>" }
@@ -3584,7 +3629,12 @@ Response:
 }
 
 Response (400 Bad Request):
-{ "error": "unknown_agreement" }   // agreement_id not accepted ("Off-Chain: Provider Node API")
+{ "error": "unknown_agreement" }   // not an agreement of this node for the bucket ("Off-Chain: Provider Node API")
+
+Response (403 Forbidden):
+{ "error": "no_agreement", "details": { "bucket_id": 1234 } }
+{ "error": "agreement_expired", "details": { "bucket_id": 1234 } }
+{ "error": "not_primary" }
 
 Note: The returned signatures cover a `CommitmentPayload` with the **real**
 `leaf_count`, so they can back a bound `challenge_offchain` — the pallet
@@ -3623,6 +3673,11 @@ Response (400 Bad Request):
   // the provider's state is behind the snapshot: prev_start_seq > start_seq,
   // or equal start_seq and prev_leaf_count > leaf_count
 
+Response (403 Forbidden):
+{ "error": "no_agreement", "details": { "bucket_id": 1234 } }
+{ "error": "agreement_expired", "details": { "bucket_id": 1234 } }
+{ "error": "not_primary" }
+
 Response (409 Conflict):
 { "error": "not_prefix" }
   // same start_seq, but the snapshot is not a prefix of the provider's MMR
@@ -3641,8 +3696,7 @@ signatures and the proof against its commitment.
 Get MMR Proof
 ─────────────
 GET /mmr_proof?bucket_id=1234&mmr_root=0x...&leaf_index=5
-Authorization: Web3Storage <...>       # Reader; the provider's own account
-                                       # also passes (operator self-auth)
+Authorization: Web3Storage <...>       # Reader (anonymous on public buckets)
 
 The proof is against the MMR with root `mmr_root`. The root binds
 `start_seq` and `leaf_count`, so it names one commitment. `leaf_index` is the
@@ -3661,8 +3715,8 @@ Get Chunk Proof
 ───────────────
 GET /chunk_proof?bucket_id=1&data_root=0x...&chunk_index=3
 
-Capability read: keyed by data root, unauthenticated; 404 for a bucket the
-node does not store.
+Capability read: keyed by data root, unauthenticated; 403 `no_agreement` for a
+bucket the node has no agreement on.
 
 Response:
 {
@@ -3707,6 +3761,9 @@ Response (400 Bad Request):
 
 Response (403 Forbidden):
 { "error": "not_admin" }
+{ "error": "no_agreement", "details": { "bucket_id": 1234 } }
+{ "error": "agreement_expired", "details": { "bucket_id": 1234 } }
+{ "error": "not_primary" }
 
 Response (409 Conflict):
 { "error": "bucket_frozen" }
@@ -3864,8 +3921,8 @@ Fetch Nodes (batched, for sync)
 ───────────────────────────────
 POST /fetch_nodes
 
-Capability read: keyed by hash, unauthenticated. 404 for a bucket the node
-does not store (see Authentication & RBAC).
+Capability read: keyed by hash, unauthenticated. 403 `no_agreement` for a
+bucket the node has no agreement on (see Authentication & RBAC).
 
 Request:
 {
@@ -4439,16 +4496,16 @@ can succeed: a challenge response — a provider racing its challenger's
 `cancel_challenge`, or two members of a virtual provider — and a replica sync
 confirmation, which any snapshotted member of a virtual replica may submit for
 the same round. A response carries a chunk of up to 256 KiB, so its fee is
-dominated by length. Today both would be included and both charged:
+dominated by length. Without a check both would be included and both charged:
 transaction validity does not consult pallet state, and a dispatch that fails
 still pays. A runtime `TransactionExtension` (the `CheckNonce` pattern) handles
 both:
 
 - `respond_to_challenge { challenge_id, .. }`: `validate` fails with `Stale` if
-  the challenge does not exist and with `BadSigner` if the signer is not an
-  eligible responder — the challenged provider, or for a virtual provider a
-  member of the challenge's `virtual_liability.snapshot`. Otherwise
-  `provides: [challenge_id]`.
+  the challenge does not exist or the anchor block is past its deadline, and
+  with `BadSigner` if the signer is not an eligible responder — the challenged
+  provider, or for a virtual provider a member of the challenge's
+  `virtual_liability.snapshot`. Otherwise `provides: [challenge_id]`.
 - `confirm_replica_sync { bucket_id, provider, activate_replacement, roots, .. }`:
   `Stale` if there is no replica agreement, if `activate_replacement` is set
   and none is pending, if `min_sync_interval` has not elapsed since
@@ -4495,3 +4552,7 @@ garbage; for a sync only the provider or a snapshotted member can take the tag
   exceptional: burn, not pay, and only when the bucket is at capacity. Not
   in the design today; the pallet still has `RemovalReason::AdminTerminated`
   and an early-termination path in `end_agreement`, to be removed.
+- **Discovering owner uploads to a replica.** A client cannot tell whether a
+  replica accepts uploads from the agreement owner ("Adding a replica
+  provider", step 3) before it tries. Options: a feature list in `GET /info`,
+  or the feature discovery of the session protocol (#94).

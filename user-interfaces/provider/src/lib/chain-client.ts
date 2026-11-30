@@ -234,6 +234,7 @@ export interface OnChainProviderSettings {
   replicaSyncPrice: bigint | null
   acceptingExtensions: boolean
   maxCapacity: bigint
+  minAgreementBytes: bigint
 }
 
 export interface OnChainAgreement {
@@ -277,7 +278,7 @@ export interface OnChainChallenge {
   chunkIndex: number
   mmrRoot: string
   startSeq: number
-  status: 'pending' | 'responded' | 'slashed' | 'expired'
+  status: 'pending' | 'responded' | 'slashed' | 'expired' | 'cancelled'
   challengeType?: 'offchain' | 'checkpoint' | 'unknown'
   // Optional: event payloads don't carry the tier, only storage entries do.
   authorized?: boolean
@@ -343,6 +344,7 @@ export async function getProviderData(
     replicaSyncPrice: s.replica_sync_price ?? null,
     acceptingExtensions: s.accepting_extensions,
     maxCapacity: s.max_capacity,
+    minAgreementBytes: s.min_agreement_bytes,
   }
   return { info, settings }
 }
@@ -553,6 +555,7 @@ export async function submitUpdateSettings(
       replica_sync_price: settings.replicaSyncPrice ?? undefined,
       accepting_extensions: settings.acceptingExtensions,
       max_capacity: settings.maxCapacity,
+      min_agreement_bytes: settings.minAgreementBytes,
     },
   })
   await submit(tx, signer, 'Update settings', onProgress)
@@ -720,6 +723,27 @@ export function subscribeToChallengeEvents(
     },
     error: (err) => console.error('ChallengeSlashed subscription error:', err),
   })
+  const cancelled = a.event.StorageProvider.ChallengeCancelled.watch().subscribe({
+    next: ({ events }) => {
+      for (const { payload } of events) {
+        if (!isSameAddress(payload.provider, address)) continue
+        onChallenge({
+          id: Number(payload.challenge_id.index),
+          bucketId: Number(payload.bucket_id),
+          challenger: payload.challenger,
+          provider: address,
+          leafIndex: 0,
+          chunkIndex: 0,
+          mmrRoot: '',
+          startSeq: 0,
+          status: 'cancelled',
+          createdAt: 0,
+          deadline: Number(payload.challenge_id.deadline),
+        })
+      }
+    },
+    error: (err) => console.error('ChallengeCancelled subscription error:', err),
+  })
   // Avoid "unused" warning on c since the function captured it for closure-
   // visibility purposes in case future changes need raw client access.
   void c
@@ -727,5 +751,6 @@ export function subscribeToChallengeEvents(
     created.unsubscribe()
     defended.unsubscribe()
     slashed.unsubscribe()
+    cancelled.unsubscribe()
   }
 }
