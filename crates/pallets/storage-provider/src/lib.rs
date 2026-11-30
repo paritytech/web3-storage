@@ -1067,9 +1067,8 @@ pub mod pallet {
         /// Lock more stake for the calling provider. Stake caps the bytes and
         /// capacity a provider may commit to.
         ///
-        /// Fails if the resulting stake is below `MinProviderStake`
-        /// (`InsufficientStake`) or below `MinStakePerByte` times the
-        /// provider's committed bytes (`InsufficientStakeForBytes`).
+        /// Fails with `InsufficientStake` if the resulting stake is below
+        /// `MinProviderStake`.
         #[pallet::call_index(1)]
         #[pallet::weight(T::WeightInfo::add_stake())]
         pub fn add_stake(origin: OriginFor<T>, amount: BalanceOf<T>) -> DispatchResult {
@@ -1091,7 +1090,6 @@ pub mod pallet {
                     provider.stake >= T::MinProviderStake::get(),
                     Error::<T>::InsufficientStake
                 );
-                Self::ensure_stake_backs_bytes(provider.stake, provider.committed_bytes)?;
 
                 Self::hold_stake(&who, amount)?;
 

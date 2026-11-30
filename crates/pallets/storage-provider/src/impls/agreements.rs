@@ -400,26 +400,16 @@ impl<T: Config> Pallet<T> {
             );
         }
 
-        Self::ensure_stake_backs_bytes(provider_info.stake, new_committed)?;
-
-        Ok(new_committed)
-    }
-
-    /// `InsufficientStakeForBytes` unless `stake` is at least
-    /// `MinStakePerByte × bytes`.
-    pub(crate) fn ensure_stake_backs_bytes(stake: BalanceOf<T>, bytes: u64) -> DispatchResult {
+        let bytes_as_balance: BalanceOf<T> = new_committed.saturated_into();
+        let required_stake = T::MinStakePerByte::get()
+            .checked_mul(&bytes_as_balance)
+            .ok_or(Error::<T>::ArithmeticOverflow)?;
         ensure!(
-            stake >= Self::required_stake_for_bytes(bytes)?,
+            provider_info.stake >= required_stake,
             Error::<T>::InsufficientStakeForBytes
         );
-        Ok(())
-    }
 
-    /// `MinStakePerByte × bytes`.
-    pub(crate) fn required_stake_for_bytes(bytes: u64) -> Result<BalanceOf<T>, DispatchError> {
-        T::MinStakePerByte::get()
-            .checked_mul(&bytes.saturated_into())
-            .ok_or(Error::<T>::ArithmeticOverflow.into())
+        Ok(new_committed)
     }
 
     /// Deletes the agreement record and releases its storage deposit to the

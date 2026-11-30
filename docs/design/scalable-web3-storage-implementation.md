@@ -1245,11 +1245,10 @@ impl<T: Config> Pallet<T> {
     /// Stake can only increase; to withdraw stake, use `deregister_provider`.
     /// Higher stake improves stake/bytes ratio, allowing more agreements.
     /// 
-    /// The resulting stake must be at least `MinProviderStake` and at least
-    /// `MinStakePerByte` × committed bytes. A slashed provider (zero stake)
-    /// cannot make its stake non-zero with a top-up below these minimums. A
-    /// top-up that meets them still makes `remove_slashed` fail
-    /// (`ProviderNotSlashed`).
+    /// The resulting stake must be at least `MinProviderStake`, so a slashed
+    /// provider (zero stake) cannot make its stake non-zero with a smaller
+    /// top-up. A top-up that reaches `MinProviderStake` still makes
+    /// `remove_slashed` fail (`ProviderNotSlashed`).
     /// 
     /// Parameters:
     /// - `amount`: Additional stake to lock
