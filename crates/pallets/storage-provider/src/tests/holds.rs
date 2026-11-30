@@ -174,8 +174,7 @@ fn third_party_extension_escrows_on_the_owner() {
         // The invariant check agrees, and settlement can now actually pay out.
         assert_ok!(StorageProvider::do_try_state());
         let provider_before = Balances::free_balance(2);
-        // The extension re-based the agreement, so settle within the window
-        // that starts at the *new* expiry, not the original one.
+        // The settlement window starts at the extended expiry.
         run_to_block(after.expires_at + 1);
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
@@ -306,14 +305,14 @@ fn extend_after_top_up_cannot_settle_more_than_the_escrow() {
             .unwrap()
             .payment_locked;
 
-        // A mid-flight top-up raises max_bytes without back-paying elapsed
-        // time, so the raw elapsed payment later exceeds payment_locked.
+        // The top-up payment covers blocks 60..100. The extension below pays
+        // the provider a share of payment_locked computed over blocks 0..100.
         run_to_block(60);
         assert_ok!(StorageProvider::top_up_agreement(
             RuntimeOrigin::signed(1),
             bucket_a,
             2,
-            30,
+            3,
             10_000,
         ));
         let locked_a = StorageAgreements::<Test>::get(bucket_a, 2)
@@ -330,8 +329,12 @@ fn extend_after_top_up_cannot_settle_more_than_the_escrow() {
             10_000,
         ));
 
-        // The provider earned at most what agreement A had escrowed…
-        assert_eq!(Balances::free_balance(2), provider_free_before + locked_a);
+        // The provider earned 99/100 of agreement A's payment_locked, rounded
+        // down (2120 * 99 / 100 = 2098.8)…
+        assert_eq!(
+            Balances::free_balance(2),
+            provider_free_before + locked_a * 99 / 100
+        );
         // …and the hold still matches the bookkeeping, B's escrow intact.
         let after = StorageAgreements::<Test>::get(bucket_a, 2).unwrap();
         assert_eq!(

@@ -4,25 +4,213 @@ use super::*;
 use storage_primitives::EndAction;
 
 #[test]
-fn extend_agreement_works() {
+fn extend_agreement_adds_the_duration_to_the_expiry() {
     new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        let bucket_id = setup_agreement(2, 1, 50, 100);
-        let agreement_before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
 
-        // Extend by 50 blocks
+        run_to_block(before.started_at + 40);
         assert_ok!(StorageProvider::extend_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
             2,
             50,
-            10000 // generous max_payment
+            10_000
         ));
 
-        let agreement_after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
-        // New expires_at = current_block + additional_duration
-        // Current block is 0, so new expires_at = 0 + 50 = 50
-        assert!(agreement_after.expires_at > agreement_before.started_at);
+        let after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(after.expires_at, before.expires_at + 50);
+        // The escrow pays the remaining term once: 60 blocks left of the old
+        // term plus the 50 added, at 10 bytes and price 1.
+        assert_eq!(after.payment_locked, 10 * (60 + 50));
+    });
+}
+
+#[test]
+fn extend_agreement_fails_zero_duration() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+
+        // Account 4 has no role on the bucket.
+        assert_noop!(
+            StorageProvider::extend_agreement(RuntimeOrigin::signed(4), bucket_id, 2, 0, 0),
+            Error::<Test>::DurationTooShort
+        );
+    });
+}
+
+#[test]
+fn extend_agreement_fails_expiry_overflow() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+
+        assert_noop!(
+            StorageProvider::extend_agreement(RuntimeOrigin::signed(1), bucket_id, 2, u64::MAX, 0),
+            Error::<Test>::ArithmeticOverflow
+        );
+    });
+}
+
+#[test]
+fn extend_agreement_applies_duration_limits_to_the_remaining_term() {
+    new_test_ext().execute_with(|| {
+        register_provider_with_settings(
+            2,
+            200,
+            ProviderSettings {
+                min_duration: 100,
+                max_duration: 120,
+                accepting_primary: true,
+                ..Default::default()
+            },
+        );
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let started_at = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .started_at;
+        let extend = |additional_duration| {
+            StorageProvider::extend_agreement(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                2,
+                additional_duration,
+                10_000,
+            )
+        };
+
+        // 100 blocks remain: 21 more are above the maximum of 120.
+        assert_noop!(extend(21), Error::<Test>::DurationTooLong);
+
+        // 70 blocks remain: 29 more are below the minimum of 100, 50 more
+        // are exactly the maximum.
+        run_to_block(started_at + 30);
+        assert_noop!(extend(29), Error::<Test>::DurationTooShort);
+        assert_ok!(extend(50));
+    });
+}
+
+#[test]
+fn extend_agreement_counts_as_extended_only_for_the_owner() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let extended = || Providers::<Test>::get(2).unwrap().stats.agreements_extended;
+
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(5),
+            bucket_id,
+            2,
+            50,
+            10_000
+        ));
+        assert_eq!(extended(), 0);
+
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            50,
+            10_000
+        ));
+        assert_eq!(extended(), 1);
+    });
+}
+
+#[test]
+fn consecutive_extensions_pay_each_elapsed_period_once() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        let started_at = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .started_at;
+        let provider_free_before = Balances::free_balance(2);
+
+        run_to_block(started_at + 40);
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            50,
+            10_000
+        ));
+        run_to_block(started_at + 80);
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            20,
+            10_000
+        ));
+
+        // 80 blocks elapsed at 10 bytes and price 1.
+        assert_eq!(Balances::free_balance(2), provider_free_before + 10 * 80);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(agreement.expires_at, started_at + 100 + 50 + 20);
+        assert_eq!(agreement.payment_locked, 10 * (100 + 50 + 20 - 80));
+        assert_eq!(
+            held(HoldReason::AgreementPayment, 1),
+            agreement.payment_locked
+        );
+        assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
+#[test]
+fn extension_at_a_higher_price_pays_later_periods_by_share_of_the_escrow() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        let started_at = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .started_at;
+        assert_ok!(StorageProvider::update_provider_settings(
+            RuntimeOrigin::signed(2),
+            ProviderSettings {
+                price_per_byte: 10,
+                accepting_primary: true,
+                ..Default::default()
+            }
+        ));
+
+        // At the higher price only the owner extends.
+        run_to_block(started_at + 10);
+        assert_noop!(
+            StorageProvider::extend_agreement(RuntimeOrigin::signed(5), bucket_id, 2, 10, 10_000),
+            Error::<Test>::NotAgreementOwner
+        );
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            10,
+            10_000
+        ));
+        // 90 blocks paid at price 1 plus 10 blocks paid at price 10.
+        let locked = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .payment_locked;
+        assert_eq!(locked, 900 + 1000);
+
+        // The agreement now records price 10, so any account extends. The
+        // provider receives 19/100 of `payment_locked`: 19 of the 100 blocks
+        // of the term elapsed. It does not receive 19 blocks at price 10.
+        run_to_block(started_at + 29);
+        let provider_free_before = Balances::free_balance(2);
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(5),
+            bucket_id,
+            2,
+            1,
+            10_000
+        ));
+        assert_eq!(
+            Balances::free_balance(2),
+            provider_free_before + locked * 19 / 100
+        );
     });
 }
 
@@ -129,35 +317,6 @@ fn extend_agreement_fails_payment_too_low() {
                 1 // way too low
             ),
             Error::<Test>::PaymentExceedsMax
-        );
-    });
-}
-
-#[test]
-fn extend_agreement_fails_duration_too_short() {
-    new_test_ext().execute_with(|| {
-        register_provider_with_settings(
-            2,
-            200,
-            ProviderSettings {
-                min_duration: 50,
-                max_duration: 1000,
-                accepting_primary: true,
-                accepting_extensions: true,
-                ..Default::default()
-            },
-        );
-        let bucket_id = setup_agreement(2, 1, 50, 100);
-
-        assert_noop!(
-            StorageProvider::extend_agreement(
-                RuntimeOrigin::signed(1),
-                bucket_id,
-                2,
-                10, // below min_duration of 50
-                10000
-            ),
-            Error::<Test>::DurationTooShort
         );
     });
 }
