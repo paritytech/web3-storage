@@ -137,6 +137,23 @@ fn extend_checkpoint_works_after_initial_checkpoint() {
             Default::default(),
         ));
         assert!(System::events().is_empty());
+
+        // The same holds when every submitted signer is already recorded.
+        let signers = || {
+            Buckets::<Test>::get(bucket_id)
+                .unwrap()
+                .snapshot
+                .unwrap()
+                .primary_signers
+        };
+        let signers_before = signers();
+        assert_ok!(StorageProvider::extend_checkpoint(
+            RuntimeOrigin::signed(9),
+            bucket_id,
+            sign_commitment(bucket_id, commitment, &[2]),
+        ));
+        assert!(System::events().is_empty());
+        assert_eq!(signers(), signers_before);
     });
 }
 
