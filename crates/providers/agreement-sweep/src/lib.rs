@@ -6,14 +6,13 @@
 //! The chain read is abstracted behind [`AgreementSource`]; the provider node
 //! supplies the implementation.
 
-use provider_events::{BlockEvent, BlockEventRx};
+use provider_events::{run_on_resubscribe, BlockEventRx};
 use provider_storage::StorageBackend;
 use provider_types::ChainClientError;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::BucketId;
-use tokio::sync::broadcast::error::RecvError;
 
 /// Delay before retrying a failed sweep. Equals the chain-state coordinator's
 /// reconnect delay: the usual cause of a failure is the chain not being
@@ -103,38 +102,36 @@ pub async fn sweep(
 /// [`SWEEP_RETRY_DELAY`], and call `on_swept` after each successful sweep.
 /// Returns when the event channel closes.
 pub async fn catch_up(
-    mut events: BlockEventRx,
+    events: BlockEventRx,
     storage: Arc<dyn StorageBackend>,
     source: Arc<dyn AgreementSource>,
     on_swept: impl Fn(&SweepReport) + Send + 'static,
 ) {
-    loop {
-        match events.recv().await {
-            Ok(BlockEvent::Resubscribed { .. }) | Err(RecvError::Lagged(_)) => {}
-            Ok(_) => continue,
-            Err(RecvError::Closed) => return,
-        }
-        loop {
-            match sweep(storage.as_ref(), source.as_ref()).await {
-                Ok(report) => {
-                    tracing::info!(
-                        anchor_block = report.anchor_block,
-                        created = ?report.created,
-                        existing = ?report.existing,
-                        expired = ?report.expired,
-                        orphaned = ?report.orphaned,
-                        "agreement sweep done"
-                    );
-                    on_swept(&report);
-                    break;
-                }
+    let on_swept = &on_swept;
+    run_on_resubscribe(events, SWEEP_RETRY_DELAY, || {
+        let storage = storage.clone();
+        let source = source.clone();
+        async move {
+            let report = match sweep(storage.as_ref(), source.as_ref()).await {
+                Ok(report) => report,
                 Err(e) => {
                     tracing::warn!("agreement sweep failed, retrying: {e}");
-                    tokio::time::sleep(SWEEP_RETRY_DELAY).await;
+                    return Err(());
                 }
-            }
+            };
+            tracing::info!(
+                anchor_block = report.anchor_block,
+                created = ?report.created,
+                existing = ?report.existing,
+                expired = ?report.expired,
+                orphaned = ?report.orphaned,
+                "agreement sweep done"
+            );
+            on_swept(&report);
+            Ok(())
         }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]

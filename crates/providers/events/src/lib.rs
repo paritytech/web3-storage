@@ -9,7 +9,10 @@
 //! bootstrap scan on every (re)subscribe) covers anything missed.
 
 use sp_runtime::AccountId32;
+use std::future::Future;
+use std::time::Duration;
 use storage_primitives::BucketId;
+use tokio::sync::broadcast::error::RecvError;
 
 /// Broadcast-channel capacity. Events per 6s block are few; coordinators
 /// that lag behind this many events fall back to a bootstrap scan.
@@ -75,4 +78,28 @@ pub enum BlockEvent {
     /// is unaffected; only the membership cache needs to react, by
     /// distrusting every cached bucket.
     MembershipScopeUnknown { at_block: u32 },
+}
+
+/// Run `pass` on every [`BlockEvent::Resubscribed`] and on lag, retrying a
+/// failed pass after `retry_delay`. Returns when the event channel closes.
+///
+/// For a worker whose only job is a bootstrap pass. Workers that also handle
+/// single events, commands or a safety-net interval have their own loop.
+pub async fn run_on_resubscribe<Fut, E>(
+    mut events: BlockEventRx,
+    retry_delay: Duration,
+    mut pass: impl FnMut() -> Fut,
+) where
+    Fut: Future<Output = Result<(), E>>,
+{
+    loop {
+        match events.recv().await {
+            Ok(BlockEvent::Resubscribed { .. }) | Err(RecvError::Lagged(_)) => {}
+            Ok(_) => continue,
+            Err(RecvError::Closed) => return,
+        }
+        while pass().await.is_err() {
+            tokio::time::sleep(retry_delay).await;
+        }
+    }
 }
