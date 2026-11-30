@@ -8,6 +8,7 @@
 //! `provider-http` crate. This crate runs it together with the chain-facing
 //! coordinators.
 
+pub mod agreement_sweep;
 pub(crate) mod chain_connection;
 pub(crate) mod chain_follower;
 pub mod challenge_proofs;

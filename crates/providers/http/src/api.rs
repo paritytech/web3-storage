@@ -9,6 +9,7 @@ use crate::types::*;
 use crate::ProviderState;
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
+    http::StatusCode,
     middleware::{from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
@@ -72,10 +73,12 @@ pub fn create_router(state: Arc<ProviderState>) -> Router {
         _ => CorsLayer::permissive(),
     };
 
-    Router::new()
-        // Health and info
+    // Answered while the node is still catching up with the chain.
+    let ungated = Router::new()
         .route("/health", get(health))
-        .route("/info", get(info))
+        .route("/info", get(info));
+
+    let gated = Router::new()
         .route("/stats", get(stats))
         // Node operations
         .route("/node", get(get_node).put(upload_node))
@@ -107,10 +110,26 @@ pub fn create_router(state: Arc<ProviderState>) -> Router {
         // Replica sync status
         .route("/replica/historical_roots", get(get_historical_roots))
         .route("/replica/sync_status", get(get_replica_sync_status))
+        .layer(from_fn_with_state(state.clone(), require_caught_up));
+
+    ungated
+        .merge(gated)
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
         .layer(TraceLayer::new_for_http())
         .layer(cors)
         .with_state(state)
+}
+
+/// Reject every request until the node has caught up with the chain.
+async fn require_caught_up(
+    State(state): State<Arc<ProviderState>>,
+    request: Request,
+    next: Next,
+) -> Result<Response, Error> {
+    if !state.is_caught_up() {
+        return Err(Error::ProviderSyncing);
+    }
+    Ok(next.run(request).await)
 }
 
 async fn rate_limit_by_ip_middleware(
@@ -157,11 +176,19 @@ async fn store_uploaded_node(
 // Health and Info
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "healthy".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-    })
+async fn health(State(state): State<Arc<ProviderState>>) -> (StatusCode, Json<HealthResponse>) {
+    let (code, status) = if state.is_caught_up() {
+        (StatusCode::OK, "healthy")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "syncing")
+    };
+    (
+        code,
+        Json(HealthResponse {
+            status: status.to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        }),
+    )
 }
 
 async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
@@ -175,6 +202,7 @@ async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
             deregistering: provider_registration_info
                 .as_ref()
                 .is_some_and(|info| info.deregister_at.is_some()),
+            caught_up: state.is_caught_up(),
         },
         provider_registration_info,
     })

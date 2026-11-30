@@ -1,7 +1,7 @@
 name: Wait for provider health
 description: >-
-  Poll a storage-provider-node /health endpoint until it responds with a valid
-  JSON status, or time out.
+  Poll a storage-provider-node /health endpoint until it reports status
+  "healthy", or time out.
 
 inputs:
   url:
@@ -33,7 +33,7 @@ runs:
       run: |
         echo "Waiting for ${LABEL} provider (${URL})..."
         for i in $(seq 1 "$ATTEMPTS"); do
-          if curl -s "${URL}/health" | jq -e '.status' > /dev/null 2>&1; then
+          if curl -s "${URL}/health" | jq -e '.status == "healthy"' > /dev/null 2>&1; then
             echo "${LABEL} provider is healthy (attempt $i)"
             break
           fi

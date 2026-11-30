@@ -70,6 +70,101 @@ async fn test_health_endpoint() {
     assert!(body["version"].is_string());
 }
 
+/// Signing provider that has not caught up with the chain yet.
+async fn syncing_server() -> TestServer {
+    TestServer::start_syncing(|deps| {
+        ProviderState::with_seed(deps, common::PROVIDER_SEED).expect("//Alice is a valid SURI")
+    })
+    .await
+}
+
+#[tokio::test]
+async fn syncing_node_answers_503_provider_syncing_on_every_gated_route() {
+    let server = syncing_server().await;
+    let requests = [
+        server.client.put(server.url("/node")),
+        server.client.get(server.url("/node")),
+        server.client.get(server.url("/read")),
+        server.client.post(server.url("/negotiate")),
+        server.client.get(server.url("/stats")),
+    ];
+
+    for request in requests {
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body["error"], "provider_syncing");
+    }
+}
+
+#[tokio::test]
+async fn health_reports_syncing_until_the_node_caught_up() {
+    let server = syncing_server().await;
+
+    let response = server
+        .client
+        .get(server.url("/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["status"], "syncing");
+    assert!(body["version"].is_string());
+
+    server.state.mark_caught_up();
+
+    let response = server
+        .client
+        .get(server.url("/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["status"], "healthy");
+    assert!(body["version"].is_string());
+}
+
+#[tokio::test]
+async fn info_serves_while_syncing_and_reports_the_flag() {
+    let server = syncing_server().await;
+
+    let response = server.client.get(server.url("/info")).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["readiness"]["caught_up"], false);
+
+    server.state.mark_caught_up();
+
+    let body: Value = server
+        .client
+        .get(server.url("/info"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body["readiness"]["caught_up"], true);
+}
+
+#[tokio::test]
+async fn requests_are_served_after_the_node_caught_up() {
+    let server = syncing_server().await;
+    server.state.mark_caught_up();
+
+    let response = server
+        .client
+        .get(server.url("/stats"))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 async fn test_info_endpoint() {
     let server = TestServer::new().await;

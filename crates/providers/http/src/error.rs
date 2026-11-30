@@ -98,6 +98,11 @@ pub enum Error {
     )]
     ChainStateNotReady,
 
+    /// The node has not rebuilt its agreement state from the chain since it
+    /// started.
+    #[error("Provider is syncing with the chain")]
+    ProviderSyncing,
+
     /// The node cannot sign with its registered key. Each reason keeps the
     /// response code it had when these were three separate variants.
     #[error(transparent)]
@@ -539,6 +544,15 @@ impl IntoResponse for Error {
                     details: None,
                 },
             ),
+            Error::ProviderSyncing => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorResponse {
+                    error: "provider_syncing".to_string(),
+                    details: Some(serde_json::json!({
+                        "message": "the node is rebuilding its agreement state from the chain"
+                    })),
+                },
+            ),
             Error::ChainStateNotReady => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorResponse {
@@ -631,6 +645,10 @@ mod tests {
                 end: 2,
             })),
             StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status_of(Error::ProviderSyncing),
+            StatusCode::SERVICE_UNAVAILABLE
         );
         assert_eq!(
             status_of(Error::BucketFrozen { bucket_id: 1 }),

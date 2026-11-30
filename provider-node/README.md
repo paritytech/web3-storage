@@ -36,6 +36,16 @@ MMR state go under `--storage-path` (`./provider-data`, or `$STORAGE_PATH`)
 and survive a restart — a provider that forgot its data could not answer
 challenges for buckets it still has agreements for.
 
+## Startup catch-up
+
+After a start, the node reads its agreements from the chain and creates or updates the local bucket rows and quotas from them.
+It reports expired agreements and local buckets without an agreement in the log and deletes nothing.
+Until this sweep succeeds, every route except `GET /health` and `GET /info` answers `503 provider_syncing`.
+`GET /health` answers `503` with status `syncing`, then `200` with status `healthy`.
+`GET /info` reports `readiness.caught_up`.
+The sweep runs again after every chain reconnect and retries every 5 seconds while it fails.
+A node whose provider id is not an SS58 account has no agreements and is caught up at once.
+
 ## Authentication
 
 Authentication is always enforced: every mutating blob endpoint (`PUT

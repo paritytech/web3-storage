@@ -293,6 +293,7 @@ async fn start_provider(resolver: StaticMembershipResolver) -> String {
     let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is a valid SURI");
     publish_matching_registration(&state);
     publish_anchor_block(&state);
+    state.mark_caught_up();
     let app = create_router(Arc::new(state));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

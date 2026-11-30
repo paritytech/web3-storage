@@ -30,6 +30,7 @@ pub const PROVIDER_SEED: &str = TEST_MEMBER_SEED;
 pub struct TestServer {
     addr: SocketAddr,
     pub client: SignedClient,
+    pub state: Arc<ProviderState>,
     _dir: TempDir,
 }
 
@@ -39,7 +40,16 @@ impl TestServer {
         let (dir, deps) = Self::deps();
         let state = state(deps);
         publish_matching_registration(&state);
-        Self::from_state(state, dir).await
+        Self::from_state(state, dir, true).await
+    }
+
+    /// Like [`start`](Self::start), but the node has not caught up with the
+    /// chain yet; call `state.mark_caught_up()` to finish.
+    pub async fn start_syncing(state: impl FnOnce(ProviderDeps) -> ProviderState) -> Self {
+        let (dir, deps) = Self::deps();
+        let state = state(deps);
+        publish_matching_registration(&state);
+        Self::from_state(state, dir, false).await
     }
 
     /// Like [`start`](Self::start), but leaves the chain-state coordinator's
@@ -47,7 +57,7 @@ impl TestServer {
     /// or a provider the chain does not know about.
     pub async fn start_unregistered(state: impl FnOnce(ProviderDeps) -> ProviderState) -> Self {
         let (dir, deps) = Self::deps();
-        Self::from_state(state(deps), dir).await
+        Self::from_state(state(deps), dir, true).await
     }
 
     fn deps() -> (TempDir, ProviderDeps) {
@@ -61,12 +71,17 @@ impl TestServer {
         (dir, deps)
     }
 
-    async fn from_state(state: ProviderState, dir: TempDir) -> Self {
+    async fn from_state(state: ProviderState, dir: TempDir, caught_up: bool) -> Self {
         publish_anchor_block(&state);
-        let (addr, client) = serve(state).await;
+        if caught_up {
+            state.mark_caught_up();
+        }
+        let state = Arc::new(state);
+        let (addr, client) = serve_shared(state.clone()).await;
         Self {
             addr,
             client,
+            state,
             _dir: dir,
         }
     }
@@ -141,7 +156,13 @@ pub fn test_member_account() -> AccountId32 {
 /// Spawn the provider on a random port and return its address plus a
 /// [`SignedClient`].
 pub async fn serve(state: ProviderState) -> (SocketAddr, SignedClient) {
-    let app = create_router(Arc::new(state));
+    state.mark_caught_up();
+    serve_shared(Arc::new(state)).await
+}
+
+/// Serve `state` as it is: the caller decides whether the node has caught up.
+pub async fn serve_shared(state: Arc<ProviderState>) -> (SocketAddr, SignedClient) {
+    let app = create_router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

@@ -287,6 +287,9 @@ pub struct ProviderReadiness {
     /// The provider has announced deregistration; `/negotiate` is disabled and
     /// returns 503 even when every other flag is `true`.
     pub deregistering: bool,
+    /// The node rebuilt its agreement state from the chain since it started;
+    /// every route except `/health` and `/info` answers 503 until then.
+    pub caught_up: bool,
 }
 
 /// Health check response.

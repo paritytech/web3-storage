@@ -3,6 +3,7 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
+    agreement_sweep::{self, ChainAgreementSource},
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -99,7 +100,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_max_stale(Duration::from_secs(cli.auth.auth_max_stale))
         .with_max_entries(cli.auth.auth_cache_max_entries)
         .with_invalidations(BlockEventInvalidations::new(events_tx.subscribe()));
-    if let Some(account) = provider_account {
+    if let Some(account) = provider_account.clone() {
         authenticator = authenticator.with_provider_account(account);
     }
     let auth = Arc::new(authenticator);
@@ -164,6 +165,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let replica_events = events_tx.subscribe();
     let challenge_events = events_tx.subscribe();
     let gc_events = events_tx.subscribe();
+    let sweep_events = events_tx.subscribe();
 
     // Start optional background services (failures are non-fatal)
     let follower = Arc::new(SubxtChainFollower::new(transport, chain_tx));
@@ -175,6 +177,24 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone())
             .await;
     let _gc_handle = start_gc_coordinator(&cli, chain_client.as_ref(), gc_events, state.clone());
+
+    // Rebuild the local bucket rows from the provider's on-chain agreements
+    // before serving. Without an SS58 account there are no agreements.
+    match provider_account {
+        Some(account) => {
+            let state = state.clone();
+            tokio::spawn(agreement_sweep::catch_up(
+                sweep_events,
+                state.storage().clone(),
+                Arc::new(ChainAgreementSource::new(chain_rx.clone(), account)),
+                move |_| state.mark_caught_up(),
+            ));
+        }
+        None => {
+            tracing::info!("No provider account: nothing to catch up with the chain");
+            state.mark_caught_up();
+        }
+    }
 
     // Sync the on-chain multiaddr. Reuses the chain client connected above, so
     // this only runs when that connection succeeded (which also implies a

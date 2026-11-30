@@ -26,6 +26,7 @@ use provider_types::{
 };
 use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use storage_primitives::BucketId;
 
@@ -107,9 +108,24 @@ pub struct ProviderState {
     chain_state: Arc<ChainState>,
     /// Read-only chain client for the `/delete` frozen check.
     frozen_check: Option<Arc<dyn FrozenBucketCheck>>,
+    /// The node rebuilt its agreement state from the chain since it started.
+    /// Every route except `/health` and `/info` answers `503 provider_syncing`
+    /// while this is `false`. Never reset.
+    caught_up: AtomicBool,
 }
 
 impl ProviderState {
+    /// Mark the node caught up with the chain. Never reset.
+    pub fn mark_caught_up(&self) {
+        self.caught_up.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the node rebuilt its agreement state from the chain since it
+    /// started.
+    pub fn is_caught_up(&self) -> bool {
+        self.caught_up.load(Ordering::Relaxed)
+    }
+
     /// Shared constructor body for [`with_provider_id`](Self::with_provider_id)
     /// and [`with_seed`](Self::with_seed).
     fn from_parts(
@@ -129,6 +145,7 @@ impl ProviderState {
             read_limits: ReadLimits::default(),
             chain_state,
             frozen_check: None,
+            caught_up: AtomicBool::new(false),
         }
     }
 
