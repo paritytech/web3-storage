@@ -22,6 +22,7 @@ export LC_ALL=C
 COV_PACKAGES=(
 	pallet-storage-provider
 	storage-provider-node
+	provider-agreement-sweep
 	provider-coordinator
 	provider-http
 	provider-negotiation

@@ -6993,6 +6993,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "provider-agreement-sweep"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "provider-events",
+ "provider-storage",
+ "provider-types",
+ "storage-primitives",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "provider-auth"
 version = "0.1.0"
 dependencies = [
@@ -10027,6 +10040,7 @@ dependencies = [
  "clap",
  "parity-scale-codec",
  "parking_lot",
+ "provider-agreement-sweep",
  "provider-auth",
  "provider-challenge",
  "provider-coordinator",

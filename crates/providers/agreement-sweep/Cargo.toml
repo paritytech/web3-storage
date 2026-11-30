@@ -1,0 +1,21 @@
+[package]
+name = "provider-agreement-sweep"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "Startup agreement sweep for provider nodes: rebuilds the local bucket rows from the provider's on-chain agreements"
+
+[dependencies]
+async-trait = { workspace = true }
+provider-events = { workspace = true }
+provider-storage = { workspace = true }
+provider-types = { workspace = true }
+storage-primitives = { workspace = true, features = ["std"] }
+tokio = { workspace = true }
+tracing = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+provider-storage = { workspace = true, features = ["test-helpers"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }

@@ -3,7 +3,7 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
-    agreement_sweep::{self, ChainAgreementSource},
+    agreement_sweep::ChainAgreementSource,
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -183,7 +183,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     match provider_account {
         Some(account) => {
             let state = state.clone();
-            tokio::spawn(agreement_sweep::catch_up(
+            tokio::spawn(provider_agreement_sweep::catch_up(
                 sweep_events,
                 state.storage().clone(),
                 Arc::new(ChainAgreementSource::new(chain_rx.clone(), account)),

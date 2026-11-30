@@ -9,6 +9,7 @@ description = "Off-chain provider node for scalable Web3 storage"
 
 [dependencies]
 array-bytes = { workspace = true }
+provider-agreement-sweep = { workspace = true }
 provider-auth = { workspace = true }
 provider-challenge = { workspace = true }
 provider-coordinator = { workspace = true }
