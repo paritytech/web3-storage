@@ -2009,9 +2009,8 @@ pub mod pallet {
                         Error::<T>::DurationTooShort
                     );
 
-                    // `max_duration` limits the number of blocks from now to
-                    // the expiry, so the provider is paid at least once per
-                    // `max_duration`.
+                    // `max_duration` limits the term that remains after the
+                    // call, not `additional_duration`.
                     let new_expires_at = agreement
                         .expires_at
                         .checked_add(&additional_duration)
@@ -2086,8 +2085,9 @@ pub mod pallet {
                         .saturating_add(extension_payment);
 
                     // `agreements_extended` reports that the client chose to
-                    // extend, so a call by another account or with a duration
-                    // of zero does not count.
+                    // extend: it counts only a call by the owner with a
+                    // duration above zero. Another account may call when the
+                    // provider did not raise its prices.
                     let extended_by_owner =
                         agreement.owner == who && !additional_duration.is_zero();
                     Providers::<T>::mutate(&provider, |maybe_provider| {
