@@ -363,8 +363,9 @@ fn challenge_slashes_provider_on_timeout() {
     });
 }
 
-/// Resolving an expired challenge refunds the challenger even when the
-/// provider record is missing.
+/// Resolving an expired challenge refunds the challenger, removes the
+/// challenge and emits `ChallengeSlashed` even when the provider record is
+/// missing.
 #[test]
 fn resolve_expired_challenge_refunds_challenger_without_provider_record() {
     new_test_ext().execute_with(|| {
@@ -395,6 +396,22 @@ fn resolve_expired_challenge_refunds_challenger_without_provider_record() {
             }
         ));
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
+        assert!(Challenges::<Test>::get(101, 0).is_none());
+        assert!(!PendingChallenges::<Test>::contains_key(2));
+        assert!(!PendingChallengesByBucket::<Test>::contains_key(
+            bucket_id, 2
+        ));
+        System::assert_has_event(
+            Event::<Test>::ChallengeSlashed {
+                challenge_id: ChallengeId {
+                    deadline: 101,
+                    index: 0,
+                },
+                provider: 2,
+                slashed_amount: 0,
+            }
+            .into(),
+        );
     });
 }
 
