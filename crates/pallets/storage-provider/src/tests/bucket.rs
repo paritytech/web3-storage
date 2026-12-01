@@ -9,9 +9,9 @@ fn create_bucket_works() {
 
         let bucket = Buckets::<Test>::get(0).unwrap();
         assert_eq!(bucket.min_providers, 2);
-        assert_eq!(bucket.members.len(), 1);
-        assert_eq!(bucket.members[0].account, 1);
-        assert_eq!(bucket.members[0].role, Role::Admin);
+        assert_eq!(bucket.member_count, 1);
+        assert_eq!(bucket.admin_count, 1);
+        assert_eq!(BucketMembers::<Test>::get(0, 1).unwrap().role, Role::Admin);
         assert!(bucket.primary_providers.is_empty());
         assert_eq!(bucket.visibility, storage_primitives::Visibility::Public);
         assert!(bucket.snapshot.is_none());
@@ -64,8 +64,7 @@ fn set_member_holds_the_deposit_on_the_adding_admin_not_the_member() {
         ));
         assert_eq!(held(HoldReason::StorageDeposit, 1), admin_held + 10);
 
-        let member = Buckets::<Test>::get(bucket_id).unwrap().members[1].clone();
-        assert_eq!(member.account, 2);
+        let member = BucketMembers::<Test>::get(bucket_id, 2).unwrap();
         assert_eq!(member.depositor, 1);
     });
 }
@@ -309,9 +308,10 @@ fn set_member_works() {
         ));
 
         let bucket = Buckets::<Test>::get(0).unwrap();
-        assert_eq!(bucket.members.len(), 2);
+        assert_eq!(bucket.member_count, 2);
+        assert_eq!(bucket.admin_count, 1);
 
-        let writer = bucket.members.iter().find(|m| m.account == 2).unwrap();
+        let writer = BucketMembers::<Test>::get(0, 2).unwrap();
         assert_eq!(writer.role, Role::Writer);
     });
 }
@@ -338,8 +338,9 @@ fn set_member_updates_existing_role() {
         ));
 
         let bucket = Buckets::<Test>::get(0).unwrap();
-        let member = bucket.members.iter().find(|m| m.account == 2).unwrap();
-        assert_eq!(member.role, Role::Admin);
+        assert_eq!(bucket.member_count, 2);
+        assert_eq!(bucket.admin_count, 2);
+        assert_eq!(BucketMembers::<Test>::get(0, 2).unwrap().role, Role::Admin);
     });
 }
 
@@ -424,8 +425,9 @@ fn admin_can_demote_self() {
         ));
 
         let bucket = Buckets::<Test>::get(0).unwrap();
-        let member = bucket.members.iter().find(|m| m.account == 1).unwrap();
-        assert_eq!(member.role, Role::Writer);
+        assert_eq!(bucket.member_count, 2);
+        assert_eq!(bucket.admin_count, 1);
+        assert_eq!(BucketMembers::<Test>::get(0, 1).unwrap().role, Role::Writer);
     });
 }
 
@@ -447,8 +449,9 @@ fn remove_member_works() {
         ));
 
         let bucket = Buckets::<Test>::get(0).unwrap();
-        assert_eq!(bucket.members.len(), 1);
-        assert!(!bucket.members.iter().any(|m| m.account == 2));
+        assert_eq!(bucket.member_count, 1);
+        assert_eq!(bucket.admin_count, 1);
+        assert!(!BucketMembers::<Test>::contains_key(0, 2));
     });
 }
 
@@ -506,5 +509,160 @@ fn freeze_bucket_requires_snapshot() {
             StorageProvider::freeze_bucket(RuntimeOrigin::signed(1), 0),
             Error::<Test>::NoSnapshot
         );
+    });
+}
+
+#[test]
+fn member_counters_follow_every_role_transition() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        let counts = || {
+            let bucket = Buckets::<Test>::get(0).unwrap();
+            (bucket.member_count, bucket.admin_count)
+        };
+        assert_eq!(counts(), (1, 1));
+
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            2,
+            Role::Reader
+        ));
+        assert_eq!(counts(), (2, 1));
+
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            2,
+            Role::Writer
+        ));
+        assert_eq!(counts(), (2, 1));
+
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            2,
+            Role::Admin
+        ));
+        assert_eq!(counts(), (2, 2));
+
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            2,
+            Role::Admin
+        ));
+        assert_eq!(counts(), (2, 2));
+
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            3,
+            Role::Admin
+        ));
+        assert_eq!(counts(), (3, 3));
+
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            1,
+            Role::Reader
+        ));
+        assert_eq!(counts(), (3, 2));
+
+        assert_ok!(StorageProvider::remove_member(
+            RuntimeOrigin::signed(2),
+            0,
+            2
+        ));
+        assert_eq!(counts(), (2, 1));
+
+        assert_ok!(StorageProvider::remove_member(
+            RuntimeOrigin::signed(3),
+            0,
+            1
+        ));
+        assert_eq!(counts(), (1, 1));
+        assert!(!BucketMembers::<Test>::contains_key(0, 1));
+        assert!(!BucketMembers::<Test>::contains_key(0, 2));
+        assert!(BucketMembers::<Test>::contains_key(0, 3));
+    });
+}
+
+#[test]
+fn rejected_member_changes_leave_the_counters_unchanged() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            2,
+            Role::Admin
+        ));
+
+        assert_noop!(
+            StorageProvider::set_member(RuntimeOrigin::signed(1), 0, 2, Role::Reader),
+            Error::<Test>::CannotDemoteAdmin
+        );
+        assert_noop!(
+            StorageProvider::remove_member(RuntimeOrigin::signed(1), 0, 2),
+            Error::<Test>::CannotDemoteAdmin
+        );
+        assert_noop!(
+            StorageProvider::remove_member(RuntimeOrigin::signed(1), 0, 9),
+            Error::<Test>::MemberNotFound
+        );
+
+        let bucket = Buckets::<Test>::get(0).unwrap();
+        assert_eq!((bucket.member_count, bucket.admin_count), (2, 2));
+    });
+}
+
+#[test]
+fn set_member_at_the_member_cap_fails_and_changing_a_role_still_works() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        for i in 2..=100 {
+            assert_ok!(StorageProvider::set_member(
+                RuntimeOrigin::signed(1),
+                0,
+                i,
+                Role::Reader
+            ));
+        }
+        assert_eq!(Buckets::<Test>::get(0).unwrap().member_count, 100);
+
+        assert_noop!(
+            StorageProvider::set_member(RuntimeOrigin::signed(1), 0, 101, Role::Reader),
+            Error::<Test>::TooManyMembers
+        );
+        assert!(!BucketMembers::<Test>::contains_key(0, 101));
+
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            50,
+            Role::Writer
+        ));
+        assert_eq!(Buckets::<Test>::get(0).unwrap().member_count, 100);
+    });
+}
+
+/// Membership is per bucket: an admin of one bucket has no role in another.
+#[test]
+fn roles_do_not_leak_between_buckets() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        create_bucket(2, 1);
+
+        assert_noop!(
+            StorageProvider::set_member(RuntimeOrigin::signed(1), 1, 3, Role::Reader),
+            Error::<Test>::NotBucketAdmin
+        );
+        assert_noop!(
+            StorageProvider::set_member(RuntimeOrigin::signed(2), 0, 3, Role::Reader),
+            Error::<Test>::NotBucketAdmin
+        );
+        assert!(BucketMembers::<Test>::get(1, 1).is_none());
     });
 }

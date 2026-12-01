@@ -175,7 +175,7 @@ impl<T: Config> Pallet<T> {
         sig: &sp_runtime::MultiSignature,
     ) -> DispatchResult {
         let mut bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-        Self::ensure_admin(admin, &bucket)?;
+        Self::ensure_admin(admin, bucket_id)?;
         bucket
             .primary_providers
             .try_push(provider.clone())

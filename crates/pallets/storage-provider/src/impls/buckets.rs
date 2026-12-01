@@ -10,9 +10,9 @@ impl<T: Config> Pallet<T> {
     /// deposit to its depositor and clears the member's reverse-index entry,
     /// deletes the record and releases the bucket deposit to its creator.
     pub(crate) fn remove_bucket_internal(bucket_id: BucketId, bucket: Bucket<T>) -> DispatchResult {
-        for member in bucket.members {
+        for (account, member) in BucketMembers::<T>::drain_prefix(bucket_id) {
             member.deposit.drop(&member.depositor)?;
-            Self::remove_from_member_index(&member.account, bucket_id);
+            Self::remove_from_member_index(&account, bucket_id);
         }
 
         Buckets::<T>::remove(bucket_id);
@@ -52,17 +52,12 @@ impl<T: Config> Pallet<T> {
         let bucket_id = NextBucketId::<T>::get();
         NextBucketId::<T>::put(bucket_id.saturating_add(1));
 
+        ensure!(T::MaxMembers::get() >= 1, Error::<T>::TooManyMembers);
         let admin_member = Member {
-            account: admin.clone(),
             role: Role::Admin,
             depositor: admin.clone(),
             deposit: T::StorageDeposit::new(admin, Self::member_footprint())?,
         };
-
-        let mut members = BoundedVec::new();
-        members
-            .try_push(admin_member)
-            .map_err(|_| Error::<T>::MaxMembersReached)?;
 
         let mut primary_providers = BoundedVec::new();
         if let Some(p) = initial_primary {
@@ -72,7 +67,8 @@ impl<T: Config> Pallet<T> {
         }
 
         let bucket = Bucket {
-            members,
+            member_count: 1,
+            admin_count: 1,
             frozen_start_seq: None,
             min_providers,
             primary_providers,
@@ -85,6 +81,7 @@ impl<T: Config> Pallet<T> {
         };
 
         Buckets::<T>::insert(bucket_id, bucket);
+        BucketMembers::<T>::insert(bucket_id, admin, admin_member);
 
         // Update reverse index for creator
         MemberBuckets::<T>::try_mutate(admin, |buckets| {

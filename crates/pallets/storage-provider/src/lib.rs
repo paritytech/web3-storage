@@ -370,6 +370,18 @@ pub mod pallet {
         ValueQuery,
     >;
 
+    /// Members of a bucket, keyed by bucket and account. A bucket has at most
+    /// `MaxMembers` entries (`Bucket::member_count`).
+    #[pallet::storage]
+    pub type BucketMembers<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        BucketId,
+        Blake2_128Concat,
+        T::AccountId,
+        crate::types::Member<T>,
+    >;
+
     /// Reverse index: account → bucket IDs they are a member of.
     #[pallet::storage]
     pub type MemberBuckets<T: Config> = StorageMap<
@@ -846,7 +858,7 @@ pub mod pallet {
         /// first.
         LastAdminCannotBeRemoved,
         /// The bucket already has `MaxMembers` members.
-        MaxMembersReached,
+        TooManyMembers,
         /// The bucket already has `MaxPrimaryProviders` primary providers.
         MaxPrimaryProvidersReached,
         /// The current snapshot carries fewer provider signatures than the
@@ -1385,7 +1397,7 @@ pub mod pallet {
         ) -> DispatchResultWithPostInfo {
             let who = ensure_signed(origin)?;
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-            Self::ensure_admin(&who, &bucket)?;
+            Self::ensure_admin(&who, bucket_id)?;
             ensure!(
                 StorageAgreements::<T>::iter_key_prefix(bucket_id)
                     .next()
@@ -1393,7 +1405,7 @@ pub mod pallet {
                 Error::<T>::BucketNotEmpty
             );
             Self::ensure_no_pending_challenge(bucket_id)?;
-            let member_count = bucket.members.len() as u32;
+            let member_count = bucket.member_count;
             Self::remove_bucket_internal(bucket_id, bucket)?;
             Ok(Some(T::WeightInfo::delete_bucket(member_count)).into())
         }
@@ -1465,7 +1477,7 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                Self::ensure_admin(&who, bucket)?;
+                Self::ensure_admin(&who, bucket_id)?;
 
                 ensure!(
                     min_providers >= 1 && min_providers <= bucket.primary_providers.len() as u32,
@@ -1488,7 +1500,7 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                Self::ensure_admin(&who, bucket)?;
+                Self::ensure_admin(&who, bucket_id)?;
 
                 ensure!(bucket.frozen_start_seq.is_none(), Error::<T>::BucketFrozen);
 
@@ -1532,7 +1544,7 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                Self::ensure_admin(&who, bucket)?;
+                Self::ensure_admin(&who, bucket_id)?;
 
                 bucket.visibility = visibility;
 
@@ -1714,8 +1726,11 @@ pub mod pallet {
 
             if is_early_termination {
                 // Only admin can early-terminate, and only primaries
-                let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-                Self::ensure_admin(&who, &bucket)?;
+                ensure!(
+                    Buckets::<T>::contains_key(bucket_id),
+                    Error::<T>::BucketNotFound
+                );
+                Self::ensure_admin(&who, bucket_id)?;
 
                 ensure!(
                     matches!(agreement.role, ProviderRole::Primary),
@@ -2104,7 +2119,7 @@ pub mod pallet {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
                 // Must be writer or admin
-                Self::ensure_writer_or_admin(&who, bucket)?;
+                Self::ensure_writer_or_admin(&who, bucket_id)?;
 
                 // Frozen buckets are append-only: start_seq is pinned to the
                 // frozen value exactly — only leaf_count may grow. `>=` here
@@ -2200,7 +2215,7 @@ pub mod pallet {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
                 // Must be writer or admin
-                Self::ensure_writer_or_admin(&who, bucket)?;
+                Self::ensure_writer_or_admin(&who, bucket_id)?;
 
                 // Must have existing snapshot
                 let snapshot = bucket.snapshot.as_mut().ok_or(Error::<T>::NoSnapshot)?;
@@ -2462,7 +2477,7 @@ pub mod pallet {
                     admin,
                     admin_signature,
                 } => {
-                    Self::ensure_admin(&admin, &bucket)?;
+                    Self::ensure_admin(&admin, challenge.bucket_id)?;
 
                     ensure!(
                         Self::responder_is_primary(&challenge),

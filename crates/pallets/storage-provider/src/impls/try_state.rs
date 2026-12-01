@@ -49,9 +49,9 @@ impl<T: Config> Pallet<T> {
         }
         for (_bucket_id, bucket) in Buckets::<T>::iter() {
             add(&bucket.creator, &bucket.deposit)?;
-            for member in bucket.members.iter() {
-                add(&member.depositor, &member.deposit)?;
-            }
+        }
+        for (_bucket_id, _account, member) in BucketMembers::<T>::iter() {
+            add(&member.depositor, &member.deposit)?;
         }
         for (_bucket_id, _provider, agreement) in StorageAgreements::<T>::iter() {
             add(&agreement.depositor, &agreement.deposit)?;
@@ -242,25 +242,26 @@ impl<T: Config> Pallet<T> {
                     "snapshot primary_signers length does not match primary_providers"
                 );
             }
+        }
 
-            // Forward: every member is indexed under MemberBuckets.
-            for member in bucket.members.iter() {
-                ensure!(
-                    member_index
-                        .get(&member.account)
-                        .is_some_and(|buckets| buckets.contains(&bucket_id)),
-                    "bucket member missing from MemberBuckets reverse index"
-                );
-            }
+        for (bucket_id, account, _member) in BucketMembers::<T>::iter() {
+            ensure!(
+                member_index
+                    .get(&account)
+                    .is_some_and(|buckets| buckets.contains(&bucket_id)),
+                "bucket member missing from MemberBuckets reverse index"
+            );
         }
 
         // Reverse: every reverse-index entry is a real membership.
         for (account, buckets) in member_index.iter() {
             for bucket_id in buckets {
-                let bucket = Buckets::<T>::get(bucket_id)
-                    .ok_or("MemberBuckets references a non-existent bucket")?;
                 ensure!(
-                    bucket.members.iter().any(|m| m.account == *account),
+                    Buckets::<T>::contains_key(bucket_id),
+                    "MemberBuckets references a non-existent bucket"
+                );
+                ensure!(
+                    BucketMembers::<T>::contains_key(bucket_id, account),
                     "MemberBuckets entry is not an actual member of the bucket"
                 );
             }

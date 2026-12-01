@@ -159,11 +159,9 @@ impl<T: Config> Pallet<T> {
     pub fn query_bucket_info(bucket_id: BucketId) -> Option<crate::runtime_api::BucketResponse> {
         Buckets::<T>::get(bucket_id).map(|bucket| crate::runtime_api::BucketResponse {
             bucket_id,
-            members: bucket
-                .members
-                .iter()
-                .map(|m| crate::runtime_api::BucketMemberResponse {
-                    account: m.account.encode(),
+            members: BucketMembers::<T>::iter_prefix(bucket_id)
+                .map(|(account, m)| crate::runtime_api::BucketMemberResponse {
+                    account: account.encode(),
                     role: m.role,
                 })
                 .collect(),
