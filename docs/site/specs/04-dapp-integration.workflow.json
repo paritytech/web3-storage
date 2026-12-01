@@ -13,7 +13,7 @@
           "quote",
           "create"
         ],
-        "note": "Pick providers on-chain, get a signed quote over HTTP, redeem it in one or two transactions."
+        "note": "Page providers on-chain and rank them off-chain, get a signed quote over HTTP, redeem it on-chain with expected_version."
       },
       {
         "id": "write",
@@ -24,7 +24,7 @@
           "commit",
           "checkpoint"
         ],
-        "note": "Upload to every primary, keep each provider_signature from POST /commit, checkpoint with at least min_providers signatures."
+        "note": "Upload to every primary, compute the commitment, verify the POST /commit signatures, checkpoint with min_providers signed slots."
       },
       {
         "id": "verify",
@@ -35,7 +35,7 @@
           "challenge",
           "keep"
         ],
-        "note": "Every read checks chunk hashes. Challenge only a provider that does not serve data."
+        "note": "Every read checks chunk proofs against data_root. Challenge only a provider that does not serve data."
       }
     ]
   },
@@ -97,7 +97,7 @@
       "col": 0,
       "type": "frontend",
       "label": "Choose Providers",
-      "sublabel": "find_matching_providers",
+      "sublabel": "providers, provider_info",
       "tag": "runtime API",
       "width": 140
     },
@@ -136,7 +136,7 @@
       "col": 3,
       "type": "backend",
       "label": "POST /commit",
-      "sublabel": "keep provider_signature",
+      "sublabel": "verify provider_signatures",
       "width": 140
     },
     {
@@ -145,7 +145,7 @@
       "col": 3,
       "type": "database",
       "label": "checkpoint",
-      "sublabel": "min_providers signatures",
+      "sublabel": "min_providers signed slots",
       "tag": "GET /checkpoint-signature",
       "width": 150
     },
@@ -164,7 +164,7 @@
       "col": 4,
       "type": "frontend",
       "label": "Read and Verify",
-      "sublabel": "GET /read, hash check",
+      "sublabel": "GET /read, proof check",
       "tag": "background spot checks",
       "width": 140
     },
@@ -174,7 +174,7 @@
       "col": 5,
       "type": "security",
       "label": "Chunk served?",
-      "sublabel": "data matches hash",
+      "sublabel": "proof matches data_root",
       "width": 130
     },
     {
@@ -283,19 +283,30 @@
       "dot": "cyan",
       "title": "Setup and write",
       "items": [
+        "The quote carries no price: the chain reads price and stake from the provider at redemption, and expected_version pins them (ProviderVersionMismatch)",
         "Create the bucket with create_bucket_with_primary, or create_bucket then add_primary_provider",
         "Primaries do not sync with each other: upload to every primary",
-        "Keep the provider_signature from POST /commit: it is the evidence for challenge_offchain",
-        "checkpoint takes a GET /checkpoint-signature signature from at least min_providers primaries"
+        "POST /commit names a base and returns only provider_signatures: compute the commitment yourself and verify them; they are the evidence for challenge_offchain",
+        "checkpoint takes (slot index, signature) entries from GET /checkpoint-signature, at least min_providers signed slots, and a consistency proof for an append"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Virtual providers",
+      "items": [
+        "A group of physical providers under one account; reach it through any member's endpoint",
+        "Quotes and commitments need signatures of at least k members",
+        "In a checkpoint a virtual primary fills one slot per member: at least k of them sign, or none",
+        "extend_agreement fails with VirtualMembersChanged or VirtualThresholdRaised: use create_replacement"
       ]
     },
     {
       "dot": "rose",
       "title": "Challenge modes",
       "items": [
-        "challenge_offchain: with a commit signature; for buckets with frequent writes",
-        "challenge_checkpoint: against the on-chain snapshot; for cold buckets",
-        "challenge_replica: against the root a replica confirmed on-chain",
+        "challenge_offchain: with the signatures of a commitment, for a leaf past the snapshot's end",
+        "challenge_checkpoint: against the on-chain snapshot, for a leaf it covers",
+        "challenge_replica: against the commitment a replica last confirmed on-chain",
         "The provider has ChallengeTimeout to respond (12 Challenge protocol)"
       ]
     },
@@ -303,9 +314,9 @@
       "dot": "emerald",
       "title": "Keep the data stored",
       "items": [
-        "extend_agreement before expiry; end_agreement Pay or Burn within SettlementTimeout",
+        "Only the owner extends: extend_agreement before expiry; end_agreement Pay or Burn within SettlementTimeout",
         "add_replica_provider with a replica quote for more redundancy",
-        "Change a primary: add the new one, upload, checkpoint with its signature (14 Changing a primary provider)"
+        "Change a primary: add the new one, upload, commit from the empty MMR, checkpoint with its signature (14 Changing a primary provider)"
       ]
     }
   ]
