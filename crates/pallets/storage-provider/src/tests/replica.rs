@@ -354,6 +354,8 @@ fn extend_primary_agreement_ignores_a_higher_sync_price() {
             50,
             10_000
         ));
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert!(matches!(agreement.role, ProviderRole::Primary));
     });
 }
 

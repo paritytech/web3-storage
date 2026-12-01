@@ -758,7 +758,8 @@ pub mod pallet {
             challenge_id: ChallengeId<BlockNumberFor<T>>,
             /// The slashed provider.
             provider: T::AccountId,
-            /// Stake taken from the provider.
+            /// Stake taken from the provider. 0 if the provider has no stake
+            /// left or no provider record.
             slashed_amount: BalanceOf<T>,
         },
         /// The challenger withdrew the challenge before the provider
@@ -1686,8 +1687,9 @@ pub mod pallet {
         ///   agreements only (`CannotTerminateReplica`). The admin does not
         ///   have to be the agreement owner.
         /// - After expiry: the agreement owner (`NotAgreementOwner`), within
-        ///   `SettlementTimeout` (`SettlementWindowPassed` later); after
-        ///   that the provider calls `claim_expired_agreement`.
+        ///   `SettlementTimeout`; later the call fails with
+        ///   `SettlementWindowPassed` and the provider calls
+        ///   `claim_expired_agreement`.
         ///
         /// Fails with `AgreementHasPendingChallenge` while a challenge against
         /// the agreement is pending.
