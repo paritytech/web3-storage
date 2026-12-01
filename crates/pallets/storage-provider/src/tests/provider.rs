@@ -81,30 +81,6 @@ fn add_stake_works() {
     });
 }
 
-/// A slashed provider cannot make its stake non-zero with a top-up below
-/// `MinProviderStake`, so `remove_slashed` still succeeds.
-#[test]
-fn add_stake_rejects_a_top_up_below_min_provider_stake() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        let bucket_id = setup_agreement(2, 1, 150, 100);
-        slash_provider_stake(2);
-
-        // MinProviderStake is 100.
-        assert_noop!(
-            StorageProvider::add_stake(RuntimeOrigin::signed(2), 99),
-            Error::<Test>::InsufficientStake
-        );
-        assert_ok!(StorageProvider::remove_slashed(
-            RuntimeOrigin::signed(1),
-            bucket_id,
-            2
-        ));
-
-        assert_ok!(StorageProvider::add_stake(RuntimeOrigin::signed(2), 100));
-    });
-}
-
 #[test]
 fn add_stake_fails_if_not_registered() {
     new_test_ext().execute_with(|| {

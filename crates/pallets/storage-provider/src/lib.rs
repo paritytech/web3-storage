@@ -1066,9 +1066,6 @@ pub mod pallet {
 
         /// Lock more stake for the calling provider. Stake caps the bytes and
         /// capacity a provider may commit to.
-        ///
-        /// Fails with `InsufficientStake` if the resulting stake is below
-        /// `MinProviderStake`.
         #[pallet::call_index(1)]
         #[pallet::weight(T::WeightInfo::add_stake())]
         pub fn add_stake(origin: OriginFor<T>, amount: BalanceOf<T>) -> DispatchResult {
@@ -1083,13 +1080,6 @@ pub mod pallet {
                     .stake
                     .checked_add(&amount)
                     .ok_or(Error::<T>::ArithmeticOverflow)?;
-
-                // A smaller top-up would only make a slashed provider's
-                // stake non-zero and block `remove_slashed`.
-                ensure!(
-                    provider.stake >= T::MinProviderStake::get(),
-                    Error::<T>::InsufficientStake
-                );
 
                 Self::hold_stake(&who, amount)?;
 
