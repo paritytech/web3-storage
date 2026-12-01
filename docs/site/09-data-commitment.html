@@ -217,7 +217,7 @@
 
         <!-- Flow paths -->
         <path data-edge-from="file" data-edge-to="chunks" data-edge-label="split by client layout" data-edge-key="0" data-edge-id="split" data-composition-points="156,271;207.5,271;207.5,157;259,157" d="M 156 271 L 207.5 271 L 207.5 157 L 259 157" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="chunks" data-edge-to="internal" data-edge-label="parent = hash(child hashes)" data-edge-key="1" data-edge-id="build-tree" data-composition-points="315,186;315,356" d="M 315 186 L 315 356" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="chunks" data-edge-to="internal" data-edge-label="parent = hash(0x01 ++ left ++ right)" data-edge-key="1" data-edge-id="build-tree" data-composition-points="315,186;315,356" d="M 315 186 L 315 356" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <path data-edge-from="internal" data-edge-to="data_root" data-edge-label="complete tree implies root" data-edge-key="2" data-edge-id="tree-root" data-composition-points="371,385;422.5,385;422.5,157;474,157" d="M 371 385 L 422.5 385 L 422.5 157 L 474 157" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <path data-edge-from="data_root" data-edge-to="mmr" data-edge-label="POST /commit appends MmrLeaf" data-edge-key="3" data-edge-id="append-leaf" data-composition-points="530,186;530,356" d="M 530 186 L 530 356" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="mmr" data-edge-to="snapshot" data-edge-label="checkpoint(commitment, signatures)" data-edge-key="4" data-edge-id="checkpoint-root" data-composition-points="586,385;637.5,385;637.5,157;689,157" d="M 586 385 L 637.5 385 L 637.5 157 L 689 157" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
@@ -241,8 +241,8 @@
         <text data-detail="fine" x="100" y="289" class="t-frontend" font-size="7" text-anchor="middle">client-controlled</text>
         </g>
 
-        <g id="node-chunks" data-node-id="chunks" data-node-label="Chunks" tabindex="0" role="button" aria-label="Focus Chunks, blake2_256(data), 02 / Content addressing" aria-pressed="false" data-node-kind="database" data-node-sublabel="blake2_256(data)" data-node-tag="leaves" data-node-context="02 / Content addressing">
-          <title>Chunks · blake2_256(data) · 02 / Content addressing · leaves</title>
+        <g id="node-chunks" data-node-id="chunks" data-node-label="Chunks" tabindex="0" role="button" aria-label="Focus Chunks, blake2_256(0x00 ++ data), 02 / Content addressing" aria-pressed="false" data-node-kind="database" data-node-sublabel="blake2_256(0x00 ++ data)" data-node-tag="leaves" data-node-context="02 / Content addressing">
+          <title>Chunks · blake2_256(0x00 ++ data) · 02 / Content addressing · leaves</title>
           <rect x="259" y="128" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="259" y="128" width="112" height="58" rx="6" class="c-database" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(265 134) scale(0.6875)">
@@ -250,12 +250,12 @@
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="315" y="149" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Chunks</text>
-          <text data-detail="context" x="315" y="165" class="t-muted" font-size="7" text-anchor="middle">blake2_256(data)</text>
+          <text data-detail="context" x="315" y="165" class="t-muted" font-size="7" text-anchor="middle">blake2_256(0x00 ++ data)</text>
         <text data-detail="fine" x="315" y="175" class="t-database" font-size="7" text-anchor="middle">leaves</text>
         </g>
 
-        <g id="node-internal" data-node-id="internal" data-node-label="Internal Nodes" tabindex="0" role="button" aria-label="Focus Internal Nodes, content is child hashes, 02 / Content addressing" aria-pressed="false" data-node-kind="database" data-node-sublabel="content is child hashes" data-node-tag="bottom-up" data-node-context="02 / Content addressing">
-          <title>Internal Nodes · content is child hashes · 02 / Content addressing · bottom-up</title>
+        <g id="node-internal" data-node-id="internal" data-node-label="Internal Nodes" tabindex="0" role="button" aria-label="Focus Internal Nodes, 0x01 ++ left ++ right, 02 / Content addressing" aria-pressed="false" data-node-kind="database" data-node-sublabel="0x01 ++ left ++ right" data-node-tag="bottom-up" data-node-context="02 / Content addressing">
+          <title>Internal Nodes · 0x01 ++ left ++ right · 02 / Content addressing · bottom-up</title>
           <rect x="259" y="356" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="259" y="356" width="112" height="58" rx="6" class="c-database" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(265 362) scale(0.6875)">
@@ -263,7 +263,7 @@
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="315" y="377" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Internal Nodes</text>
-          <text data-detail="context" x="315" y="393" class="t-muted" font-size="7" text-anchor="middle">content is child hashes</text>
+          <text data-detail="context" x="315" y="393" class="t-muted" font-size="7" text-anchor="middle">0x01 ++ left ++ right</text>
         <text data-detail="fine" x="315" y="403" class="t-database" font-size="7" text-anchor="middle">bottom-up</text>
         </g>
 
@@ -329,15 +329,15 @@
           <text data-detail="context" x="960" y="165" class="t-muted" font-size="7" text-anchor="middle">chunk_proof + mmr_proof</text>
         </g>
 
-        <g id="node-replica_confirm" data-node-id="replica_confirm" data-node-label="Replica Sync" tabindex="0" role="button" aria-label="Focus Replica Sync, signed roots array, 05 / Verified use" aria-pressed="false" data-node-kind="backend" data-node-sublabel="signed roots array" data-node-context="05 / Verified use">
-          <title>Replica Sync · signed roots array · 05 / Verified use</title>
+        <g id="node-replica_confirm" data-node-id="replica_confirm" data-node-label="Replica Sync" tabindex="0" role="button" aria-label="Focus Replica Sync, signed ReplicaSyncPayload, 05 / Verified use" aria-pressed="false" data-node-kind="backend" data-node-sublabel="signed ReplicaSyncPayload" data-node-context="05 / Verified use">
+          <title>Replica Sync · signed ReplicaSyncPayload · 05 / Verified use</title>
           <rect x="904" y="356" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="904" y="356" width="112" height="58" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(910 362) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="960" y="377" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Replica Sync</text>
-          <text data-detail="context" x="960" y="393" class="t-muted" font-size="7" text-anchor="middle">signed roots array</text>
+          <text data-detail="context" x="960" y="393" class="t-muted" font-size="6.9" text-anchor="middle">signed ReplicaSyncPayload</text>
         </g>
 
         <!-- Flow labels -->
@@ -346,9 +346,9 @@
           <text x="207.5" y="204" class="t-backend" font-size="8" text-anchor="middle">split by client layout</text>
         <text data-detail="fine" x="207.5" y="215" class="t-dim" font-size="7" text-anchor="middle">plaintext or ciphertext</text>
         </g>
-        <g data-detail="context" data-edge-from="chunks" data-edge-to="internal" data-edge-label="parent = hash(child hashes)" data-edge-key="1" data-edge-id="build-tree">
-          <rect x="242.85" y="225" width="144.3" height="27" rx="4" class="c-mask"/>
-          <text x="315" y="236" class="t-muted" font-size="8" text-anchor="middle">parent = hash(child hashes)</text>
+        <g data-detail="context" data-edge-from="chunks" data-edge-to="internal" data-edge-label="parent = hash(0x01 ++ left ++ right)" data-edge-key="1" data-edge-id="build-tree">
+          <rect x="220.8" y="225" width="188.4" height="27" rx="4" class="c-mask"/>
+          <text x="315" y="236" class="t-muted" font-size="8" text-anchor="middle">parent = hash(0x01 ++ left ++ right)</text>
         <text data-detail="fine" x="315" y="247" class="t-dim" font-size="7" text-anchor="middle">content-addressed</text>
         </g>
         <g data-detail="context" data-edge-from="internal" data-edge-to="data_root" data-edge-label="complete tree implies root" data-edge-key="2" data-edge-id="tree-root">
@@ -364,7 +364,7 @@
         <g data-detail="context" data-edge-from="mmr" data-edge-to="snapshot" data-edge-label="checkpoint(commitment, signatures)" data-edge-key="4" data-edge-id="checkpoint-root">
           <rect x="548.2" y="250" width="178.6" height="27" rx="4" class="c-mask"/>
           <text x="637.5" y="261" class="t-backend" font-size="8" text-anchor="middle">checkpoint(commitment, signatures)</text>
-        <text data-detail="fine" x="637.5" y="272" class="t-dim" font-size="7" text-anchor="middle">min_providers signatures</text>
+        <text data-detail="fine" x="637.5" y="272" class="t-dim" font-size="7" text-anchor="middle">min_providers signed slots</text>
         </g>
         <g data-detail="context" data-edge-from="snapshot" data-edge-to="historical" data-edge-label="checkpoint updates at prime intervals" data-edge-key="5" data-edge-id="history">
           <rect x="648.35" y="305" width="193.3" height="27" rx="4" class="c-mask"/>
@@ -372,14 +372,14 @@
         <text data-detail="fine" x="745" y="327" class="t-dim" font-size="7" text-anchor="middle">anti-race</text>
         </g>
         <g data-detail="context" data-edge-from="snapshot" data-edge-to="proof" data-edge-label="ChunkLocation" data-edge-key="6" data-edge-id="challenge-target">
-          <rect x="790.15" y="189" width="124.7" height="27" rx="4" class="c-mask"/>
+          <rect x="807.3" y="189" width="90.4" height="27" rx="4" class="c-mask"/>
           <text x="852.5" y="200" class="t-security" font-size="8" text-anchor="middle">ChunkLocation</text>
-        <text data-detail="fine" x="852.5" y="211" class="t-dim" font-size="7" text-anchor="middle">leaf_index, chunk_index</text>
+        <text data-detail="fine" x="852.5" y="211" class="t-dim" font-size="7" text-anchor="middle">seq, chunk_index</text>
         </g>
         <g data-detail="context" data-edge-from="historical" data-edge-to="replica_confirm" data-edge-label="confirm_replica_sync(roots)" data-edge-key="7" data-edge-id="confirm">
-          <rect x="743.6" y="417" width="217.8" height="27" rx="4" class="c-mask"/>
+          <rect x="780.35" y="417" width="144.3" height="27" rx="4" class="c-mask"/>
           <text x="852.5" y="428" class="t-muted" font-size="8" text-anchor="middle">confirm_replica_sync(roots)</text>
-        <text data-detail="fine" x="852.5" y="439" class="t-dim" font-size="7" text-anchor="middle">matched commitment advances over last_sync</text>
+        <text data-detail="fine" x="852.5" y="439" class="t-dim" font-size="7" text-anchor="middle">matched commitment advances</text>
         </g>
 
         <!-- Legend -->
@@ -595,9 +595,22 @@
         </div>
         <ul>
           <li>&bull; Binary RFC 9162 tree over 256 KiB chunks, no padding; chunk count = ceil(data_size / CHUNK_SIZE)</li>
-          <li>&bull; Chunk hash blake2_256(0x00 ++ data), node hash blake2_256(0x01 ++ left ++ right)</li>
           <li>&bull; Upload is bottom-up: children must exist before the parent</li>
-          <li>&bull; POST /commit rejects another shape or chunk size: non_canonical_tree</li>
+          <li>&bull; PUT /node rejects another shape or chunk size (non_canonical_node, chunk_too_large, empty_chunk)</li>
+          <li>&bull; POST /commit only checks that each data_root is stored (root_not_found)</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>Hash prefixes (blake2_256)</h3>
+        </div>
+        <ul>
+          <li>&bull; 0x00 chunk; 0x01 chunk-tree node</li>
+          <li>&bull; 0x02 MmrLeaf { leaf_version, data_root, data_size }; 0x03 MMR node; 0x04 bag of peaks</li>
+          <li>&bull; mmr_root = blake2_256(0x05 ++ start_seq ++ leaf_count ++ bag_peaks(peaks)): the root binds its range</li>
+          <li>&bull; leaf_version defines the leaf&#39;s fields, CHUNK_SIZE, the tree shape and the prefixes</li>
         </ul>
       </div>
 
@@ -607,9 +620,10 @@
           <h3>One MMR per bucket</h3>
         </div>
         <ul>
-          <li>&bull; Append adds a leaf; delete raises start_seq; freeze locks start_seq</li>
-          <li>&bull; Canonical range: [start_seq, start_seq + leaf_count)</li>
-          <li>&bull; Non-canonical [A, A+N) is prunable once canonical [B, B+M) has B+M &gt; A+N</li>
+          <li>&bull; Append adds a leaf; freeze locks start_seq</li>
+          <li>&bull; A deletion starts a new MMR at the old end and appends the kept leaves again with new sequence numbers</li>
+          <li>&bull; Canonical range: [start_seq, start_seq + leaf_count); leaf_count is at most 2^48</li>
+          <li>&bull; A primary may prune a leaf of another commitment once the leaf is below the snapshot&#39;s end and the snapshot deleted it or contains a different leaf at that sequence number</li>
         </ul>
       </div>
 
@@ -619,9 +633,11 @@
           <h3>What a proof must show</h3>
         </div>
         <ul>
-          <li>&bull; chunk_proof (RFC 9162 sibling hashes): the chunk is in the leaf&#39;s data_root</li>
-          <li>&bull; mmr_proof (MmrProof): leaf and items to the mmr_root; leaf_index and leaf_count come from the challenge</li>
-          <li>&bull; If either check fails, the response is rejected with InvalidProof and the challenge stays open</li>
+          <li>&bull; Proofs contain hashes only; the verifier derives every position from counts it already has</li>
+          <li>&bull; chunk_proof (RFC 9162 sibling hashes): the chunk is in the leaf&#39;s data_root, for the chunk count that data_size implies</li>
+          <li>&bull; mmr_proof (MmrProof { leaf, items }): the leaf is in the mmr_root; leaf_index = seq - start_seq and leaf_count come from the challenge</li>
+          <li>&bull; MmrConsistencyProof { prev_peaks, items }: the snapshot&#39;s MMR is a prefix of an appending checkpoint&#39;s MMR</li>
+          <li>&bull; If a challenge response&#39;s proof fails, the pallet rejects it with InvalidProof and the challenge stays open</li>
         </ul>
       </div>
     </div>
