@@ -309,32 +309,15 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 			.saturating_add(T::DbWeight::get().writes(5))
 	}
 	/// Storage: `StorageProvider::Buckets` (r:1 w:1)
-	/// Proof: `StorageProvider::Buckets` (`max_values`: None, `max_size`: None, mode: `Measured`)
+	/// Storage: `StorageProvider::BucketMembers` (r:1 w:1)
 	/// Storage: `StorageProvider::StorageAgreements` (r:1 w:0)
-	/// Proof: `StorageProvider::StorageAgreements` (`max_values`: None, `max_size`: Some(291), added: 2766, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:0)
-	/// Proof: `StorageProvider::PendingChallengesByBucket` (`max_values`: None, `max_size`: Some(76), added: 2551, mode: `MaxEncodedLen`)
-	/// Storage: `System::Account` (r:1 w:1)
-	/// Proof: `System::Account` (`max_values`: None, `max_size`: Some(128), added: 2603, mode: `MaxEncodedLen`)
-	/// Storage: `Balances::Holds` (r:1 w:1)
-	/// Proof: `Balances::Holds` (`max_values`: None, `max_size`: Some(211), added: 2686, mode: `MaxEncodedLen`)
-	/// Storage: `StorageProvider::MemberBuckets` (r:100 w:100)
-	/// Proof: `StorageProvider::MemberBuckets` (`max_values`: None, `max_size`: Some(8050), added: 10525, mode: `MaxEncodedLen`)
-	/// The range of component `m` is `[1, 100]`.
-	fn delete_bucket(m: u32, ) -> Weight {
-		// Proof Size summary in bytes:
-		//  Measured:  `790 + m * (146 ±0)`
-		//  Estimated: `4258 + m * (10525 ±0)`
-		// Minimum execution time: 104_740_000 picoseconds.
-		Weight::from_parts(55_840_422, 0)
-			.saturating_add(Weight::from_parts(0, 4258))
-			// Standard Error: 134_120
-			.saturating_add(Weight::from_parts(35_495_758, 0).saturating_mul(m.into()))
-			.saturating_add(T::DbWeight::get().reads(5))
-			.saturating_add(T::DbWeight::get().reads((1_u64).saturating_mul(m.into())))
-			.saturating_add(T::DbWeight::get().writes(3))
-			.saturating_add(T::DbWeight::get().writes((1_u64).saturating_mul(m.into())))
-			.saturating_add(Weight::from_parts(0, 10525).saturating_mul(m.into()))
+	/// Storage: `StorageProvider::MemberBuckets` (r:1 w:1)
+	/// Storage: `Balances::Holds` (r:2 w:2) for the member deposit and the bucket deposit
+	fn delete_bucket() -> Weight {
+		Weight::from_parts(100_000_000, 15000)
+			.saturating_add(T::DbWeight::get().reads(7_u64))
+			.saturating_add(T::DbWeight::get().writes(5_u64))
 	}
 	/// Storage: `ParachainSystem::ValidationData` (r:1 w:0)
 	/// Proof: `ParachainSystem::ValidationData` (`max_values`: Some(1), `max_size`: None, mode: `Measured`)

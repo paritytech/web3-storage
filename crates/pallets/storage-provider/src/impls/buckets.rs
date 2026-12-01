@@ -6,14 +6,19 @@ use frame_support::{pallet_prelude::*, traits::Consideration};
 use storage_primitives::{BucketId, Commitment, Role, Visibility};
 
 impl<T: Config> Pallet<T> {
-    /// Removes a bucket that has no agreements left: releases every member
-    /// deposit to its depositor and clears the member's reverse-index entry,
-    /// deletes the record and releases the bucket deposit to its creator.
-    pub(crate) fn remove_bucket_internal(bucket_id: BucketId, bucket: Bucket<T>) -> DispatchResult {
-        for (account, member) in BucketMembers::<T>::drain_prefix(bucket_id) {
-            member.deposit.drop(&member.depositor)?;
-            Self::remove_from_member_index(&account, bucket_id);
-        }
+    /// Removes a bucket that has no agreements left and whose only member is
+    /// `admin`: releases the member deposit to its depositor, clears the
+    /// member's reverse-index entry, deletes the record and releases the
+    /// bucket deposit to its creator.
+    pub(crate) fn remove_bucket_internal(
+        bucket_id: BucketId,
+        bucket: Bucket<T>,
+        admin: &T::AccountId,
+    ) -> DispatchResult {
+        let member =
+            BucketMembers::<T>::take(bucket_id, admin).ok_or(Error::<T>::NotBucketAdmin)?;
+        member.deposit.drop(&member.depositor)?;
+        Self::remove_from_member_index(admin, bucket_id);
 
         Buckets::<T>::remove(bucket_id);
         bucket.deposit.drop(&bucket.creator)?;

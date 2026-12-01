@@ -185,11 +185,11 @@ fn removing_a_bucket_refunds_the_creator_not_the_admin_who_removes_it() {
     });
 }
 
-/// Deleting a bucket is how its deposits come back: the record and every
-/// member entry are removed together, and each deposit returns to whoever
-/// paid it, whichever admin performs the deletion.
+/// Deleting a bucket is how its deposits come back: the record and the
+/// remaining member entry are removed together, and each deposit returns to
+/// whoever paid it, whichever admin performs the deletion.
 #[test]
-fn delete_bucket_refunds_the_creator_and_every_member_depositor() {
+fn delete_bucket_refunds_the_creator_and_the_last_member_depositor() {
     new_test_ext().execute_with(|| {
         System::set_block_number(1);
         let creator_free = Balances::free_balance(1);
@@ -207,8 +207,23 @@ fn delete_bucket_refunds_the_creator_and_every_member_depositor() {
             2,
             Role::Reader
         ));
-        assert_eq!(held(HoldReason::StorageDeposit, 1), 30);
-        assert_eq!(held(HoldReason::StorageDeposit, 3), 10);
+        assert_ok!(StorageProvider::remove_member(
+            RuntimeOrigin::signed(3),
+            bucket_id,
+            2
+        ));
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            1,
+            Role::Reader
+        ));
+        assert_ok!(StorageProvider::remove_member(
+            RuntimeOrigin::signed(3),
+            bucket_id,
+            1
+        ));
+        assert_eq!(held(HoldReason::StorageDeposit, 1), 20);
 
         assert_ok!(StorageProvider::delete_bucket(
             RuntimeOrigin::signed(3),
@@ -216,6 +231,9 @@ fn delete_bucket_refunds_the_creator_and_every_member_depositor() {
         ));
 
         assert!(Buckets::<Test>::get(bucket_id).is_none());
+        assert!(BucketMembers::<Test>::iter_prefix(bucket_id)
+            .next()
+            .is_none());
         assert_eq!(held(HoldReason::StorageDeposit, 1), 0);
         assert_eq!(held(HoldReason::StorageDeposit, 3), 0);
         assert_eq!(Balances::free_balance(1), creator_free);
@@ -225,6 +243,35 @@ fn delete_bucket_refunds_the_creator_and_every_member_depositor() {
         }
         System::assert_last_event(Event::<Test>::BucketDeleted { bucket_id }.into());
         assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
+/// Deleting needs the caller to be the only member, so no other member is
+/// left without its entry and deposit refund.
+#[test]
+fn delete_bucket_rejects_a_bucket_with_other_members() {
+    new_test_ext().execute_with(|| {
+        let bucket_id = create_bucket(1, 1);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            Role::Reader
+        ));
+        assert_noop!(
+            StorageProvider::delete_bucket(RuntimeOrigin::signed(1), bucket_id),
+            Error::<Test>::BucketHasMembers
+        );
+
+        assert_ok!(StorageProvider::remove_member(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2
+        ));
+        assert_ok!(StorageProvider::delete_bucket(
+            RuntimeOrigin::signed(1),
+            bucket_id
+        ));
     });
 }
 
