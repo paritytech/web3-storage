@@ -15945,9 +15945,6 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Lock more stake for the calling provider. Stake caps the bytes and"]
             #[doc = "capacity a provider may commit to."]
-            #[doc = ""]
-            #[doc = "Fails with `InsufficientStake` if the resulting stake is below"]
-            #[doc = "`MinProviderStake`."]
             pub struct AddStake {
                 pub amount: add_stake::Amount,
             }
@@ -16584,10 +16581,12 @@ pub mod api {
             #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
             #[doc = "  have to be the agreement owner."]
             #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-            #[doc = "  `SettlementTimeout`; after that the provider calls"]
+            #[doc = "  `SettlementTimeout`; later the call fails with"]
+            #[doc = "  `SettlementWindowPassed` and the provider calls"]
             #[doc = "  `claim_expired_agreement`."]
             #[doc = ""]
-            #[doc = "Fails while a challenge against the agreement is pending."]
+            #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
+            #[doc = "the agreement is pending."]
             pub struct EndAgreement {
                 pub bucket_id: end_agreement::BucketId,
                 pub provider: end_agreement::Provider,
@@ -17185,9 +17184,6 @@ pub mod api {
                     }
                     #[doc = "Lock more stake for the calling provider. Stake caps the bytes and"]
                     #[doc = "capacity a provider may commit to."]
-                    #[doc = ""]
-                    #[doc = "Fails with `InsufficientStake` if the resulting stake is below"]
-                    #[doc = "`MinProviderStake`."]
                     pub fn add_stake(
                         &self,
                         amount: super::add_stake::Amount,
@@ -17676,10 +17672,12 @@ pub mod api {
                     #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
                     #[doc = "  have to be the agreement owner."]
                     #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-                    #[doc = "  `SettlementTimeout`; after that the provider calls"]
+                    #[doc = "  `SettlementTimeout`; later the call fails with"]
+                    #[doc = "  `SettlementWindowPassed` and the provider calls"]
                     #[doc = "  `claim_expired_agreement`."]
                     #[doc = ""]
-                    #[doc = "Fails while a challenge against the agreement is pending."]
+                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
+                    #[doc = "the agreement is pending."]
                     pub fn end_agreement(
                         &self,
                         bucket_id: super::end_agreement::BucketId,
@@ -27253,9 +27251,6 @@ pub mod api {
                     #[codec(index = 1)]
                     #[doc = "Lock more stake for the calling provider. Stake caps the bytes and"]
                     #[doc = "capacity a provider may commit to."]
-                    #[doc = ""]
-                    #[doc = "Fails with `InsufficientStake` if the resulting stake is below"]
-                    #[doc = "`MinProviderStake`."]
                     add_stake { amount: ::core::primitive::u128 },
                     #[codec(index = 2)]
                     #[doc = "Announce intent to deregister."]
@@ -27485,10 +27480,12 @@ pub mod api {
                     #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
                     #[doc = "  have to be the agreement owner."]
                     #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-                    #[doc = "  `SettlementTimeout`; after that the provider calls"]
+                    #[doc = "  `SettlementTimeout`; later the call fails with"]
+                    #[doc = "  `SettlementWindowPassed` and the provider calls"]
                     #[doc = "  `claim_expired_agreement`."]
                     #[doc = ""]
-                    #[doc = "Fails while a challenge against the agreement is pending."]
+                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
+                    #[doc = "the agreement is pending."]
                     end_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
