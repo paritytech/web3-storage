@@ -8,7 +8,7 @@
  * no bucket deletion, so the bucket stays after the test.
  */
 import { test, expect } from "../fixtures";
-import { isSameAddress } from "@web3-storage/sdk";
+import { getBucketMembers, isSameAddress } from "@web3-storage/sdk";
 import { Bob, getApi } from "@web3-storage/test-helpers";
 import { createDriveViaUi } from "../helpers/createDriveViaUi";
 
@@ -27,8 +27,9 @@ test("created bucket lands on chain with Bob as admin", async ({ localPage }) =>
 
   const bucket = await getApi().query.StorageProvider.Buckets.getValue(bucketId);
   expect(bucket).toBeTruthy();
-  const bob = bucket?.members.find((m) => isSameAddress(m.account, Bob.address));
-  expect(bob?.role.type).toBe("Admin");
+  const members = await getBucketMembers(getApi(), bucketId);
+  const bob = members.find((m) => isSameAddress(m.account, Bob.address));
+  expect(bob?.role).toBe("Admin");
 
   await expect(localPage.getByTestId(`drive-list-item-${bucketId}`)).toBeVisible({
     timeout: 90_000,
