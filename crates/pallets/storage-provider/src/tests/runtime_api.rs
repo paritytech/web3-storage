@@ -53,7 +53,8 @@ fn query_bucket_info_returns_data() {
         let response = response.unwrap();
         assert_eq!(response.bucket_id, bucket_id);
         assert_eq!(response.min_providers, 1);
-        assert!(!response.members.is_empty());
+        assert_eq!(response.member_count, 1);
+        assert_eq!(response.admin_count, 1);
         assert!(response.snapshot.is_some());
         let snapshot = response.snapshot.unwrap();
         assert_eq!(snapshot.commitment.mmr_root, H256::repeat_byte(0xAB));
@@ -800,5 +801,56 @@ fn challenge_candidates_respects_limit() {
             StorageProvider::query_challenge_candidates(100, u32::MAX).len(),
             3,
         );
+    });
+}
+
+#[test]
+fn bucket_members_pages_through_every_member_once() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        for who in 2u64..=8 {
+            assert_ok!(StorageProvider::set_member(
+                RuntimeOrigin::signed(1),
+                0,
+                who,
+                Role::Writer
+            ));
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = StorageProvider::query_bucket_members(0, cursor, 3);
+            assert!(page.len() <= 3);
+            let Some((last, _)) = page.last().cloned() else {
+                break;
+            };
+            seen.extend(page.iter().map(|(account, _)| *account));
+            cursor = Some(last);
+        }
+
+        seen.sort();
+        assert_eq!(seen, (1u64..=8).collect::<Vec<_>>());
+    });
+}
+
+#[test]
+fn bucket_members_returns_roles_and_respects_limit() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            2,
+            Role::Reader
+        ));
+
+        let all = StorageProvider::query_bucket_members(0, None, 10);
+        assert_eq!(all.len(), 2);
+        assert!(all.contains(&(1, Role::Admin)));
+        assert!(all.contains(&(2, Role::Reader)));
+        assert_eq!(StorageProvider::query_bucket_members(0, None, 1).len(), 1);
+        assert!(StorageProvider::query_bucket_members(0, None, 0).is_empty());
+        assert!(StorageProvider::query_bucket_members(7, None, 10).is_empty());
     });
 }

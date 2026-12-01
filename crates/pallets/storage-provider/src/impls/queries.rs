@@ -159,12 +159,8 @@ impl<T: Config> Pallet<T> {
     pub fn query_bucket_info(bucket_id: BucketId) -> Option<crate::runtime_api::BucketResponse> {
         Buckets::<T>::get(bucket_id).map(|bucket| crate::runtime_api::BucketResponse {
             bucket_id,
-            members: BucketMembers::<T>::iter_prefix(bucket_id)
-                .map(|(account, m)| crate::runtime_api::BucketMemberResponse {
-                    account: account.encode(),
-                    role: m.role,
-                })
-                .collect(),
+            member_count: bucket.member_count,
+            admin_count: bucket.admin_count,
             frozen_start_seq: bucket.frozen_start_seq,
             min_providers: bucket.min_providers,
             primary_providers: bucket
@@ -180,6 +176,30 @@ impl<T: Config> Pallet<T> {
             total_snapshots: bucket.total_snapshots,
             visibility: bucket.visibility,
         })
+    }
+
+    /// Query a bucket's members, at most `limit` (clamped to
+    /// `MAX_BUCKET_MEMBERS_PAGE`), in `BucketMembers` key order, starting after
+    /// `start_after`.
+    pub fn query_bucket_members(
+        bucket_id: BucketId,
+        start_after: Option<T::AccountId>,
+        limit: u32,
+    ) -> Vec<(T::AccountId, storage_primitives::Role)> {
+        let limit = limit.min(crate::runtime_api::MAX_BUCKET_MEMBERS_PAGE) as usize;
+        match start_after {
+            Some(account) => BucketMembers::<T>::iter_prefix_from(
+                bucket_id,
+                BucketMembers::<T>::hashed_key_for(bucket_id, account),
+            )
+            .take(limit)
+            .map(|(account, member)| (account, member.role))
+            .collect(),
+            None => BucketMembers::<T>::iter_prefix(bucket_id)
+                .take(limit)
+                .map(|(account, member)| (account, member.role))
+                .collect(),
+        }
     }
 
     /// Query bucket providers.
