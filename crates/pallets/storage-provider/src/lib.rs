@@ -1686,10 +1686,11 @@ pub mod pallet {
         ///   agreements only (`CannotTerminateReplica`). The admin does not
         ///   have to be the agreement owner.
         /// - After expiry: the agreement owner (`NotAgreementOwner`), within
-        ///   `SettlementTimeout`; after that the provider calls
-        ///   `claim_expired_agreement`.
+        ///   `SettlementTimeout` (`SettlementWindowPassed` later); after
+        ///   that the provider calls `claim_expired_agreement`.
         ///
-        /// Fails while a challenge against the agreement is pending.
+        /// Fails with `AgreementHasPendingChallenge` while a challenge against
+        /// the agreement is pending.
         #[pallet::call_index(25)]
         #[pallet::weight(match action {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
