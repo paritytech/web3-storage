@@ -281,6 +281,116 @@ fn top_up_replica_sync_balance_fails_not_replica() {
     });
 }
 
+/// Only the owner can extend when the provider's sync price is higher than
+/// the agreement's.
+#[test]
+fn extend_agreement_with_higher_sync_price_is_owner_only() {
+    new_test_ext().execute_with(|| {
+        setup_provider_with_replicas(2, 200);
+        register_provider(3, 200);
+        let bucket_id = setup_agreement(3, 1, 50, 200);
+        setup_replica_agreement(2, 1, bucket_id, 50, 200, replica_params());
+
+        // At the unchanged sync price a non-owner can still extend.
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(3),
+            bucket_id,
+            2,
+            50,
+            10_000
+        ));
+
+        // The provider raises its sync price and keeps the price per byte.
+        let mut settings = Providers::<Test>::get(2).unwrap().settings;
+        settings.replica_sync_price = Some(100);
+        assert_ok!(StorageProvider::update_provider_settings(
+            RuntimeOrigin::signed(2),
+            settings,
+        ));
+
+        // A non-owner (here the provider) cannot extend at the higher price.
+        assert_noop!(
+            StorageProvider::extend_agreement(RuntimeOrigin::signed(2), bucket_id, 2, 50, 10_000),
+            Error::<Test>::NotAgreementOwner
+        );
+
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            50,
+            10_000
+        ));
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert!(matches!(
+            agreement.role,
+            ProviderRole::Replica {
+                sync_price: 100,
+                ..
+            }
+        ));
+    });
+}
+
+/// A higher sync price does not restrict the extension of a primary
+/// agreement: the sync price applies to replicas only.
+#[test]
+fn extend_primary_agreement_ignores_a_higher_sync_price() {
+    new_test_ext().execute_with(|| {
+        setup_provider_with_replicas(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 200);
+
+        let mut settings = Providers::<Test>::get(2).unwrap().settings;
+        settings.replica_sync_price = Some(100);
+        assert_ok!(StorageProvider::update_provider_settings(
+            RuntimeOrigin::signed(2),
+            settings,
+        ));
+
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(3),
+            bucket_id,
+            2,
+            50,
+            10_000
+        ));
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert!(matches!(agreement.role, ProviderRole::Primary));
+    });
+}
+
+/// A non-owner can extend a replica agreement after the provider lowers its
+/// sync price; the agreement takes the lower price.
+#[test]
+fn extend_agreement_with_lower_sync_price_is_permissionless() {
+    new_test_ext().execute_with(|| {
+        setup_provider_with_replicas(2, 200);
+        register_provider(3, 200);
+        let bucket_id = setup_agreement(3, 1, 50, 200);
+        setup_replica_agreement(2, 1, bucket_id, 50, 200, replica_params());
+
+        let mut settings = Providers::<Test>::get(2).unwrap().settings;
+        settings.replica_sync_price = Some(5);
+        assert_ok!(StorageProvider::update_provider_settings(
+            RuntimeOrigin::signed(2),
+            settings,
+        ));
+
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(3),
+            bucket_id,
+            2,
+            50,
+            10_000
+        ));
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert!(matches!(
+            agreement.role,
+            ProviderRole::Replica { sync_price: 5, .. }
+        ));
+    });
+}
+
 #[test]
 fn top_up_replica_sync_balance_works() {
     new_test_ext().execute_with(|| {
