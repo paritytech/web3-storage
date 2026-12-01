@@ -97,8 +97,7 @@ pub struct ProviderInfo<T: Config> {
 )]
 pub struct ProviderSettings<T: Config> {
     /// Minimum duration, in anchor blocks, that the provider accepts for a new
-    /// agreement. For `extend_agreement`, the minimum number of blocks from
-    /// the current block to the new expiry.
+    /// agreement and for the `additional_duration` of `extend_agreement`.
     pub min_duration: BlockNumberFor<T>,
     /// Maximum duration, in anchor blocks, that the provider accepts for a new
     /// agreement. For `extend_agreement`, the maximum number of blocks from
@@ -157,7 +156,8 @@ pub struct ProviderStats<T: Config> {
     /// Total agreements ever created with this provider.
     pub agreements_total: u32,
     /// Number of `extend_agreement` calls that agreement owners made on this
-    /// provider's agreements. An extension by another account does not count.
+    /// provider's agreements. A call by another account or with a duration of
+    /// zero does not count.
     pub agreements_extended: u32,
     /// Agreements settled after expiry, claimed with
     /// `claim_expired_agreement`, or ended early with `EndAction::Pay`, with

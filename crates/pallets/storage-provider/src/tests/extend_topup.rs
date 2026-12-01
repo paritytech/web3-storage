@@ -28,16 +28,42 @@ fn extend_agreement_adds_the_duration_to_the_expiry() {
 }
 
 #[test]
-fn extend_agreement_fails_zero_duration() {
+fn zero_length_extension_pays_the_elapsed_period_and_keeps_the_expiry() {
     new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        let bucket_id = setup_agreement(2, 1, 50, 100);
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        let provider_free_before = Balances::free_balance(2);
+        let caller_free_before = Balances::free_balance(4);
 
-        // Account 4 has no role on the bucket.
-        assert_noop!(
-            StorageProvider::extend_agreement(RuntimeOrigin::signed(4), bucket_id, 2, 0, 0),
-            Error::<Test>::DurationTooShort
+        // Account 4 has no role on the bucket. The default `min_duration`
+        // is 0.
+        run_to_block(before.started_at + 40);
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(4),
+            bucket_id,
+            2,
+            0,
+            0
+        ));
+
+        // 40 of the 100 blocks elapsed.
+        let after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(after.expires_at, before.expires_at);
+        assert_eq!(after.started_at, before.started_at + 40);
+        assert_eq!(after.payment_locked, 600);
+        assert_eq!(Balances::free_balance(2), provider_free_before + 400);
+        assert_eq!(Balances::free_balance(4), caller_free_before);
+        System::assert_last_event(
+            Event::<Test>::AgreementExtended {
+                bucket_id,
+                provider: 2,
+                new_expires_at: before.expires_at,
+                payment: 0,
+            }
+            .into(),
         );
+        assert_ok!(StorageProvider::do_try_state());
     });
 }
 
@@ -55,13 +81,13 @@ fn extend_agreement_fails_expiry_overflow() {
 }
 
 #[test]
-fn extend_agreement_applies_duration_limits_to_the_remaining_term() {
+fn extend_agreement_applies_the_provider_duration_limits() {
     new_test_ext().execute_with(|| {
         register_provider_with_settings(
             2,
             200,
             ProviderSettings {
-                min_duration: 100,
+                min_duration: 50,
                 max_duration: 120,
                 accepting_primary: true,
                 ..Default::default()
@@ -81,13 +107,15 @@ fn extend_agreement_applies_duration_limits_to_the_remaining_term() {
             )
         };
 
-        // 100 blocks remain: 21 more are above the maximum of 120.
-        assert_noop!(extend(21), Error::<Test>::DurationTooLong);
+        // 100 blocks remain. The minimum extension of 50 blocks gives 150,
+        // above the maximum of 120.
+        assert_noop!(extend(50), Error::<Test>::DurationTooLong);
 
-        // 70 blocks remain: 29 more are below the minimum of 100, 50 more
-        // are exactly the maximum.
+        // 70 blocks remain. 49 more are below the minimum. 51 more give 121,
+        // above the maximum. 50 more give exactly the maximum.
         run_to_block(started_at + 30);
-        assert_noop!(extend(29), Error::<Test>::DurationTooShort);
+        assert_noop!(extend(49), Error::<Test>::DurationTooShort);
+        assert_noop!(extend(51), Error::<Test>::DurationTooLong);
         assert_ok!(extend(50));
     });
 }
@@ -105,6 +133,16 @@ fn extend_agreement_counts_as_extended_only_for_the_owner() {
             2,
             50,
             10_000
+        ));
+        assert_eq!(extended(), 0);
+
+        // A call by the owner with a duration of zero.
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            0,
+            0
         ));
         assert_eq!(extended(), 0);
 

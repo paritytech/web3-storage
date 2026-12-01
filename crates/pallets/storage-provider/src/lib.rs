@@ -884,9 +884,9 @@ pub mod pallet {
         NotAgreementOwner,
         /// The new owner is the current owner.
         TransferToSelf,
-        /// The duration is below the provider's `min_duration`, or an
-        /// extension is zero blocks long. For an extension the duration is
-        /// the term remaining after the call: extend by more blocks.
+        /// The duration is below the provider's `min_duration`. For an
+        /// extension the duration is `additional_duration`: extend by more
+        /// blocks.
         DurationTooShort,
         /// The duration is above the provider's `max_duration`. For an
         /// extension the duration is the term remaining after the call:
@@ -1934,10 +1934,14 @@ pub mod pallet {
         /// 3. Adds `additional_duration` to the end date
         /// 4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices
         ///
-        /// Fails with `DurationTooShort` if `additional_duration` is zero. The
-        /// provider's `min_duration` and `max_duration` apply to the term that
-        /// remains after the call, from the current block to the new end date
-        /// (`DurationTooShort`, `DurationTooLong`).
+        /// Fails with `DurationTooShort` if `additional_duration` is below the
+        /// provider's `min_duration`. Fails with `DurationTooLong` if the term
+        /// that remains after the call, from the current block to the new end
+        /// date, is above the provider's `max_duration`. An extension is
+        /// therefore possible only while at most `max_duration − min_duration`
+        /// blocks remain. With `min_duration` 0, a call with
+        /// `additional_duration` 0 settles the elapsed period and updates the
+        /// price; the end date does not change.
         ///
         /// Price change rules:
         /// - If provider's current price <= agreement's locked price: anyone can extend
@@ -1980,8 +1984,6 @@ pub mod pallet {
                         Error::<T>::AgreementExtensionsBlocked
                     );
 
-                    ensure!(!additional_duration.is_zero(), Error::<T>::DurationTooShort);
-
                     let anchor_block = Self::current_anchor_block();
 
                     // Check if price increased
@@ -2002,16 +2004,23 @@ pub mod pallet {
                         Error::<T>::AgreementExpired
                     );
 
-                    // The provider's duration limits apply to the number of
-                    // blocks from now to the expiry, as for a new agreement.
+                    ensure!(
+                        additional_duration >= provider_info.settings.min_duration,
+                        Error::<T>::DurationTooShort
+                    );
+
+                    // `max_duration` limits the number of blocks from now to
+                    // the expiry, so the provider is paid at least once per
+                    // `max_duration`.
                     let new_expires_at = agreement
                         .expires_at
                         .checked_add(&additional_duration)
                         .ok_or(Error::<T>::ArithmeticOverflow)?;
-                    Self::validate_duration(
-                        &provider_info.settings,
-                        new_expires_at.saturating_sub(anchor_block),
-                    )?;
+                    ensure!(
+                        new_expires_at.saturating_sub(anchor_block)
+                            <= provider_info.settings.max_duration,
+                        Error::<T>::DurationTooLong
+                    );
 
                     // The elapsed part of the term `[started_at, expires_at)`
                     // is paid by its share of the blocks: after an earlier
@@ -2077,8 +2086,10 @@ pub mod pallet {
                         .saturating_add(extension_payment);
 
                     // `agreements_extended` reports that the client chose to
-                    // extend, so an extension by another account does not count.
-                    let extended_by_owner = agreement.owner == who;
+                    // extend, so a call by another account or with a duration
+                    // of zero does not count.
+                    let extended_by_owner =
+                        agreement.owner == who && !additional_duration.is_zero();
                     Providers::<T>::mutate(&provider, |maybe_provider| {
                         if let Some(provider_info) = maybe_provider {
                             if extended_by_owner {
