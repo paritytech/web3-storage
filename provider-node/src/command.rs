@@ -108,7 +108,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
-    let deps = ProviderDeps { storage, auth };
+    let deps = ProviderDeps {
+        storage,
+        auth,
+        version: env!("CARGO_PKG_VERSION"),
+    };
 
     // Resolve provider identity
     let state = match &seed {

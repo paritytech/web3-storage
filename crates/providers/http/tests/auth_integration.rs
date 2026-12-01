@@ -82,6 +82,7 @@ impl AuthTestServer {
         let deps = ProviderDeps {
             storage: storage.clone(),
             auth: Arc::new(authenticator),
+            version: "test",
         };
         let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is valid");
         common::publish_matching_registration(&state);

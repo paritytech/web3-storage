@@ -156,10 +156,10 @@ async fn store_uploaded_node(
 // Health and Info
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn health() -> Json<HealthResponse> {
+async fn health(State(state): State<Arc<ProviderState>>) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "healthy".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: state.version.to_string(),
     })
 }
 

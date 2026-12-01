@@ -270,7 +270,9 @@ pub struct ProviderReadiness {
 /// Health check response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealthResponse {
+    /// `healthy` whenever the node answers.
     pub status: String,
+    /// Release version of the node binary.
     pub version: String,
 }
 
