@@ -659,6 +659,9 @@ impl DiskStorage {
     /// the range, at which point the GC calls
     /// [`erase_pruned_range`](Self::erase_pruned_range). Quota (`used_bytes`)
     /// is not credited here: it tracks disk actually consumed.
+    // DRIFT-050: in the design `/delete` takes `{ bucket_id, agreement_id, keep_from_seq }`,
+    // starts a new MMR at the on-chain snapshot's end and appends the kept leaves with new
+    // sequence numbers; it rejects a frozen bucket. Proposal: change the code.
     pub fn delete_before(
         &self,
         bucket_id: BucketId,

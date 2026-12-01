@@ -25,9 +25,10 @@ pub const REPLICA_TERM_CONTEXT: &[u8] = b"replica-term-v1:";
 #[derive(
     Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
 )]
-// TODO: the virtual-provider extension
-// (https://github.com/paritytech/web3-storage/issues/316) may reshape these
-// terms; fold its changes in early to avoid an interface change.
+// DRIFT-029: the design removes the price from the quote and adds `provider`; the client pins the
+// provider's terms with `expected_version` against `ProviderInfo.version` ("Term Pinning"). The
+// preimage is `blake2_256(context | genesis_hash | SCALE(terms))` with contexts `primary-term-v3:`
+// / `replica-term-v3:`. Proposal: change the code.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AgreementTerms<AccountId, Balance, BlockNumber> {
     /// Owner that will be bound by these terms (must match the extrinsic

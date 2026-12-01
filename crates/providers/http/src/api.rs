@@ -272,6 +272,9 @@ async fn check_exists(
 // Commit and Read
 // ─────────────────────────────────────────────────────────────────────────────
 
+// DRIFT-048: in the design the client names the `base` state and the `agreement_id`, computes the
+// commitment itself and verifies the returned `provider_signatures`; the provider returns only
+// signatures and checks the canonical tree at `PUT /node` ("Commit"). Proposal: change the code.
 async fn commit(
     State(state): State<Arc<ProviderState>>,
     headers: axum::http::HeaderMap,
