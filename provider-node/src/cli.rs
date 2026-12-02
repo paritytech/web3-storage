@@ -235,7 +235,7 @@ pub struct KeyParams {
 }
 
 /// The secret loaded from a keyfile and the scheme to sign with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LoadedKey {
     /// The seed phrase or derivation path.
     pub seed: String,
@@ -580,7 +580,7 @@ mod tests {
     #[test]
     fn load_seed_missing_file() {
         let params = key_params(Some(PathBuf::from("/nonexistent/path/to/keyfile")));
-        let err = params.load().unwrap_err();
+        let err = params.load().err().expect("load should fail");
         assert!(
             err.contains("cannot read keyfile"),
             "unexpected error: {err}"
@@ -598,7 +598,10 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        let err = key_params(Some(path)).load().unwrap_err();
+        let err = key_params(Some(path))
+            .load()
+            .err()
+            .expect("load should fail");
         assert!(err.contains("empty"), "unexpected error: {err}");
     }
 
@@ -614,13 +617,9 @@ mod tests {
         }
 
         // A plain seed file: the scheme is the flag, else sr25519.
-        assert_eq!(
-            key_params(Some(path.clone())).load().unwrap(),
-            Some(LoadedKey {
-                seed: "//Charlie".to_string(),
-                scheme: provider_types::KeyScheme::Sr25519,
-            })
-        );
+        let key = key_params(Some(path.clone())).load().unwrap().unwrap();
+        assert_eq!(key.seed, "//Charlie");
+        assert_eq!(key.scheme, provider_types::KeyScheme::Sr25519);
         let params = KeyParams {
             key_scheme: Some(provider_types::KeyScheme::Eth),
             ..key_params(Some(path))
@@ -647,13 +646,9 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        assert_eq!(
-            key_params(Some(path.clone())).load().unwrap(),
-            Some(LoadedKey {
-                seed: "//Dave".to_string(),
-                scheme: provider_types::KeyScheme::Ecdsa,
-            })
-        );
+        let key = key_params(Some(path.clone())).load().unwrap().unwrap();
+        assert_eq!(key.seed, "//Dave");
+        assert_eq!(key.scheme, provider_types::KeyScheme::Ecdsa);
         let params = KeyParams {
             key_scheme: Some(provider_types::KeyScheme::Ed25519),
             ..key_params(Some(path.clone()))
@@ -669,27 +664,32 @@ mod tests {
             r#"{"secretPhrase": "//Dave", "networkId": "substrate", "secretSeed": "0x00"}"#,
         )
         .unwrap();
-        assert_eq!(
-            key_params(Some(path.clone())).load().unwrap(),
-            Some(LoadedKey {
-                seed: "//Dave".to_string(),
-                scheme: provider_types::KeyScheme::Sr25519,
-            })
-        );
+        let key = key_params(Some(path.clone())).load().unwrap().unwrap();
+        assert_eq!(key.seed, "//Dave");
+        assert_eq!(key.scheme, provider_types::KeyScheme::Sr25519);
 
         std::fs::write(&path, r#"{"secretPhrase": "  "}"#).unwrap();
-        let err = key_params(Some(path.clone())).load().unwrap_err();
+        let err = key_params(Some(path.clone()))
+            .load()
+            .err()
+            .expect("load should fail");
         assert!(
             err.contains("empty secretPhrase"),
             "unexpected error: {err}"
         );
 
         std::fs::write(&path, r#"{"secretPhrase": "//Dave", "keyScheme": "rsa"}"#).unwrap();
-        let err = key_params(Some(path.clone())).load().unwrap_err();
+        let err = key_params(Some(path.clone()))
+            .load()
+            .err()
+            .expect("load should fail");
         assert!(err.contains("unknown keyScheme"), "unexpected error: {err}");
 
         std::fs::write(&path, r#"{"keyScheme": "ecdsa"}"#).unwrap();
-        let err = key_params(Some(path)).load().unwrap_err();
+        let err = key_params(Some(path))
+            .load()
+            .err()
+            .expect("load should fail");
         assert!(err.contains("not valid JSON"), "unexpected error: {err}");
     }
 
@@ -702,7 +702,10 @@ mod tests {
         std::fs::write(&path, "//Alice").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        let err = key_params(Some(path)).load().unwrap_err();
+        let err = key_params(Some(path))
+            .load()
+            .err()
+            .expect("load should fail");
         assert!(
             err.contains("insecure permissions"),
             "unexpected error: {err}"
@@ -711,6 +714,6 @@ mod tests {
 
     #[test]
     fn load_seed_none_without_keyfile() {
-        assert_eq!(key_params(None).load().unwrap(), None);
+        assert!(key_params(None).load().unwrap().is_none());
     }
 }
