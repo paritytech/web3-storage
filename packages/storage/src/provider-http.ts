@@ -108,8 +108,6 @@ export interface ProviderNodeReadiness {
   signing_configured: boolean;
   /** The node has synced its on-chain registration from a finalized block. */
   provider_info_loaded: boolean;
-  /** The synced registration is in its deregister-announcement window. */
-  deregistering: boolean;
 }
 
 export interface ProviderNodeInfo {
