@@ -345,7 +345,6 @@ fn publish_matching_registration(state: &ProviderState) {
                 min_agreement_bytes: 0,
             },
             stats: Default::default(),
-            deregister_at: None,
         });
 }
 

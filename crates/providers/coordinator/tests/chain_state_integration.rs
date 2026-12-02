@@ -88,7 +88,6 @@ fn sample_provider_info() -> ProviderInfo {
             challenges_failed: 1,
             ..Default::default()
         },
-        deregister_at: None,
     }
 }
 
