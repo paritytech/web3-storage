@@ -4113,9 +4113,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                50u8, 133u8, 38u8, 215u8, 37u8, 197u8, 233u8, 44u8, 59u8, 55u8, 21u8, 236u8, 57u8,
-                99u8, 163u8, 142u8, 204u8, 73u8, 233u8, 111u8, 211u8, 31u8, 1u8, 130u8, 248u8,
-                220u8, 143u8, 112u8, 113u8, 146u8, 174u8, 155u8,
+                144u8, 178u8, 157u8, 50u8, 250u8, 76u8, 18u8, 25u8, 198u8, 188u8, 1u8, 23u8, 59u8,
+                12u8, 6u8, 204u8, 244u8, 9u8, 57u8, 131u8, 202u8, 78u8, 72u8, 252u8, 4u8, 0u8,
+                23u8, 100u8, 53u8, 21u8, 155u8, 179u8,
             ]
     }
     pub mod system {
@@ -16745,14 +16745,8 @@ pub mod api {
             #[doc = "3. Adds `additional_duration` to the end date"]
             #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
             #[doc = ""]
-            #[doc = "Fails with `DurationTooShort` if `additional_duration` is below the"]
-            #[doc = "provider's `min_duration`. Fails with `DurationTooLong` if the term"]
-            #[doc = "that remains after the call, from the current block to the new end"]
-            #[doc = "date, is above the provider's `max_duration`. An extension is"]
-            #[doc = "therefore possible only while at most `max_duration − min_duration`"]
-            #[doc = "blocks remain. With `min_duration` 0, a call with"]
-            #[doc = "`additional_duration` 0 settles the elapsed period and updates the"]
-            #[doc = "price; the end date does not change."]
+            #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
+            #[doc = "outside the provider's duration limits."]
             #[doc = ""]
             #[doc = "Price change rules:"]
             #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
@@ -17817,14 +17811,8 @@ pub mod api {
                     #[doc = "3. Adds `additional_duration` to the end date"]
                     #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
                     #[doc = ""]
-                    #[doc = "Fails with `DurationTooShort` if `additional_duration` is below the"]
-                    #[doc = "provider's `min_duration`. Fails with `DurationTooLong` if the term"]
-                    #[doc = "that remains after the call, from the current block to the new end"]
-                    #[doc = "date, is above the provider's `max_duration`. An extension is"]
-                    #[doc = "therefore possible only while at most `max_duration − min_duration`"]
-                    #[doc = "blocks remain. With `min_duration` 0, a call with"]
-                    #[doc = "`additional_duration` 0 settles the elapsed period and updates the"]
-                    #[doc = "price; the end date does not change."]
+                    #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
+                    #[doc = "outside the provider's duration limits."]
                     #[doc = ""]
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
@@ -21164,9 +21152,10 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            71u8, 238u8, 147u8, 189u8, 43u8, 68u8, 7u8, 59u8, 65u8, 129u8, 195u8,
-                            104u8, 36u8, 47u8, 160u8, 177u8, 141u8, 216u8, 47u8, 58u8, 4u8, 214u8,
-                            89u8, 77u8, 42u8, 174u8, 103u8, 255u8, 95u8, 196u8, 25u8, 232u8,
+                            116u8, 166u8, 102u8, 147u8, 101u8, 7u8, 206u8, 214u8, 182u8, 48u8,
+                            13u8, 231u8, 127u8, 31u8, 239u8, 190u8, 57u8, 113u8, 220u8, 48u8,
+                            235u8, 146u8, 231u8, 159u8, 0u8, 226u8, 33u8, 141u8, 210u8, 200u8,
+                            66u8, 23u8,
                         ],
                     )
                 }
@@ -27569,14 +27558,8 @@ pub mod api {
                     #[doc = "3. Adds `additional_duration` to the end date"]
                     #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
                     #[doc = ""]
-                    #[doc = "Fails with `DurationTooShort` if `additional_duration` is below the"]
-                    #[doc = "provider's `min_duration`. Fails with `DurationTooLong` if the term"]
-                    #[doc = "that remains after the call, from the current block to the new end"]
-                    #[doc = "date, is above the provider's `max_duration`. An extension is"]
-                    #[doc = "therefore possible only while at most `max_duration − min_duration`"]
-                    #[doc = "blocks remain. With `min_duration` 0, a call with"]
-                    #[doc = "`additional_duration` 0 settles the elapsed period and updates the"]
-                    #[doc = "price; the end date does not change."]
+                    #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
+                    #[doc = "outside the provider's duration limits."]
                     #[doc = ""]
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
