@@ -85,7 +85,9 @@ parser_fmt = subparsers.add_parser('fmt', help='Formats code')
 for arg, config in common_args.items():
     parser_fmt.add_argument(arg, **config)
 
-args, unknown = parser.parse_known_args()
+argv = [arg.strip() for arg in sys.argv[1:]]
+argv = [arg for arg in argv if arg]
+args, unknown = parser.parse_known_args(argv)
 
 print_and_log(f'args: {args}')
 
