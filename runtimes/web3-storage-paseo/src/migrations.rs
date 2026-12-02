@@ -7,6 +7,27 @@
 //! leave in place across releases.
 
 use crate::Runtime;
+use frame_support::{
+    storage::unhashed, traits::OnRuntimeUpgrade, weights::Weight, StorageHasher, Twox128,
+};
+
+/// Removes the `:DeregisterAnnouncementPeriod:` parameter override key.
+///
+/// The runtime no longer has this parameter, so a value stored under its key has no effect.
+pub struct RemoveDeregisterAnnouncementPeriodKey;
+
+impl RemoveDeregisterAnnouncementPeriodKey {
+    pub fn key() -> [u8; 16] {
+        Twox128::hash(b":DeregisterAnnouncementPeriod:")
+    }
+}
+
+impl OnRuntimeUpgrade for RemoveDeregisterAnnouncementPeriodKey {
+    fn on_runtime_upgrade() -> Weight {
+        unhashed::kill(&Self::key());
+        <Runtime as frame_system::Config>::DbWeight::get().writes(1)
+    }
+}
 
 /// Storage migrations run on runtime upgrade, in order.
 pub type Migrations = (
@@ -16,5 +37,6 @@ pub type Migrations = (
     cumulus_pallet_parachain_system::migration::v3::Migration<Runtime>,
     cumulus_pallet_xcmp_queue::migration::v7::MigrateV6ToV7<Runtime>,
     cumulus_pallet_parachain_system::migration::MigrateV3ToV4<Runtime>,
-    pallet_storage_provider::migrations::v1::MigrateV0ToV1<Runtime, crate::Balances>,
+    pallet_storage_provider::migrations::v2::MigrateV1ToV2<Runtime>,
+    RemoveDeregisterAnnouncementPeriodKey,
 );

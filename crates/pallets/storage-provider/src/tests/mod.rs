@@ -119,6 +119,7 @@ mod extend_topup;
 mod genesis;
 mod holds;
 mod member_buckets;
+mod migration_v2;
 mod misc;
 mod primary_provider;
 mod provider;

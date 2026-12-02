@@ -96,38 +96,6 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	}
 	/// Storage: `StorageProvider::Providers` (r:1 w:1)
 	/// Proof: `StorageProvider::Providers` (`max_values`: None, `max_size`: Some(404), added: 2879, mode: `MaxEncodedLen`)
-	/// Storage: `ParachainSystem::ValidationData` (r:1 w:0)
-	/// Proof: `ParachainSystem::ValidationData` (`max_values`: Some(1), `max_size`: None, mode: `Measured`)
-	/// Storage: `StorageProvider::PendingChallenges` (r:1 w:0)
-	/// Proof: `StorageProvider::PendingChallenges` (`max_values`: None, `max_size`: Some(52), added: 2527, mode: `MaxEncodedLen`)
-	/// Storage: `System::Account` (r:1 w:1)
-	/// Proof: `System::Account` (`max_values`: None, `max_size`: Some(128), added: 2603, mode: `MaxEncodedLen`)
-	/// Storage: `Balances::Holds` (r:1 w:1)
-	/// Proof: `Balances::Holds` (`max_values`: None, `max_size`: Some(211), added: 2686, mode: `MaxEncodedLen`)
-	fn complete_deregister() -> Weight {
-		// Proof Size summary in bytes:
-		//  Measured:  `616`
-		//  Estimated: `3869`
-		// Minimum execution time: 86_436_000 picoseconds.
-		Weight::from_parts(93_334_000, 0)
-			.saturating_add(Weight::from_parts(0, 3869))
-			.saturating_add(T::DbWeight::get().reads(5))
-			.saturating_add(T::DbWeight::get().writes(3))
-	}
-	/// Storage: `StorageProvider::Providers` (r:1 w:1)
-	/// Proof: `StorageProvider::Providers` (`max_values`: None, `max_size`: Some(404), added: 2879, mode: `MaxEncodedLen`)
-	fn cancel_deregister() -> Weight {
-		// Proof Size summary in bytes:
-		//  Measured:  `372`
-		//  Estimated: `3869`
-		// Minimum execution time: 12_803_000 picoseconds.
-		Weight::from_parts(13_852_000, 0)
-			.saturating_add(Weight::from_parts(0, 3869))
-			.saturating_add(T::DbWeight::get().reads(1))
-			.saturating_add(T::DbWeight::get().writes(1))
-	}
-	/// Storage: `StorageProvider::Providers` (r:1 w:1)
-	/// Proof: `StorageProvider::Providers` (`max_values`: None, `max_size`: Some(404), added: 2879, mode: `MaxEncodedLen`)
 	/// Storage: UNKNOWN KEY `0x8e94bed737a44672f7249003a287f4f2` (r:1 w:0)
 	/// Proof: UNKNOWN KEY `0x8e94bed737a44672f7249003a287f4f2` (r:1 w:0)
 	fn update_provider_settings() -> Weight {
