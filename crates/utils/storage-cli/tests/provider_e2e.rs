@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use storage_subxt::api;
-use storage_subxt::api::runtime_types::pallet_storage_provider::pallet::ProviderInfo;
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderInfo;
 use storage_subxt::subxt::utils::{AccountId32, MultiAddress, H256};
 use storage_subxt::subxt::{OnlineClient, PolkadotConfig};
 use storage_subxt::subxt_signer::sr25519::dev;
