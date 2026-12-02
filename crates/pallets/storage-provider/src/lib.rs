@@ -1942,14 +1942,8 @@ pub mod pallet {
         /// 3. Adds `additional_duration` to the end date
         /// 4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices
         ///
-        /// Fails with `DurationTooShort` if `additional_duration` is below the
-        /// provider's `min_duration`. Fails with `DurationTooLong` if the term
-        /// that remains after the call, from the current block to the new end
-        /// date, is above the provider's `max_duration`. An extension is
-        /// therefore possible only while at most `max_duration − min_duration`
-        /// blocks remain. With `min_duration` 0, a call with
-        /// `additional_duration` 0 settles the elapsed period and updates the
-        /// price; the end date does not change.
+        /// Fails with `DurationTooShort` or `DurationTooLong` if the extension is
+        /// outside the provider's duration limits.
         ///
         /// Price change rules:
         /// - If provider's current price <= agreement's locked price: anyone can extend
