@@ -81,8 +81,7 @@ async function main() {
   const { papi, api } = await setupChain(CHAIN_WS);
 
   // Ensure Charlie is not already registered (from a previous run).
-  // If already registered, deregister first — but that's complex, so we just
-  // check and skip registration test if needed, or re-use a fresh chain.
+  // Skip the registration test when Charlie is already registered by a previous run.
   const existing = await api.query.StorageProvider.Providers.getValue(charlie.address, READ_OPTS);
 
   const tests: Array<{ name: string; fn: () => Promise<void> }> = [];
