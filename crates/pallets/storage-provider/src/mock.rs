@@ -108,7 +108,6 @@ impl pallet_storage_provider::Config for Test {
     // Must be > ChallengeTimeout (100) per the pallet's `integrity_test`.
     // 150 gives headroom beyond that; small enough that tests can advance
     // past the period quickly.
-    type DeregisterAnnouncementPeriod = ConstU64<150>;
     // Small cap so the cap-enforcement test can hit it without creating
     // thousands of challenges.
     type MaxChallengesPerDeadline = ConstU16<5>;

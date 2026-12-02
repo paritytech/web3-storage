@@ -63,15 +63,12 @@ pub struct ProviderInfo<T: Config> {
     pub settings: ProviderSettings<T>,
     /// Agreement and challenge counters.
     pub stats: ProviderStats<T>,
-    /// Earliest block at which `complete_deregister` can succeed. It also
-    /// requires no agreements and no pending challenges. `None` means no
-    /// deregistration is announced. Until `complete_deregister` succeeds, the
-    /// provider stays registered, a failed challenge still slashes it, and its
-    /// stake stays held.
-    pub deregister_at: Option<BlockNumberFor<T>>,
+    /// Open challenges against this provider. While it is above 0,
+    /// `deregister_provider` fails with `ProviderHasPendingChallenges`.
+    pub pending_challenges: u32,
     /// Storage deposit for this record: held on the provider at
     /// registration, separate from the stake, released by
-    /// `complete_deregister`.
+    /// `deregister_provider`.
     pub deposit: TicketOf<T>,
 }
 

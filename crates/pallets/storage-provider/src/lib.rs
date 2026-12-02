@@ -111,17 +111,6 @@ pub mod pallet {
     #[pallet::hooks]
     impl<T: Config> Hooks<SystemBlockNumberFor<T>> for Pallet<T> {
         fn integrity_test() {
-            // The deregistration announcement window must be strictly longer
-            // than the challenge response timeout, so any challenge created up
-            // to the announcement block matures (and the provider stays
-            // slashable) strictly before the provider can complete
-            // deregistration.
-            assert!(
-                T::DeregisterAnnouncementPeriod::get() > T::ChallengeTimeout::get(),
-                "DeregisterAnnouncementPeriod must be > ChallengeTimeout so a \
-                challenge created at the announcement block matures while the \
-                provider is still slashable"
-            );
             assert!(
                 T::MaxChunkSize::get() >= storage_primitives::DEFAULT_CHUNK_SIZE,
                 "MaxChunkSize must be at least DEFAULT_CHUNK_SIZE, the chunk size \
@@ -234,14 +223,6 @@ pub mod pallet {
         /// that way to check holds against records.
         type StorageDeposit: Consideration<Self::AccountId, Footprint>;
 
-        /// Minimum number of relay chain blocks between announcing a
-        /// deregistration and being allowed to complete it. Must be
-        /// `> ChallengeTimeout` so any
-        /// challenge against this provider that was created up to the
-        /// announcement block matures while the provider is still slashable.
-        #[pallet::constant]
-        type DeregisterAnnouncementPeriod: Get<BlockNumberFor<Self>>;
-
         /// Maximum number of challenges that may share a single deadline
         /// (relay chain block). Bounds the per-deadline index allocator
         /// (`NextChallengeIndex`). Consecutive parachain blocks can share a
@@ -342,20 +323,9 @@ pub mod pallet {
     pub type NextChallengeIndex<T: Config> =
         StorageMap<_, Blake2_128Concat, BlockNumberFor<T>, u16, ValueQuery>;
 
-    /// Number of unresolved challenges currently outstanding against a
-    /// provider, summed across every bucket. Incremented in `create_challenge`
-    /// and decremented exactly once per resolution (defended in
-    /// `respond_to_challenge`, withdrawn in `cancel_challenge`, or timed out
-    /// in `resolve_expired_challenge`). Gates `complete_deregister`: a
-    /// provider cannot exit while still slashable for a pending challenge. An
-    /// entry exists only while the count is positive.
-    #[pallet::storage]
-    pub type PendingChallenges<T: Config> =
-        StorageMap<_, Blake2_128Concat, T::AccountId, u32, ValueQuery>;
-
     /// Number of unresolved challenges outstanding against a specific
     /// `(bucket, provider)` pair. Maintained in lockstep with
-    /// [`PendingChallenges`] and gates that bucket's agreement teardown
+    /// `ProviderInfo.pending_challenges` and gates that bucket's agreement teardown
     /// (`end_agreement`, `claim_expired_agreement`, `remove_slashed`) and
     /// bucket removal (`delete_bucket`). An entry exists only while the count
     /// is positive, so a bucket with no entry under its prefix has no open
@@ -480,20 +450,6 @@ pub mod pallet {
             provider: T::AccountId,
             /// Stake unreserved to the provider.
             stake_returned: BalanceOf<T>,
-        },
-        /// Provider has announced their intention to deregister. Stake stays
-        /// reserved and the provider remains on-chain (and slashable) until
-        /// `complete_after`, at which point they may call `complete_deregister`.
-        DeregisterAnnounced {
-            /// The departing provider.
-            provider: T::AccountId,
-            /// Anchor block after which `complete_deregister` succeeds.
-            complete_after: BlockNumberFor<T>,
-        },
-        /// Provider cancelled a previously-announced deregistration.
-        DeregisterCancelled {
-            /// The provider staying on.
-            provider: T::AccountId,
         },
         /// A provider locked more stake.
         ProviderStakeAdded {
@@ -821,14 +777,6 @@ pub mod pallet {
         /// `max_capacity` is limited. Lower `min_agreement_bytes` or raise
         /// `max_capacity`.
         MinAgreementBytesExceedsMaxCapacity,
-        /// Provider has already announced a deregistration; the action is
-        /// rejected until they complete or cancel it.
-        DeregisterAnnounced,
-        /// Provider has no announced deregistration to complete or cancel.
-        DeregisterNotAnnounced,
-        /// `complete_deregister` called before `DeregisterAnnouncementPeriod`
-        /// elapsed.
-        DeregisterPeriodNotElapsed,
 
         // Bucket errors
         /// No bucket with this id.
@@ -949,8 +897,9 @@ pub mod pallet {
         /// leaf does not exist, so no proof could defend the challenge. Pick a
         /// `leaf_index` below `leaf_count`.
         LeafNotInCommitment,
-        /// A provider with unresolved challenges (`PendingChallenges > 0`)
-        /// cannot complete deregistration — they are still slashable.
+        /// A provider with unresolved challenges (`pending_challenges > 0`)
+        /// cannot deregister — they are still slashable. Resolve them with
+        /// `resolve_expired_challenge` once their deadline passes.
         ProviderHasPendingChallenges,
         /// An agreement with an unresolved challenge against this
         /// `(bucket, provider)` cannot be torn down until the challenge
@@ -1094,99 +1043,26 @@ pub mod pallet {
             })
         }
 
-        /// Announce intent to deregister.
+        /// Remove the calling provider and return its stake and storage
+        /// deposit.
         ///
-        /// This is the first step of a two-step exit:
-        ///
-        /// 1. `deregister_provider` (this call) — marks the provider as
-        ///    leaving, freezes them from accepting new agreements or
-        ///    extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`.
-        ///    Stake stays reserved; the provider remains on-chain and fully
-        ///    slashable for any pending or freshly-created challenge.
-        /// 2. `complete_deregister` — callable once `deregister_at` has
-        ///    elapsed (by which point any challenge created up to the
-        ///    announcement block has expired, because the period must be
-        ///    `> ChallengeTimeout`; an unanswered one still has to be
-        ///    resolved with `resolve_expired_challenge`, which the provider
-        ///    may call itself).
-        ///
-        /// The two-step flow closes the slashing race where a provider
-        /// could withdraw stake between the end of their last agreement
-        /// and the deadline of a challenge created against it.
+        /// Fails with `ProviderHasActiveAgreements` while `committed_bytes` is
+        /// above 0, and with `ProviderHasPendingChallenges` while a challenge
+        /// against the provider is open. A challenge that its challenger never
+        /// resolves is cleared by `resolve_expired_challenge` after its
+        /// deadline, which the provider may call itself.
         #[pallet::call_index(2)]
         #[pallet::weight(T::WeightInfo::deregister_provider())]
         pub fn deregister_provider(origin: OriginFor<T>) -> DispatchResult {
             let who = ensure_signed(origin)?;
-            let anchor_block = Self::current_anchor_block();
-            let complete_after =
-                anchor_block.saturating_add(T::DeregisterAnnouncementPeriod::get());
-
-            Providers::<T>::try_mutate(&who, |maybe_provider| -> DispatchResult {
-                let provider = maybe_provider
-                    .as_mut()
-                    .ok_or(Error::<T>::ProviderNotFound)?;
-
-                ensure!(
-                    provider.committed_bytes == 0,
-                    Error::<T>::ProviderHasActiveAgreements
-                );
-                Self::ensure_provider_active(provider)?;
-
-                // Freeze acceptance so the provider can't soak up new
-                // agreements (and therefore new challenge surface) during
-                // the announcement window.
-                provider.settings.accepting_primary = false;
-                provider.settings.accepting_extensions = false;
-                provider.deregister_at = Some(complete_after);
-                Ok(())
-            })?;
-
-            Self::deposit_event(Event::DeregisterAnnounced {
-                provider: who,
-                complete_after,
-            });
-
-            Ok(())
-        }
-
-        /// Finalise a previously-announced deregistration.
-        ///
-        /// Callable by the provider once `DeregisterAnnouncementPeriod` has
-        /// elapsed since their `deregister_provider` call. Unreserves the
-        /// remaining stake and removes the provider record.
-        ///
-        /// Still requires `committed_bytes == 0` — if the provider somehow
-        /// re-acquired commitments mid-window (they cannot today, since
-        /// announce forces `accepting_primary = false` and
-        /// `update_provider_settings` is blocked during the window) the
-        /// caller must wait for those agreements to end first.
-        #[pallet::call_index(6)]
-        #[pallet::weight(T::WeightInfo::complete_deregister())]
-        pub fn complete_deregister(origin: OriginFor<T>) -> DispatchResult {
-            let who = ensure_signed(origin)?;
 
             let provider = Providers::<T>::get(&who).ok_or(Error::<T>::ProviderNotFound)?;
-            let deregister_at = provider
-                .deregister_at
-                .ok_or(Error::<T>::DeregisterNotAnnounced)?;
-            let anchor_block = Self::current_anchor_block();
-            ensure!(
-                anchor_block >= deregister_at,
-                Error::<T>::DeregisterPeriodNotElapsed
-            );
             ensure!(
                 provider.committed_bytes == 0,
                 Error::<T>::ProviderHasActiveAgreements
             );
-            // A provider with unresolved challenges is still slashable; they
-            // must not be able to exit and unreserve their stake before those
-            // challenges are resolved. The `DeregisterAnnouncementPeriod >
-            // ChallengeTimeout` invariant (see `integrity_test`) guarantees any
-            // challenge created up to the announcement block has expired by
-            // now; an unanswered one is resolved with
-            // `resolve_expired_challenge`, which the provider may call itself.
             ensure!(
-                PendingChallenges::<T>::get(&who) == 0,
+                provider.pending_challenges == 0,
                 Error::<T>::ProviderHasPendingChallenges
             );
 
@@ -1202,42 +1078,11 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Cancel a previously-announced deregistration.
-        ///
-        /// Restores `accepting_primary` / `accepting_extensions` to `true`
-        /// (mirroring what `deregister_provider` forced to `false` on
-        /// announce) and clears `deregister_at`. If the provider wants
-        /// different post-cancel settings they can call
-        /// `update_provider_settings` afterwards.
-        #[pallet::call_index(7)]
-        #[pallet::weight(T::WeightInfo::cancel_deregister())]
-        pub fn cancel_deregister(origin: OriginFor<T>) -> DispatchResult {
-            let who = ensure_signed(origin)?;
-
-            Providers::<T>::try_mutate(&who, |maybe_provider| -> DispatchResult {
-                let provider = maybe_provider
-                    .as_mut()
-                    .ok_or(Error::<T>::ProviderNotFound)?;
-                ensure!(
-                    provider.deregister_at.is_some(),
-                    Error::<T>::DeregisterNotAnnounced
-                );
-                provider.deregister_at = None;
-                provider.settings.accepting_primary = true;
-                provider.settings.accepting_extensions = true;
-                Ok(())
-            })?;
-
-            Self::deposit_event(Event::DeregisterCancelled { provider: who });
-            Ok(())
-        }
-
         /// Replace the calling provider's settings: accepted durations, price
         /// per byte, replica sync price, acceptance flags, capacity, and
         /// minimum agreement size.
         ///
-        /// Rejected while a deregistration is announced, if
-        /// `min_duration > max_duration`, if capacity drops below the bytes
+        /// Rejected if `min_duration > max_duration`, if capacity drops below the bytes
         /// already committed, if the stake cannot back the capacity, or if
         /// `min_agreement_bytes` exceeds a limited `max_capacity`.
         #[pallet::call_index(3)]
@@ -1256,13 +1101,6 @@ pub mod pallet {
                 let provider = maybe_provider
                     .as_mut()
                     .ok_or(Error::<T>::ProviderNotFound)?;
-
-                // While deregister announcement is in flight, settings are
-                // frozen — otherwise the provider could re-enable
-                // `accepting_primary` and start absorbing new agreements
-                // during the wait window. The caller must `cancel_deregister`
-                // first.
-                Self::ensure_provider_active(provider)?;
 
                 Self::validate_settings(&settings, provider.committed_bytes, provider.stake)?;
 
@@ -1586,7 +1424,7 @@ pub mod pallet {
         /// Returns the escrow to the agreement owner and the storage deposit
         /// to its depositor, and removes the provider from the bucket. The
         /// provider's own deposit is on its provider record and is released
-        /// by `complete_deregister`; slashing takes the stake only.
+        /// by `deregister_provider`; slashing takes the stake only.
         /// Fails with `AgreementHasPendingChallenge` while a challenge against
         /// this provider on this bucket is open: the agreement remains until
         /// every challenge on it resolves.
@@ -1816,8 +1654,6 @@ pub mod pallet {
                 let provider_info = maybe_provider
                     .as_mut()
                     .ok_or(Error::<T>::ProviderNotFound)?;
-                Self::ensure_provider_active(provider_info)?;
-
                 StorageAgreements::<T>::try_mutate(
                     bucket_id,
                     &provider,
@@ -1954,7 +1790,6 @@ pub mod pallet {
 
             let provider_info =
                 Providers::<T>::get(&provider).ok_or(Error::<T>::ProviderNotFound)?;
-            Self::ensure_provider_active(&provider_info)?;
 
             // Check provider is accepting extensions
             ensure!(
@@ -2656,7 +2491,7 @@ pub mod pallet {
         /// whole stake to the Treasury, refunds the challenger's deposit and
         /// clears the pending-challenge counters that block the provider's
         /// exits. A provider may call it against itself to unblock
-        /// `complete_deregister`.
+        /// `deregister_provider`.
         ///
         /// Errors: `ChallengeNotExpired` while the provider may still respond
         /// (`anchor <= deadline`); `ChallengeNotFound` once resolved.

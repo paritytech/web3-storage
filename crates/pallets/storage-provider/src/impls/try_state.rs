@@ -18,7 +18,7 @@ use storage_primitives::BucketId;
 impl<T: Config> Pallet<T> {
     /// Checks the pallet's storage invariants; run by `try-runtime`.
     pub fn do_try_state() -> Result<(), TryRuntimeError> {
-        Self::check_timing_config()?;
+        Self::check_pending_challenges()?;
         Self::check_committed_bytes()?;
         Self::check_buckets_and_membership()?;
         Self::check_holds_back_bookkeeping()?;
@@ -67,14 +67,10 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Pending-challenge counters and reverse-index vectors are deleted when
-    /// they reach zero or empty. A leftover entry is state nobody paid for,
+    /// Per-bucket pending-challenge counters and reverse-index vectors are
+    /// deleted when they reach zero or empty. A leftover entry is state nobody paid for,
     /// and a stale pending entry would block its bucket's deletion.
     fn check_no_empty_index_entries() -> Result<(), TryRuntimeError> {
-        ensure!(
-            PendingChallenges::<T>::iter_values().all(|count| count > 0),
-            "PendingChallenges entry with a zero count"
-        );
         ensure!(
             PendingChallengesByBucket::<T>::iter_values().all(|count| count > 0),
             "PendingChallengesByBucket entry with a zero count"
@@ -152,12 +148,22 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Config timing invariants. Mirror of `integrity_test`, but run
-    /// against live storage so a `setStorage`/migration mutation is caught.
-    fn check_timing_config() -> Result<(), TryRuntimeError> {
+    /// Each provider's `pending_challenges` equals the number of `Challenges`
+    /// entries naming it.
+    fn check_pending_challenges() -> Result<(), TryRuntimeError> {
+        let mut counted: BTreeMap<T::AccountId, u32> = BTreeMap::new();
+        for (_deadline, _index, challenge) in Challenges::<T>::iter() {
+            *counted.entry(challenge.provider).or_default() += 1;
+        }
+        for (who, info) in Providers::<T>::iter() {
+            ensure!(
+                info.pending_challenges == counted.remove(&who).unwrap_or_default(),
+                "ProviderInfo.pending_challenges does not equal the provider's Challenges count"
+            );
+        }
         ensure!(
-            T::DeregisterAnnouncementPeriod::get() > T::ChallengeTimeout::get(),
-            "DeregisterAnnouncementPeriod must be > ChallengeTimeout (challenge maturity)"
+            counted.is_empty(),
+            "Challenges entry names a provider without a record"
         );
         Ok(())
     }

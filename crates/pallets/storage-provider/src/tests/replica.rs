@@ -82,42 +82,6 @@ fn add_replica_provider_fails_no_replica_sync_price() {
 }
 
 #[test]
-fn add_replica_provider_fails_deregister_announced() {
-    new_test_ext().execute_with(|| {
-        setup_provider_with_replicas(2, 200);
-        let bucket_id = create_bucket(1, 1);
-
-        // Announce deregistration
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            2
-        )));
-
-        let (terms, sig) = signed_replica_terms(
-            2,
-            1,
-            bucket_id,
-            50,
-            100,
-            ReplicaTerms {
-                sync_balance: 100,
-                min_sync_interval: 10,
-                sync_price: 10,
-            },
-        );
-        assert_err!(
-            StorageProvider::add_replica_provider(
-                RuntimeOrigin::signed(1),
-                bucket_id,
-                2,
-                terms,
-                sig
-            ),
-            Error::<Test>::DeregisterAnnounced
-        );
-    });
-}
-
-#[test]
 fn add_replica_provider_fails_duplicate() {
     new_test_ext().execute_with(|| {
         setup_provider_with_replicas(2, 200);
