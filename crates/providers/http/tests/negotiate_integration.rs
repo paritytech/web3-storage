@@ -40,6 +40,7 @@ fn test_deps() -> (ProviderDeps, tempfile::TempDir) {
         auth: Arc::new(Authenticator::new(StaticMembershipResolver::private(
             vec![],
         ))),
+        version: "test",
     };
     (deps, dir)
 }

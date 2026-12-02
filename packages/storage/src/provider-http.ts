@@ -111,6 +111,13 @@ export interface ProviderNodeReadiness {
 }
 
 export interface ProviderNodeInfo {
+  // Older nodes do not send `status`, `version` and `leaf_versions`.
+  /** `healthy` whenever the node answers. */
+  status?: string;
+  /** Release version of the node binary. */
+  version?: string;
+  /** `MmrLeaf.leaf_version` values `/commit` accepts. */
+  leaf_versions?: number[];
   provider_id?: string;
   readiness: ProviderNodeReadiness;
   /**
@@ -123,10 +130,11 @@ export interface ProviderNodeInfo {
 }
 
 /**
- * GET the provider node's `/info`: readiness flags plus the on-chain
- * registration it has synced. The node syncs chain state asynchronously and
- * rejects `/negotiate` with `503 ChainStateNotReady` until ready, so callers
- * that register-then-negotiate should gate on this (see `ensureProviderRegistered`).
+ * GET the provider node's `/info`: status, release version, leaf versions,
+ * readiness flags and the on-chain registration it has synced. The node syncs
+ * chain state asynchronously and rejects `/negotiate` with
+ * `503 ChainStateNotReady` until ready, so callers that register-then-negotiate
+ * should gate on this (see `ensureProviderRegistered`).
  */
 export async function getProviderNodeInfo(providerUrl: string): Promise<ProviderNodeInfo> {
   return providerFetch(providerUrl, "/info");

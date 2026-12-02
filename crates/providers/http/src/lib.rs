@@ -32,6 +32,8 @@ pub struct ProviderDeps {
     pub storage: Arc<dyn StorageBackend>,
     /// Verifies signed requests and enforces bucket roles.
     pub auth: Arc<provider_auth::Authenticator>,
+    /// Release version of the node binary, reported by `GET /health`.
+    pub version: &'static str,
 }
 
 /// Limits on one `/read` response, which the provider builds in memory.
@@ -93,6 +95,8 @@ pub struct ProviderState {
     /// Limits on one `/read` response.
     read_limits: ReadLimits,
     chain_state: Arc<ChainState>,
+    /// Release version of the node binary, reported by `GET /health`.
+    version: &'static str,
 }
 
 impl ProviderState {
@@ -103,7 +107,11 @@ impl ProviderState {
         provider_id: String,
         keypair: Option<ProviderKeypair>,
     ) -> Self {
-        let ProviderDeps { storage, auth } = deps;
+        let ProviderDeps {
+            storage,
+            auth,
+            version,
+        } = deps;
         let chain_state = Arc::new(ChainState::default());
         Self {
             storage,
@@ -114,6 +122,7 @@ impl ProviderState {
             cors_allowed_origins: None,
             read_limits: ReadLimits::default(),
             chain_state,
+            version,
         }
     }
 
@@ -240,6 +249,7 @@ mod tests {
             auth: Arc::new(Authenticator::new(
                 provider_auth::StaticMembershipResolver::private(vec![]),
             )),
+            version: "test",
         };
         (deps, dir)
     }
