@@ -3,7 +3,7 @@
 use crate::*;
 use frame_support::pallet_prelude::*;
 use sp_core::H256;
-use sp_runtime::traits::Saturating;
+use sp_runtime::traits::{Saturating, Zero};
 use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof, Visibility};
 
 impl<T: Config> Pallet<T> {
@@ -191,22 +191,25 @@ impl<T: Config> Pallet<T> {
     /// Slash a provider for a challenge that expired unanswered: the whole
     /// stake goes to the Treasury, the challenger's deposit is released in
     /// full (no reward), `challenges_failed` is bumped and `ChallengeSlashed`
-    /// is emitted. Does not touch the pending counters; the caller does.
+    /// is emitted. If the provider has no record, the deposit is still
+    /// released and the event reports a slashed amount of 0. Does not touch
+    /// the pending counters; the caller does.
     pub(crate) fn slash_provider_for_failed_challenge(
         challenge: &Challenge<T>,
         challenge_id: ChallengeId<BlockNumberFor<T>>,
     ) {
-        Providers::<T>::mutate(&challenge.provider, |maybe_provider| {
+        // Release the deposit first: it does not depend on the provider record.
+        Self::release_challenge_deposit(&challenge.challenger, challenge.deposit);
+
+        let slashed_amount = Providers::<T>::mutate(&challenge.provider, |maybe_provider| {
             let Some(provider_info) = maybe_provider else {
-                return;
+                return Zero::zero();
             };
 
             // Slash the provider's entire held stake into the Treasury rather
             // than burning it, keeping total issuance whole.
             let actually_slashed =
                 Self::slash_stake_to_treasury(&challenge.provider, provider_info.stake);
-
-            Self::release_challenge_deposit(&challenge.challenger, challenge.deposit);
 
             provider_info.stats.challenges_failed =
                 provider_info.stats.challenges_failed.saturating_add(1);
@@ -215,12 +218,13 @@ impl<T: Config> Pallet<T> {
             // `try_state`) would keep `remove_slashed` gated on purpose —
             // bookkeeping honesty over guaranteed cleanup.
             provider_info.stake = provider_info.stake.saturating_sub(actually_slashed);
+            actually_slashed
+        });
 
-            Self::deposit_event(Event::ChallengeSlashed {
-                challenge_id,
-                provider: challenge.provider.clone(),
-                slashed_amount: actually_slashed,
-            });
+        Self::deposit_event(Event::ChallengeSlashed {
+            challenge_id,
+            provider: challenge.provider.clone(),
+            slashed_amount,
         });
     }
 

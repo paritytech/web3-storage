@@ -5,7 +5,10 @@ use frame_support::{
     pallet_prelude::*,
     traits::{Consideration, DefensiveSaturating},
 };
-use sp_runtime::traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero};
+use sp_runtime::{
+    traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero},
+    Percent,
+};
 use storage_primitives::{BucketId, BucketTarget, EndAction, Visibility};
 
 impl<T: Config> Pallet<T> {
@@ -51,8 +54,8 @@ impl<T: Config> Pallet<T> {
         let (to_provider, to_burn) = match action {
             EndAction::Pay => (agreement.payment_locked, Zero::zero()),
             EndAction::Burn { burn_percent } => {
-                let burn_percent = burn_percent.min(100);
-                let burn_amount = agreement.payment_locked * burn_percent.into() / 100u32.into();
+                let burn_amount =
+                    Percent::from_percent(burn_percent).mul_floor(agreement.payment_locked);
                 let pay_amount = agreement.payment_locked.saturating_sub(burn_amount);
                 (pay_amount, burn_amount)
             }
