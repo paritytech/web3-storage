@@ -2407,12 +2407,12 @@ impl<T: Config> Pallet<T> {
         expected_version: u32,
     ) -> DispatchResult;
 
-    // DRIFT-040: in the code anyone can extend when the provider's price is
-    // not above the stored price; the elapsed payment is `price_per_byte *
-    // max_bytes * elapsed` capped at the escrow; `expires_at = now +
-    // additional_duration`; the stake is not snapshotted again. Proposal:
-    // change the code (#639, open, covers owner-only, the settlement formula
-    // and the expiry).
+    // DRIFT-040: in the code anyone can extend when the provider's price
+    // and, for a replica, its sync price are not above the stored values;
+    // the elapsed payment is `price_per_byte * max_bytes * elapsed` capped
+    // at the escrow; `expires_at = now + additional_duration`; the stake is
+    // not snapshotted again. Proposal: change the code (#639, open, covers
+    // owner-only, the settlement formula and the expiry).
     /// Extend agreement duration (**owner only**).
     /// Only while the agreement is live — an expired one settles via
     /// `end_agreement` / `claim_expired_agreement`, never here.
@@ -2731,8 +2731,8 @@ impl<T: Config> Pallet<T> {
     // DRIFT-032: the code takes `(AccountId, MultiSignature)` pairs bounded by
     // `MaxPrimaryProviders` and counts a repeated signer once. No slot
     // indices, no `MaxPrimarySlots`, no `InvalidSlot` / `DuplicateSlot` /
-    // `ConflictingSigners`, no expiry check on the signer's agreement, no
-    // pending slots. `extend_checkpoint` requires Writer or Admin.
+    // `ConflictingSigners`, no pending slots, and no expiry check on the
+    // signer's agreement in `checkpoint` or `extend_checkpoint`.
     // `set_min_providers` accepts up to `primary_providers.len()`.
     // `freeze_bucket` counts signers whose agreement expired. Proposal: change
     // the code.

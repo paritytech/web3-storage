@@ -2125,8 +2125,8 @@ pub mod pallet {
         /// deletion moves the start forward and keeps the end, so with a later
         /// start the end must not be before the current end.
         // DRIFT-032: the design takes `(u8 slot, Signature)` pairs bounded by `MaxPrimarySlots`,
-        // rejects a repeated or out-of-range slot and a slot whose agreement expired, and makes
-        // `extend_checkpoint` permissionless. Proposal: change the code.
+        // and rejects a repeated or out-of-range slot and, also in `extend_checkpoint`, a slot whose
+        // agreement expired. Proposal: change the code.
         #[pallet::call_index(30)]
         #[pallet::weight(T::WeightInfo::checkpoint())]
         pub fn checkpoint(
