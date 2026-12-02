@@ -86,6 +86,12 @@ async fn test_info_endpoint() {
         .to_ss58check();
 
     let body: Value = response.json().await.unwrap();
+    assert_eq!(body["status"], "healthy");
+    assert_eq!(body["version"], common::NODE_VERSION);
+    assert_eq!(
+        body["leaf_versions"],
+        json!(storage_primitives::SUPPORTED_LEAF_VERSIONS)
+    );
     assert_eq!(body["provider_id"], expect_provider_id);
 
     // `TestServer::new` seeds a signing key and a matching on-chain
