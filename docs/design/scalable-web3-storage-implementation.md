@@ -3489,7 +3489,9 @@ provider to append data roots to it.
 <!-- DRIFT-048: the code's `/commit` takes `{ bucket_id, data_roots }`, appends to
 the provider's one MMR per bucket and returns `mmr_root`, `start_seq`,
 `leaf_count`, `leaf_indices` and one `provider_signature`. No `base`,
-`agreement_id` or `leaf_version`, no forks, `root_not_found` is 404. The client
+`agreement_id` or `leaf_version`, no forks, `root_not_found` is 404. `/commit`
+writes `LEAF_VERSION` into every leaf, does not check the `leaf_versions` that
+`GET /info` lists and has no `unsupported_leaf_version` error. The client
 submits the commitment the providers return and does not compute or verify it.
 `/commitment`, `/checkpoint-signature` and `/delete` take no `agreement_id`, so
 a replica node or a node with an expired agreement returns a signed
@@ -3686,14 +3688,14 @@ the leaves below it from the local MMR and keeps the sequence numbers of the
 rest. The bound is the local state, not the on-chain snapshot, and there is no
 frozen-bucket check. Proposal: change the code. -->
 
-<!-- DRIFT-051: smaller differences in the provider node: `GET /info` returns `{
-provider_id, provider_registration_info, readiness }`; `GET /chunk_proof` also
-returns `chunk_data` and uses `404 not_found`; `/replica/sync_status` returns
-`last_sync_block`, always null; error fields are nested under `details` and a
-stale timestamp returns `401 auth_required`; the auth message has no genesis
-hash; a request signed by the node's own account passes every Reader check; the
-client takes the chunk count from the response's `chunk_count`. Proposal:
-change the code. -->
+<!-- DRIFT-051: smaller differences in the provider node: `GET /info` also
+returns `provider_id`, `provider_registration_info` and `readiness`;
+`GET /chunk_proof` also returns `chunk_data` and uses `404 not_found`;
+`/replica/sync_status` returns `last_sync_block`, always null; error fields are
+nested under `details` and a stale timestamp returns `401 auth_required`; the
+auth message has no genesis hash; a request signed by the node's own account
+passes every Reader check; the client takes the chunk count from the response's
+`chunk_count`. Proposal: change the code. -->
 
 ```
 Provider Info
