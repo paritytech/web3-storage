@@ -3,10 +3,12 @@
 //! The providers a client reads a bucket's data from, and their order.
 //!
 //! The chain records what each provider acknowledged: a primary that signed
-//! the current snapshot, a replica that confirmed a sync to it. Reads query
-//! those providers first and the bucket's other providers after them. See
-//! "Reads" under Multi-Provider Coordination in
-//! `docs/design/scalable-web3-storage-implementation.md`.
+//! the current snapshot, a replica that confirmed a sync to it. Those
+//! providers are liable for that state ("Liability" and "Replica providers"
+//! under Multi-Provider Coordination in
+//! `docs/design/scalable-web3-storage-implementation.md`), so reads query them
+//! first and the bucket's other providers after them. The other primaries can
+//! contain data appended after the last checkpoint.
 
 use crate::base::ClientError;
 use crate::convert;
