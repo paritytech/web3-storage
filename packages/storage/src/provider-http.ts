@@ -688,7 +688,8 @@ export async function readBlob(
  * front of `providerUrls`, so that the next read with the same array queries
  * it first. Throws the last provider's error when every provider fails. An
  * aborted read and a {@link BlobTooLargeError} stop the read without querying
- * the next provider.
+ * the next provider. Every provider but the last gets one attempt per request
+ * (no retries), and a failed provider's remaining requests are cancelled.
  */
 export async function readBlobFromProviders(
   providerUrls: string[],
@@ -697,16 +698,22 @@ export async function readBlobFromProviders(
   opts: ReadBlobOpts = {},
 ): Promise<Uint8Array> {
   let lastError: unknown = new Error(`no provider URL to read bucket ${bucketId} from`);
-  for (const [index, providerUrl] of [...providerUrls].entries()) {
+  // A copy: another read can reorder `providerUrls` while this one waits.
+  const urls = [...providerUrls];
+  for (const [index, providerUrl] of urls.entries()) {
+    const attempt = new AbortController();
+    const signal = opts.signal ? AbortSignal.any([opts.signal, attempt.signal]) : attempt.signal;
+    const retries = index < urls.length - 1 ? 1 : opts.retries;
     try {
-      const blob = await readBlob(providerUrl, bucketId, dataRoot, opts);
-      if (index > 0) {
+      const blob = await readBlob(providerUrl, bucketId, dataRoot, { ...opts, signal, retries });
+      if (providerUrls[0] !== providerUrl) {
         providerUrls.splice(providerUrls.indexOf(providerUrl), 1);
         providerUrls.unshift(providerUrl);
       }
       return blob;
     } catch (err) {
       if (opts.signal?.aborted || err instanceof BlobTooLargeError) throw err;
+      attempt.abort();
       lastError = err;
     }
   }

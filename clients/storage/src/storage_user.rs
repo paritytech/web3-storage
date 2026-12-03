@@ -291,15 +291,20 @@ impl StorageUserClient {
         let chunk_size = u64::from(DEFAULT_CHUNK_SIZE);
         let start_chunk = offset / chunk_size;
         let end_chunk = offset.saturating_add(length).div_ceil(chunk_size);
+        let chunk_count = size.div_ceil(chunk_size);
         let mut data = self
-            .read_chunks(
-                bucket_id,
-                data_root,
-                start_chunk,
-                end_chunk,
-                Some(chunk_size),
-                Some(size.div_ceil(chunk_size)),
-            )
+            .read_from_providers(bucket_id, |url| async move {
+                self.read_chunks_from(
+                    &url,
+                    bucket_id,
+                    data_root,
+                    start_chunk,
+                    end_chunk,
+                    Some(chunk_size),
+                    Some(chunk_count),
+                )
+                .await
+            })
             .await?
             .data;
 
@@ -376,33 +381,6 @@ impl StorageUserClient {
             .await?;
         read.data.truncate(limit.try_into().unwrap_or(usize::MAX));
         self.decrypt(read.data)
-    }
-
-    /// [`Self::read_chunks_from`] the first of the bucket's read providers
-    /// that returns the whole range. A provider that fails a check starts the
-    /// read again on the next provider.
-    async fn read_chunks(
-        &self,
-        bucket_id: BucketId,
-        data_root: &H256,
-        start_chunk: u64,
-        end_chunk: u64,
-        chunk_size: Option<u64>,
-        chunk_count: Option<u64>,
-    ) -> ClientResult<ChunkRead> {
-        self.read_from_providers(bucket_id, |url| async move {
-            self.read_chunks_from(
-                &url,
-                bucket_id,
-                data_root,
-                start_chunk,
-                end_chunk,
-                chunk_size,
-                chunk_count,
-            )
-            .await
-        })
-        .await
     }
 
     /// Read chunks `start_chunk..end_chunk` of `data_root` from
@@ -998,8 +976,12 @@ impl ProviderReadAccess for StorageUserClient {
         chunk_index: u64,
         chunk_count: u64,
     ) -> Result<Vec<u8>, crate::ClientError> {
+        // A spot check measures one provider, so it does not fall back to the
+        // bucket's other providers.
+        let provider_url = self.base.get_provider_url()?;
         let read = self
-            .read_chunks(
+            .read_chunks_from(
+                provider_url,
                 bucket_id,
                 data_root,
                 chunk_index,
@@ -1315,7 +1297,7 @@ mod tests {
     }
 
     async fn read_providers(client: &StorageUserClient) -> Vec<String> {
-        client.base.read_provider_urls(1).await.unwrap().to_vec()
+        client.base.read_provider_urls(1).await.unwrap()
     }
 
     /// Responses that pass the per-chunk checks and fail the checks on the
@@ -1433,7 +1415,15 @@ mod tests {
         let client =
             StorageUserClient::for_provider(&url, Signer::from_seed("//Alice").unwrap()).unwrap();
         let read = client
-            .read_chunks(1, &tree_root(), start, end, Some(chunk_size), chunk_count)
+            .read_chunks_from(
+                &url,
+                1,
+                &tree_root(),
+                start,
+                end,
+                Some(chunk_size),
+                chunk_count,
+            )
             .await?;
         Ok(read.data)
     }
@@ -1546,7 +1536,7 @@ mod tests {
             StorageUserClient::for_provider(&url, Signer::from_seed("//Alice").unwrap()).unwrap();
         let leaves: Vec<H256> = MIXED.iter().map(|c| hash_leaf(c)).collect();
         let read = client
-            .read_chunks(1, &merkle_root(&leaves), 0, 3, Some(5), Some(3))
+            .read_chunks_from(&url, 1, &merkle_root(&leaves), 0, 3, Some(5), Some(3))
             .await
             .map(|read| read.data);
         assert_verification_failed(read);

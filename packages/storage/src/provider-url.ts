@@ -13,7 +13,7 @@ import {
   type SignedTerms,
 } from "@web3-storage/core";
 import { parseMultiaddrToUrl, resolveProviderEndpoint, toSs58, type ParachainApi } from "./address.js";
-import { getAgreementNonce } from "./pallets/storage-provider.js";
+import { getAgreementNonce, sameCommitment } from "./pallets/storage-provider.js";
 import { ALL_PROVIDERS, NO_PRICE_CAP } from "./providers.js";
 import { waitForPrimaryProvider, type WaitOpts } from "./waits.js";
 
@@ -144,11 +144,7 @@ export async function resolveReadProviderUrls(
       account: keyArgs[1],
       primary: false,
       acknowledgedSnapshot:
-        synced !== undefined &&
-        snapshot !== undefined &&
-        synced.mmr_root.toLowerCase() === snapshot.commitment.mmr_root.toLowerCase() &&
-        synced.start_seq === snapshot.commitment.start_seq &&
-        synced.leaf_count === snapshot.commitment.leaf_count,
+        synced !== undefined && snapshot !== undefined && sameCommitment(synced, snapshot.commitment),
     });
   }
 

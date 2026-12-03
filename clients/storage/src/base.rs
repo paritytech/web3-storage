@@ -125,7 +125,7 @@ pub struct BaseClient {
     /// Substrate API client for on-chain operations
     pub(crate) chain_client: Option<Arc<SubstrateClient>>,
     /// Per bucket, the provider URLs a read queries, in order.
-    read_providers: Mutex<HashMap<BucketId, Arc<Vec<String>>>>,
+    read_providers: Mutex<HashMap<BucketId, Vec<String>>>,
 }
 
 impl BaseClient {
@@ -192,7 +192,7 @@ impl BaseClient {
     pub(crate) async fn read_provider_urls(
         &self,
         bucket_id: BucketId,
-    ) -> Result<Arc<Vec<String>>, ClientError> {
+    ) -> Result<Vec<String>, ClientError> {
         if let Some(urls) = self.read_providers_lock().get(&bucket_id) {
             return Ok(urls.clone());
         }
@@ -206,7 +206,6 @@ impl BaseClient {
                 "Bucket {bucket_id} has no provider with an HTTP endpoint"
             )));
         }
-        let urls = Arc::new(urls);
         self.read_providers_lock().insert(bucket_id, urls.clone());
         Ok(urls)
     }
@@ -216,7 +215,7 @@ impl BaseClient {
     pub(crate) fn move_read_provider_to_front(&self, bucket_id: BucketId, url: &str) {
         if let Some(urls) = self.read_providers_lock().get_mut(&bucket_id) {
             if let Some(index) = urls.iter().position(|u| u == url) {
-                Arc::make_mut(urls)[..=index].rotate_right(1);
+                urls[..=index].rotate_right(1);
             }
         }
     }
@@ -227,7 +226,7 @@ impl BaseClient {
         self.read_providers_lock().remove(&bucket_id);
     }
 
-    fn read_providers_lock(&self) -> MutexGuard<'_, HashMap<BucketId, Arc<Vec<String>>>> {
+    fn read_providers_lock(&self) -> MutexGuard<'_, HashMap<BucketId, Vec<String>>> {
         // The map stays consistent if a thread panics while it has the lock.
         self.read_providers
             .lock()

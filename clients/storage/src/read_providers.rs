@@ -15,6 +15,7 @@ use crate::convert;
 use crate::substrate::{
     fetch_bucket, fetch_bucket_agreements, parse_multiaddr_to_http, SubstrateClient,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use storage_primitives::BucketId;
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
@@ -107,17 +108,13 @@ pub(crate) async fn resolve_read_providers(
         .map_err(|e| ClientError::Chain(format!("Failed to prepare provider query: {e}")))?;
     // One fetch per account, run concurrently; an account listed twice (as
     // primary and replica) is fetched once.
-    let mut unique: Vec<subxt::utils::AccountId32> = Vec::with_capacity(accounts.len());
-    for (account, _, _) in &accounts {
-        if !unique.contains(account) {
-            unique.push(*account);
-        }
-    }
+    let unique: BTreeSet<subxt::utils::AccountId32> =
+        accounts.iter().map(|(account, _, _)| *account).collect();
     let registrations =
         futures::future::try_join_all(unique.iter().map(|account| entry.try_fetch((*account,))))
             .await
             .map_err(|e| ClientError::Chain(format!("Failed to read provider: {e}")))?;
-    let urls: Vec<(subxt::utils::AccountId32, String)> = unique
+    let urls: BTreeMap<subxt::utils::AccountId32, String> = unique
         .into_iter()
         .zip(registrations)
         .filter_map(|(account, value)| {
@@ -138,9 +135,8 @@ pub(crate) async fn resolve_read_providers(
     let providers = accounts
         .into_iter()
         .filter_map(|(account, primary, acknowledged_snapshot)| {
-            let (_, url) = urls.iter().find(|(a, _)| *a == account)?;
             Some(ReadProvider {
-                url: url.clone(),
+                url: urls.get(&account)?.clone(),
                 primary,
                 acknowledged_snapshot,
             })
