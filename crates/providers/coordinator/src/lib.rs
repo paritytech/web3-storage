@@ -221,6 +221,15 @@ impl ChainStateCoordinator {
                 continue;
             };
 
+            // TODO: filter events by scope before the fan-out, so that events
+            // for other providers and buckets do not fill the channel:
+            // - provider-specific (for example `ChallengeCreated`): send only
+            //   for this node's account;
+            // - general (for example `Resubscribed`): always send;
+            // - bucket-specific (for example `BucketMembershipChanged`): send
+            //   only for buckets this node uses.
+            //   TODO: probably hard to filter, needs more analysis.
+            //
             // Fan out the coordinator-relevant events. Send failures just mean
             // no coordinator is subscribed.
             let mut runtime_upgraded = false;
