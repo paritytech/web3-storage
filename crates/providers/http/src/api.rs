@@ -309,11 +309,9 @@ async fn commit(
         .collect::<Result<Vec<_>, Error>>()?;
 
     let bucket_id = request.bucket_id;
-    let started = std::time::Instant::now();
     let outcome = state
         .blocking_storage(move |storage| storage.commit(bucket_id, data_roots))
         .await??;
-    state.observe_commit_duration(started);
 
     let payload = CommitmentPayload::new(
         request.bucket_id,

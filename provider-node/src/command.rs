@@ -8,6 +8,7 @@ use crate::{
     chain_state_coordinator::ChainStateCoordinator,
     cli::{Cli, DEFAULT_PROVIDER_ID},
     membership::{BlockEventInvalidations, ChainMembershipResolver},
+    metrics,
     storage::{chain_mismatch_message, open_storage},
     subxt_client::SubxtChainClient,
     ChainStateCoordinatorHandle, ChallengeResponder, ChallengeResponderConfig,
@@ -17,7 +18,7 @@ use crate::{
 use clap::Parser;
 use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
-use provider_http::{create_router, ProviderDeps, ProviderMetrics, ProviderState};
+use provider_http::{create_router, ProviderDeps, ProviderState};
 use provider_types::ChainClientError;
 use sp_core::crypto::{AccountId32, Ss58Codec};
 use sp_core::H256;
@@ -108,18 +109,12 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
-    // Node-local registry, served on its own listener, never on the API router.
-    // With the exporter off, or if registering fails, nothing is recorded.
-    let metrics = cli.prometheus.listen_addr().and_then(|addr| {
-        let registry = substrate_prometheus_endpoint::Registry::new();
-        let metrics = ProviderMetrics::register(&registry, storage.clone())?;
-        tokio::spawn(async move {
-            if let Err(e) = substrate_prometheus_endpoint::init_prometheus(addr, registry).await {
-                tracing::warn!("Prometheus exporter failed ({e}); metrics not served");
-            }
-        });
-        Some(metrics)
-    });
+    // Metrics wrap the backend itself, so every component that reads or
+    // writes it is measured. With the exporter off, nothing is recorded.
+    let (storage, http_metrics) = match cli.prometheus.listen_addr() {
+        Some(addr) => metrics::serve(addr, storage),
+        None => (storage, None),
+    };
 
     let deps = ProviderDeps {
         storage,
@@ -147,7 +142,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     .with_read_limits(cli.read_limits)
-    .with_metrics(metrics);
+    .with_metrics(http_metrics);
 
     let state = Arc::new(state);
 

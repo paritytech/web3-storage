@@ -1951,14 +1951,14 @@ fn metric_value(
 }
 
 #[tokio::test]
-async fn metrics_record_requests_bytes_commits_and_storage_errors() {
+async fn metrics_record_requests_and_client_traffic() {
     let registry = prometheus::Registry::new();
     let server = TestServer::start(|deps| {
-        let metrics = provider_http::ProviderMetrics::register(&registry, deps.storage.clone());
-        assert!(metrics.is_some(), "a fresh registry registers");
         ProviderState::with_seed(deps, server::PROVIDER_SEED)
             .expect("//Alice is a valid SURI")
-            .with_metrics(metrics)
+            .with_metrics(Some(
+                provider_http::HttpMetrics::register(&registry).expect("fresh registry"),
+            ))
     })
     .await;
 
@@ -1973,7 +1973,7 @@ async fn metrics_record_requests_bytes_commits_and_storage_errors() {
         assert_eq!(resp.status(), StatusCode::OK, "{path}");
     }
 
-    // A storage-backend error, and a path no route matches.
+    // A failed request, and a path no route matches.
     let absent = format!("{:#x}", H256::repeat_byte(0x99));
     for path in [
         format!("/node?bucket_id=1&hash={absent}"),
@@ -1996,30 +1996,25 @@ async fn metrics_record_requests_bytes_commits_and_storage_errors() {
         ("unmatched", "GET", "404"),
     ] {
         let labels = [("route", route), ("method", method), ("status", status)];
-        assert_eq!(value("http_requests_total", &labels), 1.0, "{labels:?}");
+        assert_eq!(
+            value("provider_http_requests_total", &labels),
+            1.0,
+            "{labels:?}"
+        );
     }
     assert_eq!(
-        value("http_request_duration_seconds", &[("route", "/node")]),
+        value(
+            "provider_http_request_duration_seconds",
+            &[("route", "/node")]
+        ),
         3.0
     );
-    assert_eq!(value("http_requests_in_flight", &[]), 0.0);
+    assert_eq!(value("provider_http_requests_in_flight", &[]), 0.0);
 
-    assert_eq!(value("upload_bytes_total", &[]), chunk_len);
+    assert_eq!(value("provider_http_upload_bytes_total", &[]), chunk_len);
     // `GET /node` and `GET /read` each serve the chunk once.
-    assert_eq!(value("download_bytes_total", &[]), 2.0 * chunk_len);
-    assert_eq!(value("commit_duration_seconds", &[]), 1.0);
-    // Attributed to the backend error variant, not its message.
     assert_eq!(
-        value(
-            "storage_errors_total",
-            &[("route", "/node"), ("reason", "node_not_found")]
-        ),
-        1.0
+        value("provider_http_download_bytes_total", &[]),
+        2.0 * chunk_len
     );
-
-    // Read from the backend at scrape time.
-    assert_eq!(value("storage_buckets", &[]), 1.0);
-    assert_eq!(value("storage_nodes", &[]), 1.0);
-    assert_eq!(value("storage_bytes", &[]), chunk_len);
-    assert!(value("process_start_time_seconds", &[]) > 0.0);
 }

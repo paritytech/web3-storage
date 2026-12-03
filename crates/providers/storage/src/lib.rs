@@ -5,6 +5,7 @@
 //!
 pub mod backend;
 pub mod error;
+pub mod metrics;
 
 #[cfg(any(test, feature = "test-helpers"))]
 pub use backend::build_merkle_tree;
@@ -13,6 +14,7 @@ pub use backend::{
     StorageBackend, StorageBackendSpec, StorageStats,
 };
 pub use error::Error;
+pub use metrics::MeteredBackend;
 
 /// Names the scratch directories [`temp_rocksdb`] creates.
 #[cfg(any(test, feature = "test-helpers"))]

@@ -520,13 +520,7 @@ impl IntoResponse for Error {
             ),
         };
 
-        let mut response = (status, Json(error_response)).into_response();
-        if let Error::Backend(e) = &self {
-            response
-                .extensions_mut()
-                .insert(crate::metrics::StorageFailure::of(e));
-        }
-        response
+        (status, Json(error_response)).into_response()
     }
 }
 

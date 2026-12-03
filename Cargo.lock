@@ -7174,6 +7174,7 @@ version = "0.1.0"
 dependencies = [
  "array-bytes 6.2.3",
  "parity-scale-codec",
+ "prometheus",
  "rocksdb",
  "sp-core",
  "sp-runtime",
