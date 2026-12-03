@@ -24,8 +24,7 @@
 mod chain;
 
 pub use chain::{
-    BlockContents, ChainConnection, ChainFollower, ChainStateChainClient, FinalizedBlock,
-    FinalizedBlocks,
+    ChainConnection, ChainFollower, ChainStateChainClient, FinalizedBlock, FinalizedBlocks,
 };
 
 use provider_events::{BlockEvent, BlockEventTx};
@@ -214,7 +213,7 @@ impl ChainStateCoordinator {
                     .store(anchor_block, std::sync::atomic::Ordering::Relaxed);
             }
 
-            let Some(contents) = block.contents else {
+            let Some(events) = block.events else {
                 escalate_block_read_failure(&self.events_tx, block.number);
                 // The block may have stored a new runtime, and its events are
                 // lost for every coordinator.
@@ -222,14 +221,21 @@ impl ChainStateCoordinator {
                 continue;
             };
 
-            let runtime_upgraded = contents
-                .events
-                .iter()
-                .any(|event| matches!(event, BlockEvent::RuntimeUpgraded { .. }));
-
             // Fan out the coordinator-relevant events. Send failures just mean
             // no coordinator is subscribed.
-            for event in contents.events {
+            let mut runtime_upgraded = false;
+            let mut own_provider_changed = false;
+            for event in events {
+                match &event {
+                    BlockEvent::RuntimeUpgraded { .. } => runtime_upgraded = true,
+                    // Only this coordinator uses the event, and only for its
+                    // own provider.
+                    BlockEvent::ProviderChanged { provider } => {
+                        own_provider_changed |= *provider == self.provider_account;
+                        continue;
+                    }
+                    _ => {}
+                }
                 let _ = self.events_tx.send(event);
             }
 
@@ -244,15 +250,15 @@ impl ChainStateCoordinator {
                     self.read_chain_state(chain),
                 )
                 .await?;
-            } else {
-                refresh_if_relevant_event(
-                    chain,
-                    &self.chain_state,
-                    &self.provider_account,
-                    &contents.lifecycle,
-                    block.number,
-                )
-                .await;
+            } else if own_provider_changed {
+                // One read covers several events in the block: it returns
+                // the state after all of them.
+                tracing::info!(
+                    "chain-state coordinator: provider lifecycle event for this node in block \
+                     {}, refreshing state",
+                    block.number
+                );
+                refresh_provider_state(chain, &self.chain_state, &self.provider_account).await;
             }
             read_again = runtime_upgraded;
         }
@@ -317,27 +323,6 @@ pub async fn refresh_provider_state(
             tracing::debug!("chain-state coordinator: provider not registered on chain");
         }
         Err(e) => tracing::warn!("chain-state coordinator: failed to fetch provider info: {e}"),
-    }
-}
-
-/// Refresh provider state iff `provider_account` is among the providers of a
-/// block's lifecycle events ([`BlockContents::lifecycle`]). Collapsing
-/// multiple events in one block to a single refresh is correct:
-/// [`refresh_provider_state`] always reads the latest chain state, so no
-/// intermediate event is "missed".
-pub async fn refresh_if_relevant_event(
-    chain: &dyn ChainStateChainClient,
-    chain_state: &ChainState,
-    provider_account: &AccountId32,
-    event_providers: &[AccountId32],
-    block_number: u32,
-) {
-    if event_providers.contains(provider_account) {
-        tracing::info!(
-            "chain-state coordinator: provider lifecycle event for this node in block \
-             {block_number}, refreshing state"
-        );
-        refresh_provider_state(chain, chain_state, provider_account).await;
     }
 }
 
@@ -509,6 +494,8 @@ mod tests {
     struct MockChainClient {
         provider_info: Option<ProviderInfo>,
         request_timeout: Option<u32>,
+        /// Number of `get_provider_info` calls.
+        provider_info_reads: Arc<AtomicUsize>,
     }
 
     #[async_trait]
@@ -517,6 +504,7 @@ mod tests {
             &self,
             _who: &AccountId32,
         ) -> Result<Option<ProviderInfo>, ChainClientError> {
+            self.provider_info_reads.fetch_add(1, Ordering::SeqCst);
             Ok(self.provider_info.clone())
         }
 
@@ -579,16 +567,11 @@ mod tests {
     }
 
     /// A readable block with the given anchor block and events.
-    fn block(
-        number: u32,
-        anchor_block: Option<u32>,
-        events: Vec<BlockEvent>,
-        lifecycle: Vec<AccountId32>,
-    ) -> FinalizedBlock {
+    fn block(number: u32, anchor_block: Option<u32>, events: Vec<BlockEvent>) -> FinalizedBlock {
         FinalizedBlock {
             number,
             anchor_block,
-            contents: Some(BlockContents { events, lifecycle }),
+            events: Some(events),
         }
     }
 
@@ -623,12 +606,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn follow_processes_finalized_blocks_and_provider_events() {
+    async fn follow_processes_finalized_blocks_and_forwards_events() {
         let account = provider_account();
         let info = sample_provider_info();
         let client = MockChainClient {
             provider_info: Some(info.clone()),
             request_timeout: Some(100),
+            ..Default::default()
         };
         let blocks = vec![block(
             42,
@@ -639,7 +623,6 @@ mod tests {
                 bucket_id: 9,
                 provider: account.clone(),
             }],
-            vec![account.clone()],
         )];
 
         let (chain_state, events) = run_follow(client, blocks).await;
@@ -673,6 +656,64 @@ mod tests {
         );
     }
 
+    /// A `ProviderChanged` for this node's account makes the coordinator read
+    /// the provider state again, once per block. One for another account does
+    /// not. The coordinator broadcasts neither.
+    #[tokio::test]
+    async fn follow_reads_provider_state_again_on_its_own_provider_change() {
+        let changed = |provider| BlockEvent::ProviderChanged { provider };
+        let other = AccountId32::new([0xEE; 32]);
+        let cases = [
+            (vec![changed(other.clone())], 0),
+            (vec![], 0),
+            (vec![changed(other), changed(provider_account())], 1),
+            (
+                vec![changed(provider_account()), changed(provider_account())],
+                1,
+            ),
+        ];
+
+        for (events, expected_reads) in cases {
+            let client = MockChainClient::default();
+            let reads = client.provider_info_reads.clone();
+
+            let (_chain_state, events) = run_follow(client, vec![block(1, Some(1), events)]).await;
+
+            // The read on connect is the first one.
+            assert_eq!(reads.load(Ordering::SeqCst), 1 + expected_reads);
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e, BlockEvent::ProviderChanged { .. })));
+        }
+    }
+
+    /// The full read at the first block of a new runtime includes the
+    /// provider state, so a `ProviderChanged` in that block adds no read.
+    #[tokio::test]
+    async fn follow_reads_provider_state_once_at_the_block_after_a_runtime_upgrade() {
+        let client = MockChainClient::default();
+        let reads = client.provider_info_reads.clone();
+        let blocks = vec![
+            block(
+                1,
+                Some(1),
+                vec![BlockEvent::RuntimeUpgraded { at_block: 1 }],
+            ),
+            block(
+                2,
+                Some(2),
+                vec![BlockEvent::ProviderChanged {
+                    provider: provider_account(),
+                }],
+            ),
+        ];
+
+        run_follow(client, blocks).await;
+
+        // One read on connect, one at block 2.
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
     #[tokio::test]
     async fn follow_broadcasts_membership_changes() {
         // Duplicates included: invalidation is idempotent, and the fan-out
@@ -683,7 +724,6 @@ mod tests {
             [9, 7, 7, 8]
                 .map(|bucket_id| BlockEvent::BucketMembershipChanged { bucket_id })
                 .to_vec(),
-            vec![],
         )];
 
         let (_chain_state, events) = run_follow(MockChainClient::default(), blocks).await;
@@ -714,10 +754,10 @@ mod tests {
             FinalizedBlock {
                 number: 10,
                 anchor_block: Some(200),
-                contents: None,
+                events: None,
             },
             // No anchor, so the 200 above remains.
-            block(11, None, vec![challenge], vec![]),
+            block(11, None, vec![challenge]),
         ];
 
         let (chain_state, events) = run_follow(MockChainClient::default(), blocks).await;
@@ -743,10 +783,7 @@ mod tests {
 
     #[tokio::test]
     async fn follow_keeps_the_previous_anchor_block_when_a_read_fails() {
-        let blocks = vec![
-            block(1, Some(100), vec![], vec![]),
-            block(2, None, vec![], vec![]),
-        ];
+        let blocks = vec![block(1, Some(100), vec![]), block(2, None, vec![])];
 
         let (chain_state, _events) = run_follow(MockChainClient::default(), blocks).await;
 
@@ -788,10 +825,7 @@ mod tests {
             Some(FinalizedBlock {
                 number,
                 anchor_block: Some(number),
-                contents: events.map(|events| BlockContents {
-                    events,
-                    lifecycle: vec![],
-                }),
+                events,
             })
         }
     }
