@@ -89,9 +89,6 @@ pub struct ProviderState {
     signer: Option<Arc<ProviderSigner>>,
     /// Verifies signed requests and enforces bucket roles.
     auth: Arc<provider_auth::Authenticator>,
-    /// Browser origins allowed via CORS. `None` (the default) keeps the
-    /// permissive policy; `Some(list)` restricts to exactly those origins.
-    cors_allowed_origins: Option<Vec<String>>,
     /// Limits on one `/read` response.
     read_limits: ReadLimits,
     chain_state: Arc<ChainState>,
@@ -119,7 +116,6 @@ impl ProviderState {
             signer: keypair
                 .map(|keypair| Arc::new(ProviderSigner::new(keypair, Arc::clone(&chain_state)))),
             auth,
-            cors_allowed_origins: None,
             read_limits: ReadLimits::default(),
             chain_state,
             version,
@@ -185,13 +181,6 @@ impl ProviderState {
     /// Chain state, updated by the chain-state coordinator.
     pub fn chain_state(&self) -> &Arc<ChainState> {
         &self.chain_state
-    }
-
-    /// Restrict the browser origins allowed via CORS. `None` (the default) keeps
-    /// the permissive policy; `Some(list)` restricts to exactly those origins.
-    pub fn with_cors_origins(mut self, origins: Option<Vec<String>>) -> Self {
-        self.cors_allowed_origins = origins;
-        self
     }
 
     /// Set the limits on one `/read` response. A limit of 0 counts as 1.
