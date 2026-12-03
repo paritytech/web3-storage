@@ -32,6 +32,8 @@ pub struct ProviderDeps {
     pub storage: Arc<dyn StorageBackend>,
     /// Verifies signed requests and enforces bucket roles.
     pub auth: Arc<provider_auth::Authenticator>,
+    /// Release version of the node binary, reported by `GET /health`.
+    pub version: &'static str,
 }
 
 /// Limits on one `/read` response, which the provider builds in memory.
@@ -87,12 +89,11 @@ pub struct ProviderState {
     signer: Option<Arc<ProviderSigner>>,
     /// Verifies signed requests and enforces bucket roles.
     auth: Arc<provider_auth::Authenticator>,
-    /// Browser origins allowed via CORS. `None` (the default) keeps the
-    /// permissive policy; `Some(list)` restricts to exactly those origins.
-    cors_allowed_origins: Option<Vec<String>>,
     /// Limits on one `/read` response.
     read_limits: ReadLimits,
     chain_state: Arc<ChainState>,
+    /// Release version of the node binary, reported by `GET /health`.
+    version: &'static str,
 }
 
 impl ProviderState {
@@ -103,7 +104,11 @@ impl ProviderState {
         provider_id: String,
         keypair: Option<ProviderKeypair>,
     ) -> Self {
-        let ProviderDeps { storage, auth } = deps;
+        let ProviderDeps {
+            storage,
+            auth,
+            version,
+        } = deps;
         let chain_state = Arc::new(ChainState::default());
         Self {
             storage,
@@ -111,9 +116,9 @@ impl ProviderState {
             signer: keypair
                 .map(|keypair| Arc::new(ProviderSigner::new(keypair, Arc::clone(&chain_state)))),
             auth,
-            cors_allowed_origins: None,
             read_limits: ReadLimits::default(),
             chain_state,
+            version,
         }
     }
 
@@ -178,13 +183,6 @@ impl ProviderState {
         &self.chain_state
     }
 
-    /// Restrict the browser origins allowed via CORS. `None` (the default) keeps
-    /// the permissive policy; `Some(list)` restricts to exactly those origins.
-    pub fn with_cors_origins(mut self, origins: Option<Vec<String>>) -> Self {
-        self.cors_allowed_origins = origins;
-        self
-    }
-
     /// Set the limits on one `/read` response. A limit of 0 counts as 1.
     pub fn with_read_limits(mut self, limits: ReadLimits) -> Self {
         self.read_limits = ReadLimits {
@@ -240,6 +238,7 @@ mod tests {
             auth: Arc::new(Authenticator::new(
                 provider_auth::StaticMembershipResolver::private(vec![]),
             )),
+            version: "test",
         };
         (deps, dir)
     }
