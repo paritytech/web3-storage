@@ -25,7 +25,7 @@ use std::sync::Arc;
 use storage_primitives::{AgreementTerms, BucketId, Role};
 use storage_primitives::{Commitment, CommitmentPayload};
 use tokio_rate_limit::RateLimiter;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 /// Sustained `/negotiate` requests allowed per-IP / second (token refill rate).
@@ -54,10 +54,15 @@ pub fn create_router(state: Arc<ProviderState>) -> Router {
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match &state.cors_allowed_origins {
         Some(origins) if !origins.is_empty() => {
-            let allowed: Vec<axum::http::HeaderValue> =
-                origins.iter().filter_map(|o| o.parse().ok()).collect();
+            let allow_origin = if origins.iter().any(|o| o == "*") {
+                AllowOrigin::any()
+            } else {
+                let allowed: Vec<axum::http::HeaderValue> =
+                    origins.iter().filter_map(|o| o.parse().ok()).collect();
+                AllowOrigin::list(allowed)
+            };
             CorsLayer::new()
-                .allow_origin(allowed)
+                .allow_origin(allow_origin)
                 // Only the verbs and request headers the API actually serves.
                 .allow_methods([
                     axum::http::Method::GET,

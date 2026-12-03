@@ -18,36 +18,6 @@ use storage_subxt::api::{
 };
 use subxt::{events::Event as RawEvent, PolkadotConfig};
 
-/// Whether `event` is a storage-provider event that changes a bucket's member
-/// set or agreements. A decode failure of one of these escalates instead of being dropped;
-/// see [`escalate_membership_decode_failure`].
-fn is_membership_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
-    event.is::<pallet_events::BucketCreated>()
-        || event.is::<pallet_events::MemberSet>()
-        || event.is::<pallet_events::MemberRemoved>()
-        || event.is::<pallet_events::BucketDeleted>()
-        || event.is::<pallet_events::BucketVisibilityChanged>()
-        || event.is::<pallet_events::SlashedProviderRemoved>()
-        || event.is::<pallet_events::StorageAgreementEstablished>()
-        || event.is::<pallet_events::AgreementToppedUp>()
-        || event.is::<pallet_events::AgreementEnded>()
-        || event.is::<pallet_events::AgreementExtended>()
-}
-
-/// Whether `event` is a storage-provider event that maps to a [`BlockEvent`]
-/// other than a membership change, or to a provider-lifecycle account.
-pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
-    event.is::<pallet_events::ChallengeCreated>()
-        || event.is::<pallet_events::ReplicaAgreementEstablished>()
-        || event.is::<pallet_events::BucketCheckpointed>()
-        || event.is::<pallet_events::ProviderRegistered>()
-        || event.is::<pallet_events::ProviderSettingsUpdated>()
-        || event.is::<pallet_events::ProviderMultiaddrUpdated>()
-        || event.is::<pallet_events::DeregisterAnnounced>()
-        || event.is::<pallet_events::DeregisterCancelled>()
-        || event.is::<pallet_events::ProviderDeregistered>()
-}
-
 /// Decode the relevant events of one block into [`BlockContents`], each once;
 /// other events are skipped without decoding.
 ///
@@ -129,6 +99,7 @@ fn lifecycle_account(event: &StorageProviderEvent) -> Option<AccountId32> {
         | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. }
         | StorageProviderEvent::DeregisterAnnounced { provider, .. }
         | StorageProviderEvent::DeregisterCancelled { provider } => {
+            tracing::debug!("Provider lifecycle event decoded: {event:?}");
             Some(AccountId32::new(provider.0))
         }
         // A new arm above also needs a check in `is_other_relevant_event`;
@@ -140,7 +111,7 @@ fn lifecycle_account(event: &StorageProviderEvent) -> Option<AccountId32> {
 /// The coordinator-relevant [`BlockEvent`] for a decoded storage-provider
 /// event, or `None` if no coordinator reacts to it.
 fn block_event(event: StorageProviderEvent) -> Option<BlockEvent> {
-    match event {
+    let block_event = match event {
         StorageProviderEvent::ChallengeCreated {
             challenge_id,
             bucket_id,
@@ -179,7 +150,11 @@ fn block_event(event: StorageProviderEvent) -> Option<BlockEvent> {
         // `is_other_relevant_event`; without it, `decode_block_contents`
         // skips that event.
         _ => None,
+    };
+    if let Some(block_event) = &block_event {
+        tracing::debug!("Coordinator event decoded: {block_event:?}");
     }
+    block_event
 }
 
 /// A membership event that failed to decode against the static bindings is
@@ -201,6 +176,52 @@ fn escalate_membership_decode_failure(
     BlockEvent::MembershipScopeUnknown {
         at_block: block_number,
     }
+}
+
+/// Whether `event` is a storage-provider event that changes a bucket's member
+/// set or agreements. A decode failure of one of these escalates instead of being dropped;
+/// see [`escalate_membership_decode_failure`].
+fn is_membership_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
+    let membership = event.is::<pallet_events::BucketCreated>()
+        || event.is::<pallet_events::MemberSet>()
+        || event.is::<pallet_events::MemberRemoved>()
+        || event.is::<pallet_events::BucketDeleted>()
+        || event.is::<pallet_events::BucketVisibilityChanged>()
+        || event.is::<pallet_events::SlashedProviderRemoved>()
+        || event.is::<pallet_events::StorageAgreementEstablished>()
+        || event.is::<pallet_events::AgreementToppedUp>()
+        || event.is::<pallet_events::AgreementEnded>()
+        || event.is::<pallet_events::AgreementExtended>();
+    if membership {
+        tracing::debug!(
+            "Membership event: {}::{}",
+            event.pallet_name(),
+            event.event_name()
+        );
+    }
+    membership
+}
+
+/// Whether `event` is a storage-provider event that maps to a [`BlockEvent`]
+/// other than a membership change, or to a provider-lifecycle account.
+pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
+    let relevant = event.is::<pallet_events::ChallengeCreated>()
+        || event.is::<pallet_events::ReplicaAgreementEstablished>()
+        || event.is::<pallet_events::BucketCheckpointed>()
+        || event.is::<pallet_events::ProviderRegistered>()
+        || event.is::<pallet_events::ProviderSettingsUpdated>()
+        || event.is::<pallet_events::ProviderMultiaddrUpdated>()
+        || event.is::<pallet_events::DeregisterAnnounced>()
+        || event.is::<pallet_events::DeregisterCancelled>()
+        || event.is::<pallet_events::ProviderDeregistered>();
+    if relevant {
+        tracing::debug!(
+            "Relevant event: {}::{}",
+            event.pallet_name(),
+            event.event_name()
+        );
+    }
+    relevant
 }
 
 #[cfg(test)]
