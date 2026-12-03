@@ -759,7 +759,7 @@ impl CheckpointManager {
     /// Deliberately narrow: it covers the addresses this system writes, not the
     /// full multiaddr grammar (a bare `tcp/443` stays http, a trailing
     /// `/p2p/...` is ignored), so it is not a drop-in match for the TS side.
-    fn parse_multiaddr_to_http(multiaddr_bytes: &[u8]) -> Result<String, ClientError> {
+    pub(crate) fn parse_multiaddr_to_http(multiaddr_bytes: &[u8]) -> Result<String, ClientError> {
         /// Minimal percent-decoder for `http-path` segments (`%XX`).
         fn percent_decode(s: &str) -> String {
             let bytes = s.as_bytes();

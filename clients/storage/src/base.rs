@@ -10,7 +10,9 @@
 
 use crate::substrate::SubstrateClient;
 use reqwest::Client as HttpClient;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use storage_primitives::BucketId;
 use thiserror::Error;
 
 /// Client errors.
@@ -90,7 +92,9 @@ fn negotiate_reason(code: &Option<String>, details: &Option<serde_json::Value>) 
 pub struct ClientConfig {
     /// WebSocket URL for the substrate node (e.g., "ws://localhost:2222")
     pub chain_ws_url: String,
-    /// Default provider node URLs
+    /// Provider node URLs. Writes use the first one. Reads query them in
+    /// order until one serves the data. When empty, reads take the bucket's
+    /// providers from chain, which needs a chain connection.
     pub provider_urls: Vec<String>,
     /// Request timeout in seconds
     pub timeout_secs: u64,
@@ -120,6 +124,8 @@ pub struct BaseClient {
     pub(crate) config: ClientConfig,
     /// Substrate API client for on-chain operations
     pub(crate) chain_client: Option<Arc<SubstrateClient>>,
+    /// Per bucket, the provider URLs a read queries, in order.
+    read_providers: Mutex<HashMap<BucketId, Vec<String>>>,
 }
 
 impl BaseClient {
@@ -137,6 +143,7 @@ impl BaseClient {
             http,
             config,
             chain_client: None,
+            read_providers: Mutex::new(HashMap::new()),
         })
     }
 
@@ -176,13 +183,68 @@ impl BaseClient {
         }
     }
 
-    /// Get a provider URL.
+    /// The provider URLs a read of `bucket_id` queries, in order: the
+    /// configured `provider_urls`, or, when there are none, the bucket's
+    /// providers on chain, those that acknowledged the current snapshot first
+    /// (see [`crate::read_providers`]). The client keeps the list per bucket
+    /// until [`Self::clear_read_providers`], so its order does not follow
+    /// later checkpoints. The flag is `true` when the list comes from an
+    /// earlier call.
+    pub(crate) async fn read_provider_urls(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<(Vec<String>, bool), ClientError> {
+        if let Some(urls) = self.read_providers_lock().get(&bucket_id) {
+            return Ok((urls.clone(), true));
+        }
+        let urls = if !self.config.provider_urls.is_empty() {
+            self.config.provider_urls.clone()
+        } else {
+            let chain = self.chain_client.as_deref().ok_or_else(|| {
+                ClientError::Config(
+                    "No provider URLs configured and not connected to chain".to_string(),
+                )
+            })?;
+            crate::read_providers::resolve_read_providers(chain, bucket_id).await?
+        };
+        if urls.is_empty() {
+            return Err(ClientError::Chain(format!(
+                "Bucket {bucket_id} has no provider with an HTTP endpoint"
+            )));
+        }
+        self.read_providers_lock().insert(bucket_id, urls.clone());
+        Ok((urls, false))
+    }
+
+    /// Move `url` to the front of the bucket's read providers, so that the
+    /// next read queries it first.
+    pub(crate) fn move_read_provider_to_front(&self, bucket_id: BucketId, url: &str) {
+        if let Some(urls) = self.read_providers_lock().get_mut(&bucket_id) {
+            if let Some(index) = urls.iter().position(|u| u == url) {
+                urls[..=index].rotate_right(1);
+            }
+        }
+    }
+
+    /// Remove the bucket's read providers, so that the next read takes them
+    /// from the configuration or the chain again.
+    pub(crate) fn clear_read_providers(&self, bucket_id: BucketId) {
+        self.read_providers_lock().remove(&bucket_id);
+    }
+
+    fn read_providers_lock(&self) -> MutexGuard<'_, HashMap<BucketId, Vec<String>>> {
+        // The map stays consistent if a thread panics while it has the lock.
+        self.read_providers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The provider URL writes and per-provider requests use: the first
+    /// configured URL.
     ///
-    /// TODO: returns the first configured URL. Pick from the bucket's providers
-    /// on chain instead, preferring primaries whose bit is set in the current
-    /// snapshot, and try the next provider when a read fails. See "Reads" under
-    /// Multi-Provider Coordination in
-    /// `docs/design/scalable-web3-storage-implementation.md`.
+    /// TODO: with no configured URL, take the bucket's primaries from chain,
+    /// and write to each of them (step 1 of the flow under Multi-Provider
+    /// Coordination in `docs/design/scalable-web3-storage-implementation.md`).
     pub(crate) fn get_provider_url(&self) -> Result<&str, ClientError> {
         self.config
             .provider_urls
