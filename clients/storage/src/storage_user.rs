@@ -1103,7 +1103,7 @@ struct ReadResponse {
     chunks: Vec<ChunkWithProof>,
 }
 
-/// Chunks read with [`StorageUserClient::read_chunks`].
+/// Chunks read with [`StorageUserClient::read_chunks_from`].
 #[derive(Default)]
 struct ChunkRead {
     /// The chunk bytes, in order.

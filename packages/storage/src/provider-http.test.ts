@@ -108,10 +108,19 @@ describe("uploadBlob / readBlob", () => {
     const UNREACHABLE = "http://unreachable.test";
     const EMPTY = "http://empty.test";
 
-    /** Routes each request by host: no connection, a provider without the data, or `provider`. */
-    function route(provider: FakeProvider, empty = new FakeProvider()): typeof fetch {
+    /**
+     * Routes each request by host: no connection, a provider without the data,
+     * or `provider`. Counts the requests per host in `requests`.
+     */
+    function route(
+      provider: FakeProvider,
+      empty = new FakeProvider(),
+      requests: Record<string, number> = {},
+    ): typeof fetch {
       return (async (input: RequestInfo | URL, init?: RequestInit) => {
         const origin = new URL(String(input)).origin;
+        requests[origin] = (requests[origin] ?? 0) + 1;
+        if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
         if (origin === UNREACHABLE) throw new TypeError("fetch failed");
         return (origin === EMPTY ? empty : provider).fetch(input, init);
       }) as typeof fetch;
@@ -130,6 +139,45 @@ describe("uploadBlob / readBlob", () => {
       expect(await readBlobFromProviders([EMPTY, PROVIDER], BUCKET, r.dataRoot, { fetch, size: bytes.length })).toEqual(
         bytes,
       );
+    });
+
+    it("tries a provider that is not last once per request", async () => {
+      const provider = new FakeProvider();
+      const r = await uploadBlob(PROVIDER, BUCKET, blob(10), signer, { fetch: provider.fetch });
+      const requests: Record<string, number> = {};
+      const fetch = route(provider, undefined, requests);
+      await readBlobFromProviders([UNREACHABLE, PROVIDER], BUCKET, r.dataRoot, { fetch, size: 10 });
+      expect(requests[UNREACHABLE]).toBe(1);
+    });
+
+    it("retries the last provider with opts.retries, or 3 times by default", async () => {
+      const provider = new FakeProvider();
+      const r = await uploadBlob(PROVIDER, BUCKET, blob(10), signer, { fetch: provider.fetch });
+      const counted: Record<string, number> = {};
+      await expect(
+        readBlobFromProviders([UNREACHABLE], BUCKET, r.dataRoot, { fetch: route(provider, undefined, counted), retries: 2 }),
+      ).rejects.toThrow(/fetch failed/);
+      expect(counted[UNREACHABLE]).toBe(2);
+      const byDefault: Record<string, number> = {};
+      await expect(
+        readBlobFromProviders([UNREACHABLE], BUCKET, r.dataRoot, { fetch: route(provider, undefined, byDefault) }),
+      ).rejects.toThrow(/fetch failed/);
+      expect(byDefault[UNREACHABLE]).toBe(3);
+    });
+
+    it("does not query the next provider after the caller aborts", async () => {
+      const provider = new FakeProvider();
+      const r = await uploadBlob(PROVIDER, BUCKET, blob(10), signer, { fetch: provider.fetch });
+      const requests: Record<string, number> = {};
+      const caller = new AbortController();
+      caller.abort();
+      await expect(
+        readBlobFromProviders([EMPTY, PROVIDER], BUCKET, r.dataRoot, {
+          fetch: route(provider, undefined, requests),
+          signal: caller.signal,
+        }),
+      ).rejects.toThrow(/abort/i);
+      expect(requests[PROVIDER]).toBeUndefined();
     });
 
     it("reads from the next provider when one returns tampered data", async () => {

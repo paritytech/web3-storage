@@ -193,7 +193,7 @@ export class Web3Storage {
     // The store keeps only the resolver, not this instance.
     const providers = this.providers;
     // Start the read-provider lookup now; the first blob read uses the cached
-    // promise. A failure here is reported by that read.
+    // promise, and runs the lookup again if this one fails.
     providers.getReadUrls(bucketId).catch(() => {});
     return new FsTree(
       providerBlobStore(
