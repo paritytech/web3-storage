@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Decoding a finalized block's raw events into [`BlockContents`]: the
-//! [`BlockEvent`]s for the coordinators and the provider-lifecycle accounts.
+//! Decoding a finalized block's raw events into [`BlockEvent`]s for the
+//! coordinators.
 //!
 //! Events decode through the static `storage-subxt` bindings, so a runtime
 //! change that reshapes one of these events surfaces as a decode failure
 //! instead of silently yielding `None` on dynamic field lookups. See
-//! [`decode_block_contents`] for how each kind of failure is handled.
+//! [`decode_block_events`] for how each kind of failure is handled.
 
-use provider_coordinator::BlockContents;
 use provider_events::BlockEvent;
 use sp_runtime::AccountId32;
 use storage_subxt::api::{
@@ -35,7 +34,7 @@ fn is_membership_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
 }
 
 /// Whether `event` is a storage-provider event that maps to a [`BlockEvent`]
-/// other than a membership change, or to a provider-lifecycle account.
+/// other than a membership change.
 pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
     event.is::<pallet_events::ChallengeCreated>()
         || event.is::<pallet_events::ReplicaAgreementEstablished>()
@@ -48,7 +47,7 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
         || event.is::<pallet_events::ProviderDeregistered>()
 }
 
-/// Decode the relevant events of one block into [`BlockContents`], each once;
+/// Decode the relevant events of one block into [`BlockEvent`]s, each once;
 /// other events are skipped without decoding.
 ///
 /// A membership-changing event whose fields fail to decode is escalated
@@ -57,8 +56,9 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
 /// `--auth-cache-ttl` on a node that is otherwise connected and healthy. Any
 /// other relevant event that fails to decode is logged and skipped:
 /// - a missed [`BlockEvent`] is covered by the coordinators' safety-net scans;
-/// - a missed lifecycle account is covered by the next lifecycle event for
-///   the provider, except after `ProviderDeregistered`: then only the
+/// - after a missed [`BlockEvent::ProviderChanged`], the next one for the
+///   provider corrects the state, except after `ProviderDeregistered`: then
+///   only the
 ///   next full state read (reconnect, runtime upgrade or unreadable block)
 ///   corrects the state.
 ///
@@ -66,14 +66,11 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
 /// metadata. The iteration cannot continue past that point, so every later
 /// event of the block is unknown, `System::CodeUpdated` included. The caller
 /// reports the block as unreadable.
-pub fn decode_block_contents(
+pub fn decode_block_events(
     events: &subxt::events::Events<PolkadotConfig>,
     block_number: u32,
-) -> Option<BlockContents> {
-    let mut contents = BlockContents {
-        events: Vec::new(),
-        lifecycle: Vec::new(),
-    };
+) -> Option<Vec<BlockEvent>> {
+    let mut block_events = Vec::new();
     for event in events.iter() {
         let event = match event {
             Ok(event) => event,
@@ -86,7 +83,7 @@ pub fn decode_block_contents(
             }
         };
         if event.is::<system_events::CodeUpdated>() {
-            contents.events.push(BlockEvent::RuntimeUpgraded {
+            block_events.push(BlockEvent::RuntimeUpgraded {
                 at_block: block_number,
             });
             continue;
@@ -99,11 +96,10 @@ pub fn decode_block_contents(
         }
         match event.decode_as::<Event>() {
             Ok(Event::StorageProvider(decoded)) => {
-                contents.lifecycle.extend(lifecycle_account(&decoded));
-                contents.events.extend(block_event(decoded));
+                block_events.extend(block_event(decoded));
             }
             Ok(_) => {}
-            Err(e) if membership => contents.events.push(escalate_membership_decode_failure(
+            Err(e) if membership => block_events.push(escalate_membership_decode_failure(
                 event.pallet_name(),
                 event.event_name(),
                 block_number,
@@ -116,25 +112,7 @@ pub fn decode_block_contents(
             ),
         }
     }
-    Some(contents)
-}
-
-/// The provider account of a provider-lifecycle event, or `None` for any
-/// other event.
-fn lifecycle_account(event: &StorageProviderEvent) -> Option<AccountId32> {
-    match event {
-        StorageProviderEvent::ProviderDeregistered { provider, .. }
-        | StorageProviderEvent::ProviderRegistered { provider, .. }
-        | StorageProviderEvent::ProviderSettingsUpdated { provider, .. }
-        | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. }
-        | StorageProviderEvent::DeregisterAnnounced { provider, .. }
-        | StorageProviderEvent::DeregisterCancelled { provider } => {
-            Some(AccountId32::new(provider.0))
-        }
-        // A new arm above also needs a check in `is_other_relevant_event`;
-        // without it, `decode_block_contents` skips that event.
-        _ => None,
-    }
+    Some(block_events)
 }
 
 /// The coordinator-relevant [`BlockEvent`] for a decoded storage-provider
@@ -175,8 +153,18 @@ fn block_event(event: StorageProviderEvent) -> Option<BlockEvent> {
         | StorageProviderEvent::AgreementExtended { bucket_id, .. } => {
             Some(BlockEvent::BucketMembershipChanged { bucket_id })
         }
+        StorageProviderEvent::ProviderDeregistered { provider, .. }
+        | StorageProviderEvent::ProviderRegistered { provider, .. }
+        | StorageProviderEvent::ProviderSettingsUpdated { provider, .. }
+        | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. }
+        | StorageProviderEvent::DeregisterAnnounced { provider, .. }
+        | StorageProviderEvent::DeregisterCancelled { provider } => {
+            Some(BlockEvent::ProviderChanged {
+                provider: AccountId32::new(provider.0),
+            })
+        }
         // A new arm above also needs a check in `is_membership_event` or
-        // `is_other_relevant_event`; without it, `decode_block_contents`
+        // `is_other_relevant_event`; without it, `decode_block_events`
         // skips that event.
         _ => None,
     }
