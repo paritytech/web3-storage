@@ -246,6 +246,13 @@ pub struct DeleteResponse {
 /// Provider info response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InfoResponse {
+    /// `healthy` whenever the node answers.
+    pub status: String,
+    /// Release version of the node binary.
+    pub version: String,
+    /// `MmrLeaf::leaf_version` values `/commit` accepts. `/commit` takes no
+    /// version yet and writes `storage_primitives::LEAF_VERSION`.
+    pub leaf_versions: Vec<u8>,
     pub provider_id: String,
     pub provider_registration_info: Option<ProviderInfo>,
     /// Readiness of the signing-bound endpoints (e.g. `/negotiate`). A
@@ -270,7 +277,9 @@ pub struct ProviderReadiness {
 /// Health check response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealthResponse {
+    /// `healthy` whenever the node answers.
     pub status: String,
+    /// Release version of the node binary.
     pub version: String,
 }
 
