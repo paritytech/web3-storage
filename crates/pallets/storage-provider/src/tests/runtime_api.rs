@@ -3,7 +3,7 @@
 use super::*;
 use codec::Encode;
 use sp_core::H256;
-use storage_primitives::{BucketSnapshot, ChunkLocation, Commitment};
+use storage_primitives::{ChunkLocation, Commitment};
 
 #[test]
 fn query_provider_info_returns_data() {
@@ -43,7 +43,7 @@ fn query_bucket_info_returns_data() {
                         leaf_count: 10,
                     },
                     checkpoint_block: 1,
-                    primary_signers: vec![0x01],
+                    primary_signers: bitvec::bitvec![u8, Lsb0; 1],
                 });
             }
         });
@@ -86,10 +86,7 @@ fn query_agreement_info_returns_data() {
         assert_eq!(response.owner, 1u64.encode());
         assert_eq!(response.provider, 2u64.encode());
         assert!(!response.extensions_blocked);
-        assert!(matches!(
-            response.role,
-            storage_primitives::ProviderRole::Primary
-        ));
+        assert!(matches!(response.role, ProviderRole::Primary));
     });
 }
 
@@ -190,6 +187,42 @@ fn can_accept_bytes_unlimited_capacity() {
         assert!(StorageProvider::query_can_accept_bytes(&2, 100));
         assert!(StorageProvider::query_can_accept_bytes(&2, 200));
         assert!(!StorageProvider::query_can_accept_bytes(&2, 201));
+    });
+}
+
+#[test]
+fn can_accept_bytes_rejects_a_sum_that_overflows() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, u64::MAX));
+        let provider = Providers::<Test>::get(2).unwrap();
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, u64::MAX),
+            Err(Error::<Test>::ArithmeticOverflow.into())
+        );
+    });
+}
+
+#[test]
+fn capacity_queries_reject_zero_bytes_for_a_provider_above_capacity() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+        assert_eq!(
+            StorageProvider::query_providers_with_capacity(0, 0, 10).len(),
+            1
+        );
+        assert!(StorageProvider::query_can_accept_bytes(&2, 0));
+
+        // Lower the capacity below the bytes already committed.
+        Providers::<Test>::mutate(2, |provider| {
+            provider.as_mut().unwrap().settings.max_capacity = 40;
+        });
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, 0));
+        assert!(StorageProvider::query_providers_with_capacity(0, 0, 10).is_empty());
     });
 }
 
@@ -316,7 +349,7 @@ fn query_challenges_at_returns_data() {
                         leaf_count: 10,
                     },
                     checkpoint_block: 1,
-                    primary_signers: vec![0x03],
+                    primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
                 });
             }
         });
@@ -375,12 +408,12 @@ fn query_challenges_at_returns_data() {
                     leaf_count: 10,
                 },
                 checkpoint_block: 1,
-                primary_signers: vec![0x03],
+                primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
             });
         });
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
-            storage_primitives::ChallengeId {
+            ChallengeId {
                 deadline: 101,
                 index: 0,
             },
@@ -415,7 +448,7 @@ fn setup_two_challenges() -> u64 {
                     leaf_count: 10,
                 },
                 checkpoint_block: 1,
-                primary_signers: vec![0x03],
+                primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
             });
         }
     });

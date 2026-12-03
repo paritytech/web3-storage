@@ -127,12 +127,68 @@ fn extend_checkpoint_works_after_initial_checkpoint() {
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
-        // extend_checkpoint with no additional sigs is valid (just no-ops)
+        // A call with no signatures from a non-member succeeds and emits no
+        // event.
+        System::set_block_number(1);
+        System::reset_events();
         assert_ok!(StorageProvider::extend_checkpoint(
-            RuntimeOrigin::signed(1),
+            RuntimeOrigin::signed(9),
             bucket_id,
             Default::default(),
         ));
+        assert!(System::events().is_empty());
+
+        // The same holds when every submitted signer is already recorded.
+        let signers = || {
+            Buckets::<Test>::get(bucket_id)
+                .unwrap()
+                .snapshot
+                .unwrap()
+                .primary_signers
+        };
+        let signers_before = signers();
+        assert_ok!(StorageProvider::extend_checkpoint(
+            RuntimeOrigin::signed(9),
+            bucket_id,
+            sign_commitment(bucket_id, commitment, &[2]),
+        ));
+        assert!(System::events().is_empty());
+        assert_eq!(signers(), signers_before);
+    });
+}
+
+#[test]
+fn extend_checkpoint_skips_primary_that_already_signed() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, commitment) = setup_signed_checkpoint();
+        setup_added_primary(3, 1, bucket_id, 50, 100);
+
+        // Provider 2 already signed, so its invalid signature is not verified.
+        let other_commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xCD),
+            ..commitment
+        };
+        assert_ok!(StorageProvider::extend_checkpoint(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            vec![
+                (2, sign_commitment_by(2, bucket_id, other_commitment)),
+                (3, sign_commitment_by(3, bucket_id, commitment)),
+            ]
+            .try_into()
+            .unwrap(),
+        ));
+        System::assert_last_event(
+            Event::BucketCheckpointed {
+                bucket_id,
+                commitment,
+                providers: vec![3],
+            }
+            .into(),
+        );
+        let snapshot = Buckets::<Test>::get(bucket_id).unwrap().snapshot.unwrap();
+        assert!(snapshot.primary_signers[0]);
+        assert!(snapshot.primary_signers[1]);
     });
 }
 
@@ -155,6 +211,41 @@ fn checkpoint_fails_without_signatures() {
             ),
             Error::<Test>::InsufficientSignatures
         );
+    });
+}
+
+#[test]
+fn extend_checkpoint_skips_duplicate_signer_in_same_call() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, commitment) = setup_signed_checkpoint();
+        setup_added_primary(3, 1, bucket_id, 50, 100);
+
+        // The first entry sets provider 3's bit, so the second (invalid) entry
+        // is skipped without verification.
+        let other_commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xCD),
+            ..commitment
+        };
+        assert_ok!(StorageProvider::extend_checkpoint(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            vec![
+                (3, sign_commitment_by(3, bucket_id, commitment)),
+                (3, sign_commitment_by(3, bucket_id, other_commitment)),
+            ]
+            .try_into()
+            .unwrap(),
+        ));
+        System::assert_last_event(
+            Event::BucketCheckpointed {
+                bucket_id,
+                commitment,
+                providers: vec![3],
+            }
+            .into(),
+        );
+        let snapshot = Buckets::<Test>::get(bucket_id).unwrap().snapshot.unwrap();
+        assert!(snapshot.primary_signers[1]);
     });
 }
 
@@ -182,19 +273,242 @@ fn zero_min_providers_in_state_still_needs_one_signature() {
 
         // Nor can it freeze a snapshot no provider signed.
         Buckets::<Test>::mutate(bucket_id, |b| {
-            b.as_mut().unwrap().snapshot = Some(storage_primitives::BucketSnapshot {
+            b.as_mut().unwrap().snapshot = Some(BucketSnapshot {
                 commitment: Commitment {
                     mmr_root: H256::repeat_byte(0xAA),
                     start_seq: 0,
                     leaf_count: 10,
                 },
                 checkpoint_block: 1,
-                primary_signers: vec![0x00],
+                primary_signers: bitvec::bitvec![u8, Lsb0; 0],
             });
         });
         assert_noop!(
             StorageProvider::freeze_bucket(RuntimeOrigin::signed(1), bucket_id),
             Error::<Test>::MinProvidersNotMet
+        );
+    });
+}
+
+#[test]
+fn one_provider_repeating_its_signature_does_not_meet_min_providers() {
+    new_test_ext().execute_with(|| {
+        System::set_block_number(1);
+        register_provider(2, 200);
+        register_provider(3, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 200);
+        setup_added_primary(3, 1, bucket_id, 50, 200);
+        assert_ok!(StorageProvider::set_min_providers(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2
+        ));
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xAA),
+            start_seq: 0,
+            leaf_count: 10,
+        };
+        let same_provider_twice = sign_commitment(bucket_id, commitment, &[2, 2]);
+        let both_providers = sign_commitment(bucket_id, commitment, &[2, 3]);
+
+        assert_noop!(
+            StorageProvider::checkpoint(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                commitment,
+                same_provider_twice,
+            ),
+            Error::<Test>::InsufficientSignatures
+        );
+
+        assert_ok!(StorageProvider::checkpoint(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            commitment,
+            both_providers,
+        ));
+        System::assert_last_event(
+            Event::BucketCheckpointed {
+                bucket_id,
+                commitment,
+                providers: vec![2, 3],
+            }
+            .into(),
+        );
+    });
+}
+
+#[test]
+fn checkpoint_event_lists_a_repeated_signer_once() {
+    new_test_ext().execute_with(|| {
+        System::set_block_number(1);
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 200);
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xAA),
+            start_seq: 0,
+            leaf_count: 10,
+        };
+
+        assert_ok!(StorageProvider::checkpoint(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            commitment,
+            sign_commitment(bucket_id, commitment, &[2, 2]),
+        ));
+
+        System::assert_last_event(
+            Event::BucketCheckpointed {
+                bucket_id,
+                commitment,
+                providers: vec![2],
+            }
+            .into(),
+        );
+    });
+}
+
+/// Create bucket 0 with admin 1 and primary provider 2.
+fn setup_signed_bucket() {
+    register_provider(2, 200);
+    assert_eq!(setup_agreement(2, 1, 50, 200), 0);
+}
+
+/// Submit a checkpoint for bucket 0 as account 1 (admin), signed by provider 2.
+fn checkpoint_range(root: u8, start_seq: u64, leaf_count: u64) -> sp_runtime::DispatchResult {
+    let commitment = Commitment {
+        mmr_root: H256::repeat_byte(root),
+        start_seq,
+        leaf_count,
+    };
+    StorageProvider::checkpoint(
+        RuntimeOrigin::signed(1),
+        0,
+        commitment,
+        sign_commitment(0, commitment, &[2]),
+    )
+}
+
+#[test]
+fn checkpoint_rejects_end_moving_back() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 0, 20));
+
+        // 0..20 then 0..10: the end moves back from 20 to 10.
+        assert_noop!(
+            checkpoint_range(0xBB, 0, 10),
+            Error::<Test>::SnapshotNotForward
+        );
+    });
+}
+
+#[test]
+fn checkpoint_rejects_start_moving_back() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 4, 16));
+
+        // 4..20 then 1..25: the end advances, but the start moves back from 4 to 1.
+        assert_noop!(
+            checkpoint_range(0xBB, 1, 24),
+            Error::<Test>::SnapshotNotForward
+        );
+    });
+}
+
+#[test]
+fn checkpoint_on_frozen_bucket_rejects_start_moving_forward() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 4, 16));
+        assert_ok!(StorageProvider::freeze_bucket(RuntimeOrigin::signed(1), 0));
+
+        // Frozen at start 4. 6..25 deletes leaves 4 and 5 from a frozen bucket.
+        assert_noop!(
+            checkpoint_range(0xBB, 6, 19),
+            Error::<Test>::SnapshotViolatesFrozen
+        );
+    });
+}
+
+#[test]
+fn checkpoint_rejects_same_range() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 0, 20));
+
+        // 0..20 again with a different root: no new leaves, rewritten content.
+        assert_noop!(
+            checkpoint_range(0xBB, 0, 20),
+            Error::<Test>::SnapshotNotForward
+        );
+        // The same commitment again adds nothing either.
+        assert_noop!(
+            checkpoint_range(0xAA, 0, 20),
+            Error::<Test>::SnapshotNotForward
+        );
+    });
+}
+
+#[test]
+fn checkpoint_accepts_append() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 0, 20));
+        assert_ok!(checkpoint_range(0xBB, 0, 25));
+
+        let commitment = Buckets::<Test>::get(0)
+            .unwrap()
+            .snapshot
+            .unwrap()
+            .commitment;
+        assert_eq!((commitment.start_seq, commitment.leaf_count), (0, 25));
+    });
+}
+
+#[test]
+fn checkpoint_accepts_deletion_that_keeps_the_end() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 0, 15));
+
+        // Deleting leaves 0..10 moves the start forward and keeps the end at 15.
+        assert_ok!(checkpoint_range(0xBB, 10, 5));
+        // After the deletion the end still must not move back.
+        assert_noop!(
+            checkpoint_range(0xCC, 12, 2),
+            Error::<Test>::SnapshotNotForward
+        );
+        // Deleting every leaf leaves an empty range that ends at 15. An empty
+        // MMR has the zero root.
+        assert_ok!(checkpoint_range(0x00, 15, 0));
+    });
+}
+
+#[test]
+fn checkpoint_accepts_deletion_with_append() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 0, 15));
+
+        // 0..15 then 10..20: leaves 0..10 deleted and five new leaves appended.
+        assert_ok!(checkpoint_range(0xBB, 10, 10));
+    });
+}
+
+#[test]
+fn checkpoint_on_frozen_bucket_accepts_append_only() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 4, 16));
+        assert_ok!(StorageProvider::freeze_bucket(RuntimeOrigin::signed(1), 0));
+
+        assert_ok!(checkpoint_range(0xBB, 4, 21));
+        // The frozen start is kept, but the end does not advance.
+        assert_noop!(
+            checkpoint_range(0xCC, 4, 21),
+            Error::<Test>::SnapshotNotForward
         );
     });
 }

@@ -119,7 +119,7 @@
   <div class="container">
     <!-- Header -->
     <div class="header">
-      <p class="site-crumb"><a href="index.html">&larr; Scalable Web3 Storage</a></p>
+      <p class="site-crumb"><a href="index.html">&larr; Capacity - Scalable Web3 Storage</a></p>
       <div class="header-row"
            data-preset-badge-signal-flow="SIGNAL FLOW"
            data-preset-badge-blueprint="BLUEPRINT / REV 01"
@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"setup","label":"Set up storage","focus":["choose","quote","create"],"note":"Pick providers on-chain, get a signed quote over HTTP, redeem it in one or two transactions."},{"id":"write","label":"Write data","focus":["create","upload","commit","checkpoint"],"note":"Upload to every primary, keep each provider_signature from POST /commit, checkpoint with at least min_providers signatures."},{"id":"verify","label":"Read and dispute","focus":["read","served","challenge","keep"],"note":"Every read checks chunk hashes. Challenge only a provider that does not serve data."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"setup","label":"Set up storage","focus":["choose","quote","create"],"note":"Page providers on-chain and rank them off-chain, get a signed quote over HTTP, redeem it on-chain with expected_version."},{"id":"write","label":"Write data","focus":["create","upload","commit","checkpoint"],"note":"Upload to every primary, compute the commitment, verify the POST /commit signatures, checkpoint with min_providers signed slots."},{"id":"verify","label":"Read and dispute","focus":["read","served","challenge","keep"],"note":"Every read checks chunk proofs against data_root. Challenge only a provider that does not serve data."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -240,8 +240,8 @@
         <path data-edge-from="create" data-edge-to="upload" data-edge-key="9" data-edge-id="e-upload" data-composition-points="313,396;386,396;386,292" d="M 313 396 L 386 396 L 386 292" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
 
         <!-- Nodes -->
-        <g id="node-choose" data-node-id="choose" data-node-label="Choose Providers" tabindex="0" role="button" aria-label="Focus Choose Providers, find_matching_providers, dApp client › Set up" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="find_matching_providers" data-node-tag="runtime API" data-node-context="dApp client › Set up">
-          <title>Choose Providers · find_matching_providers · dApp client › Set up · runtime API</title>
+        <g id="node-choose" data-node-id="choose" data-node-label="Choose Providers" tabindex="0" role="button" aria-label="Focus Choose Providers, providers, provider_info, dApp client › Set up" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="providers, provider_info" data-node-tag="runtime API" data-node-context="dApp client › Set up">
+          <title>Choose Providers · providers, provider_info · dApp client › Set up · runtime API</title>
           <rect x="48" y="86" width="140" height="68" rx="6" class="c-mask"/>
           <rect x="48" y="86" width="140" height="68" rx="6" class="c-frontend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(54 92) scale(0.6875)">
@@ -251,12 +251,12 @@
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="118" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Choose Providers</text>
-          <text data-detail="context" x="118" y="124" class="t-muted" font-size="8" text-anchor="middle">find_matching_providers</text>
+          <text data-detail="context" x="118" y="124" class="t-muted" font-size="8" text-anchor="middle">providers, provider_info</text>
         <text data-detail="fine" x="118" y="142" class="t-frontend" font-size="7" text-anchor="middle">runtime API</text>
         </g>
 
-        <g id="node-read" data-node-id="read" data-node-label="Read and Verify" tabindex="0" role="button" aria-label="Focus Read and Verify, GET /read, hash check, dApp client › Use and keep" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="GET /read, hash check" data-node-tag="background spot checks" data-node-context="dApp client › Use and keep">
-          <title>Read and Verify · GET /read, hash check · dApp client › Use and keep · background spot checks</title>
+        <g id="node-read" data-node-id="read" data-node-label="Read and Verify" tabindex="0" role="button" aria-label="Focus Read and Verify, GET /read, proof check, dApp client › Use and keep" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="GET /read, proof check" data-node-tag="background spot checks" data-node-context="dApp client › Use and keep">
+          <title>Read and Verify · GET /read, proof check · dApp client › Use and keep · background spot checks</title>
           <rect x="724" y="86" width="140" height="68" rx="6" class="c-mask"/>
           <rect x="724" y="86" width="140" height="68" rx="6" class="c-frontend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(730 92) scale(0.6875)">
@@ -266,12 +266,12 @@
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="794" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Read and Verify</text>
-          <text data-detail="context" x="794" y="124" class="t-muted" font-size="8" text-anchor="middle">GET /read, hash check</text>
+          <text data-detail="context" x="794" y="124" class="t-muted" font-size="8" text-anchor="middle">GET /read, proof check</text>
         <text data-detail="fine" x="794" y="142" class="t-frontend" font-size="7" text-anchor="middle">background spot checks</text>
         </g>
 
-        <g id="node-served" data-node-id="served" data-node-label="Chunk served?" tabindex="0" role="button" aria-label="Focus Chunk served?, data matches hash, dApp client › Use and keep" aria-pressed="false" data-node-kind="security" data-node-sublabel="data matches hash" data-node-context="dApp client › Use and keep">
-          <title>Chunk served? · data matches hash · dApp client › Use and keep</title>
+        <g id="node-served" data-node-id="served" data-node-label="Chunk served?" tabindex="0" role="button" aria-label="Focus Chunk served?, proof matches data_root, dApp client › Use and keep" aria-pressed="false" data-node-kind="security" data-node-sublabel="proof matches data_root" data-node-context="dApp client › Use and keep">
+          <title>Chunk served? · proof matches data_root · dApp client › Use and keep</title>
           <rect x="892" y="94" width="130" height="52" rx="6" class="c-mask"/>
           <rect x="892" y="94" width="130" height="52" rx="6" class="c-security" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(898 100) scale(0.6875)">
@@ -279,7 +279,7 @@
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="957" y="115" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Chunk served?</text>
-          <text data-detail="context" x="957" y="132" class="t-muted" font-size="8" text-anchor="middle">data matches hash</text>
+          <text data-detail="context" x="957" y="132" class="t-muted" font-size="8" text-anchor="middle">proof matches data_root</text>
         </g>
 
         <g id="node-quote" data-node-id="quote" data-node-label="POST /negotiate" tabindex="0" role="button" aria-label="Focus POST /negotiate, signed AgreementTerms, Provider HTTP › Set up" aria-pressed="false" data-node-kind="backend" data-node-sublabel="signed AgreementTerms" data-node-context="Provider HTTP › Set up">
@@ -305,15 +305,15 @@
         <text data-detail="fine" x="386" y="280" class="t-backend" font-size="7" text-anchor="middle">bottom-up</text>
         </g>
 
-        <g id="node-commit" data-node-id="commit" data-node-label="POST /commit" tabindex="0" role="button" aria-label="Focus POST /commit, keep provider_signature, Provider HTTP › Write" aria-pressed="false" data-node-kind="backend" data-node-sublabel="keep provider_signature" data-node-context="Provider HTTP › Write">
-          <title>POST /commit · keep provider_signature · Provider HTTP › Write</title>
+        <g id="node-commit" data-node-id="commit" data-node-label="POST /commit" tabindex="0" role="button" aria-label="Focus POST /commit, verify provider_signatures, Provider HTTP › Write" aria-pressed="false" data-node-kind="backend" data-node-sublabel="verify provider_signatures" data-node-context="Provider HTTP › Write">
+          <title>POST /commit · verify provider_signatures · Provider HTTP › Write</title>
           <rect x="484" y="232" width="140" height="52" rx="6" class="c-mask"/>
           <rect x="484" y="232" width="140" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(490 238) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="554" y="253" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">POST /commit</text>
-          <text data-detail="context" x="554" y="270" class="t-muted" font-size="8" text-anchor="middle">keep provider_signature</text>
+          <text data-detail="context" x="554" y="270" class="t-muted" font-size="8" text-anchor="middle">verify provider_signatures</text>
         </g>
 
         <g id="node-create" data-node-id="create" data-node-label="Create Bucket" tabindex="0" role="button" aria-label="Focus Create Bucket, create_bucket_with_primary, Chain › Set up" aria-pressed="false" data-node-kind="database" data-node-sublabel="create_bucket_with_primary" data-node-tag="or create_bucket" data-node-context="Chain › Set up">
@@ -329,8 +329,8 @@
         <text data-detail="fine" x="238" y="418" class="t-database" font-size="7" text-anchor="middle">or create_bucket</text>
         </g>
 
-        <g id="node-checkpoint" data-node-id="checkpoint" data-node-label="checkpoint" tabindex="0" role="button" aria-label="Focus checkpoint, min_providers signatures, Chain › Write" aria-pressed="false" data-node-kind="database" data-node-sublabel="min_providers signatures" data-node-tag="GET /checkpoint-signature" data-node-context="Chain › Write">
-          <title>checkpoint · min_providers signatures · Chain › Write · GET /checkpoint-signature</title>
+        <g id="node-checkpoint" data-node-id="checkpoint" data-node-label="checkpoint" tabindex="0" role="button" aria-label="Focus checkpoint, min_providers signed slots, Chain › Write" aria-pressed="false" data-node-kind="database" data-node-sublabel="min_providers signed slots" data-node-tag="GET /checkpoint-signature" data-node-context="Chain › Write">
+          <title>checkpoint · min_providers signed slots · Chain › Write · GET /checkpoint-signature</title>
           <rect x="479" y="362" width="150" height="68" rx="6" class="c-mask"/>
           <rect x="479" y="362" width="150" height="68" rx="6" class="c-database" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(485 368) scale(0.6875)">
@@ -338,7 +338,7 @@
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="554" y="383" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">checkpoint</text>
-          <text data-detail="context" x="554" y="400" class="t-muted" font-size="8" text-anchor="middle">min_providers signatures</text>
+          <text data-detail="context" x="554" y="400" class="t-muted" font-size="8" text-anchor="middle">min_providers signed slots</text>
         <text data-detail="fine" x="554" y="418" class="t-database" font-size="7" text-anchor="middle">GET /checkpoint-signature</text>
         </g>
 
@@ -618,10 +618,24 @@
           <h3>Setup and write</h3>
         </div>
         <ul>
+          <li>&bull; The quote carries no price: the chain reads price and stake from the provider at redemption, and expected_version pins them (ProviderVersionMismatch)</li>
           <li>&bull; Create the bucket with create_bucket_with_primary, or create_bucket then add_primary_provider</li>
           <li>&bull; Primaries do not sync with each other: upload to every primary</li>
-          <li>&bull; Keep the provider_signature from POST /commit: it is the evidence for challenge_offchain</li>
-          <li>&bull; checkpoint takes a GET /checkpoint-signature signature from at least min_providers primaries</li>
+          <li>&bull; POST /commit names a base and returns only provider_signatures: compute the commitment yourself and verify them; they are the evidence for challenge_offchain</li>
+          <li>&bull; checkpoint takes (slot index, signature) entries from GET /checkpoint-signature, at least min_providers signed slots, and a consistency proof for an append</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>Virtual providers</h3>
+        </div>
+        <ul>
+          <li>&bull; A group of physical providers under one account; reach it through any member&#39;s endpoint</li>
+          <li>&bull; Quotes and commitments need signatures of at least k members</li>
+          <li>&bull; In a checkpoint a virtual primary fills one slot per member: at least k of them sign, or none</li>
+          <li>&bull; extend_agreement fails with VirtualMembersChanged or VirtualThresholdRaised: use create_replacement</li>
         </ul>
       </div>
 
@@ -631,9 +645,9 @@
           <h3>Challenge modes</h3>
         </div>
         <ul>
-          <li>&bull; challenge_offchain: with a commit signature; for buckets with frequent writes</li>
-          <li>&bull; challenge_checkpoint: against the on-chain snapshot; for cold buckets</li>
-          <li>&bull; challenge_replica: against the root a replica confirmed on-chain</li>
+          <li>&bull; challenge_offchain: with the signatures of a commitment, for a leaf past the snapshot&#39;s end</li>
+          <li>&bull; challenge_checkpoint: against the on-chain snapshot, for a leaf it covers</li>
+          <li>&bull; challenge_replica: against the commitment a replica last confirmed on-chain</li>
           <li>&bull; The provider has ChallengeTimeout to respond (12 Challenge protocol)</li>
         </ul>
       </div>
@@ -644,9 +658,9 @@
           <h3>Keep the data stored</h3>
         </div>
         <ul>
-          <li>&bull; extend_agreement before expiry; end_agreement Pay or Burn within SettlementTimeout</li>
+          <li>&bull; Only the owner extends: extend_agreement before expiry; end_agreement Pay or Burn within SettlementTimeout</li>
           <li>&bull; add_replica_provider with a replica quote for more redundancy</li>
-          <li>&bull; Change a primary: add the new one, upload, checkpoint with its signature (14 Changing a primary provider)</li>
+          <li>&bull; Change a primary: add the new one, upload, commit from the empty MMR, checkpoint with its signature (14 Changing a primary provider)</li>
         </ul>
       </div>
     </div>

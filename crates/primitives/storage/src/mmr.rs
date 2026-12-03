@@ -10,8 +10,8 @@ use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 #[cfg(feature = "std")]
 use mmr_lib::util::{MemMMR, MemStore};
 use polkadot_ckb_merkle_mountain_range::{self as mmr_lib, Merge};
+use primitive_types::H256;
 use scale_info::TypeInfo;
-use sp_core::H256;
 
 /// Error of the MMR library.
 pub use mmr_lib::Error;
@@ -23,6 +23,9 @@ pub use mmr_lib::Error;
 /// A format change bumps this constant; leaves of different versions share one
 /// MMR and each verifies under its own version.
 pub const LEAF_VERSION: u8 = 1;
+
+/// `MmrLeaf::leaf_version` values this build supports.
+pub const SUPPORTED_LEAF_VERSIONS: &[u8] = &[LEAF_VERSION];
 
 /// MMR leaf containing data root and size information.
 #[derive(
@@ -81,6 +84,23 @@ pub struct MmrProof {
 pub fn bag_peaks(peaks: &[H256]) -> H256 {
     mmr_lib::ancestry_proof::bagging_peaks_hashes::<H256, StorageMerge>(peaks.to_vec())
         .unwrap_or_default()
+}
+
+/// Append `leaf` to the MMR with `leaf_count` leaves whose peaks, left to
+/// right, are `peaks`. Afterwards `peaks` are the peaks of the MMR with one
+/// more leaf; the caller increments its leaf count.
+///
+/// `peaks` must hold `leaf_count.count_ones()` peaks, as [`peaks`] returns.
+/// Fails with [`Error::InconsistentStore`] if `peaks` has fewer.
+pub fn append(peaks: &mut Vec<H256>, leaf_count: u64, leaf: &MmrLeaf) -> Result<(), Error> {
+    let mut node = hash_leaf(&leaf.encode());
+    // Each trailing one bit of the leaf count is a peak the new node merges with.
+    for _ in 0..leaf_count.trailing_ones() {
+        let left = peaks.pop().ok_or(Error::InconsistentStore)?;
+        node = hash_children(left, node);
+    }
+    peaks.push(node);
+    Ok(())
 }
 
 /// Combine a peak with the bagged peaks to its right:
@@ -229,6 +249,28 @@ mod tests {
     }
 
     #[test]
+    fn append_matches_the_rebuilt_mmr_for_every_leaf_count() {
+        let all: Vec<MmrLeaf> = (0..300u64)
+            .map(|i| MmrLeaf {
+                data_root: H256::from_low_u64_be(i + 1),
+                data_size: i,
+                total_size: 2 * i,
+                ..leaf(0)
+            })
+            .collect();
+        let mut peaks = Vec::new();
+        for (count, leaf) in all.iter().enumerate() {
+            let (root, rebuilt) = super::peaks(&all[..count]).unwrap();
+            assert_eq!(peaks, rebuilt, "peaks of {count} leaves");
+            assert_eq!(bag_peaks(&peaks), root, "root of {count} leaves");
+            append(&mut peaks, count as u64, leaf).unwrap();
+        }
+        let (root, rebuilt) = super::peaks(&all).unwrap();
+        assert_eq!(peaks, rebuilt);
+        assert_eq!(bag_peaks(&peaks), root);
+    }
+
+    #[test]
     fn chunk_count_uses_the_chunk_size_of_the_leaf_version() {
         let chunk = crate::DEFAULT_CHUNK_SIZE as u64;
         let with_size = |data_size| MmrLeaf {
@@ -249,6 +291,22 @@ mod tests {
         };
         assert_eq!(unknown.chunk_size(), None);
         assert_eq!(unknown.chunk_count(), None);
+    }
+
+    #[test]
+    fn supported_leaf_versions_are_the_versions_with_a_chunk_size() {
+        assert!(SUPPORTED_LEAF_VERSIONS.contains(&LEAF_VERSION));
+        for leaf_version in 0..=u8::MAX {
+            let versioned = MmrLeaf {
+                leaf_version,
+                ..leaf(0)
+            };
+            assert_eq!(
+                versioned.chunk_size().is_some(),
+                SUPPORTED_LEAF_VERSIONS.contains(&leaf_version),
+                "version {leaf_version}"
+            );
+        }
     }
 
     /// Roots of the same leaves computed independently of both the library
@@ -559,5 +617,44 @@ mod tests {
                 "{leaf_count} leaves"
             );
         }
+    }
+
+    /// Proofs of every leaf of MMRs with 1, 2, 3, 7 and 11 leaves, as JSON.
+    /// `packages/core/src/merkle.test.ts` checks that the TypeScript
+    /// `verifyMmrProof` accepts each one. Set `MMR_PROOF_VECTORS` to a file
+    /// path to write them: `just mmr-proof-vectors` does that.
+    #[test]
+    fn proof_vectors() {
+        let mut vectors = Vec::new();
+        for leaf_count in [1u64, 2, 3, 7, 11] {
+            let leaves = leaves(leaf_count);
+            for leaf_index in 0..leaf_count {
+                let (root, proof) = proof(&leaves, leaf_index).unwrap().unwrap();
+                let commitment = Commitment {
+                    mmr_root: root,
+                    start_seq: 0,
+                    leaf_count,
+                };
+                assert!(verify_mmr_proof(proof.clone(), leaf_index, &commitment));
+                let items: Vec<String> =
+                    proof.items.iter().map(|h| format!("\"{h:#x}\"")).collect();
+                vectors.push(format!(
+                    "    {{ \"leaf_count\": {leaf_count}, \"leaf_index\": {leaf_index}, \"root\": \"{root:#x}\", \"items\": [{}] }}",
+                    items.join(", ")
+                ));
+            }
+        }
+        let Some(path) = std::env::var_os("MMR_PROOF_VECTORS") else {
+            return;
+        };
+        let json = format!(
+            "{{\n  \"about\": \"Written by crates/primitives/storage/src/mmr.rs; read by packages/core/src/merkle.test.ts. Leaf i: leaf_version = LEAF_VERSION, data_root = 32 bytes of i + 1, data_size = i, total_size = 2 * i.\",\n  \"vectors\": [\n{}\n  ]\n}}\n",
+            vectors.join(",\n")
+        );
+        let path = std::path::Path::new(&path);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(path, json).unwrap();
     }
 }

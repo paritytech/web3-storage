@@ -119,7 +119,7 @@
   <div class="container">
     <!-- Header -->
     <div class="header">
-      <p class="site-crumb"><a href="index.html">&larr; Scalable Web3 Storage</a></p>
+      <p class="site-crumb"><a href="index.html">&larr; Capacity - Scalable Web3 Storage</a></p>
       <div class="header-row"
            data-preset-badge-signal-flow="SIGNAL FLOW"
            data-preset-badge-blueprint="BLUEPRINT / REV 01"
@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"happy-path","label":"Defended challenge","focus":["open","gate","window","respond","verify","defended"],"note":"A valid response before the deadline leaves the stake untouched. The deposit reimburses the response fee per tier."},{"id":"gate-view","label":"Who may challenge","focus":["open","gate","denied"],"note":"The chain rejects a self-challenge, and a private-bucket primary challenge from a non-member without a primary agreement."},{"id":"failure","label":"Slash","focus":["window","verify","rejected","expire","slashed"],"note":"Invalid responses are rejected; the challenge stays open. After the deadline, resolve_expired_challenge (anyone) slashes the full stake."},{"id":"exit","label":"Cancel","focus":["open","window","cancelled"],"note":"The design doc allows cancel before the response. The implementation doc defines no cancel extrinsic yet."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"happy-path","label":"Defended challenge","focus":["open","gate","window","respond","verify","defended"],"note":"A valid response before the deadline leaves the stake untouched. The deposit reimburses the response fee per tier."},{"id":"gate-view","label":"Who may challenge","focus":["open","gate","denied"],"note":"The chain rejects a non-member's challenge of a private bucket's primary, and a target leaf outside the commitment."},{"id":"failure","label":"Slash","focus":["window","verify","rejected","expire","slashed"],"note":"The chain rejects an invalid response; the challenge stays open. After the deadline, resolve_expired_challenge (anyone) slashes."},{"id":"exit","label":"Cancel","focus":["open","window","cancelled"],"note":"cancel_challenge: the challenger cancels before the response. Deposit refunded in full. A timeout on a deleted bucket ends the same way."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -229,19 +229,19 @@
 
         <!-- Edge paths -->
         <path data-edge-from="gate" data-edge-to="window" data-edge-label="authorized or public" data-edge-key="0" data-edge-id="admitted" data-composition-points="308,246;422,246" d="M 308 246 L 422 246" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="window" data-edge-to="cancelled" data-edge-label="cancel before response" data-edge-key="1" data-edge-id="cancel" data-composition-points="492,212;492,154" d="M 492 212 L 492 154" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="window" data-edge-to="cancelled" data-edge-label="cancel_challenge" data-edge-key="1" data-edge-id="cancel" data-composition-points="492,212;492,154" d="M 492 212 L 492 154" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="window" data-edge-to="expire" data-edge-label="no response by the deadline" data-edge-key="2" data-edge-id="expired" data-composition-points="492,280;492,552;612,552;612,532" d="M 492 280 L 492 552 L 612 552 L 612 532" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="verify" data-edge-to="rejected" data-edge-label="invalid" data-edge-key="3" data-edge-id="invalid" data-composition-points="770,272;770,294;861,294;861,372;845,372" d="M 770 272 L 770 294 L 861 294 L 861 372 L 845 372" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="respond" data-edge-to="verify" data-edge-key="4" data-edge-id="judge" data-composition-points="612,346;612,246;695,246" d="M 612 346 L 612 246 L 695 246" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="window" data-edge-to="respond" data-edge-label="before deadline" data-edge-key="5" data-edge-id="must-answer" data-composition-points="492,280;492,426;612,426;612,398" d="M 492 280 L 492 426 L 612 426 L 612 398" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="respond" data-edge-to="verify" data-edge-key="4" data-edge-id="judge" data-composition-points="612,338;612,246;695,246" d="M 612 338 L 612 246 L 695 246" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="window" data-edge-to="respond" data-edge-label="before deadline" data-edge-key="5" data-edge-id="must-answer" data-composition-points="492,280;492,426;612,426;612,406" d="M 492 280 L 492 426 L 612 426 L 612 406" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <path data-edge-from="gate" data-edge-to="denied" data-edge-label="not allowed" data-edge-key="6" data-edge-id="not-allowed" data-composition-points="168,246;20,246;20,498;163,498" d="M 168 246 L 20 246 L 20 498 L 163 498" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="open" data-edge-to="gate" data-edge-key="7" data-edge-id="submit" data-composition-points="188,120;238,120;238,220" d="M 188 120 L 238 120 L 238 220" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="expire" data-edge-to="slashed" data-edge-key="8" data-edge-id="timed-out" data-composition-points="697,498;887,498" d="M 697 498 L 887 498" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="verify" data-edge-to="defended" data-edge-label="valid" data-edge-key="9" data-edge-id="valid" data-composition-points="845,246;887,246" d="M 845 246 L 887 246" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
 
         <!-- Nodes -->
-        <g id="node-open" data-node-id="open" data-node-label="Open Challenge" tabindex="0" role="button" aria-label="Focus Open Challenge, 3 modes, ChunkLocation, Challenger › Open" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="3 modes, ChunkLocation" data-node-tag="ChallengeDeposit" data-node-context="Challenger › Open">
-          <title>Open Challenge · 3 modes, ChunkLocation · Challenger › Open · ChallengeDeposit</title>
+        <g id="node-open" data-node-id="open" data-node-label="Open Challenge" tabindex="0" role="button" aria-label="Focus Open Challenge, 3 modes, ChunkLocation, Challenger › Open" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="3 modes, ChunkLocation" data-node-tag="fixed ChallengeDeposit" data-node-context="Challenger › Open">
+          <title>Open Challenge · 3 modes, ChunkLocation · Challenger › Open · fixed ChallengeDeposit</title>
           <rect x="48" y="86" width="140" height="68" rx="6" class="c-mask"/>
           <rect x="48" y="86" width="140" height="68" rx="6" class="c-frontend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(54 92) scale(0.6875)">
@@ -252,11 +252,11 @@
           </g>
           <text data-node-label="" data-detail-anchor="" x="118" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Open Challenge</text>
           <text data-detail="context" x="118" y="124" class="t-muted" font-size="8" text-anchor="middle">3 modes, ChunkLocation</text>
-        <text data-detail="fine" x="118" y="142" class="t-frontend" font-size="7" text-anchor="middle">ChallengeDeposit</text>
+        <text data-detail="fine" x="118" y="142" class="t-frontend" font-size="7" text-anchor="middle">fixed ChallengeDeposit</text>
         </g>
 
-        <g id="node-cancelled" data-node-id="cancelled" data-node-label="Cancel" tabindex="0" role="button" aria-label="Focus Cancel, design doc only, Challenger › Wait and answer" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="design doc only" data-node-tag="no extrinsic" data-node-context="Challenger › Wait and answer">
-          <title>Cancel · design doc only · Challenger › Wait and answer · no extrinsic</title>
+        <g id="node-cancelled" data-node-id="cancelled" data-node-label="ChallengeCancelled" tabindex="0" role="button" aria-label="Focus ChallengeCancelled, deposit refunded in full, Challenger › Wait and answer" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="deposit refunded in full" data-node-tag="no slash" data-node-context="Challenger › Wait and answer">
+          <title>ChallengeCancelled · deposit refunded in full · Challenger › Wait and answer · no slash</title>
           <rect x="422" y="86" width="140" height="68" rx="6" class="c-mask"/>
           <rect x="422" y="86" width="140" height="68" rx="6" class="c-messagebus" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(428 92) scale(0.6875)">
@@ -265,9 +265,9 @@
             <circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="492" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Cancel</text>
-          <text data-detail="context" x="492" y="124" class="t-muted" font-size="8" text-anchor="middle">design doc only</text>
-        <text data-detail="fine" x="492" y="142" class="t-messagebus" font-size="7" text-anchor="middle">no extrinsic</text>
+          <text data-node-label="" data-detail-anchor="" x="492" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">ChallengeCancelled</text>
+          <text data-detail="context" x="492" y="124" class="t-muted" font-size="8" text-anchor="middle">deposit refunded in full</text>
+        <text data-detail="fine" x="492" y="142" class="t-messagebus" font-size="7" text-anchor="middle">no slash</text>
         </g>
 
         <g id="node-gate" data-node-id="gate" data-node-label="Authorization Gate" tabindex="0" role="button" aria-label="Focus Authorization Gate, tier fixed at creation, Chain › Open" aria-pressed="false" data-node-kind="security" data-node-sublabel="tier fixed at creation" data-node-context="Chain › Open">
@@ -320,15 +320,16 @@
           <text data-detail="context" x="957" y="258" class="t-muted" font-size="8" text-anchor="middle">stake untouched</text>
         </g>
 
-        <g id="node-respond" data-node-id="respond" data-node-label="respond_to_challenge" tabindex="0" role="button" aria-label="Focus respond_to_challenge, Proof, Deleted, Superseded, Provider › Wait and answer" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Proof, Deleted, Superseded" data-node-context="Provider › Wait and answer">
-          <title>respond_to_challenge · Proof, Deleted, Superseded · Provider › Wait and answer</title>
-          <rect x="537" y="346" width="150" height="52" rx="6" class="c-mask"/>
-          <rect x="537" y="346" width="150" height="52" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(543 352) scale(0.6875)">
+        <g id="node-respond" data-node-id="respond" data-node-label="respond_to_challenge" tabindex="0" role="button" aria-label="Focus respond_to_challenge, 4 response types, Provider › Wait and answer" aria-pressed="false" data-node-kind="backend" data-node-sublabel="4 response types" data-node-tag="virtual: any snapshotted member" data-node-context="Provider › Wait and answer">
+          <title>respond_to_challenge · 4 response types · Provider › Wait and answer · virtual: any snapshotted member</title>
+          <rect x="537" y="338" width="150" height="68" rx="6" class="c-mask"/>
+          <rect x="537" y="338" width="150" height="68" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(543 344) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="612" y="367" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">respond_to_challenge</text>
-          <text data-detail="context" x="612" y="384" class="t-muted" font-size="8" text-anchor="middle">Proof, Deleted, Superseded</text>
+          <text data-node-label="" data-detail-anchor="" x="612" y="359" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">respond_to_challenge</text>
+          <text data-detail="context" x="612" y="376" class="t-muted" font-size="8" text-anchor="middle">4 response types</text>
+        <text data-detail="fine" x="612" y="394" class="t-backend" font-size="7" text-anchor="middle">virtual: any snapshotted member</text>
         </g>
 
         <g id="node-rejected" data-node-id="rejected" data-node-label="Response Rejected" tabindex="0" role="button" aria-label="Focus Response Rejected, challenge stays open, Provider › Judge" aria-pressed="false" data-node-kind="security" data-node-sublabel="challenge stays open" data-node-tag="provider pays the tx fee" data-node-context="Provider › Judge">
@@ -344,8 +345,8 @@
         <text data-detail="fine" x="770" y="394" class="t-security" font-size="7" text-anchor="middle">provider pays the tx fee</text>
         </g>
 
-        <g id="node-denied" data-node-id="denied" data-node-label="Call Rejected" tabindex="0" role="button" aria-label="Focus Call Rejected, SelfChallenge, Rejections and Slash › Open" aria-pressed="false" data-node-kind="security" data-node-sublabel="SelfChallenge" data-node-tag="NotAuthorizedForPrivateBucket" data-node-context="Rejections and Slash › Open">
-          <title>Call Rejected · SelfChallenge · Rejections and Slash › Open · NotAuthorizedForPrivateBucket</title>
+        <g id="node-denied" data-node-id="denied" data-node-label="Call Rejected" tabindex="0" role="button" aria-label="Focus Call Rejected, LeafNotInCommitment, Rejections and Slash › Open" aria-pressed="false" data-node-kind="security" data-node-sublabel="LeafNotInCommitment" data-node-tag="NotAuthorizedForPrivateBucket" data-node-context="Rejections and Slash › Open">
+          <title>Call Rejected · LeafNotInCommitment · Rejections and Slash › Open · NotAuthorizedForPrivateBucket</title>
           <rect x="163" y="464" width="150" height="68" rx="6" class="c-mask"/>
           <rect x="163" y="464" width="150" height="68" rx="6" class="c-security" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(169 470) scale(0.6875)">
@@ -353,7 +354,7 @@
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="238" y="485" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Call Rejected</text>
-          <text data-detail="context" x="238" y="502" class="t-muted" font-size="8" text-anchor="middle">SelfChallenge</text>
+          <text data-detail="context" x="238" y="502" class="t-muted" font-size="8" text-anchor="middle">LeafNotInCommitment</text>
         <text data-detail="fine" x="238" y="520" class="t-security" font-size="7" text-anchor="middle">NotAuthorizedForPrivateBucket</text>
         </g>
 
@@ -369,16 +370,17 @@
         <text data-detail="fine" x="612" y="520" class="t-backend" font-size="7" text-anchor="middle">free on success</text>
         </g>
 
-        <g id="node-slashed" data-node-id="slashed" data-node-label="ChallengeSlashed" tabindex="0" role="button" aria-label="Focus ChallengeSlashed, full stake slashed, Rejections and Slash › Judge" aria-pressed="false" data-node-kind="security" data-node-sublabel="full stake slashed" data-node-context="Rejections and Slash › Judge">
-          <title>ChallengeSlashed · full stake slashed · Rejections and Slash › Judge</title>
-          <rect x="887" y="472" width="140" height="52" rx="6" class="c-mask"/>
-          <rect x="887" y="472" width="140" height="52" rx="6" class="c-security" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(893 478) scale(0.6875)">
+        <g id="node-slashed" data-node-id="slashed" data-node-label="ChallengeSlashed" tabindex="0" role="button" aria-label="Focus ChallengeSlashed, full stake slashed, Rejections and Slash › Judge" aria-pressed="false" data-node-kind="security" data-node-sublabel="full stake slashed" data-node-tag="virtual: liable members" data-node-context="Rejections and Slash › Judge">
+          <title>ChallengeSlashed · full stake slashed · Rejections and Slash › Judge · virtual: liable members</title>
+          <rect x="887" y="464" width="140" height="68" rx="6" class="c-mask"/>
+          <rect x="887" y="464" width="140" height="68" rx="6" class="c-security" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(893 470) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="957" y="493" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">ChallengeSlashed</text>
-          <text data-detail="context" x="957" y="510" class="t-muted" font-size="8" text-anchor="middle">full stake slashed</text>
+          <text data-node-label="" data-detail-anchor="" x="957" y="485" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">ChallengeSlashed</text>
+          <text data-detail="context" x="957" y="502" class="t-muted" font-size="8" text-anchor="middle">full stake slashed</text>
+        <text data-detail="fine" x="957" y="520" class="t-security" font-size="7" text-anchor="middle">virtual: liable members</text>
         </g>
 
         <!-- Edge labels -->
@@ -386,9 +388,9 @@
           <rect x="312" y="226" width="106" height="14" rx="3" class="c-mask"/>
           <text x="365" y="236" class="t-muted" font-size="8" text-anchor="middle">authorized or public</text>
         </g>
-        <g data-detail="context" data-edge-from="window" data-edge-to="cancelled" data-edge-label="cancel before response" data-edge-key="1" data-edge-id="cancel">
-          <rect x="434.2" y="192" width="115.6" height="14" rx="3" class="c-mask"/>
-          <text x="492" y="202" class="t-database" font-size="8" text-anchor="middle">cancel before response</text>
+        <g data-detail="context" data-edge-from="window" data-edge-to="cancelled" data-edge-label="cancel_challenge" data-edge-key="1" data-edge-id="cancel">
+          <rect x="448.6" y="192" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="492" y="202" class="t-database" font-size="8" text-anchor="middle">cancel_challenge</text>
         </g>
         <g data-detail="context" data-edge-from="window" data-edge-to="expire" data-edge-label="no response by the deadline" data-edge-key="2" data-edge-id="expired">
           <rect x="482.2" y="532" width="139.6" height="14" rx="3" class="c-mask"/>
@@ -626,9 +628,11 @@
           <h3>Three challenge modes</h3>
         </div>
         <ul>
-          <li>&bull; challenge_checkpoint: a provider in the current snapshot; for cold buckets</li>
-          <li>&bull; challenge_offchain: a provider-signed Commitment; for hot buckets</li>
-          <li>&bull; challenge_replica: the root the replica confirmed in last_sync</li>
+          <li>&bull; challenge_checkpoint: a primary with a set bit in the current snapshot&#39;s primary_signers, for a leaf the snapshot contains; no signatures</li>
+          <li>&bull; challenge_offchain: a commitment with the provider&#39;s signatures, for a leaf past the snapshot&#39;s end or in a bucket without a snapshot; else LeafInSnapshot or ChallengedLeafDeleted</li>
+          <li>&bull; challenge_replica: the commitment the replica confirmed in last_sync; no signatures</li>
+          <li>&bull; The challenged agreement must be live: AgreementNotFound, AgreementExpired</li>
+          <li>&bull; The challenge stores the commitment, the kind, the tier and the target (ChunkLocation: seq, chunk_index). Agreements settle, extend and get replaced while it is open</li>
           <li>&bull; Use a challenge after off-chain requests fail</li>
         </ul>
       </div>
@@ -639,11 +643,11 @@
           <h3>Who may challenge</h3>
         </div>
         <ul>
-          <li>&bull; Any signed account except the challenged provider (SelfChallenge)</li>
-          <li>&bull; Private bucket, primary provider: member or primary-agreement owner only (NotAuthorizedForPrivateBucket)</li>
+          <li>&bull; Any signed account, including the challenged provider and the members of a challenged virtual provider</li>
+          <li>&bull; Private bucket, provider with role Primary: bucket members only (NotAuthorizedForPrivateBucket)</li>
           <li>&bull; The gate reads the provider&#39;s role from its current agreement; replicas are open to anyone</li>
-          <li>&bull; Tier: authorized (member or any agreement owner) or public, stored in Challenge.authorized at creation</li>
-          <li>&bull; The target leaf must exist: leaf_index below the commitment&#39;s leaf_count, else LeafNotInCommitment</li>
+          <li>&bull; Tier: authorized (bucket member or owner of the challenged agreement) or public, stored in Challenge.authorized at creation</li>
+          <li>&bull; The target leaf must exist: target.seq in [start_seq, start_seq + leaf_count) of the commitment, else LeafNotInCommitment</li>
         </ul>
       </div>
 
@@ -653,12 +657,13 @@
           <h3>Authorized cost split, illustrative (challenger / provider)</h3>
         </div>
         <ul>
-          <li>&bull; Block 1: 90% / 10%</li>
+          <li>&bull; Response in anchor block 1: 90% / 10%</li>
           <li>&bull; Blocks 2-5: 80% / 20%</li>
           <li>&bull; Blocks 6-24: 70% / 30%</li>
           <li>&bull; Blocks 25-95: 60% / 40%</li>
           <li>&bull; Blocks 96+: 50% / 50%</li>
           <li>&bull; Fixed rule: challenger pays at least 50%. Public challenger: 100% / 0%</li>
+          <li>&bull; The fixed ChallengeDeposit pays the challenger&#39;s share; the pallet returns the excess</li>
         </ul>
       </div>
 
@@ -668,24 +673,42 @@
           <h3>Responses and rejections</h3>
         </div>
         <ul>
-          <li>&bull; Proof: chunk in leaf, leaf at the challenged leaf_index in the committed MMR; else InvalidProof</li>
-          <li>&bull; ChunkOutOfRange: leaf at the challenged leaf_index in the committed MMR with chunk_index &gt;= ceil(data_size / CHUNK_SIZE); else InvalidProof</li>
-          <li>&bull; Deleted: admin-signed commitment with new_start_seq above the challenged leaf; else InvalidDeletionClaim</li>
-          <li>&bull; Superseded: a newer canonical snapshot covers the leaf; else InvalidSupersededClaim</li>
+          <li>&bull; Proof: chunk in the leaf, leaf at position target.seq - start_seq in the committed MMR, chunk of the length its index implies; else InvalidProof</li>
+          <li>&bull; ChunkOutOfRange: the leaf at that position has chunk_index &gt;= ceil(data_size / CHUNK_SIZE); else InvalidProof</li>
+          <li>&bull; Deleted: the current snapshot&#39;s start_seq is above the challenged seq. Not valid for a challenge_replica challenge (InvalidDeletionClaim)</li>
+          <li>&bull; Superseded: challenge_offchain challenges only. The current snapshot covers the challenged seq and its commitment differs from the challenged one; else InvalidSupersededClaim</li>
           <li>&bull; A rejected response costs the provider its tx fee; the challenge stays open until the deadline</li>
-          <li>&bull; No response by the deadline: anyone calls resolve_expired_challenge (free on success); only a timeout slashes</li>
+          <li>&bull; cancel_challenge (challenger only, before the response): deposit refunded in full, provider stats untouched (ChallengeCancelled)</li>
+          <li>&bull; A runtime transaction extension drops, before inclusion and without a fee, a response to a challenge that does not exist or is past its deadline (Stale), from an ineligible signer (BadSigner), or a second response to the same challenge</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div class="card-dot orange"></div>
-          <h3>After a slash</h3>
+          <h3>No response by the deadline</h3>
         </div>
         <ul>
-          <li>&bull; The provider loses its full stake, not a per-bucket share</li>
-          <li>&bull; The challenger gets the deposit and tx fees back, with no reward</li>
-          <li>&bull; Anyone can call remove_slashed; the owner gets the remaining agreement payment back</li>
+          <li>&bull; Anyone calls resolve_expired_challenge (free on success); only a timeout slashes</li>
+          <li>&bull; Physical provider: its whole stake goes to T::OnSlash, not a per-bucket share</li>
+          <li>&bull; The challenger gets its deposit back in full and no reward; it pays its own fee for creating the challenge</li>
+          <li>&bull; Bucket deleted: no slash, deposit refunded in full (ChallengeCancelled)</li>
+          <li>&bull; An open challenge keeps the provider&#39;s stake locked (pending_challenges) and blocks deregister_provider. The provider may call resolve_expired_challenge against itself</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>Virtual provider</h3>
+        </div>
+        <ul>
+          <li>&bull; The challenge names the virtual account and copies the agreement&#39;s member snapshot into Challenge.virtual_liability</li>
+          <li>&bull; Any member of that snapshot may respond. Responses to one challenge share a pool tag, so a duplicate is free</li>
+          <li>&bull; liable: the signers of the challenged commitment (offchain), the checkpoint&#39;s set bits (checkpoint), last_sync_signers (replica)</li>
+          <li>&bull; extend_challenge (anyone, open off-chain challenge): adds further signers of the same payload to liable (ChallengeExtended)</li>
+          <li>&bull; Timeout: each liable member loses the snapshotted per_provider_stake</li>
+          <li>&bull; The responding member bears the provider share of the fee; the pallet adds it to its response_cost_borne</li>
         </ul>
       </div>
     </div>

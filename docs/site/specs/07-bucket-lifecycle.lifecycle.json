@@ -30,7 +30,7 @@
           "unserved",
           "assigned"
         ],
-        "note": "Ending the last agreement keeps the bucket; the admin can add a new primary."
+        "note": "Ending the last agreement keeps the bucket. An admin can add a new primary; the last member can delete the bucket."
       },
       {
         "id": "visibility",
@@ -50,7 +50,7 @@
     },
     {
       "id": "providers",
-      "label": "Agreements ended"
+      "label": "No agreements"
     },
     {
       "id": "terminal",
@@ -109,7 +109,7 @@
       "id": "unserved",
       "type": "waiting",
       "label": "No Providers",
-      "sublabel": "members, snapshot kept",
+      "sublabel": "kept until delete_bucket",
       "lane": "providers",
       "col": 1,
       "tag": "on-chain"
@@ -220,27 +220,32 @@
       "dot": "emerald",
       "title": "Creation",
       "items": [
-        "create_bucket: anyone; caller is sole admin; bucket_id assigned and never changes",
+        "create_bucket: anyone; the caller is sole admin and pays the bucket and member storage deposits; bucket_id never changes; min_providers is 1 to MaxPrimarySlots",
         "create_bucket_with_primary: bucket and first primary in one call, min_providers = 1",
-        "add_primary_provider: bucket admin, below MaxPrimaryProviders"
+        "add_primary_provider: bucket admin; the slot layout stays within MaxPrimarySlots signing slots. A physical primary fills one slot, a virtual primary one slot per member",
+        "Members exist in the BucketMembers map (bucket, account), at most MaxMembers; the admin that adds a member pays the entry's storage deposit"
       ]
     },
     {
       "dot": "amber",
       "title": "Checkpoint and freeze",
       "items": [
-        "checkpoint needs min_providers primary signatures and records primary_signers",
-        "freeze_bucket: admin only, irreversible, needs a snapshot with min_providers acknowledgments",
-        "Frozen: start_seq cannot decrease below frozen_start_seq"
+        "checkpoint needs min_providers signed slots and stores the signers in primary_signers",
+        "A checkpoint equals the snapshot, appends to it (same start_seq, larger leaf_count, consistency proof) or, for an admin, starts a new MMR at the snapshot's end (deletion); the pallet rejects any other commitment (SnapshotNotForward)",
+        "freeze_bucket: admin only, irreversible; needs a snapshot (NoSnapshot) with at least min_providers signers in slots of agreements that have not expired (MinProvidersNotMet)",
+        "Frozen: start_seq stays at frozen_start_seq (SnapshotViolatesFrozen); checkpoints only append"
       ]
     },
     {
       "dot": "slate",
-      "title": "Without providers",
+      "title": "Without agreements",
       "items": [
-        "Ending the last agreement deletes the agreement, not the bucket",
+        "Settling the last agreement removes the agreement, not the bucket",
         "Members, snapshot and frozen_start_seq remain; a frozen bucket stays frozen",
-        "add_primary_provider works on a bucket with zero primaries and on a frozen bucket"
+        "add_primary_provider works on a bucket with zero primaries and on a frozen bucket",
+        "delete_bucket: the bucket has no storage agreement, primary or replica (BucketNotEmpty), and the caller is its only member (BucketHasMembers). This applies to a frozen bucket too",
+        "Every other member is removed first; other admins remove themselves. Open challenges do not block deletion",
+        "delete_bucket releases the member deposit to its depositor and the bucket deposit to Bucket.creator, and emits BucketDeleted"
       ]
     },
     {
@@ -250,7 +255,7 @@
         "Admin only, both directions, no precondition on replicas",
         "Public to Private: gates new appends; replicated data stays public",
         "Private to Public: the disclosure cannot be undone",
-        "On-chain effect: Private limits primary challenges to members and primary-agreement owners"
+        "On-chain effect: on a Private bucket only members may challenge a primary (NotAuthorizedForPrivateBucket); anyone may challenge a replica"
       ]
     }
   ]

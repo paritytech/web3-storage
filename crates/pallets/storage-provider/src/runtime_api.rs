@@ -7,12 +7,11 @@
 
 extern crate alloc;
 
+use crate::{BucketSnapshot, ProviderRole};
 use alloc::vec::Vec;
 use codec::{Decode, Encode};
 use scale_info::TypeInfo;
-use storage_primitives::{
-    BucketId, BucketSnapshot, ChunkLocation, Commitment, ProviderRole, Role, Visibility,
-};
+use storage_primitives::{BucketId, ChunkLocation, Commitment, Role, Visibility};
 
 /// Provider information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
@@ -41,6 +40,9 @@ pub struct ProviderInfoResponse {
     pub accepting_extensions: bool,
     /// Maximum storage capacity in bytes (0 = unlimited).
     pub max_capacity: u64,
+    /// Smallest agreement size, in bytes, that the provider accepts
+    /// (0 = no minimum).
+    pub min_agreement_bytes: u64,
     /// Available capacity in bytes (None if unlimited).
     pub available_capacity: Option<u64>,
     /// Anchor block at which deregistration becomes finalisable
@@ -111,6 +113,8 @@ pub enum PartialMatchReason {
     DurationMismatch,
     /// Provider is not accepting agreements.
     NotAccepting,
+    /// Requested bytes are below the provider's `min_agreement_bytes`.
+    BelowMinAgreementBytes,
 }
 
 /// Provider matching result.
@@ -242,7 +246,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(1)]
+    #[api_version(2)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,

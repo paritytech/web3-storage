@@ -30,26 +30,18 @@
           "burned",
           "claimed"
         ],
-        "note": "The owner settles within SettlementTimeout; after that the provider claims."
+        "note": "The owner settles within SettlementTimeout. After that anyone calls claim_expired_agreement, which pays the provider."
       },
       {
-        "id": "early-exits",
+        "id": "before-expiry",
         "label": "Before expiry",
         "focus": [
           "active",
-          "ended-early"
+          "refunded",
+          "replaced",
+          "expired"
         ],
-        "note": "Only a bucket admin can end a primary agreement before expiry."
-      },
-      {
-        "id": "challenge-guard",
-        "label": "Challenge guard",
-        "focus": [
-          "expired",
-          "blocked",
-          "settlement"
-        ],
-        "note": "An unresolved challenge blocks end_agreement and claim_expired_agreement."
+        "note": "A refund returns the payment and the agreement stays live. Only a replacement on a virtual provider ends an agreement before expiry."
       }
     ]
   },
@@ -60,11 +52,11 @@
     },
     {
       "id": "gates",
-      "label": "Guard and burn"
+      "label": "Refund and burn"
     },
     {
       "id": "terminal",
-      "label": "Admin and provider exits"
+      "label": "Replacement and claim"
     }
   ],
   "states": [
@@ -116,36 +108,39 @@
       "step": "05"
     },
     {
-      "id": "blocked",
+      "id": "refunded",
       "type": "waiting",
-      "label": "Settlement Blocked",
-      "sublabel": "AgreementHasPendingChallenge",
+      "label": "Refunded",
+      "sublabel": "AgreementRefunded",
       "lane": "gates",
-      "col": 0
+      "col": 0,
+      "tag": "live, unpaid"
     },
     {
       "id": "burned",
       "type": "failure",
       "label": "Burned",
-      "sublabel": "burn_percent to Treasury",
+      "sublabel": "payment to OnBurn",
       "lane": "gates",
       "col": 2
     },
     {
-      "id": "ended-early",
+      "id": "replaced",
       "type": "neutral",
-      "label": "Ended Early",
-      "sublabel": "AgreementEnded",
+      "label": "Replaced",
+      "sublabel": "ReplacementActivated",
       "lane": "terminal",
-      "col": 0
+      "col": 0,
+      "tag": "virtual only"
     },
     {
       "id": "claimed",
       "type": "neutral",
-      "label": "Claimed By Provider",
-      "sublabel": "AgreementEnded",
+      "label": "Claimed",
+      "sublabel": "AgreementExpiredClaimed",
       "lane": "terminal",
-      "col": 1
+      "col": 1,
+      "tag": "anyone"
     }
   ],
   "transitions": [
@@ -205,39 +200,41 @@
       ]
     },
     {
-      "id": "hold",
-      "from": "expired",
-      "to": "blocked",
-      "label": "pending challenge",
-      "variant": "security",
-      "fromSide": "bottom",
-      "toSide": "top",
-      "labelDy": 24
-    },
-    {
-      "id": "clear",
-      "from": "blocked",
-      "to": "settlement",
-      "label": "challenge resolved",
-      "variant": "dashed",
-      "fromSide": "right",
-      "toSide": "bottom",
-      "labelAt": [
-        500,
-        265
-      ]
-    },
-    {
-      "id": "terminate",
+      "id": "refund",
       "from": "active",
-      "to": "ended-early",
-      "label": "admin: end_agreement",
-      "variant": "security",
+      "to": "refunded",
+      "label": "refund_agreement",
+      "variant": "dashed",
       "fromSide": "bottom",
       "toSide": "left",
       "labelAt": [
-        312,
-        400
+        320,
+        269
+      ]
+    },
+    {
+      "id": "refund-expire",
+      "from": "refunded",
+      "to": "expired",
+      "label": "duration elapses",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelAt": [
+        457,
+        238
+      ]
+    },
+    {
+      "id": "replace",
+      "from": "active",
+      "to": "replaced",
+      "label": "successor activates",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "labelAt": [
+        194,
+        483
       ]
     }
   ],
@@ -246,29 +243,35 @@
       "dot": "emerald",
       "title": "While active",
       "items": [
-        "top_up_agreement (owner only) raises max_bytes for the remaining duration",
-        "extend_agreement: anyone if the current price is at or below the locked price, else owner only; fails once expired",
-        "set_extensions_blocked lets the provider refuse extensions for one bucket",
-        "transfer_agreement_ownership moves the escrow hold to the new owner; bucket membership stays"
+        "The quote contains no price. Each call that binds the owner to the provider's terms takes expected_version and fails with ProviderVersionMismatch if the provider's version changed",
+        "top_up_agreement (owner only) raises max_bytes for the remaining duration at the current price, within a non-zero max_capacity",
+        "extend_agreement (owner only) pays the provider for the elapsed period, holds the payment for additional_duration at the current price and snapshots the provider's stake again; it fails once the agreement expired",
+        "The provider rejects extensions with accepting_extensions = false, or for one bucket with set_extensions_blocked",
+        "transfer_agreement_ownership moves the escrow hold to the new owner; a primary agreement's new owner must be a bucket admin; the storage deposit and bucket membership stay"
       ]
     },
     {
       "dot": "amber",
       "title": "Pay or burn",
       "items": [
-        "EndAction::Burn { burn_percent } burns that share to Treasury and pays the rest",
-        "A burn also charges the owner a governance-set premium; without the funds the burn fails",
-        "After SettlementTimeout the provider calls claim_expired_agreement and the owner loses the burn option"
+        "EndAction::Pay pays the whole payment_locked to the provider; for a virtual provider, in equal shares to the members the agreement snapshotted",
+        "EndAction::Burn sends the whole payment_locked to OnBurn and charges the owner BurnPremium from free balance; without the funds the burn fails",
+        "After SettlementTimeout anyone calls claim_expired_agreement; the provider is paid and the owner has forfeited the burn",
+        "Settlement removes the agreement record, lowers the provider's committed_bytes and releases the storage deposit to the depositor",
+        "An open challenge blocks none of settlement, refund, extension or replacement activation",
+        "From expires_at a primary's node rejects uploads and commits (403 agreement_expired); once the agreement is removed it answers 403 no_agreement"
       ]
     },
     {
       "dot": "rose",
-      "title": "Early exits and guards",
+      "title": "Refund and replacement",
       "items": [
-        "Before expiry only a bucket admin can end an agreement, and only a primary; the full remaining payment is paid or burned",
-        "Replica agreements cannot be ended early",
-        "AgreementHasPendingChallenge blocks end_agreement and claim_expired_agreement",
-        "Anyone can call remove_slashed; the remaining payment returns to the owner"
+        "refund_agreement (provider only, before settlement) returns the remaining payment_locked to the owner; the agreement stays live and challengeable until expiry, and settlement then pays and burns nothing",
+        "A virtual provider's refund needs approvals from a seniority majority of its current members",
+        "create_replacement (owner only, virtual providers only) stores a pending successor with a new agreement_id and holds the payment for additional_duration",
+        "The successor activates at the first checkpoint with k signatures of its members (primary) or the first confirm_replica_sync with activate_replacement (replica); the old members are paid for the elapsed period and the rest of the payment moves to the successor",
+        "While a successor is pending, extend_agreement, top_up_agreement and transfer_agreement_ownership fail with ReplacementPending",
+        "If the old agreement expires first, the successor does not activate (ReplacementExpired) and its payment returns to the owner"
       ]
     }
   ]

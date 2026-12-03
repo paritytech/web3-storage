@@ -16,7 +16,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 use codec::Decode;
 use core::{fmt, marker::PhantomData, num::NonZero};
-use frame_support::dispatch::RawOrigin;
+use frame_support::{dispatch::RawOrigin, traits::Get};
 use frame_system::pallet_prelude::BlockNumberFor;
 use pallet_revive::{
     precompiles::{
@@ -230,6 +230,17 @@ where
                 Ok(Vec::new())
             }
 
+            IWeb3StorageCalls::deleteBucket(IWeb3Storage::deleteBucketCall { bucketId }) => {
+                env.charge(
+                    <Runtime as pallet_storage_provider::Config>::WeightInfo::delete_bucket(
+                        <Runtime as pallet_storage_provider::Config>::MaxMembers::get(),
+                    ),
+                )?;
+                pallet_storage_provider::Pallet::<Runtime>::delete_bucket(frame_origin, *bucketId)
+                    .map_err(|e| revert(&e, "deleteBucket failed"))?;
+                Ok(Vec::new())
+            }
+
             IWeb3StorageCalls::setBucketVisibility(IWeb3Storage::setBucketVisibilityCall {
                 bucketId,
                 visibility,
@@ -402,7 +413,7 @@ where
                 )?;
                 pallet_storage_provider::Pallet::<Runtime>::resolve_expired_challenge(
                     frame_origin,
-                    storage_primitives::ChallengeId {
+                    pallet_storage_provider::ChallengeId {
                         deadline: (*deadline).into(),
                         index: *index,
                     },

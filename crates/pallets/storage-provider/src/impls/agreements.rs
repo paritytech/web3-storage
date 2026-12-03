@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::*;
-use frame_support::pallet_prelude::*;
-use sp_runtime::traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero};
-use storage_primitives::{
-    BucketId, BucketTarget, EndAction, ProviderRole, RemovalReason, Visibility,
+use frame_support::{
+    pallet_prelude::*,
+    traits::{Consideration, DefensiveSaturating},
 };
+use sp_runtime::{
+    traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero},
+    Percent,
+};
+use storage_primitives::{BucketId, BucketTarget, EndAction, Visibility};
 
 impl<T: Config> Pallet<T> {
     pub(crate) fn validate_duration(
@@ -43,15 +47,15 @@ impl<T: Config> Pallet<T> {
     pub(crate) fn finalize_agreement(
         bucket_id: BucketId,
         provider: &T::AccountId,
-        agreement: &StorageAgreement<T>,
+        agreement: StorageAgreement<T>,
         action: EndAction,
         is_early: bool,
     ) -> DispatchResult {
         let (to_provider, to_burn) = match action {
             EndAction::Pay => (agreement.payment_locked, Zero::zero()),
             EndAction::Burn { burn_percent } => {
-                let burn_percent = burn_percent.min(100);
-                let burn_amount = agreement.payment_locked * burn_percent.into() / 100u32.into();
+                let burn_amount =
+                    Percent::from_percent(burn_percent).mul_floor(agreement.payment_locked);
                 let pay_amount = agreement.payment_locked.saturating_sub(burn_amount);
                 (pay_amount, burn_amount)
             }
@@ -72,9 +76,7 @@ impl<T: Config> Pallet<T> {
         // Update provider stats
         Providers::<T>::mutate(provider, |maybe_provider| {
             if let Some(provider_info) = maybe_provider {
-                provider_info.committed_bytes = provider_info
-                    .committed_bytes
-                    .saturating_sub(agreement.max_bytes);
+                Self::subtract_committed_bytes(provider_info, agreement.max_bytes);
                 provider_info.stats.lifetime_revenue = provider_info
                     .stats
                     .lifetime_revenue
@@ -94,17 +96,7 @@ impl<T: Config> Pallet<T> {
 
         // Remove from primary_providers if primary
         if matches!(agreement.role, ProviderRole::Primary) {
-            Buckets::<T>::mutate(bucket_id, |maybe_bucket| {
-                if let Some(bucket) = maybe_bucket {
-                    // Capture the position before removal so the snapshot's
-                    // positional signer bitfield can be re-indexed to match.
-                    let pos = bucket.primary_providers.iter().position(|p| p == provider);
-                    bucket.primary_providers.retain(|p| p != provider);
-                    if let (Some(pos), Some(snapshot)) = (pos, bucket.snapshot.as_mut()) {
-                        snapshot.remove_provider_bit(pos);
-                    }
-                }
-            });
+            Self::remove_primary_from_bucket(bucket_id, provider);
 
             let reason = if is_early {
                 RemovalReason::AdminTerminated
@@ -119,8 +111,7 @@ impl<T: Config> Pallet<T> {
             });
         }
 
-        // Remove agreement
-        StorageAgreements::<T>::remove(bucket_id, provider);
+        Self::remove_agreement(bucket_id, provider, agreement)?;
 
         Self::deposit_event(Event::AgreementEnded {
             bucket_id,
@@ -153,8 +144,28 @@ impl<T: Config> Pallet<T> {
         )?;
         // min_providers = 1: the single primary signs every checkpoint.
         let bucket_id = Self::create_bucket_internal(owner, 1, Some(provider), visibility)?;
-        Self::insert_primary_agreement(bucket_id, owner, provider, terms, accepted);
+        Self::insert_primary_agreement(bucket_id, owner, provider, terms, accepted)?;
         Ok(bucket_id)
+    }
+
+    /// Removes `provider` from `bucket.primary_providers` and its bit from the
+    /// snapshot signer bitfield, so bit `i` still refers to
+    /// `primary_providers[i]`.
+    pub(crate) fn remove_primary_from_bucket(bucket_id: BucketId, provider: &T::AccountId) {
+        Buckets::<T>::mutate(bucket_id, |maybe_bucket| {
+            let Some(bucket) = maybe_bucket else {
+                return;
+            };
+            let Some(pos) = bucket.primary_providers.iter().position(|p| p == provider) else {
+                return;
+            };
+            bucket.primary_providers.remove(pos);
+            if let Some(snapshot) = bucket.snapshot.as_mut() {
+                if pos < snapshot.primary_signers.len() {
+                    snapshot.primary_signers.remove(pos);
+                }
+            }
+        });
     }
 
     /// Adds a primary provider to an existing bucket. `admin` must be a bucket
@@ -172,6 +183,9 @@ impl<T: Config> Pallet<T> {
             .primary_providers
             .try_push(provider.clone())
             .map_err(|_| Error::<T>::MaxPrimaryProvidersReached)?;
+        if let Some(snapshot) = bucket.snapshot.as_mut() {
+            snapshot.primary_signers.push(false);
+        }
 
         let accepted = Self::accept_quote(
             admin,
@@ -182,8 +196,7 @@ impl<T: Config> Pallet<T> {
             QuoteKind::Primary,
         )?;
         Buckets::<T>::insert(bucket_id, bucket);
-        Self::insert_primary_agreement(bucket_id, admin, provider, terms, accepted);
-        Ok(())
+        Self::insert_primary_agreement(bucket_id, admin, provider, terms, accepted)
     }
 
     /// Opens a replica agreement on an existing bucket. Anyone the provider
@@ -205,7 +218,7 @@ impl<T: Config> Pallet<T> {
             BucketTarget::Existing(bucket_id),
             QuoteKind::Replica,
         )?;
-        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted);
+        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
 
         Self::deposit_event(Event::ReplicaAgreementEstablished {
             bucket_id,
@@ -311,7 +324,7 @@ impl<T: Config> Pallet<T> {
                 Error::<T>::ProviderNotAcceptingReplicas
             ),
         }
-        let new_committed = Self::check_capacity(&provider_info, terms)?;
+        Self::check_capacity(&provider_info, terms)?;
 
         // Pay at the price the provider signed for.
         let payment =
@@ -323,23 +336,62 @@ impl<T: Config> Pallet<T> {
 
         Ok(AcceptedQuote {
             anchor_block,
-            new_committed,
             payment,
             role,
         })
     }
 
-    /// Checks duration, capacity and stake for `terms`. Returns the
-    /// provider's `committed_bytes` with `terms.max_bytes` added.
+    /// Checks duration, minimum size, capacity and stake for `terms`.
     fn check_capacity(
         provider_info: &ProviderInfo<T>,
         terms: &AgreementTermsOf<T>,
-    ) -> Result<u64, DispatchError> {
+    ) -> DispatchResult {
         Self::validate_duration(&provider_info.settings, terms.duration)?;
+        ensure!(
+            terms.max_bytes >= provider_info.settings.min_agreement_bytes,
+            Error::<T>::MaxBytesBelowMinimum
+        );
+        // `insert_agreement` repeats this check when it writes the counter.
+        // Checking here returns a capacity or stake error before the payment
+        // hold can fail.
+        Self::ensure_can_commit_bytes(provider_info, terms.max_bytes)?;
+        Ok(())
+    }
 
+    /// Adds `additional_bytes` to the provider's `committed_bytes` after the
+    /// checks of `ensure_can_commit_bytes`. Every extrinsic that raises
+    /// `committed_bytes` uses this, so the check and the write use the same
+    /// record.
+    pub(crate) fn add_committed_bytes(
+        provider_info: &mut ProviderInfo<T>,
+        additional_bytes: u64,
+    ) -> DispatchResult {
+        provider_info.committed_bytes =
+            Self::ensure_can_commit_bytes(provider_info, additional_bytes)?;
+        Ok(())
+    }
+
+    /// Subtracts the `max_bytes` of a removed agreement from the provider's
+    /// `committed_bytes`. The counter is the sum of the provider's agreements,
+    /// so an underflow is a bug: it panics when debug assertions are enabled.
+    /// Otherwise it logs an error and sets the counter to 0, so the agreement
+    /// can still be removed.
+    pub(crate) fn subtract_committed_bytes(provider_info: &mut ProviderInfo<T>, bytes: u64) {
+        provider_info.committed_bytes = provider_info
+            .committed_bytes
+            .defensive_saturating_sub(bytes);
+    }
+
+    /// Returns the provider's `committed_bytes` with `additional_bytes` added.
+    /// Fails if the sum overflows, exceeds a non-zero `max_capacity`, or needs
+    /// more stake than the provider has.
+    pub(crate) fn ensure_can_commit_bytes(
+        provider_info: &ProviderInfo<T>,
+        additional_bytes: u64,
+    ) -> Result<u64, DispatchError> {
         let new_committed = provider_info
             .committed_bytes
-            .checked_add(terms.max_bytes)
+            .checked_add(additional_bytes)
             .ok_or(Error::<T>::ArithmeticOverflow)?;
         if provider_info.settings.max_capacity > 0 {
             ensure!(
@@ -360,39 +412,53 @@ impl<T: Config> Pallet<T> {
         Ok(new_committed)
     }
 
-    /// Stores the agreement an accepted quote pays for and updates the
-    /// provider's counters. Returns the agreement's `expires_at`.
+    /// Deletes the agreement record and releases its storage deposit to the
+    /// depositor. Every removal path goes through here.
+    pub(crate) fn remove_agreement(
+        bucket_id: BucketId,
+        provider: &T::AccountId,
+        agreement: StorageAgreement<T>,
+    ) -> DispatchResult {
+        StorageAgreements::<T>::remove(bucket_id, provider);
+        agreement.deposit.drop(&agreement.depositor)
+    }
+
+    /// Stores the agreement an accepted quote pays for, holds its storage
+    /// deposit on `owner` and updates the provider's counters. Returns the
+    /// agreement's `expires_at`.
     fn insert_agreement(
         bucket_id: BucketId,
         owner: &T::AccountId,
         provider: &T::AccountId,
         terms: &AgreementTermsOf<T>,
         accepted: AcceptedQuote<T>,
-    ) -> BlockNumberFor<T> {
+    ) -> Result<BlockNumberFor<T>, DispatchError> {
         let AcceptedQuote {
             anchor_block,
-            new_committed,
             payment,
             role,
         } = accepted;
         let expires_at = anchor_block.saturating_add(terms.duration);
 
-        Providers::<T>::mutate(provider, |maybe_provider| {
-            if let Some(p) = maybe_provider {
-                p.committed_bytes = new_committed;
-                p.stats.agreements_total = p.stats.agreements_total.saturating_add(1);
-                p.stats.total_bytes_committed = p
-                    .stats
-                    .total_bytes_committed
-                    .saturating_add(terms.max_bytes);
-            }
-        });
+        Providers::<T>::try_mutate(provider, |maybe_provider| -> DispatchResult {
+            let p = maybe_provider
+                .as_mut()
+                .ok_or(Error::<T>::ProviderNotFound)?;
+            Self::add_committed_bytes(p, terms.max_bytes)?;
+            p.stats.agreements_total = p.stats.agreements_total.saturating_add(1);
+            p.stats.total_bytes_committed = p
+                .stats
+                .total_bytes_committed
+                .saturating_add(terms.max_bytes);
+            Ok(())
+        })?;
 
         StorageAgreements::<T>::insert(
             bucket_id,
             provider,
             StorageAgreement {
                 owner: owner.clone(),
+                depositor: owner.clone(),
                 max_bytes: terms.max_bytes,
                 payment_locked: payment,
                 price_per_byte: terms.price_per_byte,
@@ -400,9 +466,10 @@ impl<T: Config> Pallet<T> {
                 extensions_blocked: false,
                 role,
                 started_at: anchor_block,
+                deposit: T::StorageDeposit::new(owner, Self::agreement_footprint())?,
             },
         );
-        expires_at
+        Ok(expires_at)
     }
 
     /// [`Pallet::insert_agreement`] plus the primary events,
@@ -413,8 +480,8 @@ impl<T: Config> Pallet<T> {
         provider: &T::AccountId,
         terms: AgreementTermsOf<T>,
         accepted: AcceptedQuote<T>,
-    ) {
-        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted);
+    ) -> DispatchResult {
+        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
         Self::deposit_event(Event::ProviderAddedToBucket {
             bucket_id,
             provider: provider.clone(),
@@ -426,6 +493,7 @@ impl<T: Config> Pallet<T> {
             terms,
             expires_at,
         });
+        Ok(())
     }
 }
 
@@ -449,7 +517,6 @@ impl QuoteKind {
 /// Output of `accept_quote`, input to `insert_agreement`.
 struct AcceptedQuote<T: Config> {
     anchor_block: BlockNumberFor<T>,
-    new_committed: u64,
     payment: BalanceOf<T>,
     role: ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
 }

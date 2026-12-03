@@ -11,10 +11,9 @@
         "focus": [
           "provider_acct",
           "stake",
-          "treasury",
-          "challenger_out"
+          "treasury"
         ],
-        "note": "An unanswered challenge slashes the full stake to the Treasury; the challenger is made whole from the slash."
+        "note": "An unanswered challenge slashes the provider's whole held stake to OnSlash. The slash pays the challenger nothing."
       },
       {
         "id": "agreement",
@@ -28,7 +27,7 @@
           "treasury",
           "owner_out"
         ],
-        "note": "The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement."
+        "note": "The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement, extension or refund."
       },
       {
         "id": "challenge",
@@ -39,7 +38,7 @@
           "provider_out",
           "challenger_out"
         ],
-        "note": "The deposit reimburses the provider's response fee; the excess returns to the challenger."
+        "note": "The fixed ChallengeDeposit reimburses the provider's response fee; the rest returns to the challenger."
       }
     ],
     "viewBox": [
@@ -172,8 +171,8 @@
     {
       "id": "treasury",
       "type": "cloud",
-      "label": "Treasury",
-      "sublabel": "burn and slash",
+      "label": "OnSlash / OnBurn",
+      "sublabel": "runtime handlers",
       "stage": 4,
       "row": 2
     }
@@ -183,11 +182,11 @@
       "id": "stake-in",
       "from": "provider_acct",
       "to": "stake",
-      "label": "register_provider, add_stake",
-      "classification": "stake + ED free",
+      "label": "register_provider, set_stake",
+      "classification": "register: stake + storage deposit + ED free",
       "variant": "emphasis",
       "labelAt": [
-        208,
+        196,
         105
       ]
     },
@@ -196,7 +195,7 @@
       "from": "challenger_acct",
       "to": "deposit",
       "label": "challenge_*",
-      "classification": "over-estimated response cost",
+      "classification": "fixed ChallengeDeposit",
       "variant": "emphasis",
       "labelAt": [
         208,
@@ -236,19 +235,10 @@
       "variant": "emphasis"
     },
     {
-      "id": "made-whole",
-      "from": "stake",
-      "to": "challenger_out",
-      "label": "tx fees from slash",
-      "classification": "no reward",
-      "variant": "security",
-      "route": "straight"
-    },
-    {
       "id": "slash",
       "from": "stake",
       "to": "treasury",
-      "label": "slash: full stake",
+      "label": "slash: whole held stake",
       "classification": "unanswered challenge",
       "variant": "security",
       "fromSide": "top",
@@ -272,8 +262,8 @@
       "id": "excess",
       "from": "deposit",
       "to": "challenger_out",
-      "label": "excess deposit",
-      "classification": "refund on resolution",
+      "label": "deposit refund",
+      "classification": "minus the reimbursed fee",
       "fromSide": "top",
       "toSide": "bottom",
       "via": [
@@ -303,8 +293,8 @@
       "id": "pay",
       "from": "payment",
       "to": "provider_out",
-      "label": "Pay / Burn remainder / claim",
-      "classification": "extend_agreement: elapsed period",
+      "label": "Pay / claim / elapsed period",
+      "classification": "virtual: equal member shares",
       "variant": "emphasis",
       "fromSide": "top",
       "toSide": "bottom",
@@ -327,8 +317,8 @@
       "id": "burn",
       "from": "payment",
       "to": "treasury",
-      "label": "Burn { burn_percent }",
-      "classification": "end_agreement",
+      "label": "EndAction::Burn",
+      "classification": "whole payment_locked",
       "fromSide": "bottom",
       "toSide": "left",
       "via": [
@@ -354,7 +344,7 @@
       "id": "refund",
       "from": "payment",
       "to": "owner_out",
-      "label": "remove_slashed",
+      "label": "refund_agreement",
       "classification": "remaining payment",
       "route": "straight"
     },
@@ -363,7 +353,7 @@
       "from": "sync_hold",
       "to": "replica_out",
       "label": "sync_price",
-      "classification": "per confirm_replica_sync",
+      "classification": "per paid confirm_replica_sync",
       "route": "straight",
       "variant": "emphasis"
     }
@@ -371,30 +361,46 @@
   "cards": [
     {
       "dot": "cyan",
-      "title": "Three hold reasons",
+      "title": "Four hold reasons",
       "items": [
-        "ProviderStake: provider collateral",
+        "ProviderStake: provider collateral; the only hold that a slash reduces",
         "AgreementPayment: fee and sync_balance, on the owner; moves on transfer_agreement_ownership",
-        "ChallengeDeposit: challenger deposit"
+        "ChallengeDeposit: the fixed ChallengeDeposit constant, held on the challenger for each challenge",
+        "StorageDeposit: one per provider, bucket, member and agreement record, on the account that created it; released when the record is removed"
       ]
     },
     {
       "dot": "rose",
       "title": "Stake and challenges",
       "items": [
-        "Unanswered challenge: resolve_expired_challenge slashes the full stake to the Treasury",
-        "Challenger made whole from the slash, no reward",
-        "Any response leaves the stake untouched; an invalid one is rejected",
-        "complete_deregister releases the stake"
+        "Unanswered challenge: resolve_expired_challenge sends the whole held stake of a physical provider to OnSlash",
+        "Virtual provider: each liable member loses the per_provider_stake the challenge snapshotted",
+        "The challenger's deposit is refunded in full; the slash pays the challenger nothing",
+        "A valid response leaves the stake untouched; an invalid one is rejected",
+        "set_stake sets the stake for new agreements; after a lowering the old amount stays held until the agreements made under it expire and no challenge is open",
+        "deregister_provider releases the stake"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Agreement payment",
+      "items": [
+        "The owner pays price_per_byte × max_bytes × duration at the provider's current price; expected_version pins that price",
+        "EndAction::Pay and claim_expired_agreement pay payment_locked to the provider; extend_agreement and replacement activation pay the elapsed period",
+        "A virtual provider's payouts go in equal shares to the members the agreement snapshotted",
+        "EndAction::Burn sends payment_locked to OnBurn; the owner also pays BurnPremium from free balance to OnBurn",
+        "refund_agreement (provider only) returns the remaining payment to the owner",
+        "The runtime configures OnSlash and OnBurn; a Polkadot system parachain forwards both to the DAP on Asset Hub"
       ]
     },
     {
       "dot": "amber",
       "title": "Who pays the response cost",
       "items": [
-        "Provider pays the fee from its own account",
+        "Provider pays the fee from its own account, not from its stake",
         "Public challenger: deposit reimburses 100%",
-        "Authorized: split by response time, challenger pays at least 50%"
+        "Authorized: split by response time, challenger pays at least 50%",
+        "Cancelled challenge, or a challenge on a deleted bucket: deposit refunded in full"
       ]
     }
   ]

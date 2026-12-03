@@ -11,13 +11,16 @@ mod cli;
 mod commands;
 mod common;
 mod metrics;
+mod prepare;
 
 use anyhow::bail;
 use clap::Parser;
 
 use crate::cli::{Cli, Command};
+use crate::commands::provider::Provider;
 use crate::commands::stress_test::StressTest;
 use crate::metrics::{print_text, to_json, OpSummary, OutputFormat};
+use crate::prepare::PreparationReport;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -25,19 +28,34 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
-    // Scenarios compute and return their metrics; `main` collects every run's
-    // results and views them here. Adding a `read`/`delete` subcommand means
-    // pushing another `OpSummary` onto this vec — the viewing below is shared.
-    let mut all_results: Vec<OpSummary> = Vec::new();
     match &cli.command {
         Command::StressTest(StressTest::ProviderUpload(args)) => {
-            all_results.push(commands::stress_test::upload(&cli.global, args).await?);
+            let (summary, preparation) = commands::stress_test::upload(&cli.global, args).await?;
+            render_metrics(cli.global.output, summary, preparation)
+        }
+        Command::Provider(Provider::Register(args)) => {
+            commands::provider::register(&cli.global, args).await
         }
     }
+}
 
-    match cli.global.output {
-        OutputFormat::Text => print_text(&all_results),
-        OutputFormat::Json => println!("{}", to_json(&all_results)?),
+/// Print what a scenario's setup phase created and its metrics. Fails if
+/// every operation of the scenario failed.
+fn render_metrics(
+    output: OutputFormat,
+    summary: OpSummary,
+    preparation: Option<PreparationReport>,
+) -> anyhow::Result<()> {
+    let all_results: Vec<OpSummary> = vec![summary];
+
+    match output {
+        OutputFormat::Text => {
+            if let Some(report) = &preparation {
+                print!("{report}");
+            }
+            print_text(&all_results)
+        }
+        OutputFormat::Json => println!("{}", to_json(&all_results, preparation.as_ref())?),
     }
 
     // Non-zero exit if any scenario completed with no successful operations.

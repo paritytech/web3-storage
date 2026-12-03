@@ -11,13 +11,13 @@
         "id": "discovery",
         "label": "Discovery",
         "focus": ["client", "chain"],
-        "note": "The client reads the bucket, its agreements and each provider's multiaddr from the chain through the runtime API."
+        "note": "The client reads the bucket, its agreements and each provider's multiaddr from the chain. It reaches a virtual provider through its members."
       },
       {
         "id": "read",
         "label": "Read and verify",
         "focus": ["client", "primary", "chain"],
-        "note": "The client checks each chunk hash, the Merkle path to data_root, and the MMR proof to the on-chain mmr_root."
+        "note": "The client checks each chunk hash, the chunk proof to data_root, and the MMR proof to the on-chain mmr_root."
       },
       {
         "id": "fallback",
@@ -40,15 +40,15 @@
   ],
   "messages": [
     { "id": "bucket-info", "from": "client", "to": "chain", "y": 190, "label": "bucket_info(bucket_id)", "variant": "default" },
-    { "id": "bucket-state", "from": "chain", "to": "client", "y": 226, "label": "snapshot, visibility, members", "variant": "return" },
+    { "id": "bucket-state", "from": "chain", "to": "client", "y": 226, "label": "snapshot, visibility", "variant": "return" },
     { "id": "agreements", "from": "client", "to": "chain", "y": 262, "label": "bucket_agreements(bucket_id)", "variant": "default", "note": "primary and replica agreements" },
-    { "id": "provider-info", "from": "client", "to": "chain", "y": 298, "label": "provider_info(provider)", "variant": "default" },
+    { "id": "provider-info", "from": "client", "to": "chain", "y": 298, "label": "provider_info(provider)", "variant": "default", "note": "virtual provider: lists its member accounts; the client uses a member's endpoint" },
     { "id": "endpoint", "from": "chain", "to": "client", "y": 334, "label": "multiaddr, public_key", "variant": "return" },
-    { "id": "mmr-proof", "from": "client", "to": "primary", "y": 395, "label": "GET /mmr_proof?bucket_id&leaf_index", "variant": "emphasis", "note": "private: Authorization header, Reader role" },
-    { "id": "members", "from": "primary", "to": "chain", "y": 431, "label": "bucket.members (TTL-cached)", "variant": "security" },
-    { "id": "mmr-leaf", "from": "primary", "to": "client", "y": 467, "label": "leaf (data_root), items", "variant": "return", "note": "client checks against the snapshot or the signed commit mmr_root" },
-    { "id": "read", "from": "client", "to": "primary", "y": 503, "label": "GET /read?bucket_id&data_root&offset&length", "variant": "default", "note": "no auth: the data_root is the read key" },
-    { "id": "chunks", "from": "primary", "to": "client", "y": 539, "label": "chunks: hash, data, proof", "variant": "return", "note": "client checks blake2_256 and Merkle path" },
+    { "id": "mmr-proof", "from": "client", "to": "primary", "y": 395, "label": "GET /mmr_proof?bucket_id&mmr_root&leaf_index", "variant": "emphasis", "note": "mmr_root of the snapshot or of a signed commitment; private bucket: Reader role" },
+    { "id": "members", "from": "primary", "to": "chain", "y": 431, "label": "BucketMembers(bucket_id, caller), TTL-cached", "variant": "security" },
+    { "id": "mmr-leaf", "from": "primary", "to": "client", "y": 467, "label": "leaf (leaf_version, data_root, data_size), items", "variant": "return", "note": "client verifies the proof against its Commitment" },
+    { "id": "read", "from": "client", "to": "primary", "y": 503, "label": "GET /read?bucket_id&data_root&offset&length", "variant": "default", "note": "capability read, no auth: the data_root is the read key; the provider limits each response" },
+    { "id": "chunks", "from": "primary", "to": "client", "y": 539, "label": "chunks: hash, data, proof", "variant": "return", "note": "client checks each proof against data_root; chunk count from the leaf's data_size" },
     { "id": "replica-read", "from": "client", "to": "replica", "y": 600, "label": "GET /read (same range)", "variant": "default", "note": "replicas serve everyone" },
     { "id": "replica-chunks", "from": "replica", "to": "client", "y": 636, "label": "chunks with proofs", "variant": "return" },
     { "id": "challenge", "from": "client", "to": "chain", "y": 672, "label": "challenge (persistent failure)", "variant": "dashed", "note": "see pages 12 and 13" }
@@ -64,16 +64,18 @@
       "title": "What the client verifies",
       "items": [
         "blake2_256(0x00 ++ chunk) equals its hash",
-        "Merkle path from chunk to data_root",
-        "MMR proof from data_root to mmr_root"
+        "Chunk proof (RFC 9162 sibling hashes) from the chunk to data_root, for the chunk count that data_size implies",
+        "MmrProof { leaf, items } from the leaf to mmr_root; the root binds start_seq and leaf_count"
       ]
     },
     {
       "dot": "rose",
       "title": "Private and public reads",
       "items": [
-        "Private: primaries gate bucket-bound reads to members",
-        "Reads by hash or data_root need no auth",
+        "Private bucket: a primary serves bucket-bound reads only to members (Reader role)",
+        "Bucket-bound: /mmr_proof, /mmr_peaks, /fetch_mmr_nodes, /commitment, /checkpoint-signature, /exists",
+        "Reader exemptions: public buckets, and buckets the serving node stores as a replica",
+        "/node, /read, /chunk_proof and /fetch_nodes are capability reads: no auth, 403 no_agreement if the node has no agreement on the bucket",
         "Replicas serve everyone; encrypt private data"
       ]
     },

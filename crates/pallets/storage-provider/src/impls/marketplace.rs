@@ -4,7 +4,7 @@ use crate::*;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 use frame_support::pallet_prelude::*;
-use sp_runtime::traits::{CheckedMul, SaturatedConversion};
+use sp_runtime::traits::SaturatedConversion;
 
 impl<T: Config> Pallet<T> {
     /// Find providers matching the given storage requirements.
@@ -59,6 +59,14 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
+            // Check minimum agreement size
+            if score > 0 && requirements.bytes_needed < info.settings.min_agreement_bytes {
+                score = score.saturating_sub(50);
+                if partial_reason.is_none() {
+                    partial_reason = Some(PartialMatchReason::BelowMinAgreementBytes);
+                }
+            }
+
             // Check price
             if score > 0 && price > requirements.max_price_per_byte {
                 score = score.saturating_sub(30);
@@ -99,6 +107,7 @@ impl<T: Config> Pallet<T> {
                     .map(|p| p.saturated_into::<u128>()),
                 accepting_extensions: info.settings.accepting_extensions,
                 max_capacity,
+                min_agreement_bytes: info.settings.min_agreement_bytes,
                 available_capacity,
                 deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
                 stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
@@ -137,24 +146,13 @@ impl<T: Config> Pallet<T> {
                     return false;
                 }
 
-                // Check capacity
-                let max_capacity = info.settings.max_capacity;
-                if max_capacity > 0 {
-                    let available = max_capacity.saturating_sub(info.committed_bytes);
-                    if available < bytes_needed {
-                        return false;
-                    }
+                // Check minimum agreement size
+                if bytes_needed < info.settings.min_agreement_bytes {
+                    return false;
                 }
 
-                // Check stake (can they back the additional bytes?)
-                let new_committed = info.committed_bytes.saturating_add(bytes_needed);
-                let bytes_as_balance: BalanceOf<T> = new_committed.saturated_into();
-                if let Some(required_stake) =
-                    T::MinStakePerByte::get().checked_mul(&bytes_as_balance)
-                {
-                    return info.stake >= required_stake;
-                }
-                false
+                // Check capacity and stake
+                Self::ensure_can_commit_bytes(info, bytes_needed).is_ok()
             })
             .skip(offset as usize)
             .take(limit as usize)
@@ -183,6 +181,7 @@ impl<T: Config> Pallet<T> {
                             .map(|p| p.saturated_into::<u128>()),
                         accepting_extensions: info.settings.accepting_extensions,
                         max_capacity,
+                        min_agreement_bytes: info.settings.min_agreement_bytes,
                         available_capacity,
                         deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
                         stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),

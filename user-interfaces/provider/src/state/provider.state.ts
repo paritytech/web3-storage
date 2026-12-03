@@ -49,6 +49,7 @@ export interface ProviderSettings {
   replicaSyncPrice: bigint | null
   acceptingExtensions: boolean
   maxCapacity: bigint
+  minAgreementBytes: bigint
 }
 
 export interface Agreement {
@@ -82,7 +83,7 @@ export interface Challenge {
   chunkIndex: number
   mmrRoot: string
   startSeq: number
-  status: 'pending' | 'responded' | 'slashed' | 'expired'
+  status: 'pending' | 'responded' | 'slashed' | 'expired' | 'cancelled'
   challengeType?: 'offchain' | 'checkpoint' | 'unknown'
   // Optional: challenges built from event payloads don't carry the tier.
   authorized?: boolean
@@ -633,6 +634,7 @@ function convertProviderSettings(chain: OnChainProviderSettings): ProviderSettin
     replicaSyncPrice: chain.replicaSyncPrice,
     acceptingExtensions: chain.acceptingExtensions,
     maxCapacity: chain.maxCapacity,
+    minAgreementBytes: chain.minAgreementBytes,
   }
 }
 

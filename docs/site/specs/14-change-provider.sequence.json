@@ -4,26 +4,32 @@
   "meta": {
     "title": "Changing a Primary Provider",
     "quality_profile": "showcase",
-    "viewBox": [1060, 860],
+    "viewBox": [1060, 1135],
     "column_fit": "spread",
     "views": [
       {
         "id": "add",
         "label": "Add new primary",
         "focus": ["admin", "new", "pallet"],
-        "note": "The admin redeems terms that the new primary signed for the existing bucket."
+        "note": "The admin redeems a quote that the new primary signed for the existing bucket."
       },
       {
         "id": "move",
         "label": "Move the data",
         "focus": ["admin", "old", "new"],
-        "note": "The client downloads from a provider that has the data and uploads to the new primary."
+        "note": "The client downloads from a provider that has the data, uploads to the new primary and commits from the empty MMR."
       },
       {
         "id": "handover",
-        "label": "Checkpoint and end",
+        "label": "Checkpoint and expiry",
         "focus": ["admin", "old", "pallet"],
-        "note": "The new primary signs a checkpoint before the old agreement ends."
+        "note": "The new primary signs a checkpoint before the old agreement expires."
+      },
+      {
+        "id": "replacement",
+        "label": "Virtual provider replacement",
+        "focus": ["admin", "successor", "pallet"],
+        "note": "The owner of a virtual provider's agreement replaces its member set. The successor activates at a checkpoint."
       }
     ]
   },
@@ -31,43 +37,56 @@
     { "id": "admin", "type": "external", "label": "Admin / Client", "sublabel": "bucket admin" },
     { "id": "old", "type": "backend", "label": "Old Primary", "sublabel": "node HTTP" },
     { "id": "new", "type": "backend", "label": "New Primary", "sublabel": "node HTTP" },
+    { "id": "successor", "type": "backend", "label": "Successor Member", "sublabel": "virtual provider node" },
     { "id": "pallet", "type": "backend", "label": "Storage Pallet", "sublabel": "extrinsic" }
   ],
   "segments": [
     { "from": 150, "to": 330, "label": "Add the new primary to the bucket" },
     { "from": 350, "to": 560, "label": "Client moves the data" },
-    { "from": 580, "to": 770, "label": "Checkpoint, then end the old agreement" }
+    { "from": 580, "to": 770, "label": "Checkpoint; settle the old agreement after expiry" },
+    { "from": 790, "to": 1045, "label": "Virtual provider: replace the member set of one agreement" }
   ],
   "messages": [
     { "id": "negotiate", "from": "admin", "to": "new", "y": 185, "label": "POST /negotiate (bucket = bucket_id, nonce)", "variant": "default" },
-    { "id": "terms", "from": "new", "to": "admin", "y": 222, "label": "AgreementTerms, BucketTarget::Existing + signature", "variant": "return" },
-    { "id": "add", "from": "admin", "to": "pallet", "y": 262, "label": "add_primary_provider(bucket_id, provider, terms, sig)", "variant": "emphasis" },
+    { "id": "terms", "from": "new", "to": "admin", "y": 222, "label": "AgreementTerms, provider_signatures", "variant": "return" },
+    { "id": "add", "from": "admin", "to": "pallet", "y": 262, "label": "add_primary_provider(bucket_id, provider, terms, sigs, expected_version)", "variant": "emphasis" },
     { "id": "added", "from": "pallet", "to": "admin", "y": 302, "label": "ProviderAddedToBucket, StorageAgreementEstablished", "variant": "return" },
     { "id": "download", "from": "admin", "to": "old", "y": 385, "label": "GET /node (skip with a local copy)", "variant": "dashed" },
     { "id": "nodes", "from": "old", "to": "admin", "y": 422, "label": "nodes, checked against data roots", "variant": "return" },
     { "id": "upload", "from": "admin", "to": "new", "y": 462, "label": "PUT /node, bottom-up", "variant": "default" },
-    { "id": "commit", "from": "admin", "to": "new", "y": 500, "label": "POST /commit(data_roots)", "variant": "default" },
-    { "id": "signed", "from": "new", "to": "admin", "y": 537, "label": "provider_signature", "variant": "return" },
-    { "id": "checkpoint", "from": "admin", "to": "pallet", "y": 615, "label": "checkpoint or extend_checkpoint with new signature", "variant": "emphasis" },
-    { "id": "signer", "from": "pallet", "to": "admin", "y": 652, "label": "new primary in snapshot.primary_signers", "variant": "return" },
-    { "id": "end", "from": "admin", "to": "pallet", "y": 700, "label": "end_agreement(old): early, or after expires_at", "variant": "security" },
-    { "id": "removed", "from": "pallet", "to": "old", "y": 740, "label": "PrimaryProviderRemoved, AgreementEnded", "variant": "return" }
+    { "id": "commit", "from": "admin", "to": "new", "y": 500, "label": "POST /commit (base: empty MMR, data_roots)", "variant": "default" },
+    { "id": "signed", "from": "new", "to": "admin", "y": 537, "label": "provider_signatures", "variant": "return" },
+    { "id": "checkpoint", "from": "admin", "to": "pallet", "y": 615, "label": "checkpoint or extend_checkpoint with the new primary's slot signature", "variant": "emphasis" },
+    { "id": "signer", "from": "pallet", "to": "admin", "y": 652, "label": "new primary's bit set in snapshot.primary_signers", "variant": "return" },
+    { "id": "end", "from": "admin", "to": "pallet", "y": 700, "label": "end_agreement(bucket_id, old, Pay | Burn) after expires_at", "variant": "security" },
+    { "id": "removed", "from": "pallet", "to": "old", "y": 740, "label": "AgreementEnded", "variant": "return" },
+    { "id": "replace", "from": "admin", "to": "pallet", "y": 825, "label": "create_replacement(bucket_id, provider, additional_duration, expected_version)", "variant": "emphasis" },
+    { "id": "replacement-created", "from": "pallet", "to": "admin", "y": 862, "label": "ReplacementCreated (successor agreement_id)", "variant": "return" },
+    { "id": "catch-up", "from": "admin", "to": "successor", "y": 902, "label": "POST /commit (successor agreement_id, base: empty MMR)", "variant": "default" },
+    { "id": "successor-signed", "from": "successor", "to": "admin", "y": 940, "label": "provider_signatures of at least k successor members", "variant": "return" },
+    { "id": "activate", "from": "admin", "to": "pallet", "y": 980, "label": "checkpoint with signatures in the successor's pending slots", "variant": "emphasis" },
+    { "id": "activated", "from": "pallet", "to": "admin", "y": 1017, "label": "ReplacementActivated", "variant": "return" }
   ],
   "activations": [
     { "participant": "new", "from": 180, "to": 227, "type": "backend" },
     { "participant": "pallet", "from": 257, "to": 307, "type": "backend" },
     { "participant": "old", "from": 380, "to": 427, "type": "backend" },
     { "participant": "new", "from": 457, "to": 542, "type": "backend" },
-    { "participant": "pallet", "from": 610, "to": 745, "type": "backend" }
+    { "participant": "pallet", "from": 610, "to": 657, "type": "backend" },
+    { "participant": "pallet", "from": 695, "to": 745, "type": "backend" },
+    { "participant": "pallet", "from": 820, "to": 867, "type": "backend" },
+    { "participant": "successor", "from": 897, "to": 945, "type": "backend" },
+    { "participant": "pallet", "from": 975, "to": 1022, "type": "backend" }
   ],
   "cards": [
     {
       "dot": "cyan",
       "title": "No downtime",
       "items": [
-        "Both primaries are in bucket.primary_providers until the old agreement ends",
+        "Both primaries are in bucket.primary_providers until the old agreement is settled",
         "The new primary signs a checkpoint while the old one is still bound",
-        "A free slot under MaxPrimaryProviders is required"
+        "The bucket's slot layout stays within MaxPrimarySlots (MaxPrimarySlotsExceeded); a virtual primary fills one signing slot per member",
+        "No account is in two primaries of the bucket (DuplicateSigner); two virtual providers need disjoint member sets"
       ]
     },
     {
@@ -75,25 +94,39 @@
       "title": "The client moves the data",
       "items": [
         "Primaries do not sync with each other",
-        "A client that keeps a local copy only uploads",
-        "Otherwise the change costs a full download and a full upload"
+        "A client that keeps a local copy only uploads; otherwise the change costs a full download and a full upload",
+        "The client commits from the empty MMR at the snapshot's start_seq and appends the snapshot's leaves again in order, so the new primary builds the full MMR",
+        "A catch-up can use several commits, each with the previous result as base; only the last result, which reaches the snapshot's length, needs the provider's signatures",
+        "POST /commit names the new agreement's agreement_id; the client verifies the signatures against the commitment it computed"
       ]
     },
     {
       "dot": "amber",
       "title": "Ending the old agreement",
       "items": [
-        "After expires_at: owner settles with end_agreement, or the provider calls claim_expired_agreement after SettlementTimeout",
-        "Before expiry: the admin ends it with end_agreement; the full remaining payment is paid or burned",
-        "Blocked while a challenge against the old primary is unresolved"
+        "An agreement with a physical provider has no early end; the old agreement stays binding until expires_at, and the owner does not extend it",
+        "After expires_at the owner settles with end_agreement (Pay or Burn) within SettlementTimeout; after that anyone calls claim_expired_agreement, which pays the provider",
+        "Settlement removes the old provider from primary_providers and proceeds while a challenge is open"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Virtual provider: replacement agreement",
+      "items": [
+        "create_replacement: agreement owner only, virtual providers only (NotVirtual); it stores a pending successor with a new agreement_id and the provider's current member set, and needs no new quote",
+        "The client uploads no data: a successor member fetches the chunk trees it lacks from the nodes of the old and the successor member sets",
+        "The first checkpoint that a bucket admin submits with at least k successor signatures in the pending slots activates the successor; extend_checkpoint never does",
+        "Activation voids every commitment under the old agreement_id, pays the old members for the elapsed period and moves the unelapsed payment to the successor",
+        "While the successor is pending, extend_agreement, top_up_agreement and transfer_agreement_ownership fail (ReplacementPending), and the owner cannot cancel the successor",
+        "If the old agreement expires first, the successor does not activate: its payment returns to the owner (ReplacementExpired)"
       ]
     },
     {
       "dot": "slate",
-      "title": "Not current behaviour",
+      "title": "Provider-to-provider fetch",
       "items": [
-        "Provider-to-provider fetch is a Future Direction in the design",
-        "Today the new primary gets the data only from the client"
+        "A fetch between two primaries is a Future Direction in the design, not part of the protocol",
+        "A primary added with add_primary_provider gets the data only from the client"
       ]
     }
   ]

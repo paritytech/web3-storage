@@ -14,36 +14,25 @@ use crate::chain_connection::{self, ChainWatch};
 use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
-use crate::Error;
+use crate::runtime_conversions::{
+    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
+    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, to_runtime_hash,
+    to_runtime_mmr_proof, to_runtime_signature,
+};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
 use sp_core::crypto::Ss58Codec;
 use sp_core::H256;
-use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-use storage_primitives::{BucketId, ChunkLocation, Commitment};
+use storage_primitives::BucketId;
 use storage_subxt::api::runtime_types::bounded_collections::bounded_vec::BoundedVec;
-use storage_subxt::api::runtime_types::pallet_storage_provider::pallet::ChallengeResponse as RuntimeChallengeResponse;
-use storage_subxt::api::runtime_types::storage_primitives::{
-    mmr::{MmrLeaf as RuntimeMmrLeaf, MmrProof as RuntimeMmrProof},
-    ChallengeId as RuntimeChallengeId, ChunkLocation as RuntimeChunkLocation,
-    Commitment as RuntimeCommitment,
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
+    Bucket as OnChainBucket, ChallengeId as RuntimeChallengeId,
+    ChallengeResponse as RuntimeChallengeResponse, ProviderRole,
 };
-use subxt::dynamic::Value;
 use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSuccessError};
-use subxt::ext::scale_value::value;
-
-/// `StorageProvider` error variants that mean "this action already happened"
-/// — a retry after a dropped transaction watch may race an earlier attempt
-/// that landed, and these rejections prove the duty is done rather than
-/// failed. Matched against the pallet + error-variant names resolved from
-/// runtime metadata (see [`SubxtChainClient::is_already_done`]).
-const ALREADY_DONE_ERRORS: [&str; 2] = [
-    "ChallengeNotFound", // respond_to_challenge: challenge was taken on defense
-    "SyncTooFrequent",   // confirm_replica_sync: a sync already confirmed
-];
 
 /// Upper bound on one submit-and-watch pass. Generous next to normal
 /// finalization (a few blocks) so a slow chain isn't mistaken for a stuck one,
@@ -65,18 +54,6 @@ enum Attempt {
     Retryable(ChainClientError),
     /// The chain rejected the call itself; resubmitting would fail identically.
     Rejected(ChainClientError),
-}
-
-/// Encode a `MultiSignature` as the dynamic variant value the runtime's
-/// `MultiSignature` type expects, preserving the scheme tag.
-pub(crate) fn multi_signature_value(signature: &sp_runtime::MultiSignature) -> Value {
-    use sp_runtime::MultiSignature as MS;
-    match signature {
-        MS::Ed25519(s) => value!(Ed25519(Value::from_bytes(s.0))),
-        MS::Sr25519(s) => value!(Sr25519(Value::from_bytes(s.0))),
-        MS::Ecdsa(s) => value!(Ecdsa(Value::from_bytes(s.0))),
-        MS::Eth(s) => value!(Eth(Value::from_bytes(s.0))),
-    }
 }
 
 /// Production implementation that talks to the chain via subxt.
@@ -101,7 +78,7 @@ pub struct SubxtChainClient {
 /// Turning the configured seed into a keypair is all [`SubxtChainClient::new`]
 /// can fail at, and it happens once at startup: `command.rs` logs it and runs
 /// without a chain client. It never reaches a request, so it is deliberately
-/// not one of the HTTP [`Error`] variants.
+/// not an HTTP error.
 #[derive(Debug, thiserror::Error)]
 pub enum SignerSetupError {
     /// The `--keyfile` contents are not a valid seed URI.
@@ -135,8 +112,10 @@ impl SubxtChainClient {
 
     /// The current live connection, or an error while the chain has never
     /// been reached yet.
-    fn api(&self) -> Result<subxt::OnlineClient<subxt::PolkadotConfig>, Error> {
-        chain_connection::current_api(&self.chain_rx).map_err(Into::into)
+    fn api(
+        &self,
+    ) -> Result<subxt::OnlineClient<subxt::PolkadotConfig>, chain_connection::NotConnected> {
+        chain_connection::current_api(&self.chain_rx)
     }
 
     /// The block handle every chain read starts from: the live connection,
@@ -180,9 +159,10 @@ impl SubxtChainClient {
         )
     }
 
-    /// Whether the dispatch error is one of the pallet's duplicate
-    /// rejections ([`ALREADY_DONE_ERRORS`]): on a retry it proves the first
-    /// attempt landed and the duty is complete.
+    /// Whether the dispatch error is `StorageProvider::SyncTooFrequent`:
+    /// `confirm_replica_sync` rejects a second sync within
+    /// `min_sync_interval`, so on a retry it proves the first attempt landed
+    /// and the duty is complete.
     fn is_already_done(e: &TransactionFinalizedSuccessError) -> bool {
         let TransactionFinalizedSuccessError::SuccessError(
             TransactionEventsError::ExtrinsicFailed(DispatchError::Module(module_error)),
@@ -193,8 +173,7 @@ impl SubxtChainClient {
         let Ok(details) = module_error.details() else {
             return false;
         };
-        details.pallet.name() == "StorageProvider"
-            && ALREADY_DONE_ERRORS.contains(&details.variant.name.as_str())
+        details.pallet.name() == "StorageProvider" && details.variant.name == "SyncTooFrequent"
     }
 
     /// Sign, submit, and wait for finalized success, retrying once on
@@ -305,99 +284,6 @@ impl SubxtChainClient {
         }
     }
 
-    /// Convert a multiaddr string to an HTTP endpoint.
-    fn multiaddr_to_http_endpoint(multiaddr: &str) -> String {
-        let parts: Vec<&str> = multiaddr.split('/').filter(|s| !s.is_empty()).collect();
-
-        let mut host = "127.0.0.1".to_string();
-        let mut port = "3333".to_string();
-
-        let mut i = 0;
-        while i < parts.len() {
-            match parts[i] {
-                "ip4" | "ip6" => {
-                    if i + 1 < parts.len() {
-                        host = parts[i + 1].to_string();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                "dns4" | "dns6" | "dns" => {
-                    if i + 1 < parts.len() {
-                        host = parts[i + 1].to_string();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                "tcp" => {
-                    if i + 1 < parts.len() {
-                        port = parts[i + 1].to_string();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                _ => {
-                    i += 1;
-                }
-            }
-        }
-
-        format!("http://{host}:{port}")
-    }
-
-    /// Convert a bind address (e.g. "0.0.0.0:3333") to a multiaddr string
-    /// (e.g. "/ip4/127.0.0.1/tcp/3333").
-    fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
-        let parts: Vec<&str> = bind_addr.split(':').collect();
-        let (host, port) = if parts.len() == 2 {
-            (parts[0], parts[1])
-        } else {
-            ("127.0.0.1", "3333")
-        };
-        // 0.0.0.0 isn't useful as a client-facing address
-        let host = if host == "0.0.0.0" { "127.0.0.1" } else { host };
-        format!("/ip4/{host}/tcp/{port}")
-    }
-
-    /// Extract the raw bytes of a decoded byte-sequence storage field
-    /// (e.g. a `Vec<u8>` / `BoundedVec<u8>`).
-    ///
-    /// subxt's dynamic decoder represents such a field either as a flat
-    /// sequence of byte primitives, or — for `BoundedVec` and similar newtype
-    /// wrappers — as a single-element composite whose inner value holds the
-    /// real sequence. We handle both, recursing through the wrapper layer. This
-    /// mirrors the decoder behind the typed `storage_client` read path, so the
-    /// shared connection here decodes a multiaddr exactly as that path would.
-    fn extract_byte_vec<T>(val: &subxt::ext::scale_value::Value<T>) -> Vec<u8> {
-        use subxt::ext::scale_value::{Composite, Primitive, ValueDef};
-        match &val.value {
-            ValueDef::Composite(Composite::Unnamed(items)) => {
-                // Direct sequence of byte primitives.
-                let bytes: Vec<u8> = items
-                    .iter()
-                    .filter_map(|item| match &item.value {
-                        ValueDef::Primitive(Primitive::U128(n)) => Some(*n as u8),
-                        _ => None,
-                    })
-                    .collect();
-                if !items.is_empty() && bytes.len() == items.len() {
-                    return bytes;
-                }
-                // BoundedVec wrapper: a single inner field holds the sequence.
-                if items.len() == 1 {
-                    return Self::extract_byte_vec(&items[0]);
-                }
-                Vec::new()
-            }
-            // Some subxt versions encode a single byte as a bare primitive.
-            ValueDef::Primitive(Primitive::U128(n)) => vec![*n as u8],
-            _ => Vec::new(),
-        }
-    }
-
     /// Ensure the provider's on-chain multiaddr matches the address it
     /// advertises.
     ///
@@ -412,11 +298,9 @@ impl SubxtChainClient {
         bind_addr: &str,
         public_multiaddr: Option<&str>,
     ) {
-        use subxt::dynamic::At;
-
         let expected_multiaddr = match public_multiaddr {
             Some(addr) => addr.to_string(),
-            None => Self::bind_addr_to_multiaddr(bind_addr),
+            None => bind_addr_to_multiaddr(bind_addr),
         };
 
         // Read current on-chain provider info
@@ -428,10 +312,10 @@ impl SubxtChainClient {
                     return;
                 }
             };
-        let our_bytes: [u8; 32] = our_account.into();
-
-        let storage_query =
-            subxt::dynamic::storage::<(Value,), Value>("StorageProvider", "Providers");
+        let storage_query = storage_subxt::api::storage()
+            .storage_provider()
+            .providers()
+            .unvalidated();
 
         let api = match self.api() {
             Ok(api) => api,
@@ -449,7 +333,7 @@ impl SubxtChainClient {
         };
         let result = at
             .storage()
-            .try_fetch(storage_query, (Value::from_bytes(our_bytes),))
+            .try_fetch(storage_query, (subxt_account(&our_account),))
             .await;
 
         let provider_value = match result {
@@ -464,39 +348,16 @@ impl SubxtChainClient {
             }
         };
 
-        // Extract the current multiaddr from the encoded provider storage entry.
-        let current = {
-            let decoded = match provider_value.decode() {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::warn!("Could not decode provider value: {}, skipping sync", e);
-                    return;
-                }
-            };
-
-            let multiaddr_val = match decoded.at("multiaddr") {
-                Some(v) => v,
-                None => {
-                    tracing::warn!("No multiaddr field in provider info, skipping sync");
-                    return;
-                }
-            };
-
-            let bytes = Self::extract_byte_vec(multiaddr_val);
-            if bytes.is_empty() {
-                // Couldn't decode the stored multiaddr. Skip rather than treat
-                // it as a mismatch — otherwise we'd submit a needless
-                // update_provider_multiaddr transaction on every startup.
-                tracing::warn!(
-                    "Could not decode on-chain multiaddr (value: {:?}); skipping sync",
-                    multiaddr_val
-                );
+        let provider = match provider_value.decode() {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("Could not decode provider value: {}, skipping sync", e);
                 return;
             }
-            String::from_utf8_lossy(&bytes).to_string()
         };
+        let current = String::from_utf8_lossy(&provider.multiaddr.0).to_string();
 
-        if current == expected_multiaddr {
+        if provider.multiaddr.0 == expected_multiaddr.as_bytes() {
             tracing::info!(
                 "On-chain multiaddr matches advertised address: {}",
                 expected_multiaddr
@@ -510,12 +371,9 @@ impl SubxtChainClient {
             expected_multiaddr
         );
 
-        let multiaddr_bytes = expected_multiaddr.as_bytes().to_vec();
-        let tx = subxt::dynamic::tx(
-            "StorageProvider",
-            "update_provider_multiaddr",
-            vec![Value::from_bytes(multiaddr_bytes)],
-        );
+        let tx = storage_subxt::api::tx()
+            .storage_provider()
+            .update_provider_multiaddr(BoundedVec(expected_multiaddr.as_bytes().to_vec()));
 
         match self
             .submit_and_finalize(&tx, "update_provider_multiaddr")
@@ -526,88 +384,58 @@ impl SubxtChainClient {
         }
     }
 
-    /// Resolve each provider account (raw 32-byte keys) to its HTTP endpoint
-    /// via the on-chain `Providers` multiaddr. Accounts without a resolvable
-    /// registration are skipped.
+    /// Resolve each account to its HTTP endpoint from its on-chain multiaddr.
+    /// Skips accounts with no registration or an empty multiaddr.
     async fn endpoints_for_accounts(
         &self,
-        provider_bytes_list: Vec<Vec<u8>>,
+        accounts: Vec<subxt::utils::AccountId32>,
     ) -> Result<Vec<String>, ChainClientError> {
-        use subxt::ext::scale_value::At;
-
-        if provider_bytes_list.is_empty() {
+        if accounts.is_empty() {
             return Ok(Vec::new());
         }
         let at = self.at_current_block().await?;
         let mut endpoints = Vec::new();
-        for provider_bytes in provider_bytes_list {
-            let provider_addr =
-                subxt::dynamic::storage::<(Value,), Value>("StorageProvider", "Providers");
-            let Ok(Some(value)) = at
+        for account in accounts {
+            let providers = storage_subxt::api::storage()
+                .storage_provider()
+                .providers()
+                .unvalidated();
+            let Some(value) = at
                 .storage()
-                .try_fetch(provider_addr, (Value::from_bytes(&provider_bytes),))
+                .try_fetch(providers, (account,))
                 .await
+                .map_err(|e| ChainClientError::query("provider", e))?
             else {
                 continue;
             };
-            let Ok(decoded) = value.decode() else {
-                continue;
-            };
-            let Some(field0) = decoded.at(0) else {
-                continue;
-            };
-            let bytes = Self::extract_byte_vec(field0);
-            if !bytes.is_empty() {
-                let multiaddr_str = String::from_utf8_lossy(&bytes);
-                endpoints.push(Self::multiaddr_to_http_endpoint(&multiaddr_str));
-            }
+            let provider = value
+                .decode()
+                .map_err(|e| ChainClientError::decode("provider", e))?;
+            endpoints.extend(provider_endpoint(&provider.multiaddr.0));
         }
 
         Ok(endpoints)
     }
 
-    /// Parse a BucketSnapshot value from scale_value.
-    fn parse_bucket_snapshot_value<T>(value: &subxt::ext::scale_value::Value<T>) -> BucketSnapshot {
-        use subxt::ext::scale_value::{At, Composite, Primitive, ValueDef};
-
-        let mmr_root = if let Some(field0) = value.at(0) {
-            if let ValueDef::Composite(Composite::Unnamed(bytes_vec)) = &field0.value {
-                let bytes: Vec<u8> = bytes_vec
-                    .iter()
-                    .filter_map(|v| {
-                        if let ValueDef::Primitive(Primitive::U128(n)) = &v.value {
-                            Some(*n as u8)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                if bytes.len() == 32 {
-                    H256::from_slice(&bytes)
-                } else {
-                    H256::zero()
-                }
-            } else {
-                H256::zero()
-            }
-        } else {
-            H256::zero()
-        };
-
-        let leaf_count = if let Some(field2) = value.at(2) {
-            if let ValueDef::Primitive(Primitive::U128(n)) = &field2.value {
-                *n as u64
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-
-        BucketSnapshot {
-            mmr_root,
-            leaf_count,
-        }
+    /// The `StorageProvider::Buckets` entry for `bucket_id`, or `None` when the
+    /// bucket does not exist.
+    async fn fetch_bucket(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<Option<OnChainBucket>, ChainClientError> {
+        let buckets = storage_subxt::api::storage()
+            .storage_provider()
+            .buckets()
+            .unvalidated();
+        self.at_current_block()
+            .await?
+            .storage()
+            .try_fetch(buckets, (bucket_id,))
+            .await
+            .map_err(|e| ChainClientError::query("bucket", e))?
+            .map(|value| value.decode())
+            .transpose()
+            .map_err(|e| ChainClientError::decode("bucket", e))
     }
 }
 
@@ -647,119 +475,40 @@ impl ReplicaSyncChainClient for SubxtChainClient {
             .await
             .map_err(|e| ChainClientError::query("provider agreements", e))?;
 
-        let local_buckets: HashSet<BucketId> = local_buckets.into_iter().collect();
-
-        Ok(agreements
-            .into_iter()
-            .filter(|agreement| local_buckets.contains(&agreement.bucket_id))
-            .filter_map(replica_agreement_info)
-            .collect())
+        Ok(replica_agreements_for_local_buckets(
+            agreements,
+            local_buckets,
+        ))
     }
 
     async fn fetch_bucket_snapshot(
         &self,
         bucket_id: BucketId,
     ) -> Result<BucketSnapshot, ChainClientError> {
-        use subxt::ext::scale_value::ValueDef;
-
-        let storage_address =
-            subxt::dynamic::storage::<(Value,), Value>("StorageProvider", "Buckets");
-
-        let at = self.at_current_block().await?;
-
-        match at
-            .storage()
-            .try_fetch(storage_address, (Value::u128(bucket_id as u128),))
-            .await
-        {
-            Ok(Some(value)) => {
-                use subxt::ext::scale_value::At;
-                let decoded = value
-                    .decode()
-                    .map_err(|e| ChainClientError::decode("bucket", e))?;
-
-                if let Some(snapshot_opt) = decoded.at(4) {
-                    if let ValueDef::Variant(variant) = &snapshot_opt.value {
-                        if variant.name == "Some" {
-                            if let Some(snapshot_val) = variant.values.values().next() {
-                                return Ok(Self::parse_bucket_snapshot_value(snapshot_val));
-                            }
-                        }
-                    }
-                }
-
-                Ok(BucketSnapshot {
-                    mmr_root: H256::zero(),
-                    leaf_count: 0,
-                })
-            }
-            _ => Ok(BucketSnapshot {
-                mmr_root: H256::zero(),
-                leaf_count: 0,
-            }),
-        }
+        let checkpoint = self
+            .fetch_bucket(bucket_id)
+            .await?
+            .and_then(|bucket| bucket.snapshot)
+            .map(|snapshot| snapshot.commitment);
+        Ok(bucket_snapshot(checkpoint))
     }
 
     async fn fetch_primary_endpoints(
         &self,
         bucket_id: BucketId,
     ) -> Result<Vec<String>, ChainClientError> {
-        use subxt::ext::scale_value::{At, Composite, Primitive, ValueDef};
-
-        let storage_address =
-            subxt::dynamic::storage::<(Value,), Value>("StorageProvider", "Buckets");
-
-        let at = self.at_current_block().await?;
-
-        let bucket_value = match at
-            .storage()
-            .try_fetch(storage_address, (Value::u128(bucket_id as u128),))
-            .await
-        {
-            Ok(Some(v)) => v,
-            _ => return Ok(vec![]),
-        };
-
-        let decoded = bucket_value
-            .decode()
-            .map_err(|e| ChainClientError::decode("bucket", e))?;
-
-        let mut provider_bytes_list = Vec::new();
-
-        // primary_providers is at index 3
-        if let Some(field3) = decoded.at(3) {
-            if let ValueDef::Composite(Composite::Unnamed(providers_vec)) = &field3.value {
-                for provider_value in providers_vec {
-                    if let ValueDef::Composite(Composite::Unnamed(account_bytes)) =
-                        &provider_value.value
-                    {
-                        let bytes: Vec<u8> = account_bytes
-                            .iter()
-                            .filter_map(|v| {
-                                if let ValueDef::Primitive(Primitive::U128(n)) = &v.value {
-                                    Some(*n as u8)
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect();
-                        if bytes.len() == 32 {
-                            provider_bytes_list.push(bytes);
-                        }
-                    }
-                }
-            }
-        }
-
-        self.endpoints_for_accounts(provider_bytes_list).await
+        let primaries = self
+            .fetch_bucket(bucket_id)
+            .await?
+            .map(|bucket| bucket.primary_providers.0)
+            .unwrap_or_default();
+        self.endpoints_for_accounts(primaries).await
     }
 
     async fn fetch_replica_endpoints(
         &self,
         bucket_id: BucketId,
     ) -> Result<Vec<String>, ChainClientError> {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
         let provider_account = self.signer.public_key().0.to_vec();
 
         let payload = storage_subxt::api::runtime_apis()
@@ -775,11 +524,13 @@ impl ReplicaSyncChainClient for SubxtChainClient {
             .await
             .map_err(|e| ChainClientError::query("bucket agreements", e))?;
 
-        let accounts: Vec<Vec<u8>> = agreements
+        let accounts: Vec<subxt::utils::AccountId32> = agreements
             .into_iter()
             .filter(|agreement| matches!(agreement.role, ProviderRole::Replica { .. }))
             .map(|agreement| agreement.provider)
             .filter(|provider| provider != &provider_account)
+            .filter_map(|provider| <[u8; 32]>::try_from(provider).ok())
+            .map(subxt::utils::AccountId32)
             .collect();
 
         self.endpoints_for_accounts(accounts).await
@@ -790,24 +541,13 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         bucket_id: BucketId,
         attestation: SignedSyncRoots,
     ) -> Result<(u8, u128), ChainClientError> {
-        let roots_value: Vec<Value> = attestation
-            .roots
-            .iter()
-            .map(|root| match root {
-                Some(root) => value!(Some(Value::from_bytes(root.as_bytes()))),
-                None => value!(None()),
-            })
-            .collect();
-
-        let tx = subxt::dynamic::tx(
-            "StorageProvider",
-            "confirm_replica_sync",
-            vec![
-                Value::u128(bucket_id as u128),
-                Value::unnamed_composite(roots_value),
-                multi_signature_value(&attestation.signature),
-            ],
-        );
+        let tx = storage_subxt::api::tx()
+            .storage_provider()
+            .confirm_replica_sync(
+                bucket_id,
+                attestation.roots.map(|root| root.map(to_runtime_hash)),
+                to_runtime_signature(&attestation.signature),
+            );
 
         tracing::info!(
             "Submitting confirm_replica_sync for bucket {} with roots {:?}",
@@ -827,9 +567,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
     }
 }
 
-/// The generated `Challenge` value held in `StorageProvider::Challenges`.
-type OnChainChallenge = storage_subxt::api::storage_provider::storage::challenges::Output;
-
 /// Query the pallet's `StorageProviderApi::current_anchor_block` runtime API —
 /// the block every on-chain duration (timeouts, expiries, `valid_until`) is
 /// measured against. Reading it through the runtime API keeps the
@@ -841,7 +578,6 @@ pub(crate) async fn fetch_current_anchor_block<C>(
 where
     C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
 {
-    // `unvalidated`: see the `storage-subxt` crate docs.
     at.runtime_apis()
         .call(
             storage_subxt::api::runtime_apis()
@@ -851,116 +587,6 @@ where
         )
         .await
         .map_err(|e| ChainClientError::query("current anchor block", e))
-}
-
-/// Convert an account from the `sp_runtime` representation the node uses into
-/// the `subxt` one the generated bindings expect. Same 32 bytes either way.
-pub(crate) fn subxt_account(who: &sp_runtime::AccountId32) -> subxt::utils::AccountId32 {
-    subxt::utils::AccountId32(*<sp_runtime::AccountId32 as AsRef<[u8; 32]>>::as_ref(who))
-}
-
-/// `storage-primitives` and the generated bindings carry structurally identical
-/// proof types; only the `H256` differs (`sp_core` vs `subxt::utils`).
-fn to_runtime_hash(hash: H256) -> subxt::utils::H256 {
-    subxt::utils::H256(hash.0)
-}
-
-fn to_runtime_mmr_proof(mmr_proof: storage_primitives::MmrProof) -> RuntimeMmrProof {
-    RuntimeMmrProof {
-        leaf: RuntimeMmrLeaf {
-            leaf_version: mmr_proof.leaf.leaf_version,
-            data_root: to_runtime_hash(mmr_proof.leaf.data_root),
-            data_size: mmr_proof.leaf.data_size,
-            total_size: mmr_proof.leaf.total_size,
-        },
-        items: mmr_proof.items.into_iter().map(to_runtime_hash).collect(),
-    }
-}
-
-fn commitment(commitment: RuntimeCommitment) -> Commitment {
-    Commitment {
-        mmr_root: H256::from(commitment.mmr_root.0),
-        start_seq: commitment.start_seq,
-        leaf_count: commitment.leaf_count,
-    }
-}
-
-fn chunk_location(target: RuntimeChunkLocation) -> ChunkLocation {
-    ChunkLocation {
-        leaf_index: target.leaf_index,
-        chunk_index: target.chunk_index,
-    }
-}
-
-/// Map an on-chain `Challenge` at `(deadline, index)` into the responder's
-/// `DetectedChallenge`, or `None` when it targets a different provider.
-fn detected_challenge(
-    deadline: u32,
-    index: u16,
-    challenge: OnChainChallenge,
-    our_bytes: &[u8; 32],
-) -> Option<DetectedChallenge> {
-    if &challenge.provider.0 != our_bytes {
-        return None;
-    }
-
-    Some(DetectedChallenge {
-        bucket_id: challenge.bucket_id,
-        deadline,
-        index,
-        commitment: commitment(challenge.commitment),
-        target: chunk_location(challenge.target),
-    })
-}
-
-/// One agreement as returned by the `provider_agreements` runtime API.
-type AgreementFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse;
-
-/// Narrow a `provider_agreements` entry to the replica-sync view of it, or
-/// `None` for a primary agreement — the coordinator only has duties for
-/// replicas.
-fn replica_agreement_info(agreement: AgreementFromRuntimeApi) -> Option<ReplicaAgreementInfo> {
-    use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-    let ProviderRole::Replica {
-        sync_balance,
-        sync_price,
-        min_sync_interval,
-        last_sync,
-    } = agreement.role
-    else {
-        return None;
-    };
-
-    Some(ReplicaAgreementInfo {
-        bucket_id: agreement.bucket_id,
-        sync_balance,
-        sync_price,
-        min_sync_interval: u64::from(min_sync_interval),
-        last_sync: last_sync.map(|record| {
-            (
-                H256::from(record.commitment.mmr_root.0),
-                u64::from(record.block),
-            )
-        }),
-    })
-}
-
-/// One challenge as returned by the `provider_challenges` runtime API.
-type ChallengeFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse;
-
-/// Map a `provider_challenges` entry into a `DetectedChallenge`. No provider
-/// check here: the runtime API filtered on-chain.
-fn detected_from_response(challenge: ChallengeFromRuntimeApi) -> DetectedChallenge {
-    DetectedChallenge {
-        bucket_id: challenge.bucket_id,
-        deadline: challenge.deadline,
-        index: challenge.index,
-        commitment: commitment(challenge.commitment),
-        target: chunk_location(challenge.target),
-    }
 }
 
 #[async_trait::async_trait]
@@ -978,16 +604,16 @@ impl ChallengeChainClient for SubxtChainClient {
             .unvalidated();
 
         let challenges = self
-            .api()
-            .map_err(|e| ChallengeError::Chain(e.to_string()))?
             .at_current_block()
             .await
-            .map_err(|e| ChallengeError::Chain(format!("Failed to get storage: {e}")))?
+            .map_err(|e| ChallengeError::Chain {
+                reason: e.to_string(),
+            })?
             .runtime_apis()
             .call(payload)
             .await
-            .map_err(|e| {
-                ChallengeError::Chain(format!("provider_challenges runtime API call failed: {e}"))
+            .map_err(|e| ChallengeError::Chain {
+                reason: format!("provider_challenges runtime API call failed: {e}"),
             })?;
 
         Ok(challenges.into_iter().map(detected_from_response).collect())
@@ -1006,31 +632,31 @@ impl ChallengeChainClient for SubxtChainClient {
     ) -> Result<Option<DetectedChallenge>, ChallengeError> {
         let our_bytes: [u8; 32] = self.signer.public_key().0;
 
-        // `unvalidated`: see the `storage-subxt` crate docs.
         let storage_address = storage_subxt::api::storage()
             .storage_provider()
             .challenges()
             .unvalidated();
         let at = self
-            .api()
-            .map_err(|e| ChallengeError::Chain(e.to_string()))?
             .at_current_block()
             .await
-            .map_err(|e| ChallengeError::Chain(format!("Failed to get storage: {e}")))?;
+            .map_err(|e| ChallengeError::Chain {
+                reason: e.to_string(),
+            })?;
 
         let Some(value) = at
             .storage()
             .try_fetch(storage_address, (deadline, index))
             .await
-            .map_err(|e| ChallengeError::Chain(format!("Failed to fetch challenge: {e}")))?
+            .map_err(|e| ChallengeError::Chain {
+                reason: format!("Failed to fetch challenge: {e}"),
+            })?
         else {
             return Ok(None);
         };
 
-        let challenge = value.decode().map_err(|e| {
-            ChallengeError::Chain(format!(
-                "Failed to decode challenge at {deadline}/{index}: {e}"
-            ))
+        // The chain answered, but the value it returned couldn't be decoded.
+        let challenge = value.decode().map_err(|e| ChallengeError::Chain {
+            reason: format!("Failed to decode challenge at {deadline}/{index}: {e}"),
         })?;
 
         Ok(detected_challenge(deadline, index, challenge, &our_bytes))
@@ -1068,205 +694,10 @@ impl ChallengeChainClient for SubxtChainClient {
         let block_hash = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await
-            .map_err(|e| ChallengeError::Chain(e.to_string()))?;
+            .map_err(|e| ChallengeError::Chain {
+                reason: e.to_string(),
+            })?;
 
         Ok(block_hash.unwrap_or_default())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use storage_subxt::api::runtime_types::storage_primitives::{
-        ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
-    };
-
-    const OURS: [u8; 32] = [9u8; 32];
-
-    /// Build an on-chain `Challenge` targeting `provider`.
-    ///
-    /// Constructed from the generated type rather than from hand-rolled SCALE
-    /// bytes, so a change to the runtime's `Challenge` shape breaks the build
-    /// here instead of silently shifting a byte offset at runtime.
-    fn on_chain_challenge(provider: [u8; 32]) -> OnChainChallenge {
-        OnChainChallenge {
-            bucket_id: 42,
-            provider: subxt::utils::AccountId32(provider),
-            challenger: subxt::utils::AccountId32([2u8; 32]),
-            commitment: RuntimeCommitment {
-                mmr_root: subxt::utils::H256([3u8; 32]),
-                start_seq: 100,
-                leaf_count: 9,
-            },
-            target: RuntimeChunkLocation {
-                leaf_index: 7,
-                chunk_index: 5,
-            },
-            deposit: 1_000_000_000_000,
-            authorized: false,
-            created_at: 1,
-        }
-    }
-
-    #[test]
-    fn maps_challenge_targeting_us() {
-        let detected = detected_challenge(11, 3, on_chain_challenge(OURS), &OURS)
-            .expect("challenge targets us");
-
-        assert_eq!(detected.bucket_id, 42);
-        assert_eq!(detected.deadline, 11);
-        assert_eq!(detected.index, 3);
-        assert_eq!(detected.commitment.mmr_root.0, [3u8; 32]);
-        assert_eq!(detected.commitment.leaf_count, 9);
-        assert_eq!(detected.commitment.start_seq, 100);
-        // Both come from the nested `target: ChunkLocation`, and they are
-        // deliberately different values so a swapped mapping is caught.
-        assert_eq!(detected.target.leaf_index, 7);
-        assert_eq!(detected.target.chunk_index, 5);
-    }
-
-    #[test]
-    fn filters_challenge_targeting_another_provider() {
-        assert!(
-            detected_challenge(11, 3, on_chain_challenge([1u8; 32]), &OURS).is_none(),
-            "challenge for another provider is filtered out"
-        );
-    }
-
-    /// Build a `provider_challenges` response entry.
-    fn runtime_api_challenge() -> ChallengeFromRuntimeApi {
-        ChallengeFromRuntimeApi {
-            bucket_id: 42,
-            provider: OURS.to_vec(),
-            challenger: [2u8; 32].to_vec(),
-            commitment: RuntimeCommitment {
-                mmr_root: subxt::utils::H256([3u8; 32]),
-                start_seq: 100,
-                leaf_count: 9,
-            },
-            target: RuntimeChunkLocation {
-                leaf_index: 7,
-                chunk_index: 5,
-            },
-            deadline: 11,
-            index: 3,
-            deposit: 1_000_000_000_000,
-            authorized: false,
-        }
-    }
-
-    #[test]
-    fn maps_runtime_api_challenge() {
-        let detected = detected_from_response(runtime_api_challenge());
-
-        assert_eq!(detected.bucket_id, 42);
-        assert_eq!(detected.deadline, 11);
-        assert_eq!(detected.index, 3);
-        assert_eq!(detected.commitment.mmr_root.0, [3u8; 32]);
-        assert_eq!(detected.commitment.leaf_count, 9);
-        assert_eq!(detected.commitment.start_seq, 100);
-        assert_eq!(detected.target.leaf_index, 7);
-        assert_eq!(detected.target.chunk_index, 5);
-    }
-
-    /// Build an agreement response carrying `role`.
-    fn runtime_api_agreement(
-        role: storage_subxt::api::runtime_types::storage_primitives::ProviderRole<u128, u32>,
-    ) -> AgreementFromRuntimeApi {
-        AgreementFromRuntimeApi {
-            bucket_id: 42,
-            owner: vec![1u8; 32],
-            provider: OURS.to_vec(),
-            max_bytes: 1024,
-            payment_locked: 10,
-            price_per_byte: 2,
-            expires_at: 500,
-            extensions_blocked: false,
-            role,
-            started_at: 100,
-        }
-    }
-
-    #[test]
-    fn primary_agreements_are_filtered_out() {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-        assert!(replica_agreement_info(runtime_api_agreement(ProviderRole::Primary)).is_none());
-    }
-
-    #[test]
-    fn replica_agreement_carries_its_sync_terms_and_last_sync() {
-        use storage_subxt::api::runtime_types::storage_primitives::{
-            Commitment, ProviderRole, ReplicaSyncRecord,
-        };
-
-        let info = replica_agreement_info(runtime_api_agreement(ProviderRole::Replica {
-            sync_balance: 700,
-            sync_price: 25,
-            min_sync_interval: 600,
-            last_sync: Some(ReplicaSyncRecord {
-                commitment: Commitment {
-                    mmr_root: subxt::utils::H256([3u8; 32]),
-                    // Sits between `mmr_root` and `block`, so a mapping that
-                    // walked byte offsets instead of fields would read part of
-                    // this back as the block number.
-                    start_seq: u64::from(u32::MAX) + 1,
-                    leaf_count: 9,
-                },
-                block: 480,
-            }),
-        }))
-        .expect("replica role yields sync terms");
-
-        assert_eq!(info.bucket_id, 42);
-        assert_eq!(info.sync_balance, 700);
-        assert_eq!(info.sync_price, 25);
-        assert_eq!(info.min_sync_interval, 600);
-        assert_eq!(info.last_sync, Some((H256::from([3u8; 32]), 480)));
-    }
-
-    #[test]
-    fn only_locally_stored_buckets_survive_the_local_bucket_filter() {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-        let replica = || ProviderRole::Replica {
-            sync_balance: 700,
-            sync_price: 25,
-            min_sync_interval: 600,
-            last_sync: None,
-        };
-        let agreement_for = |bucket_id| AgreementFromRuntimeApi {
-            bucket_id,
-            ..runtime_api_agreement(replica())
-        };
-
-        // The runtime API answers with every agreement the provider holds; only
-        // the ones backed by local storage are actionable.
-        let from_chain = vec![agreement_for(42), agreement_for(43), agreement_for(44)];
-        let local_buckets: HashSet<BucketId> = [42, 44].into_iter().collect();
-
-        let kept: Vec<BucketId> = from_chain
-            .into_iter()
-            .filter(|agreement| local_buckets.contains(&agreement.bucket_id))
-            .filter_map(replica_agreement_info)
-            .map(|info| info.bucket_id)
-            .collect();
-
-        assert_eq!(kept, vec![42, 44]);
-    }
-
-    #[test]
-    fn replica_agreement_without_a_sync_yet_has_no_last_sync() {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-        let info = replica_agreement_info(runtime_api_agreement(ProviderRole::Replica {
-            sync_balance: 0,
-            sync_price: 1,
-            min_sync_interval: 10,
-            last_sync: None,
-        }))
-        .expect("replica role yields sync terms");
-
-        assert!(info.last_sync.is_none());
     }
 }
