@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Test helpers that every provider-http integration suite with a `common`
-//! module uses: the test member, the auth header and the chain state a node
-//! needs before it serves requests.
+//! Test helpers that both `api_integration` and `auth_integration` use: the
+//! test member, the auth header and the chain state a node needs before it
+//! serves requests.
 
 use provider_auth::build_auth_header;
 use provider_http::{create_router, ProviderState};
