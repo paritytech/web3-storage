@@ -1757,12 +1757,6 @@ sp_api::decl_runtime_apis! {
         /// Challenges the provider can still answer; expired ones are omitted.
         fn provider_challenges(provider: AccountId) -> Vec<ChallengeResponse>;
         fn challenger_challenges(challenger: AccountId) -> Vec<ChallengeResponse>;
-
-        // ── Anchor clock ──────────────────────────────────────────────────
-        /// The anchor block every on-chain duration is measured against.
-        fn current_anchor_block() -> BlockNumber;
-        /// Milliseconds per anchor block.
-        fn anchor_block_time_millis() -> u64;
     }
 }
 ```
