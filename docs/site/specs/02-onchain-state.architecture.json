@@ -1,0 +1,441 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "On-chain State",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1360,
+      650
+    ],
+    "views": [
+      {
+        "id": "agreements",
+        "label": "Agreement keys",
+        "focus": [
+          "agreements",
+          "providers",
+          "buckets"
+        ],
+        "note": "StorageAgreements is a double map keyed by BucketId and provider AccountId; a virtual provider uses its synthetic account."
+      },
+      {
+        "id": "virtual",
+        "label": "Virtual providers",
+        "focus": [
+          "providers",
+          "virtualproviders",
+          "providervirtuals",
+          "agreements"
+        ],
+        "note": "A virtual provider has a Providers entry and a VirtualProviders entry under one synthetic account; members have ProviderVirtuals entries."
+      },
+      {
+        "id": "challenges",
+        "label": "Challenge locks",
+        "focus": [
+          "challenges",
+          "providers",
+          "agreements",
+          "anchor"
+        ],
+        "note": "Each open challenge counts in ProviderInfo.pending_challenges, which keeps stake locked and blocks deregister_provider."
+      },
+      {
+        "id": "reads",
+        "label": "Client reads",
+        "focus": [
+          "api",
+          "agreements",
+          "buckets"
+        ],
+        "note": "Clients read state through the StorageProviderApi runtime API without submitting transactions."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "holds",
+      "type": "security",
+      "label": "Fungible holds",
+      "sublabel": "HoldReason",
+      "tag": "ProviderStake, AgreementPayment, ChallengeDeposit, StorageDeposit",
+      "pos": [
+        20,
+        30
+      ],
+      "size": [
+        245,
+        100
+      ]
+    },
+    {
+      "id": "api",
+      "type": "frontend",
+      "label": "StorageProviderApi",
+      "sublabel": "runtime API, read-only",
+      "tag": "providers, buckets, agreements, challenges",
+      "pos": [
+        20,
+        335
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "providers",
+      "type": "database",
+      "label": "Providers",
+      "sublabel": "AccountId \u2192 ProviderInfo",
+      "tag": "stake, pending_challenges, committed_bytes, version",
+      "pos": [
+        330,
+        30
+      ],
+      "size": [
+        220,
+        110
+      ]
+    },
+    {
+      "id": "agreements",
+      "type": "database",
+      "label": "StorageAgreements",
+      "sublabel": "BucketId \u00d7 AccountId",
+      "tag": "agreement_id, owner, stake, expires_at, role",
+      "pos": [
+        330,
+        255
+      ],
+      "size": [
+        220,
+        110
+      ]
+    },
+    {
+      "id": "buckets",
+      "type": "database",
+      "label": "Buckets",
+      "sublabel": "BucketId \u2192 Bucket",
+      "tag": "member_count, primary_providers, snapshot",
+      "pos": [
+        330,
+        480
+      ],
+      "size": [
+        220,
+        110
+      ]
+    },
+    {
+      "id": "virtualproviders",
+      "type": "database",
+      "label": "VirtualProviders",
+      "sublabel": "AccountId \u2192 VirtualProvider",
+      "tag": "members, per_provider_stake",
+      "pos": [
+        740,
+        35
+      ],
+      "size": [
+        200,
+        100
+      ]
+    },
+    {
+      "id": "challenges",
+      "type": "database",
+      "label": "Challenges",
+      "sublabel": "deadline \u00d7 index \u2192 Challenge",
+      "tag": "NextChallengeIndex",
+      "pos": [
+        740,
+        260
+      ],
+      "size": [
+        200,
+        100
+      ]
+    },
+    {
+      "id": "bucketmembers",
+      "type": "database",
+      "label": "BucketMembers",
+      "sublabel": "BucketId \u00d7 AccountId \u2192 Member",
+      "tag": "role, depositor, deposit",
+      "pos": [
+        740,
+        485
+      ],
+      "size": [
+        200,
+        100
+      ]
+    },
+    {
+      "id": "providervirtuals",
+      "type": "database",
+      "label": "ProviderVirtuals",
+      "sublabel": "AccountId \u2192 [VirtualMembership]",
+      "tag": "state, seniority",
+      "pos": [
+        1110,
+        35
+      ],
+      "size": [
+        190,
+        100
+      ]
+    },
+    {
+      "id": "anchor",
+      "type": "external",
+      "label": "Anchor clock",
+      "sublabel": "BlockNumberProvider",
+      "tag": "relay chain in production",
+      "pos": [
+        1110,
+        260
+      ],
+      "size": [
+        190,
+        100
+      ]
+    },
+    {
+      "id": "memberbuckets",
+      "type": "database",
+      "label": "MemberBuckets",
+      "sublabel": "AccountId \u00d7 BucketId",
+      "pos": [
+        1110,
+        485
+      ],
+      "size": [
+        190,
+        100
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Providers",
+      "wraps": [
+        "providers",
+        "virtualproviders",
+        "providervirtuals"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Agreements",
+      "wraps": [
+        "agreements"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Buckets",
+      "wraps": [
+        "buckets",
+        "bucketmembers",
+        "memberbuckets"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Challenges",
+      "wraps": [
+        "challenges"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "agr-provider",
+      "from": "agreements",
+      "to": "providers",
+      "label": "provider key",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "agr-bucket",
+      "from": "agreements",
+      "to": "buckets",
+      "label": "BucketId key",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDx": -60,
+      "labelDy": 24
+    },
+    {
+      "id": "primary-set",
+      "from": "buckets",
+      "to": "agreements",
+      "label": "primary_providers: role Primary",
+      "variant": "emphasis",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": 95
+    },
+    {
+      "id": "virtual-account",
+      "from": "virtualproviders",
+      "to": "providers",
+      "label": "synthetic account key",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "member-entries",
+      "from": "providervirtuals",
+      "to": "virtualproviders",
+      "label": "member entries",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "challenge-agreement",
+      "from": "challenges",
+      "to": "agreements",
+      "label": "copies agreement_id",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "challenge-count",
+      "from": "challenges",
+      "to": "providers",
+      "label": "pending_challenges",
+      "variant": "security",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "deadline",
+      "from": "anchor",
+      "to": "challenges",
+      "label": "deadline anchor block",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "bucket-members",
+      "from": "bucketmembers",
+      "to": "buckets",
+      "label": "BucketId key",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "member-index",
+      "from": "memberbuckets",
+      "to": "bucketmembers",
+      "label": "reverse index",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "stake-hold",
+      "from": "providers",
+      "to": "holds",
+      "label": "stake",
+      "variant": "security",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "api-agreements",
+      "from": "api",
+      "to": "agreements",
+      "label": "reads",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "api-buckets",
+      "from": "api",
+      "to": "buckets",
+      "label": "reads",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Providers and agreements",
+      "items": [
+        "ProviderInfo also has public_key, cur_until, higher_stake_lock, last_stake_event, settings, stats, deposit",
+        "StorageAgreement also has max_bytes, payment_locked, extensions_blocked, started_at, depositor, deposit, pending_replacement, virtual_snapshot",
+        "StorageAgreement.stake: the provider stake at creation or extension; the provider is liable at this amount until the agreement expires",
+        "role: Primary, or Replica { sync_balance, sync_price, min_sync_interval, last_sync, last_sync_signers }",
+        "AgreementNonces: AccountId \u2192 next expected terms.nonce; redemption advances it (NonceMismatch)",
+        "ProviderBuckets: AccountId \u00d7 BucketId, reverse index of StorageAgreements"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Buckets",
+      "items": [
+        "Bucket also has admin_count, next_agreement_id, visibility, frozen_start_seq, min_providers, historical_roots, total_snapshots, creator, deposit",
+        "snapshot.primary_signers: bit i set if slot i signed; a physical primary is one slot, a virtual primary one slot per snapshotted member",
+        "NextBucketId allocates each BucketId",
+        "Bucket.deposit is held on creator, Member.deposit on depositor; removing the record releases it",
+        "delete_bucket requires no agreement on the bucket and the caller as its only member"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Challenges",
+      "items": [
+        "Challenge has bucket_id, provider, challenger, agreement_id, virtual_liability, commitment, kind, target, deposit, authorized",
+        "The challenge copies what its resolution needs; settlement, extension and replacement activation proceed while it is open",
+        "Creation increments pending_challenges of the challenged provider; removal of the Challenges entry decrements it",
+        "Hold: T::ChallengeDeposit on the challenger, as ChallengeDeposit",
+        "resolve_expired_challenge (any account) slashes a provider whose challenge expired; on a deleted bucket it slashes nothing"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Virtual providers",
+      "items": [
+        "NextVirtualId: id of the next virtual provider, never reused; the synthetic account derives from a PalletId and this id",
+        "VirtualProvider has per_provider_stake, higher_pps_lock, members, coordination_channel, governance_nonce, depositor",
+        "k = ProviderInfo.stake / per_provider_stake, a strict majority of members; the pallet does not store k",
+        "VirtualMembership has virtual_provider, state (Active { since } or Leaving { until, stake_at_risk }), seniority, response_cost_borne, deposit",
+        "A member's active entries set the minimum for its set_stake and block its deregister_provider",
+        "virtual_snapshot (members, per_provider_stake) in StorageAgreement and in Challenge.virtual_liability names the liable members"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Pallet Config",
+      "items": [
+        "Limits: MaxMembers, MaxPrimarySlots, MaxPhysicalMembers, MaxVirtualsPerProvider, MaxChallengesPerDeadline, MaxMultiaddrLength, MaxCoordChannelLen, MaxChunkSize",
+        "Amounts: MinProviderStake, ChallengeDeposit, BurnPremium, StorageDeposit (deposit per record, from a fixed footprint per record kind)",
+        "Durations in anchor blocks: ChallengeTimeout, SettlementTimeout, RequestTimeout; AnchorBlockTimeMillis",
+        "OnSlash receives slashed stake; OnBurn receives burned payments and the BurnPremium",
+        "Reference runtime: MaxPrimarySlots 8, MaxPhysicalMembers 4, MaxVirtualsPerProvider 2, MaxMembers 1000, ChallengeTimeout and SettlementTimeout 48 h, RequestTimeout 6 h"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Runtime API",
+      "items": [
+        "Providers: provider_info, providers (paged; clients filter and rank off-chain)",
+        "Buckets: bucket_info, bucket_members, bucket_ids, bucket_providers",
+        "Agreements: agreement_info, bucket_agreements, provider_agreements",
+        "Reverse lookups: member_buckets, provider_buckets",
+        "Challenges: challenges_at, bucket_challenges, provider_challenges, challenger_challenges",
+        "ProviderInfoResponse reports version, stake and locked_stake; for a virtual provider also per_provider_stake, k, member_count and the member accounts"
+      ]
+    }
+  ]
+}

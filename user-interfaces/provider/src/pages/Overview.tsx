@@ -25,7 +25,7 @@ import { useSelectedAccount } from '@/state/wallet.state'
 import { useSelectedNetwork, useSelectedNetworkId } from '@/state/network.state'
 import { useChainInfo, useConnectionStatus, useAnchorBlock } from '@/state/chain.state'
 import { RequireProvider } from '@/components/RequireProvider'
-import { formatBytes, formatTokens, formatDuration, formatHash } from '@/utils/format'
+import { formatBytes, formatTokens, formatDuration, formatHash } from '@web3-storage/format'
 
 function StatCard({
   title,
@@ -496,16 +496,24 @@ function OverviewContent() {
                 <p className="font-medium">{formatBytes(Number(settings.maxCapacity))}</p>
               </div>
               <div>
+                <p className="text-sm text-gray-400">Min Agreement Size</p>
+                <p className="font-medium">
+                  {settings.minAgreementBytes === 0n ? 'No minimum' : formatBytes(Number(settings.minAgreementBytes))}
+                </p>
+              </div>
+              <div>
                 <p className="text-sm text-gray-400">Accepting Primary</p>
                 <Badge variant={settings.acceptingPrimary ? 'success' : 'secondary'}>
                   {settings.acceptingPrimary ? 'Yes' : 'No'}
                 </Badge>
               </div>
               <div>
-                <p className="text-sm text-gray-400">Accepting Replica</p>
-                <Badge variant={settings.acceptingReplica ? 'success' : 'secondary'}>
-                  {settings.acceptingReplica ? 'Yes' : 'No'}
-                </Badge>
+                <p className="text-sm text-gray-400">Replica Sync Price</p>
+                {settings.replicaSyncPrice !== null ? (
+                  <p className="font-medium">{formatTokens(settings.replicaSyncPrice)}</p>
+                ) : (
+                  <Badge variant="secondary">Not accepting replicas</Badge>
+                )}
               </div>
               <div>
                 <p className="text-sm text-gray-400">Accepting Extensions</p>

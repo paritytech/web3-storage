@@ -12,14 +12,15 @@
 
 import assert from "node:assert";
 import {
+  cancelChallenge,
   challengeCheckpoint,
   challengeOffchain,
-  currentRelayBlock,
   ensureProviderRegistered,
   fetchChallengeProof,
   fetchCheckpointSignature,
   makeSigner,
   respondToChallenge,
+  setBucketVisibility,
   submitClientCheckpoint,
   uploadChunk,
 } from "@web3-storage/sdk";
@@ -32,6 +33,8 @@ const PROVIDER_URL = process.argv[3] || "http://127.0.0.1:3333";
 async function main() {
   const provider = makeSigner("//Alice");
   const client = makeSigner("//Bob");
+  // Neither a member nor an agreement owner of the bucket below.
+  const stranger = makeSigner("//Ferdie");
 
   const { papi, api } = await setupChain(CHAIN_WS);
   await ensureProviderRegistered(api, provider, PROVIDER_URL);
@@ -50,15 +53,13 @@ async function main() {
   );
 
   const payload = `checkpoint-test @ ${Date.now()}`;
-  const uploadNonce = await currentRelayBlock(api);
-  const upload = await uploadChunk(PROVIDER_URL, bucketId, payload, uploadNonce, client);
+  const upload = await uploadChunk(PROVIDER_URL, bucketId, payload, client);
   const uploadInfo = {
     leafIndex: upload.commit.leaf_indices[0],
     mmrRoot: upload.commit.mmr_root,
     startSeq: upload.commit.start_seq,
     leafCount: upload.commit.leaf_count,
     providerSignature: upload.commit.provider_signature,
-    nonce: upload.commit.nonce,
   };
 
   const tests: Array<{ name: string; fn: () => Promise<void> }> = [];
@@ -68,10 +69,9 @@ async function main() {
   tests.push({
     name: "5.1 Client checkpoint",
     fn: async () => {
-      const ckNonce = await currentRelayBlock(api);
-      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, ckNonce);
+      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, client);
       assert.ok(ck.mmr_root, "Checkpoint should have mmr_root");
-      const result = await submitClientCheckpoint(api, client, provider, bucketId, ck);
+      const result = await submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }]);
       const events = api.event.StorageProvider.BucketCheckpointed.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Expected BucketCheckpointed event");
     },
@@ -88,7 +88,7 @@ async function main() {
         uploadInfo
       );
       assert.ok(challengeId.deadline, "Challenge should have a deadline");
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId);
+      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
       const result = await respondToChallenge(api, provider, challengeId, proof);
       const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
@@ -106,7 +106,7 @@ async function main() {
         uploadInfo.leafIndex
       );
       assert.ok(challengeId.deadline, "Challenge should have a deadline");
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId);
+      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
       const result = await respondToChallenge(api, provider, challengeId, proof);
       const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
@@ -118,18 +118,90 @@ async function main() {
   tests.push({
     name: "5.4 Challenge a provider not in the snapshot",
     fn: async () => {
-      // challenge_checkpoint validates the *provider* against the snapshot at
-      // creation, but NOT the leaf_index: a beyond-canonical leaf is rejected
-      // later, when the provider answers with Superseded (LeafBeyondCanonical
-      // — see the respond_to_challenge_superseded_fails_leaf_beyond_canonical
-      // unit test). So the creation-time guard to exercise here is the provider
-      // check — Bob is not a primary provider of this bucket.
+      // challenge_checkpoint checks at creation that the provider signed the
+      // snapshot. Bob did not sign it. (5.7 covers the leaf_index check.)
       const tx = api.tx.StorageProvider.challenge_checkpoint({
         bucket_id: bucketId,
         provider: client.address, // not in the snapshot's primary_providers
         target: { leaf_index: 0n, chunk_index: 0n },
       });
       await submitTxExpectFailure(tx, client.signer, "ProviderNotInSnapshot", "5.4");
+    },
+  });
+
+  tests.push({
+    name: "5.5 Private bucket blocks stranger challenges on the primary",
+    fn: async () => {
+      // The bucket was created with the wrapper default (Private): a signed
+      // account that is neither a member nor a primary-agreement owner may
+      // not challenge the primary.
+      const tx = api.tx.StorageProvider.challenge_checkpoint({
+        bucket_id: bucketId,
+        provider: provider.address,
+        target: { leaf_index: BigInt(uploadInfo.leafIndex), chunk_index: 0n },
+      });
+      await submitTxExpectFailure(tx, stranger.signer, "NotAuthorizedForPrivateBucket", "5.5");
+    },
+  });
+
+  tests.push({
+    name: "5.6 Publicized bucket: stranger challenge defended at zero provider cost",
+    fn: async () => {
+      await setBucketVisibility(api, client, bucketId, "Public");
+      const challengeId = await challengeCheckpoint(
+        api,
+        stranger,
+        provider,
+        bucketId,
+        uploadInfo.leafIndex
+      );
+      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
+      const result = await respondToChallenge(api, provider, challengeId, proof);
+      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
+      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+      // Public tier: the stranger's deposit reimburses the provider in full;
+      // the provider bears nothing and its stake is never touched.
+      assert.strictEqual(
+        events[0].payload.provider_cost,
+        0n,
+        "public defense must cost the provider 0"
+      );
+      assert.ok(events[0].payload.challenger_cost > 0n, "the stranger pays the full deposit");
+    },
+  });
+
+  tests.push({
+    name: "5.7 Challenge a leaf not in the commitment",
+    fn: async () => {
+      // A challenge on a leaf the snapshot's leaf_count does not cover is
+      // rejected at creation: no proof could defend it, so accepting it would
+      // let anyone slash an honest provider via the timeout.
+      const tx = api.tx.StorageProvider.challenge_checkpoint({
+        bucket_id: bucketId,
+        provider: provider.address,
+        target: { leaf_index: 999n, chunk_index: 0n },
+      });
+      await submitTxExpectFailure(tx, client.signer, "LeafNotInCommitment", "5.7");
+    },
+  });
+
+  tests.push({
+    name: "5.8 Challenger cancels before the response",
+    fn: async () => {
+      const challengeId = await challengeCheckpoint(
+        api,
+        client,
+        provider,
+        bucketId,
+        uploadInfo.leafIndex
+      );
+      // Only the challenger may withdraw it.
+      const tx = api.tx.StorageProvider.cancel_challenge({ challenge_id: challengeId });
+      await submitTxExpectFailure(tx, provider.signer, "NotChallengeCreator", "5.8");
+      const result = await cancelChallenge(api, client, challengeId);
+      const events = api.event.StorageProvider.ChallengeCancelled.filter(result.events as never);
+      assert.strictEqual(events.length, 1, "Expected ChallengeCancelled event");
+      assert.ok(events[0].payload.deposit > 0n, "the released deposit is non-zero");
     },
   });
 

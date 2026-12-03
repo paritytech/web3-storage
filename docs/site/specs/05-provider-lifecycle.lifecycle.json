@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Provider Lifecycle",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1000,
+      580
+    ],
+    "views": [
+      {
+        "id": "main-path",
+        "label": "Registration to exit",
+        "focus": [
+          "unregistered",
+          "registered",
+          "serving",
+          "idle",
+          "deregistered"
+        ],
+        "note": "The ordered path from holding the stake to releasing it."
+      },
+      {
+        "id": "exit",
+        "label": "Exit",
+        "focus": [
+          "serving",
+          "idle",
+          "deregistered"
+        ],
+        "note": "deregister_provider needs committed_bytes == 0 and pending_challenges == 0. It releases the stake and the storage deposit in the same call."
+      },
+      {
+        "id": "slash-path",
+        "label": "Slash path",
+        "focus": [
+          "serving",
+          "slashed",
+          "idle"
+        ],
+        "note": "An unanswered challenge slashes the whole held stake of a physical provider. Its agreements continue to expiry."
+      }
+    ],
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Provider registration"
+    },
+    {
+      "id": "gates",
+      "label": "Slash"
+    }
+  ],
+  "states": [
+    {
+      "id": "unregistered",
+      "type": "start",
+      "label": "Unregistered",
+      "sublabel": "no stake held",
+      "lane": "main",
+      "col": 0,
+      "step": "01"
+    },
+    {
+      "id": "registered",
+      "type": "active",
+      "label": "Registered",
+      "sublabel": "stake held",
+      "lane": "main",
+      "col": 1,
+      "step": "02",
+      "tag": "accepting"
+    },
+    {
+      "id": "serving",
+      "type": "active",
+      "label": "Serving",
+      "sublabel": "committed_bytes > 0",
+      "lane": "main",
+      "col": 2,
+      "step": "03",
+      "tag": "slashable"
+    },
+    {
+      "id": "idle",
+      "type": "active",
+      "label": "Idle",
+      "sublabel": "committed_bytes == 0",
+      "lane": "main",
+      "col": 3,
+      "step": "04"
+    },
+    {
+      "id": "deregistered",
+      "type": "success",
+      "label": "Deregistered",
+      "sublabel": "stake released",
+      "lane": "main",
+      "col": 4,
+      "step": "05"
+    },
+    {
+      "id": "slashed",
+      "type": "failure",
+      "label": "Slashed",
+      "sublabel": "agreements continue",
+      "lane": "gates",
+      "col": 0,
+      "tag": "ChallengeSlashed"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "register",
+      "from": "unregistered",
+      "to": "registered",
+      "label": "register_provider",
+      "labelDy": -25
+    },
+    {
+      "id": "first-agreement",
+      "from": "registered",
+      "to": "serving",
+      "label": "terms redeemed",
+      "labelDy": -25
+    },
+    {
+      "id": "agreements-settle",
+      "from": "serving",
+      "to": "idle",
+      "label": "agreements settled",
+      "labelDy": -25
+    },
+    {
+      "id": "deregister",
+      "from": "idle",
+      "to": "deregistered",
+      "label": "deregister_provider",
+      "variant": "emphasis",
+      "labelDy": -25
+    },
+    {
+      "id": "slash",
+      "from": "serving",
+      "to": "slashed",
+      "label": "no response by the deadline",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "slashed-settle",
+      "from": "slashed",
+      "to": "idle",
+      "label": "agreements settled",
+      "fromSide": "right",
+      "toSide": "bottom"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Entry and settings",
+      "items": [
+        "register_provider: stake >= MinProviderStake",
+        "Free balance needed: stake + storage deposit + existential deposit",
+        "The chain enforces no relation between stake and capacity; max_capacity is advisory",
+        "if max_capacity > 0: max_capacity >= committed_bytes and min_agreement_bytes <= max_capacity",
+        "Raising price_per_byte or replica_sync_price bumps version; a call with the earlier expected_version then fails with ProviderVersionMismatch"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Changeable stake",
+      "items": [
+        "set_stake raises or lowers the stake for new agreements; each agreement keeps the stake it snapshotted",
+        "Lowering needs an expired higher_stake_lock, pending_challenges == 0 and a new stake >= MinProviderStake (StakeStillLocked, StakeBelowMinimum)",
+        "After a lowering the old stake stays held until the latest expiry of the agreements made under it, and while a challenge is open",
+        "Lowering bumps version; raising does not"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Exit",
+      "items": [
+        "The provider stops accepting agreements and extensions; its agreements run to expiry and settle",
+        "deregister_provider fails while committed_bytes > 0 or pending_challenges > 0",
+        "The provider may call resolve_expired_challenge itself to lower pending_challenges",
+        "A member of a virtual provider cannot deregister while it has an Active entry, or a Leaving entry with an active lock, in ProviderVirtuals",
+        "deregister_provider removes the Providers entry and releases the stake and the storage deposit"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Slash path",
+      "items": [
+        "resolve_expired_challenge sends the whole held stake of a physical provider to OnSlash",
+        "Virtual provider: each liable member loses the per_provider_stake the challenge snapshotted",
+        "A slash bumps version and sets last_stake_event; the agreements continue and their owners decide pay or burn at settlement",
+        "With stake < MinProviderStake the provider gets no new agreement, extension or replacement until set_stake raises the stake"
+      ]
+    }
+  ]
+}

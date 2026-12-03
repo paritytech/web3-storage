@@ -11,13 +11,16 @@
 
 use crate::agreement::SignedTerms;
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
-use crate::substrate::{extrinsics, storage, SubstrateClient};
+use crate::convert;
+use crate::substrate::{
+    created_bucket_id, extrinsics, fetch_bucket, fetch_member_bucket_ids, SubstrateClient,
+};
 use crate::Signer;
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use storage_primitives::{BucketId, Commitment, EndAction, Role};
-use storage_subxt::api::storage_provider::events::BucketCreated;
-use subxt::ext::scale_value::{Composite, ValueDef, Variant};
+use storage_subxt::api;
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 
 /// Client for bucket administrators.
 pub struct AdminClient {
@@ -52,91 +55,137 @@ impl AdminClient {
         self.base.set_signer(self.signer.clone())
     }
 
+    /// Read `owner`'s next expected agreement nonce from chain: the value to
+    /// pass as `NegotiateRequest.nonce` when requesting a quote. `0` for an
+    /// owner who has never redeemed a quote yet.
+    pub async fn agreement_nonce(&self, owner: &AccountId32) -> ClientResult<u64> {
+        let chain = self.base.chain()?;
+        let at = chain.at_current_block().await?;
+        let value = at
+            .storage()
+            .try_fetch(
+                api::storage().storage_provider().agreement_nonces(),
+                (convert::to_subxt_account(owner),),
+            )
+            .await
+            .map_err(|e| ClientError::Chain(format!("Failed to fetch agreement nonce: {e}")))?;
+        match value {
+            Some(v) => v
+                .decode()
+                .map_err(|e| ClientError::Chain(format!("Failed to decode agreement nonce: {e}"))),
+            None => Ok(0),
+        }
+    }
+
     // ═════════════════════════════════════════════════════════════════════════
     // Bucket Management
     // ═════════════════════════════════════════════════════════════════════════
 
-    /// Redeem provider-signed terms to open a bucket + primary agreement
-    /// atomically.
+    /// Create an empty bucket with this client's account as its sole admin.
     ///
-    /// `terms` and `sig` come from the provider — typically via
-    /// [`ProviderClient::negotiate_terms`](crate::provider::ProviderClient::negotiate_terms),
-    /// but any source that produces a valid signature works.
+    /// `min_providers` is how many primary-provider signatures each checkpoint
+    /// needs; add the providers with
+    /// [`AdminClient::add_primary_provider`].
+    pub async fn create_bucket(
+        &self,
+        min_providers: u32,
+        visibility: storage_primitives::Visibility,
+    ) -> ClientResult<BucketId> {
+        let tx = extrinsics::create_bucket(min_providers, visibility);
+        let events = self.base.chain()?.submit(&tx).await?;
+        let bucket_id = created_bucket_id(&events)?;
+
+        tracing::info!("Created bucket {} for {}", bucket_id, self.admin_account());
+        Ok(bucket_id)
+    }
+
+    /// Redeem provider-signed primary terms to open a bucket and its first
+    /// primary agreement in one transaction.
+    ///
+    /// `signed_terms` comes from the provider — typically via
+    /// [`ProviderClient::negotiate_terms`](crate::provider::ProviderClient::negotiate_terms)
+    /// with `bucket: None`, but any source that produces a valid signature
+    /// works.
     ///
     /// # Example
     /// ```no_run
     /// # use storage_client::{AdminClient, NegotiateRequest, ProviderClient, Signer};
+    /// # use sp_runtime::AccountId32;
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// let client = AdminClient::with_defaults(Signer::from_seed("//Alice")?)?;
+    /// let owner: AccountId32 = "5GrwvaEF...".parse()?;
+    /// let nonce = client.agreement_nonce(&owner).await?;
     /// let signed = ProviderClient::negotiate_terms(
     ///     "http://provider.example:3333",
     ///     &NegotiateRequest {
-    ///         owner: "5GrwvaEF...".parse()?,
+    ///         owner,
     ///         max_bytes: 1_000_000,
     ///         duration: 100,
     ///         price_per_byte: 1_000_000,
+    ///         nonce,
     ///         replica_params: None,
-    ///         bucket_id: None,
+    ///         bucket: None,
     ///     },
     /// ).await?;
-    /// let bucket_id = client.establish_storage_agreement(
+    /// let bucket_id = client.create_bucket_with_primary(
     ///     "5FHneW46...".to_string(),
     ///     signed,
+    ///     storage_primitives::Visibility::Private,
     /// ).await?;
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn establish_storage_agreement(
+    pub async fn create_bucket_with_primary(
         &self,
         provider: String,
         signed_terms: SignedTerms,
+        visibility: storage_primitives::Visibility,
     ) -> ClientResult<BucketId> {
         let SignedTerms { terms, signature } = signed_terms;
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
+        let tx = extrinsics::create_bucket_with_primary(
+            provider_account,
+            &terms,
+            &signature,
+            visibility,
+        );
+        let events = self.base.chain()?.submit(&tx).await?;
+        let bucket_id = created_bucket_id(&events)?;
+
         tracing::info!(
-            "Establishing storage agreement with provider {} for owner {} (max_bytes={}, duration={}, nonce={})",
+            "Bucket {} created with primary provider {} (max_bytes={}, duration={})",
+            bucket_id,
             provider,
-            self.admin_account(),
             terms.max_bytes,
             terms.duration,
-            terms.nonce,
         );
+        Ok(bucket_id)
+    }
 
-        let tx = extrinsics::establish_storage_agreement(provider_account, &terms, &signature);
+    /// Redeem provider-signed primary terms against an existing bucket,
+    /// adding the provider to its primary set.
+    ///
+    /// The quote must name this bucket (negotiate with `bucket: Some(id)`).
+    /// The new provider has none of the bucket's data.
+    pub async fn add_primary_provider(
+        &self,
+        bucket_id: BucketId,
+        provider: String,
+        signed_terms: SignedTerms,
+    ) -> ClientResult<()> {
+        let SignedTerms { terms, signature } = signed_terms;
+        let provider_account = SubstrateClient::parse_account(&provider)?;
 
-        let tx_progress = chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?;
-
-        let events = tx_progress
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
-
-        let created = events
-            .find_first::<BucketCreated>()
-            .ok_or_else(|| {
-                ClientError::Chain("BucketCreated event not found in transaction".to_string())
-            })?
-            .map_err(|e| {
-                ClientError::Chain(format!("Failed to decode BucketCreated event: {e}"))
-            })?;
+        let tx = extrinsics::add_primary_provider(bucket_id, provider_account, &terms, &signature);
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
-            "Storage agreement established; bucket {} created with provider {}",
-            created.bucket_id,
+            "Added primary provider {} to bucket {}",
             provider,
+            bucket_id
         );
-        Ok(created.bucket_id)
+        Ok(())
     }
 
     /// Add a member to a bucket with a specific role.
@@ -146,23 +195,10 @@ impl AdminClient {
         member: String,
         role: Role,
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
         let member_account = SubstrateClient::parse_account(&member)?;
 
         let tx = extrinsics::set_member(bucket_id, member_account, role);
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
             "Added member {} to bucket {} with role {:?}",
@@ -175,23 +211,10 @@ impl AdminClient {
 
     /// Remove a member from a bucket.
     pub async fn remove_member(&self, bucket_id: BucketId, member: String) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
         let member_account = SubstrateClient::parse_account(&member)?;
 
         let tx = extrinsics::remove_bucket_member(bucket_id, member_account);
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!("Removed member {} from bucket {}", member, bucket_id);
         Ok(())
@@ -204,23 +227,10 @@ impl AdminClient {
         member: String,
         new_role: Role,
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
         let member_account = SubstrateClient::parse_account(&member)?;
 
         let tx = extrinsics::set_member(bucket_id, member_account, new_role);
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
             "Updated member {} in bucket {} to role {:?}",
@@ -242,24 +252,24 @@ impl AdminClient {
         bucket_id: BucketId,
         _frozen_start_seq: u64,
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
-
         let tx = extrinsics::freeze_bucket(bucket_id);
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!("Froze bucket {}", bucket_id);
+        Ok(())
+    }
+
+    /// Set bucket read visibility (admin only). Flips `Public` ⇄ `Private`
+    /// unconditionally in both directions.
+    pub async fn set_bucket_visibility(
+        &self,
+        bucket_id: BucketId,
+        visibility: storage_primitives::Visibility,
+    ) -> ClientResult<()> {
+        let tx = extrinsics::set_bucket_visibility(bucket_id, visibility);
+        self.base.chain()?.submit(&tx).await?;
+
+        tracing::info!("Set bucket {} visibility to {:?}", bucket_id, visibility);
         Ok(())
     }
 
@@ -278,8 +288,6 @@ impl AdminClient {
         additional_duration: u32,
         max_payment: u128,
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
         let tx = extrinsics::extend_agreement(
@@ -288,18 +296,7 @@ impl AdminClient {
             additional_duration,
             max_payment,
         );
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
             "Extended agreement with {} for bucket {} by {} blocks",
@@ -318,8 +315,6 @@ impl AdminClient {
         additional_bytes: u64,
         max_payment: u128,
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
         let tx = extrinsics::top_up_agreement(
@@ -328,24 +323,39 @@ impl AdminClient {
             additional_bytes,
             max_payment,
         );
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
             "Topped up agreement with {} for bucket {} by {} bytes",
             provider,
             bucket_id,
             additional_bytes
+        );
+        Ok(())
+    }
+
+    /// Hand an agreement to a new owner; the escrow moves with it.
+    pub async fn transfer_agreement_ownership(
+        &self,
+        bucket_id: BucketId,
+        provider: String,
+        new_owner: String,
+    ) -> ClientResult<()> {
+        let provider_account = SubstrateClient::parse_account(&provider)?;
+        let new_owner_account = SubstrateClient::parse_account(&new_owner)?;
+
+        let tx = extrinsics::transfer_agreement_ownership(
+            bucket_id,
+            provider_account,
+            new_owner_account,
+        );
+        self.base.chain()?.submit(&tx).await?;
+
+        tracing::info!(
+            "Transferred agreement with {} for bucket {} to {}",
+            provider,
+            bucket_id,
+            new_owner
         );
         Ok(())
     }
@@ -359,23 +369,10 @@ impl AdminClient {
         provider: String,
         action: EndAction,
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
         let tx = extrinsics::end_agreement(bucket_id, provider_account, action);
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
             "Terminated agreement with {} for bucket {} with action {:?}",
@@ -395,23 +392,9 @@ impl AdminClient {
         bucket_id: BucketId,
         provider: String,
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
-
         let _ = provider; // The signer must be the provider; `provider` param is for logging.
         let tx = extrinsics::set_extensions_blocked(bucket_id, true);
-        chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit tx: {e}")))?
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
             "Blocked extensions for agreement with {} on bucket {}",
@@ -450,19 +433,16 @@ impl AdminClient {
     /// Submit a checkpoint with provider signatures.
     ///
     /// This creates a canonical on-chain snapshot of the bucket state,
-    /// enabling `challenge_checkpoint` to work against it.
+    /// enabling `challenge_checkpoint` to work against it. Signatures arrive
+    /// already typed (the SDK's provider responses deserialize them), so the
+    /// only thing left to parse here is the SS58 account strings.
     pub async fn submit_checkpoint(
         &self,
         bucket_id: BucketId,
         commitment: Commitment,
-        nonce: u64, // nonce the providers signed over (echoed from their commitment)
-        signatures: Vec<(String, Vec<u8>)>, // (provider SS58, signature bytes)
+        signatures: Vec<(String, sp_runtime::MultiSignature)>, // (provider SS58, signature)
     ) -> ClientResult<()> {
-        let chain = self.base.chain()?;
-        let signer = chain.signer()?;
-
-        // Parse provider accounts
-        let parsed_sigs: Vec<(sp_runtime::AccountId32, Vec<u8>)> = signatures
+        let parsed_sigs: Vec<(sp_runtime::AccountId32, sp_runtime::MultiSignature)> = signatures
             .into_iter()
             .map(|(account_str, sig)| {
                 let account = SubstrateClient::parse_account(&account_str)?;
@@ -470,27 +450,14 @@ impl AdminClient {
             })
             .collect::<ClientResult<Vec<_>>>()?;
 
-        let tx = extrinsics::checkpoint(bucket_id, commitment, nonce, parsed_sigs);
+        let tx = extrinsics::checkpoint(bucket_id, commitment, &parsed_sigs);
 
-        let tx_progress = chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit checkpoint tx: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit checkpoint tx: {e}")))?;
-
-        tx_progress
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Checkpoint transaction failed: {e}")))?;
+        self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
-            "Checkpoint submitted for bucket {} with MMR root 0x{}",
+            "Checkpoint submitted for bucket {} with MMR root {:#x}",
             bucket_id,
-            hex::encode(commitment.mmr_root.as_bytes())
+            commitment.mmr_root
         );
         Ok(())
     }
@@ -503,108 +470,35 @@ impl AdminClient {
     pub async fn get_bucket_info(&self, bucket_id: BucketId) -> ClientResult<BucketInfo> {
         let chain = self.base.chain()?;
 
-        let at = chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to get storage: {e}")))?;
-        let (addr, keys) = storage::bucket_info(bucket_id);
-        let thunk = at
-            .storage()
-            .try_fetch(addr, keys)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to fetch bucket: {e}")))?
+        let at = chain.at_current_block().await?;
+        let bucket = fetch_bucket(&at, bucket_id)
+            .await?
             .ok_or_else(|| ClientError::Chain(format!("Bucket {bucket_id} not found")))?;
 
-        let value = thunk
-            .decode()
-            .map_err(|e| ClientError::Chain(format!("Failed to decode bucket: {e}")))?;
-
-        let min_providers = named_field(&value, "min_providers")
-            .and_then(|v| v.as_u128())
-            .unwrap_or(0) as u32;
-
-        let frozen_start_seq =
-            named_field(&value, "frozen_start_seq").and_then(|v| match &v.value {
-                ValueDef::Variant(Variant { name, .. }) if name == "None" => None,
-                ValueDef::Variant(Variant {
-                    name,
-                    values: Composite::Unnamed(items),
-                }) if name == "Some" => items.first().and_then(|v| v.as_u128()).map(|n| n as u64),
-                _ => None,
-            });
-
-        let members = named_field(&value, "members")
-            .and_then(|v| match &v.value {
-                // BoundedVec is a newtype: Unnamed([inner_vec]) where inner_vec is Unnamed([entries...]).
-                // Peel one level to reach the actual Vec contents.
-                ValueDef::Composite(Composite::Unnamed(outer)) => {
-                    outer.first().and_then(|inner| match &inner.value {
-                        ValueDef::Composite(Composite::Unnamed(entries)) => Some(entries),
-                        _ => None,
-                    })
-                }
-                _ => None,
+        let members = bucket
+            .members
+            .0
+            .iter()
+            .map(|m| MemberInfo {
+                account: convert::account_hex(&m.account),
+                role: convert::to_sp_role(&m.role),
             })
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        let account_bytes =
-                            named_field(item, "account").and_then(decode_account_bytes)?;
-                        let account = format!("0x{}", hex::encode(&account_bytes));
-                        let role = named_field(item, "role").and_then(|r| match &r.value {
-                            ValueDef::Variant(Variant { name, .. }) => match name.as_str() {
-                                "Admin" => Some(Role::Admin),
-                                "Writer" => Some(Role::Writer),
-                                "Reader" => Some(Role::Reader),
-                                _ => None,
-                            },
-                            _ => None,
-                        })?;
-                        Some(MemberInfo { account, role })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+            .collect();
 
-        let snapshot = named_field(&value, "snapshot").and_then(|v| match &v.value {
-            ValueDef::Variant(Variant { name, .. }) if name == "None" => None,
-            ValueDef::Variant(Variant {
-                name,
-                values: Composite::Unnamed(items),
-            }) if name == "Some" => {
-                let snap = items.first()?;
-                let mmr_root_bytes = named_field(snap, "mmr_root")
-                    .and_then(decode_account_bytes)
-                    .filter(|b| b.len() == 32)?;
-                let mut mmr_root = [0u8; 32];
-                mmr_root.copy_from_slice(&mmr_root_bytes);
-                let start_seq = named_field(snap, "start_seq")
-                    .and_then(|v| v.as_u128())
-                    .unwrap_or(0) as u64;
-                let leaf_count = named_field(snap, "leaf_count")
-                    .and_then(|v| v.as_u128())
-                    .unwrap_or(0) as u64;
-                let checkpoint_block = named_field(snap, "checkpoint_block")
-                    .and_then(|v| v.as_u128())
-                    .unwrap_or(0) as u32;
-                Some(SnapshotInfo {
-                    mmr_root: H256::from(mmr_root),
-                    start_seq,
-                    leaf_count,
-                    checkpoint_block,
-                })
-            }
-            _ => None,
+        let snapshot = bucket.snapshot.map(|s| SnapshotInfo {
+            mmr_root: s.commitment.mmr_root,
+            start_seq: s.commitment.start_seq,
+            leaf_count: s.commitment.leaf_count,
+            checkpoint_block: s.checkpoint_block,
         });
 
         Ok(BucketInfo {
             bucket_id,
             members,
-            frozen_start_seq,
-            min_providers,
+            frozen_start_seq: bucket.frozen_start_seq,
+            min_providers: bucket.min_providers,
             snapshot,
+            visibility: bucket.visibility.into(),
         })
     }
 
@@ -615,155 +509,41 @@ impl AdminClient {
     ) -> ClientResult<Vec<AgreementInfo>> {
         let chain = self.base.chain()?;
 
-        let at = chain
-            .api()
-            .at_current_block()
+        let at = chain.at_current_block().await?;
+
+        let agreements = at
+            .runtime_apis()
+            .call(
+                api::runtime_apis()
+                    .storage_provider_api()
+                    .bucket_agreements(bucket_id),
+            )
             .await
-            .map_err(|e| ClientError::Chain(format!("Failed to get storage: {e}")))?;
+            .map_err(|e| {
+                ClientError::Chain(format!("bucket_agreements runtime API failed: {e}"))
+            })?;
 
-        let (addr, keys) = storage::agreements_for_bucket(bucket_id);
-        let mut iter = at
-            .storage()
-            .iter(addr, keys)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to iterate agreements: {e}")))?;
-
-        let mut agreements = Vec::new();
-
-        while let Some(result) = iter.next().await {
-            let kv =
-                result.map_err(|e| ClientError::Chain(format!("Storage iteration error: {e}")))?;
-
-            // Key layout: [pallet_hash=16][storage_hash=16][blake2_128(bucket_id)=16][bucket_id=8]
-            //             [blake2_128(provider)=16][provider=32]; provider at [72..104]
-            let key = kv.key_bytes();
-            let provider = if key.len() >= 104 {
-                format!("0x{}", hex::encode(&key[72..104]))
-            } else {
-                String::new()
-            };
-
-            let value = match kv.value().decode() {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::warn!("Failed to decode agreement: {e}");
-                    continue;
-                }
-            };
-
-            let max_bytes = named_field(&value, "max_bytes")
-                .and_then(|v| v.as_u128())
-                .unwrap_or(0) as u64;
-
-            let payment_locked = named_field(&value, "payment_locked")
-                .and_then(|v| v.as_u128())
-                .unwrap_or(0);
-
-            let expires_at = named_field(&value, "expires_at")
-                .and_then(|v| v.as_u128())
-                .unwrap_or(0) as u32;
-
-            let is_primary = named_field(&value, "role")
-                .map(|r| {
-                    matches!(&r.value, ValueDef::Variant(Variant { name, .. }) if name == "Primary")
+        Ok(agreements
+            .into_iter()
+            .filter_map(|a| {
+                let provider = convert::account_from_runtime_api(&a.provider, "provider")?;
+                Some(AgreementInfo {
+                    provider: convert::account_hex(&provider),
+                    max_bytes: a.max_bytes,
+                    payment_locked: a.payment_locked,
+                    expires_at: a.expires_at,
+                    is_primary: matches!(a.role, ProviderRole::Primary),
                 })
-                .unwrap_or(false);
-
-            agreements.push(AgreementInfo {
-                provider,
-                max_bytes,
-                payment_locked,
-                expires_at,
-                is_primary,
-            });
-        }
-
-        Ok(agreements)
+            })
+            .collect())
     }
 
     /// Get the buckets this admin account is a member of.
     pub async fn list_my_buckets(&self) -> ClientResult<Vec<BucketId>> {
         let chain = self.base.chain()?;
 
-        let at = chain
-            .api()
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to get storage: {e}")))?;
-        let (addr, keys) = storage::member_buckets(&self.admin_account());
-        let thunk = at
-            .storage()
-            .try_fetch(addr, keys)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to fetch member buckets: {e}")))?;
-
-        let Some(thunk) = thunk else {
-            return Ok(vec![]);
-        };
-
-        let value = thunk
-            .decode()
-            .map_err(|e| ClientError::Chain(format!("Failed to decode member buckets: {e}")))?;
-
-        // BoundedVec is a newtype: Unnamed([inner_vec]) where inner_vec is Unnamed([entries...]).
-        let bucket_ids = match &value.value {
-            ValueDef::Composite(Composite::Unnamed(outer)) => outer
-                .first()
-                .and_then(|inner| match &inner.value {
-                    ValueDef::Composite(Composite::Unnamed(entries)) => Some(entries),
-                    _ => None,
-                })
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .filter_map(|v| v.as_u128().map(|n| n as BucketId))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            _ => vec![],
-        };
-
-        Ok(bucket_ids)
-    }
-}
-
-fn named_field<'a>(
-    value: &'a subxt::ext::scale_value::Value,
-    field: &str,
-) -> Option<&'a subxt::ext::scale_value::Value> {
-    match &value.value {
-        ValueDef::Composite(Composite::Named(fields)) => {
-            fields.iter().find(|(n, _)| n == field).map(|(_, v)| v)
-        }
-        _ => None,
-    }
-}
-
-/// Decode raw bytes from a SCALE value, handling `AccountId32`'s newtype nesting.
-///
-/// `AccountId32` is decoded by subxt as `Composite::Unnamed([Composite::Unnamed([byte × 32])])`.
-/// This function recurses through any level of `Composite::Unnamed` wrapping to collect
-/// all `Primitive::U128` leaf values as bytes.
-fn decode_account_bytes(value: &subxt::ext::scale_value::Value) -> Option<Vec<u8>> {
-    let mut buf = Vec::new();
-    collect_bytes_recursive(value, &mut buf);
-    if buf.is_empty() {
-        None
-    } else {
-        Some(buf)
-    }
-}
-
-fn collect_bytes_recursive(value: &subxt::ext::scale_value::Value, buf: &mut Vec<u8>) {
-    use subxt::ext::scale_value::Primitive;
-    match &value.value {
-        ValueDef::Primitive(Primitive::U128(n)) => buf.push(*n as u8),
-        ValueDef::Composite(Composite::Unnamed(items)) => {
-            for item in items {
-                collect_bytes_recursive(item, buf);
-            }
-        }
-        _ => {}
+        let at = chain.at_current_block().await?;
+        fetch_member_bucket_ids(&at, &self.admin_account()).await
     }
 }
 
@@ -776,6 +556,7 @@ pub struct BucketInfo {
     pub frozen_start_seq: Option<u64>,
     pub min_providers: u32,
     pub snapshot: Option<SnapshotInfo>,
+    pub visibility: storage_primitives::Visibility,
 }
 
 #[derive(Debug, Clone)]

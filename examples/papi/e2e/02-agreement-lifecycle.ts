@@ -5,11 +5,12 @@
  *
  * Accounts: //Alice (provider), //Bob (client), //Charlie (non-party)
  *
- * Agreements are opened by redeeming provider-signed terms via
- * `establish_storage_agreement` — the bucket is created atomically and there
- * is no separate request/accept/reject/withdraw step. Tests cover establish,
- * end (Pay/Burn), and the on-chain/off-chain rejections that replace the old
- * request-flow failures.
+ * Agreements are opened by redeeming provider-signed terms. Bucket creation
+ * and provider assignment are separate calls: `create_bucket_with_primary`
+ * does both at once, or `create_bucket` then `add_primary_provider` against
+ * the existing bucket. There is no request/accept/reject/withdraw step. Tests
+ * cover both paths, end (Pay/Burn), and the on-chain/off-chain rejections
+ * that replace the old request-flow failures.
  *
  * Usage: node e2e/02-agreement-lifecycle.js [chain_ws] [provider_url]
  */
@@ -17,13 +18,16 @@
 import assert from "node:assert";
 import { Enum } from "polkadot-api";
 import {
+  addPrimaryProvider,
   buildSignedTermsArgs,
+  createBucket,
   endAgreement,
   ensureProviderRegistered,
+  getProviderNodeInfo,
   makeSigner,
-  negotiateTerms,
   READ_OPTS,
   sameAddress,
+  updateProviderSettings,
   waitForRelayBlock,
 } from "@web3-storage/sdk";
 import {
@@ -153,9 +157,10 @@ async function main() {
         maxBytes,
         duration,
       });
-      const tx = api.tx.StorageProvider.establish_storage_agreement(
-        buildSignedTermsArgs(provider, signed)
-      );
+      const tx = api.tx.StorageProvider.create_bucket_with_primary({
+        ...buildSignedTermsArgs(provider, signed),
+        visibility: Enum("Private"),
+      });
       await submitTxExpectFailure(tx, charlie.signer, "TermsOwnerMismatch", "2.5");
     },
   });
@@ -168,10 +173,13 @@ async function main() {
         maxBytes,
         duration,
       });
-      const args = buildSignedTermsArgs(provider, signed);
-      await api.tx.StorageProvider.establish_storage_agreement(args).signAndSubmit(client.signer);
-      const replay = api.tx.StorageProvider.establish_storage_agreement(args);
-      await submitTxExpectFailure(replay, client.signer, "NonceAlreadyUsed", "2.6");
+      const args = {
+        ...buildSignedTermsArgs(provider, signed),
+        visibility: Enum("Private"),
+      };
+      await api.tx.StorageProvider.create_bucket_with_primary(args).createAndSubmit(client.signer);
+      const replay = api.tx.StorageProvider.create_bucket_with_primary(args);
+      await submitTxExpectFailure(replay, client.signer, "NonceMismatch", "2.6");
     },
   });
 
@@ -211,17 +219,107 @@ async function main() {
       // signature as consent to those terms.
       await assertNegotiateRejects(
         () =>
-          negotiateTerms(PROVIDER_URL, {
-            owner: client.address,
-            max_bytes: maxBytes,
+          negotiateSigned(api, PROVIDER_URL, client, provider, {
+            maxBytes,
             duration,
-            price_per_byte: 0n,
-            replica_params: null,
-            bucket_id: null,
+            pricePerByte: 0n,
           }),
         "price_below_listed",
         "2.9"
       );
+    },
+  });
+
+  tests.push({
+    name: "2.9b min_agreement_bytes: provider refuses and chain rejects bytes below the minimum",
+    fn: async () => {
+      const stored = (await api.query.StorageProvider.Providers.getValue(
+        provider.address,
+        READ_OPTS,
+      ))!;
+      const original = {
+        min_duration: stored.settings.min_duration,
+        max_duration: stored.settings.max_duration,
+        price_per_byte: stored.settings.price_per_byte,
+        accepting_primary: stored.settings.accepting_primary,
+        replica_sync_price: stored.settings.replica_sync_price ?? undefined,
+        accepting_extensions: stored.settings.accepting_extensions,
+        max_capacity: stored.settings.max_capacity,
+        min_agreement_bytes: stored.settings.min_agreement_bytes,
+      };
+      // Signed while the provider has no minimum, redeemed after it raises one.
+      const earlier = await negotiateSigned(api, PROVIDER_URL, client, provider, {
+        maxBytes,
+        duration,
+      });
+      await updateProviderSettings(api, provider, { ...original, min_agreement_bytes: maxBytes + 1n });
+      await waitForNodeMinAgreementBytes(maxBytes + 1n);
+      try {
+        await assertNegotiateRejects(
+          () => negotiateSigned(api, PROVIDER_URL, client, provider, { maxBytes, duration }),
+          "max_bytes_below_minimum",
+          "2.9b"
+        );
+        const tx = api.tx.StorageProvider.create_bucket_with_primary({
+          ...buildSignedTermsArgs(provider, earlier),
+          visibility: Enum("Private"),
+        });
+        await submitTxExpectFailure(tx, client.signer, "MaxBytesBelowMinimum", "2.9b");
+      } finally {
+        await updateProviderSettings(api, provider, original);
+        await waitForNodeMinAgreementBytes(original.min_agreement_bytes);
+      }
+    },
+  });
+
+  tests.push({
+    name: "2.10 create_bucket then add_primary_provider",
+    fn: async () => {
+      const { bucketId } = await createBucket(api, client);
+      const empty = (await api.query.StorageProvider.Buckets.getValue(bucketId, READ_OPTS))!;
+      assert.strictEqual(
+        empty.primary_providers.length,
+        0,
+        "create_bucket should leave the bucket without providers"
+      );
+
+      // The quote names this bucket, so it is redeemable only against it.
+      const signed = await negotiateSigned(api, PROVIDER_URL, client, provider, {
+        maxBytes,
+        duration,
+        bucketId,
+      });
+      await addPrimaryProvider(api, client, provider, signed);
+
+      const [bucket, agreement] = await Promise.all([
+        api.query.StorageProvider.Buckets.getValue(bucketId, READ_OPTS),
+        api.query.StorageProvider.StorageAgreements.getValue(bucketId, provider.address, READ_OPTS),
+      ]);
+      assert.ok(
+        bucket!.primary_providers.some((p: string) => sameAddress(p, provider.address)),
+        "Provider should be in primary_providers after add_primary_provider"
+      );
+      assert.ok(agreement, "Agreement should exist after add_primary_provider");
+    },
+  });
+
+  tests.push({
+    name: "2.11 add_primary_provider rejects a quote for another bucket",
+    fn: async () => {
+      const { bucketId } = await createBucket(api, client);
+      const { bucketId: other } = await createBucket(api, client);
+
+      // Signed for `other`, submitted against `bucketId`.
+      const signed = await negotiateSigned(api, PROVIDER_URL, client, provider, {
+        maxBytes,
+        duration,
+        bucketId: other,
+      });
+      const tx = api.tx.StorageProvider.add_primary_provider({
+        bucket_id: bucketId,
+        ...buildSignedTermsArgs(provider, signed),
+      });
+      await submitTxExpectFailure(tx, client.signer, "TermsBucketMismatch", "2.11");
     },
   });
 
@@ -230,9 +328,30 @@ async function main() {
 }
 
 /**
+ * Wait until the provider node reports `minAgreementBytes` in its settings. The node
+ * reads its settings from finalized blocks, so it lags the best block that
+ * `updateProviderSettings` waits for.
+ */
+async function waitForNodeMinAgreementBytes(minAgreementBytes: bigint) {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const { provider_registration_info } = await getProviderNodeInfo(PROVIDER_URL);
+    if (
+      provider_registration_info != null &&
+      BigInt(provider_registration_info.settings.min_agreement_bytes) === minAgreementBytes
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error(`provider node did not report min_agreement_bytes ${minAgreementBytes} within 60s`);
+}
+
+/**
  * Assert that a `/negotiate` call rejects with the expected error code. The
- * `negotiateTerms` helper throws `"/negotiate failed: <status> <body>"` on a
- * non-2xx response, and the body carries the machine-readable error string.
+ * `negotiateTerms` helper throws an `HttpError` on a non-2xx response; its
+ * `code` is the node's machine-readable error string, and the message is
+ * readable text (or the raw body when the node sent no JSON error).
  */
 async function assertNegotiateRejects(
   fn: () => Promise<unknown>,
@@ -242,8 +361,8 @@ async function assertNegotiateRejects(
   try {
     await fn();
   } catch (err) {
-    const message = (err as Error).message;
-    if (message && message.includes(expectedError)) return;
+    const { message, code } = err as Error & { code?: string };
+    if (code === expectedError) return;
     throw new Error(
       `${label}: expected /negotiate to reject with "${expectedError}", got "${message}"`
     );

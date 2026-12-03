@@ -5,16 +5,18 @@
 
 use frame_support::{
     parameter_types,
-    traits::{ConstU32, Get},
+    traits::{fungible::HoldConsideration, ConstU32, Get, LinearStoragePrice},
     PalletId,
 };
 use sp_runtime::traits::AccountIdConversion;
 
 use crate::{
     paseo_constants::{
-        consensus::RELAY_CHAIN_SLOT_DURATION_MILLIS, currency::UNIT, relay_time::RC_HOURS,
+        consensus::RELAY_CHAIN_SLOT_DURATION_MILLIS,
+        currency::{MICROUNIT, UNIT},
+        relay_time::RC_HOURS,
     },
-    AccountId, Balance, Balances, BlockNumber, Runtime, RuntimeEvent,
+    AccountId, Balance, Balances, BlockNumber, Runtime, RuntimeHoldReason,
 };
 
 // Storage-backed parameters: each value below is the default, but can be
@@ -30,11 +32,6 @@ use crate::{
 parameter_types! {
     pub storage MinProviderStake: Balance = 1_000 * UNIT;  // 1000 tokens minimum stake
     pub storage ChallengeTimeout: BlockNumber = 48 * RC_HOURS;
-    // Replay-protection window for `CommitmentPayload::nonce`. A signature whose
-    // nonce is older than this is rejected. Set wide enough to accommodate
-    // normal off-chain choreography (provider signs, client builds & broadcasts
-    // tx, tx finalises) without forcing re-signing.
-    pub storage MaxNonceAge: BlockNumber = 24 * RC_HOURS;
     // Reserved from the challenger when opening a challenge. 1 token at 12
     // decimals = floor on spam economics. Previously hardcoded `100u32`
     // (1e-10 of a token) which made challenge spam effectively free.
@@ -45,16 +42,19 @@ parameter_types! {
     pub storage MinStakePerByte: Balance = 1_000;
     /// Must be `> ChallengeTimeout` so any challenge opened up to the
     /// announcement block matures (provider stays slashable) before the
-    /// provider can withdraw stake, and `> RequestTimeout` so a
-    /// pre-deregistration agreement quote expires before re-registration (the
-    /// re-register replay defense). Both are checked in `integrity_test`.
+    /// provider can withdraw stake. Checked in `integrity_test`.
     /// Value: the 48h challenge window plus a 6h grace.
     pub storage DeregisterAnnouncementPeriod: BlockNumber = 54 * RC_HOURS;
-    /// Caps the challenges sharing one deadline (relay block) and the
-    /// `on_initialize` sweep's per-block slash budget. Generous: only
-    /// challenges created while the chain sits on the same relay parent
-    /// share a deadline.
+    /// Caps the challenges sharing one deadline (relay block); bounds the
+    /// per-deadline index allocator. Generous: only challenges created while
+    /// the chain sits on the same relay parent share a deadline.
     pub storage MaxChallengesPerDeadline: u16 = 1_000;
+    /// Storage deposit per record: a base per item plus a price per encoded
+    /// byte, the rates the contracts pallet charges (`revive.rs`).
+    pub storage StorageDepositBase: Balance = UNIT / 10;
+    pub storage StorageDepositPerByte: Balance = MICROUNIT;
+    pub const StorageDepositReason: RuntimeHoldReason =
+        RuntimeHoldReason::StorageProvider(pallet_storage_provider::HoldReason::StorageDeposit);
     /// One anchor block = one relay slot: `BlockNumberProvider` below reads
     /// the relay chain. `const` (not `storage`): a physical property of the
     /// anchor clock, not a tunable.
@@ -73,42 +73,27 @@ impl Get<AccountId> for TreasuryAccount {
 }
 
 // --------------------------------
-// Drive Registry Pallet Config
-// --------------------------------
-
-impl pallet_drive_registry::Config for Runtime {
-    type RuntimeEvent = RuntimeEvent;
-    type MaxDriveNameLength = ConstU32<128>;
-    type MaxDrivesPerUser = ConstU32<100>;
-    type WeightInfo = crate::weights::pallet_drive_registry::WeightInfo<Runtime>;
-}
-
-// --------------------------------
-// S3 Registry Pallet Config
-// --------------------------------
-
-impl pallet_s3_registry::Config for Runtime {
-    type MaxBucketsPerUser = ConstU32<100>;
-    type MaxObjectsPerBucket = ConstU32<100000>;
-    type WeightInfo = crate::weights::pallet_s3_registry::WeightInfo<Runtime>;
-}
-
-// --------------------------------
 // Storage Provider Pallet Config
 // --------------------------------
 
 impl pallet_storage_provider::Config for Runtime {
     type Currency = Balances;
+    type RuntimeHoldReason = RuntimeHoldReason;
     type Treasury = TreasuryAccount;
+    type StorageDeposit = HoldConsideration<
+        AccountId,
+        Balances,
+        StorageDepositReason,
+        LinearStoragePrice<StorageDepositBase, StorageDepositPerByte, Balance>,
+    >;
     type MinStakePerByte = MinStakePerByte;
     type MaxMultiaddrLength = ConstU32<128>;
     type MaxMembers = ConstU32<100>;
     type MaxPrimaryProviders = ConstU32<5>;
     type MinProviderStake = MinProviderStake;
-    type MaxChunkSize = ConstU32<262144>; // 256 KiB
+    type MaxChunkSize = ConstU32<{ storage_primitives::DEFAULT_CHUNK_SIZE }>;
     type ChallengeTimeout = ChallengeTimeout;
     type ChallengeDeposit = ChallengeDeposit;
-    type MaxNonceAge = MaxNonceAge;
     type SettlementTimeout = SettlementTimeout;
     type RequestTimeout = RequestTimeout;
     type MaxBucketsPerMember = ConstU32<1000>;

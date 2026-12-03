@@ -3,7 +3,7 @@
 /**
  * PAPI-based integration test for web3-storage.
  *
- * Single-script orchestration of the end-to-end Layer 0 flow:
+ * Single-script orchestration of the end-to-end storage flow:
  *  1. Setup provider, bucket, and agreement (on-chain)
  *  2. Upload data to the provider (HTTP) and verify it
  *  3. Submit two challenges and respond to both
@@ -24,13 +24,13 @@ import {
   challengeCheckpoint,
   challengeOffchain,
   connect,
-  currentRelayBlock,
   downloadChunk,
   endAgreement,
   ensureProviderRegistered,
-  establishStorageAgreement,
+  createBucketWithPrimary,
   fetchChallengeProof,
   fetchCheckpointSignature,
+  getAgreementNonce,
   makeSigner,
   negotiateTerms,
   READ_OPTS,
@@ -57,7 +57,7 @@ const {
 /**
  * Negotiate provider-signed terms over HTTP, then redeem them on-chain.
  * The bucket + primary agreement are opened atomically inside
- * `establish_storage_agreement` — no separate create_bucket step.
+ * `create_bucket_with_primary` — bucket and agreement in one call.
  */
 async function setupAgreement(
   api: ParachainApi,
@@ -75,36 +75,37 @@ async function setupAgreement(
     maxBytes,
     duration
   );
+  const nonce = await getAgreementNonce(api, client.address);
   const signed = await negotiateTerms(providerUrl, {
     owner: client.address,
     max_bytes: maxBytes,
     duration,
     price_per_byte: 1n,
+    nonce,
     replica_params: null,
-    bucket_id: null,
+    bucket: null,
   });
   console.log(
     "  Provider signed terms: nonce=%s, valid_until=%s",
     signed.terms.nonce,
     signed.terms.valid_until
   );
-  console.log("  Redeeming on-chain via establish_storage_agreement...");
+  console.log("  Redeeming on-chain via create_bucket_with_primary...");
   // Finalize: the immediate upload reads bucket membership from the provider's
   // finalized view, so an in-block establish would race it.
-  const { bucketId } = await establishStorageAgreement(api, client, provider, signed, {
+  const { bucketId } = await createBucketWithPrimary(api, client, provider, signed, {
     mode: "finalized",
   });
   console.log("  Bucket %s opened with primary agreement", bucketId);
   return bucketId;
 }
 
-async function uploadAndVerify(api: ParachainApi, bucketId: bigint, signer: ChainSigner) {
+async function uploadAndVerify(bucketId: bigint, signer: ChainSigner) {
   const payload = `Hello, Web3 Storage! [${new Date().toISOString()}] provider=${PROVIDER_SEED}`;
-  const nonce = await currentRelayBlock(api);
-  const { hash, data, commit } = await uploadChunk(PROVIDER_URL, bucketId, payload, nonce, signer);
+  const { hash, data, commit } = await uploadChunk(PROVIDER_URL, bucketId, payload, signer);
   console.log("  Uploaded %d bytes, mmr_root=%s", data.length, commit.mmr_root);
 
-  const downloaded = await downloadChunk(PROVIDER_URL, hash);
+  const downloaded = await downloadChunk(PROVIDER_URL, bucketId, hash);
   assert.deepStrictEqual(
     downloaded,
     data,
@@ -118,7 +119,6 @@ async function uploadAndVerify(api: ParachainApi, bucketId: bigint, signer: Chai
     startSeq: commit.start_seq,
     leafCount: commit.leaf_count,
     providerSignature: commit.provider_signature,
-    nonce: commit.nonce,
   };
 }
 
@@ -187,7 +187,7 @@ async function main() {
     const bucketId = await setupAgreement(api, PROVIDER_URL, client, provider);
 
     console.log("\n=== Step 2: Upload data ===");
-    const upload = await uploadAndVerify(api, bucketId, client);
+    const upload = await uploadAndVerify(bucketId, client);
 
     console.log("\n=== Step 3: Off-chain challenge ===");
     const offchainId = await challengeOffchain(
@@ -204,7 +204,7 @@ async function main() {
     );
 
     console.log("\n=== Step 4: Respond to off-chain challenge ===");
-    const offchainProof = await fetchChallengeProof(api, PROVIDER_URL, offchainId);
+    const offchainProof = await fetchChallengeProof(api, PROVIDER_URL, offchainId, provider);
     const offchainResp = await respondToChallenge(
       api,
       provider,
@@ -217,11 +217,10 @@ async function main() {
     console.log("  Challenge defended");
 
     console.log("\n=== Step 5: Submit checkpoint ===");
-    const ckNonce = await currentRelayBlock(api);
-    const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, ckNonce);
+    const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, client);
     console.log("  Checkpoint mmr_root:", ck.mmr_root);
     console.log("  Checkpoint leaf_count:", ck.leaf_count);
-    await submitClientCheckpoint(api, client, provider, bucketId, ck);
+    await submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }]);
     console.log("  Checkpoint submitted");
 
     console.log("\n=== Step 6: On-chain checkpoint challenge ===");
@@ -242,7 +241,8 @@ async function main() {
     const checkpointProof = await fetchChallengeProof(
       api,
       PROVIDER_URL,
-      checkpointId
+      checkpointId,
+      provider
     );
     const checkpointResp = await respondToChallenge(
       api,

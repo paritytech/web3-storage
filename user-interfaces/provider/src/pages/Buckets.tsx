@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { useState, Fragment } from 'react'
-import { Database, ChevronDown, ChevronUp, Users, Lock, CheckCircle } from 'lucide-react'
+import { Database, ChevronDown, ChevronUp, Users, Lock, Globe, CheckCircle } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
 import {
@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/Table'
 import { RequireProvider } from '@/components/RequireProvider'
 import { useBucketDetails, type BucketDetail } from '@/state/provider.state'
-import { formatAddress, formatBytes, formatTokens, formatBlockNumber, formatHash } from '@/utils/format'
+import { formatAddress, formatBytes, formatTokens, formatBlockNumber, formatHash } from '@web3-storage/format'
 
 export function Buckets() {
   return (
@@ -34,7 +34,7 @@ function BucketsContent() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Buckets</h1>
-        <p className="text-gray-400">Layer 0 storage buckets you are serving</p>
+        <p className="text-gray-400">Storage buckets you are serving</p>
       </div>
 
       {/* Stats */}
@@ -61,7 +61,7 @@ function BucketsContent() {
       <Card>
         <CardHeader>
           <CardTitle>Your Buckets</CardTitle>
-          <CardDescription>Detailed view of each L0 bucket you serve</CardDescription>
+          <CardDescription>Detailed view of each bucket you serve</CardDescription>
         </CardHeader>
         <CardContent>
           {buckets.length === 0 ? (
@@ -104,6 +104,14 @@ function BucketsContent() {
                             {bucket.frozenStartSeq != null && (
                               <Lock className="h-3 w-3 text-blue-400" />
                             )}
+                            <Badge variant="secondary" className="text-xs">
+                              {bucket.visibility === 'Public' ? (
+                                <Globe className="h-3 w-3 mr-1" />
+                              ) : (
+                                <Lock className="h-3 w-3 mr-1" />
+                              )}
+                              {bucket.visibility}
+                            </Badge>
                           </div>
                         </TableCell>
                         <TableCell>

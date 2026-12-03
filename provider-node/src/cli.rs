@@ -2,19 +2,34 @@
 
 //! CLI argument parsing for the storage provider node.
 
+use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
+use provider_storage::StorageBackendSpec;
 use std::path::PathBuf;
 
 /// Placeholder provider ID used when no identity is configured.
 pub const DEFAULT_PROVIDER_ID: &str = "0x0000000000000000000000000000000000000000";
 
-/// Storage backend mode.
+/// Storage backend to run.
+///
+/// `rename_all` keeps the values lower-case instead of clap's kebab-case
+/// default, so an engine reads as `rocksdb` rather than `rocks-db`.
 #[derive(Clone, Debug, clap::ValueEnum)]
-pub enum StorageMode {
-    /// In-memory storage (data lost on restart).
-    Inmemory,
-    /// Persistent disk storage.
-    Disk,
+#[value(rename_all = "lower")]
+pub enum StorageBackendKind {
+    /// Persistent RocksDB storage.
+    RocksDb,
+}
+
+impl StorageBackendKind {
+    /// The spec for this engine, rooted at `path`.
+    ///
+    /// The only place a kind becomes a spec, so a new engine is one arm here.
+    pub fn spec(&self, path: PathBuf) -> StorageBackendSpec {
+        match self {
+            Self::RocksDb => StorageBackendSpec::RocksDb { path },
+        }
+    }
 }
 
 /// Storage Provider Node - Off-chain storage server for Web3 Storage.
@@ -26,6 +41,9 @@ pub struct Cli {
 
     #[clap(flatten)]
     pub rpc: RpcParams,
+
+    #[clap(flatten)]
+    pub read_limits: provider_http::ReadLimits,
 
     #[clap(flatten)]
     pub key: KeyParams,
@@ -44,12 +62,19 @@ pub struct Cli {
 #[derive(Debug, clap::Args)]
 pub struct StorageParams {
     /// Storage backend to use.
-    #[arg(long, value_enum, default_value_t = StorageMode::Inmemory)]
-    pub storage_mode: StorageMode,
+    #[arg(long, value_enum, default_value_t = StorageBackendKind::RocksDb)]
+    pub storage_backend: StorageBackendKind,
 
-    /// Path for persistent data (only used with --storage-mode disk).
+    /// Directory holding the chunks and the MMR state.
     #[arg(long, default_value = "./provider-data", env = "STORAGE_PATH")]
     pub storage_path: PathBuf,
+}
+
+impl StorageParams {
+    /// The backend these flags describe.
+    pub fn spec(&self) -> StorageBackendSpec {
+        self.storage_backend.spec(self.storage_path.clone())
+    }
 }
 
 /// Parameters for network endpoints.
@@ -73,6 +98,42 @@ pub struct RpcParams {
     )]
     pub chain_rpc: String,
 
+    /// How to talk to the chain: an external RPC node or the embedded smoldot
+    /// light client (which needs no operated RPC infrastructure).
+    #[arg(
+        long,
+        value_enum,
+        value_name = "TRANSPORT",
+        default_value_t = TransportKind::Rpc,
+        env = "CHAIN_TRANSPORT"
+    )]
+    pub chain_transport: TransportKind,
+
+    /// Time limit, in seconds, for connecting to the chain. If the limit
+    /// passes at startup, the node exits; on a reconnect, the node retries.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 300,
+        value_parser = clap::value_parser!(u64).range(1..),
+        env = "CHAIN_CONNECT_TIMEOUT"
+    )]
+    pub chain_connect_timeout: u64,
+
+    /// Relay-chain spec for the light transport: a spec file path (a raw
+    /// spec with reachable boot nodes — the trust-preserving option), or a
+    /// ws:// / wss:// node URL to fetch it from at startup (dev convenience;
+    /// trusts that node).
+    #[arg(long, value_name = "FILE|WS_URL", env = "RELAY_CHAIN_SPEC")]
+    pub relay_chain_spec: Option<String>,
+
+    /// Parachain spec for the light transport: a spec file path (a raw spec
+    /// with boot nodes serving the light request-response protocols), or a
+    /// ws:// / wss:// node URL to fetch it from. Defaults to fetching from
+    /// --chain-rpc (dev only).
+    #[arg(long, value_name = "FILE|WS_URL", env = "PARA_CHAIN_SPEC")]
+    pub para_chain_spec: Option<String>,
+
     /// Public multiaddr to advertise on chain instead of the bind-derived one.
     ///
     /// On hosted deployments the bind address (e.g. `0.0.0.0:3333`) is not
@@ -86,7 +147,8 @@ pub struct RpcParams {
 
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
-    /// When unset, all origins are allowed (permissive) — set this in production.
+    /// A `*` entry allows any origin. When unset, all origins are allowed
+    /// (permissive) - set this in production.
     #[arg(
         long,
         value_name = "ORIGIN",
@@ -95,10 +157,9 @@ pub struct RpcParams {
     )]
     pub cors_allowed_origins: Option<Vec<String>>,
 
-    /// Port for the Prometheus /metrics exporter, served on its own listener
-    /// (0.0.0.0), never on the public API router. The default 9620 avoids the
-    /// collator's 9615 and the exporter's 9700. A failure to bind only
-    /// disables metrics.
+    /// Port of the Prometheus `/metrics` exporter. It listens on 0.0.0.0, on
+    /// its own listener, never on the API router. The default avoids the
+    /// collator's 9615. If the port cannot be bound, only metrics are lost.
     #[arg(
         long,
         value_name = "PORT",
@@ -106,6 +167,53 @@ pub struct RpcParams {
         env = "PROMETHEUS_PORT"
     )]
     pub prometheus_port: u16,
+}
+
+/// Chain transport selection for `--chain-transport`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum TransportKind {
+    /// External RPC node over WebSocket (`--chain-rpc`).
+    Rpc,
+    /// Embedded smoldot light client. Chain specs come from
+    /// `--relay-chain-spec` / `--para-chain-spec` — a spec file path, or a
+    /// ws:// URL to fetch from (dev only); the parachain spec defaults to
+    /// fetching from `--chain-rpc`.
+    Light,
+}
+
+/// A spec argument is a node URL to fetch from when it looks like a
+/// WebSocket URL, and a spec file path otherwise.
+fn spec_source(value: &str) -> SpecSource {
+    if value.starts_with("ws://") || value.starts_with("wss://") {
+        SpecSource::FetchFromRpc(value.to_string())
+    } else {
+        SpecSource::File(PathBuf::from(value))
+    }
+}
+
+impl RpcParams {
+    /// Resolve the CLI flags into a concrete [`ChainTransport`].
+    ///
+    /// Errors when the light transport has no relay spec source.
+    pub fn chain_transport(&self) -> Result<ChainTransport, String> {
+        match self.chain_transport {
+            TransportKind::Rpc => Ok(ChainTransport::Rpc {
+                url: self.chain_rpc.clone(),
+            }),
+            TransportKind::Light => Ok(ChainTransport::LightClient {
+                relay_spec: self.relay_chain_spec.as_deref().map(spec_source).ok_or(
+                    "--chain-transport light needs --relay-chain-spec (a spec file, or, \
+                     for dev, a ws:// node URL to fetch it from)"
+                        .to_string(),
+                )?,
+                para_spec: self
+                    .para_chain_spec
+                    .as_deref()
+                    .map(spec_source)
+                    .unwrap_or_else(|| SpecSource::FetchFromRpc(self.chain_rpc.clone())),
+            }),
+        }
+    }
 }
 
 /// Parameters for provider identity and signing keys.
@@ -121,6 +229,12 @@ pub struct KeyParams {
     /// signing capability.
     #[arg(long, value_name = "ACCOUNT", env = "PROVIDER_ID")]
     pub provider_id: Option<String>,
+
+    /// Signature scheme for the signing keypair derived from --keyfile — must
+    /// match the scheme of the `public_key` registered on-chain. The
+    /// extrinsic-submission account stays sr25519 regardless.
+    #[arg(long, value_enum, default_value_t = provider_types::KeyScheme::Sr25519)]
+    pub key_scheme: provider_types::KeyScheme,
 }
 
 impl KeyParams {
@@ -199,6 +313,24 @@ pub struct AuthParams {
         env = "AUTH_MAX_SKEW"
     )]
     pub auth_max_skew: u64,
+
+    /// Maximum age of cached membership served while the chain is unreachable.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 300,
+        env = "AUTH_MAX_STALE"
+    )]
+    pub auth_max_stale: u64,
+
+    /// Maximum number of buckets' membership resident in the cache at once.
+    #[arg(
+        long,
+        value_name = "ENTRIES",
+        default_value_t = 10_000,
+        env = "AUTH_CACHE_MAX_ENTRIES"
+    )]
+    pub auth_cache_max_entries: u64,
 }
 
 /// Parameters for the challenge responder background service.
@@ -266,10 +398,16 @@ mod tests {
     #[test]
     fn default_values() {
         let cli = Cli::try_parse_from(["storage-provider-node"]).unwrap();
-        assert!(matches!(cli.storage.storage_mode, StorageMode::Inmemory));
+        // Persistence is the default: an operator who passes no storage flags
+        // must not silently get a backend that drops everything on restart.
+        assert!(matches!(
+            cli.storage.storage_backend,
+            StorageBackendKind::RocksDb
+        ));
         assert_eq!(cli.storage.storage_path, PathBuf::from("./provider-data"));
         assert_eq!(cli.rpc.bind_addr, "0.0.0.0:3333");
         assert_eq!(cli.rpc.chain_rpc, "ws://127.0.0.1:2222");
+        assert_eq!(cli.rpc.chain_connect_timeout, 300);
         assert_eq!(cli.rpc.prometheus_port, 9620);
         assert!(cli.key.keyfile.is_none());
         assert!(cli.key.provider_id.is_none());
@@ -279,14 +417,47 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
         assert!(!cli.challenge_responder.enable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
+        assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
+    }
+
+    #[test]
+    fn read_limits_parse_and_reject_zero() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--read-max-bytes",
+            "1048576",
+            "--read-max-chunks",
+            "64",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.read_limits,
+            provider_http::ReadLimits {
+                max_bytes: 1 << 20,
+                max_chunks: 64,
+            }
+        );
+        for flag in ["--read-max-bytes", "--read-max-chunks"] {
+            assert!(Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err());
+        }
+    }
+
+    #[test]
+    fn chain_connect_timeout_parses_and_rejects_zero() {
+        let cli = Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "900"])
+            .unwrap();
+        assert_eq!(cli.rpc.chain_connect_timeout, 900);
+        assert!(
+            Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "0"]).is_err()
+        );
     }
 
     #[test]
     fn all_args_parse() {
         let cli = Cli::try_parse_from([
             "storage-provider-node",
-            "--storage-mode",
-            "disk",
+            "--storage-backend",
+            "rocksdb",
             "--storage-path",
             "/data",
             "--bind-addr",
@@ -307,7 +478,10 @@ mod tests {
         ])
         .unwrap();
 
-        assert!(matches!(cli.storage.storage_mode, StorageMode::Disk));
+        assert!(matches!(
+            cli.storage.storage_backend,
+            StorageBackendKind::RocksDb
+        ));
         assert_eq!(cli.storage.storage_path, PathBuf::from("/data"));
         assert_eq!(cli.rpc.bind_addr, "127.0.0.1:4444");
         assert_eq!(cli.rpc.chain_rpc, "ws://example.com:9944");
@@ -322,11 +496,104 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_max_concurrent, 5);
     }
 
+    /// Values are the engine names, and each maps to the matching spec.
+    #[test]
+    fn backend_value_is_the_engine_name() {
+        let spec = |value: &str| {
+            Cli::try_parse_from(["storage-provider-node", "--storage-backend", value])
+                .map(|cli| cli.storage.spec())
+        };
+
+        assert_eq!(
+            spec("rocksdb").unwrap(),
+            StorageBackendSpec::RocksDb {
+                path: "./provider-data".into()
+            }
+        );
+
+        for rejected in ["disk", "rocks-db", "inmemory"] {
+            assert!(
+                spec(rejected).is_err(),
+                "--storage-backend {rejected} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn transport_defaults_to_rpc() {
+        let cli = Cli::try_parse_from(["storage-provider-node"]).unwrap();
+        assert!(matches!(cli.rpc.chain_transport, TransportKind::Rpc));
+        let transport = cli.rpc.chain_transport().unwrap();
+        assert!(matches!(transport, ChainTransport::Rpc { url } if url == "ws://127.0.0.1:2222"));
+    }
+
+    #[test]
+    fn light_transport_resolves_spec_sources() {
+        // Spec files win over RPC fetching.
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--chain-transport",
+            "light",
+            "--relay-chain-spec",
+            "/specs/relay.json",
+            "--para-chain-spec",
+            "/specs/para.json",
+        ])
+        .unwrap();
+        let ChainTransport::LightClient {
+            relay_spec,
+            para_spec,
+        } = cli.rpc.chain_transport().unwrap()
+        else {
+            panic!("expected light transport");
+        };
+        assert!(
+            matches!(relay_spec, SpecSource::File(p) if p == PathBuf::from("/specs/relay.json").as_path())
+        );
+        assert!(
+            matches!(para_spec, SpecSource::File(p) if p == PathBuf::from("/specs/para.json").as_path())
+        );
+
+        // A ws:// spec argument means "fetch from this node"; without a para
+        // spec at all, the para spec fetches from --chain-rpc.
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--chain-transport",
+            "light",
+            "--relay-chain-spec",
+            "ws://127.0.0.1:9900",
+        ])
+        .unwrap();
+        let ChainTransport::LightClient {
+            relay_spec,
+            para_spec,
+        } = cli.rpc.chain_transport().unwrap()
+        else {
+            panic!("expected light transport");
+        };
+        assert!(
+            matches!(relay_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:9900")
+        );
+        assert!(matches!(para_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:2222"));
+    }
+
+    #[test]
+    fn light_transport_without_relay_source_errors() {
+        let cli =
+            Cli::try_parse_from(["storage-provider-node", "--chain-transport", "light"]).unwrap();
+        let err = cli.rpc.chain_transport().unwrap_err();
+        assert!(
+            err.contains("--relay-chain-spec"),
+            "unexpected error: {err}"
+        );
+    }
+
     #[test]
     fn load_seed_missing_file() {
         let params = KeyParams {
             keyfile: Some(PathBuf::from("/nonexistent/path/to/keyfile")),
             provider_id: None,
+            key_scheme: provider_types::KeyScheme::Sr25519,
         };
         let err = params.load_seed().unwrap_err();
         assert!(err.contains("Failed to open"), "unexpected error: {err}");
@@ -346,6 +613,7 @@ mod tests {
         let params = KeyParams {
             keyfile: Some(path),
             provider_id: None,
+            key_scheme: provider_types::KeyScheme::Sr25519,
         };
         let err = params.load_seed().unwrap_err();
         assert!(err.contains("empty"), "unexpected error: {err}");
@@ -365,6 +633,7 @@ mod tests {
         let params = KeyParams {
             keyfile: Some(path),
             provider_id: None,
+            key_scheme: provider_types::KeyScheme::Sr25519,
         };
         assert_eq!(params.load_seed().unwrap(), Some("//Charlie".to_string()));
     }
@@ -381,6 +650,7 @@ mod tests {
         let params = KeyParams {
             keyfile: Some(path),
             provider_id: None,
+            key_scheme: provider_types::KeyScheme::Sr25519,
         };
         let err = params.load_seed().unwrap_err();
         assert!(
@@ -394,6 +664,7 @@ mod tests {
         let params = KeyParams {
             keyfile: None,
             provider_id: None,
+            key_scheme: provider_types::KeyScheme::Sr25519,
         };
         assert_eq!(params.load_seed().unwrap(), None);
     }

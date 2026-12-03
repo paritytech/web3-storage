@@ -3,7 +3,7 @@
 //! Checkpoint Manager for automated multi-provider checkpoint coordination.
 //!
 //! This module provides a reusable checkpoint management system that can be
-//! used by any Layer 1 interface (File System, Database, etc.) to handle
+//! used by any client that keeps data in a bucket (file system, database) to handle
 //! the complexity of multi-provider signature collection and checkpoint submission.
 //!
 //! # Example
@@ -28,11 +28,11 @@
 //! # }
 //! ```
 
-use crate::challenger::{ChallengeId, ChallengerClient};
 use crate::checkpoint_persistence::{
     CheckpointPersistence, PersistedCheckpointState, PersistenceConfig, StateBuilder,
 };
-use crate::substrate::SubstrateClient;
+use crate::convert;
+use crate::substrate::{extrinsics, fetch_bucket, SubstrateClient};
 use crate::{ClientError, CommitmentResponse};
 use sp_core::H256;
 use sp_runtime::AccountId32;
@@ -40,8 +40,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use storage_primitives::{BucketId, ChunkLocation};
-use subxt::dynamic::Value;
+use storage_primitives::{BucketId, Commitment};
+use storage_subxt::api;
 use tokio::sync::{mpsc, RwLock};
 
 // ============================================================================
@@ -231,68 +231,35 @@ pub struct CommitmentCollection {
     pub start_seq: u64,
     /// Number of leaves in the MMR.
     pub leaf_count: u64,
-    /// Signatures from agreeing providers: (account_id, signature_bytes).
-    pub signatures: Vec<(AccountId32, Vec<u8>)>,
+    /// Scheme-tagged signatures from agreeing providers.
+    pub signatures: Vec<(AccountId32, sp_runtime::MultiSignature)>,
     /// Providers that agreed on the majority root.
     pub agreeing_providers: Vec<AccountId32>,
     /// Providers with different roots: (account_id, their_root).
     pub disagreeing_providers: Vec<(AccountId32, H256)>,
     /// Providers that couldn't be reached.
     pub unreachable_providers: Vec<AccountId32>,
+    /// The bucket's on-chain snapshot when the responses were collected.
+    pub snapshot: Option<Commitment>,
 }
 
-/// Detected conflict between providers.
-#[derive(Clone, Debug)]
-pub struct ProviderConflict {
-    /// Bucket where conflict was detected.
-    pub bucket_id: BucketId,
-    /// The majority MMR root (what most providers agree on).
-    pub majority_root: H256,
-    /// Number of providers agreeing on majority.
-    pub majority_count: usize,
-    /// Conflicting providers with their different roots.
-    pub conflicts: Vec<ConflictingProvider>,
-    /// When the conflict was detected.
-    pub detected_at: Instant,
-    /// Possible resolution strategy.
-    pub resolution: ConflictResolution,
-}
+impl CommitmentCollection {
+    /// The majority commitment.
+    pub fn commitment(&self) -> Commitment {
+        Commitment {
+            mmr_root: self.mmr_root,
+            start_seq: self.start_seq,
+            leaf_count: self.leaf_count,
+        }
+    }
 
-/// A provider that disagrees with the majority.
-#[derive(Clone, Debug)]
-pub struct ConflictingProvider {
-    /// Provider account ID.
-    pub account_id: AccountId32,
-    /// Their MMR root (different from majority).
-    pub mmr_root: H256,
-    /// Their leaf count.
-    pub leaf_count: u64,
-    /// Whether they're behind (likely sync delay) or divergent (data corruption).
-    pub conflict_type: ConflictType,
-}
-
-/// Type of conflict detected.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ConflictType {
-    /// Provider is behind (lower leaf count) - likely sync delay.
-    SyncDelay { behind_by: u64 },
-    /// Provider has same leaf count but different root - data divergence.
-    DataDivergence,
-    /// Provider is ahead of majority - unusual.
-    Ahead { ahead_by: u64 },
-}
-
-/// Suggested resolution for a conflict.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ConflictResolution {
-    /// Wait for sync and retry.
-    WaitForSync { estimated_blocks: u32 },
-    /// Proceed with majority (above threshold).
-    ProceedWithMajority,
-    /// Manual intervention required.
-    ManualIntervention { reason: String },
-    /// Consider challenging the provider.
-    ConsiderChallenge { provider: AccountId32 },
+    /// Whether the chain accepts the majority commitment as a new snapshot.
+    /// `false` when it covers no leaf beyond the current snapshot.
+    pub fn advances_snapshot(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_none_or(|snapshot| self.commitment().moves_forward_from(snapshot))
+    }
 }
 
 // ============================================================================
@@ -437,7 +404,7 @@ impl CheckpointLoopHandle {
 pub type CheckpointCallback = Arc<dyn Fn(BucketId, &CheckpointResult) + Send + Sync>;
 
 // ============================================================================
-// Phase 3: Metrics & Auto-Challenge Types
+// Metrics Types
 // ============================================================================
 
 /// Metrics for checkpoint operations.
@@ -453,10 +420,6 @@ pub struct CheckpointMetrics {
     pub unreachable_failures: u64,
     /// Checkpoints failed due to transaction errors.
     pub transaction_failures: u64,
-    /// Total conflicts detected.
-    pub conflicts_detected: u64,
-    /// Conflicts where auto-challenge was recommended.
-    pub auto_challenge_recommended: u64,
     /// Total providers queried.
     pub providers_queried: u64,
     /// Successful provider queries.
@@ -493,24 +456,9 @@ impl CheckpointMetrics {
                 // These providers didn't respond
                 self.providers_queried += providers.len() as u64;
             }
-            CheckpointResult::NoProviders => {
-                // No providers configured
-            }
+            CheckpointResult::NoProviders | CheckpointResult::UpToDate => {}
             CheckpointResult::TransactionFailed { .. } => {
                 self.transaction_failures += 1;
-            }
-        }
-    }
-
-    /// Record a conflict detection.
-    pub fn record_conflict(&mut self, conflict: &ProviderConflict) {
-        self.conflicts_detected += 1;
-
-        // Check if auto-challenge is recommended
-        for c in &conflict.conflicts {
-            if matches!(c.conflict_type, ConflictType::DataDivergence) {
-                self.auto_challenge_recommended += 1;
-                break;
             }
         }
     }
@@ -532,115 +480,6 @@ impl CheckpointMetrics {
             self.providers_responded as f64 / self.providers_queried as f64
         }
     }
-}
-
-/// Configuration for automatic challenge submission.
-#[derive(Clone, Debug)]
-pub struct AutoChallengeConfig {
-    /// Whether auto-challenge is enabled.
-    pub enabled: bool,
-    /// Minimum conflict occurrences before challenging.
-    pub min_conflict_count: u32,
-    /// Time to wait for sync before considering challenge.
-    pub sync_wait_duration: Duration,
-    /// Whether to challenge on data divergence (same leaf count, different root).
-    pub challenge_on_divergence: bool,
-}
-
-impl Default for AutoChallengeConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false, // Disabled by default for safety
-            min_conflict_count: 3,
-            sync_wait_duration: Duration::from_secs(60),
-            challenge_on_divergence: true,
-        }
-    }
-}
-
-/// Challenge recommendation from conflict analysis.
-#[derive(Clone, Debug)]
-pub struct ChallengeRecommendation {
-    /// Provider to potentially challenge.
-    pub provider: AccountId32,
-    /// Reason for the recommendation.
-    pub reason: ChallengeReason,
-    /// Confidence level (0.0 - 1.0).
-    pub confidence: f64,
-    /// Number of times this conflict was observed.
-    pub occurrence_count: u32,
-    /// Evidence for the challenge.
-    pub evidence: ChallengeEvidence,
-}
-
-/// Reason for challenge recommendation.
-#[derive(Clone, Debug)]
-pub enum ChallengeReason {
-    /// Same leaf count but different MMR root.
-    DataDivergence {
-        majority_root: H256,
-        provider_root: H256,
-        leaf_count: u64,
-    },
-    /// Provider persistently behind after sync wait.
-    PersistentlySyncing { behind_by: u64, duration: Duration },
-    /// Provider claiming to be ahead of majority.
-    ClaimingAhead {
-        claimed_leaf_count: u64,
-        majority_leaf_count: u64,
-    },
-}
-
-/// Evidence to support a challenge.
-#[derive(Clone, Debug)]
-pub struct ChallengeEvidence {
-    /// Bucket ID where conflict occurred.
-    pub bucket_id: BucketId,
-    /// Majority commitment from agreeing providers.
-    pub majority_commitment: (H256, u64, u64), // (mmr_root, start_seq, leaf_count)
-    /// Signatures from majority providers.
-    pub majority_signatures: Vec<(AccountId32, Vec<u8>)>,
-    /// Provider's commitment that conflicts.
-    pub provider_commitment: Option<(H256, u64, u64)>,
-    /// Timestamps of conflict observations.
-    pub observation_times: Vec<Instant>,
-}
-
-/// Result of executing auto-challenges.
-#[derive(Clone, Debug)]
-pub struct AutoChallengeResult {
-    /// Number of providers analyzed.
-    pub providers_analyzed: usize,
-    /// Challenges successfully submitted.
-    pub challenges_submitted: Vec<SubmittedChallenge>,
-    /// Challenges that failed to submit.
-    pub challenges_failed: Vec<FailedChallenge>,
-    /// Providers skipped (below confidence threshold).
-    pub providers_skipped: usize,
-}
-
-/// A successfully submitted challenge.
-#[derive(Clone, Debug)]
-pub struct SubmittedChallenge {
-    /// The provider challenged.
-    pub provider: AccountId32,
-    /// Challenge ID from the chain.
-    pub challenge_id: ChallengeId,
-    /// Reason for the challenge.
-    pub reason: ChallengeReason,
-    /// Confidence level of the recommendation.
-    pub confidence: f64,
-}
-
-/// A challenge that failed to submit.
-#[derive(Clone, Debug)]
-pub struct FailedChallenge {
-    /// The provider we tried to challenge.
-    pub provider: AccountId32,
-    /// Reason for the challenge attempt.
-    pub reason: ChallengeReason,
-    /// Error message.
-    pub error: String,
 }
 
 /// Result of attempting to submit a checkpoint.
@@ -669,6 +508,10 @@ pub enum CheckpointResult {
     },
     /// No providers found for this bucket.
     NoProviders,
+    /// The providers' commitment covers no leaf beyond the on-chain snapshot,
+    /// so the chain would reject it with `SnapshotNotForward`. Nothing was
+    /// submitted.
+    UpToDate,
     /// Transaction submission failed.
     TransactionFailed {
         /// Error message.
@@ -688,7 +531,6 @@ pub enum CheckpointResult {
 /// - Verifying consensus (majority agreement)
 /// - Submitting checkpoint transactions on-chain
 /// - Tracking provider health over time
-#[allow(clippy::type_complexity)]
 pub struct CheckpointManager {
     /// Configuration.
     config: CheckpointConfig,
@@ -704,10 +546,6 @@ pub struct CheckpointManager {
     health_history: Arc<RwLock<HashMap<AccountId32, ProviderHealthHistory>>>,
     /// Metrics tracking.
     metrics: Arc<RwLock<CheckpointMetrics>>,
-    /// Conflict history for auto-challenge analysis.
-    conflict_history: Arc<RwLock<HashMap<(BucketId, AccountId32), Vec<ProviderConflict>>>>,
-    /// Auto-challenge configuration.
-    auto_challenge_config: AutoChallengeConfig,
 }
 
 /// Cached provider information with TTL.
@@ -733,8 +571,6 @@ impl CheckpointManager {
             provider_cache: Arc::new(RwLock::new(HashMap::new())),
             health_history: Arc::new(RwLock::new(HashMap::new())),
             metrics: Arc::new(RwLock::new(CheckpointMetrics::default())),
-            conflict_history: Arc::new(RwLock::new(HashMap::new())),
-            auto_challenge_config: AutoChallengeConfig::default(),
         })
     }
 
@@ -748,15 +584,7 @@ impl CheckpointManager {
             provider_cache: Arc::new(RwLock::new(HashMap::new())),
             health_history: Arc::new(RwLock::new(HashMap::new())),
             metrics: Arc::new(RwLock::new(CheckpointMetrics::default())),
-            conflict_history: Arc::new(RwLock::new(HashMap::new())),
-            auto_challenge_config: AutoChallengeConfig::default(),
         }
-    }
-
-    /// Configure auto-challenge settings.
-    pub fn with_auto_challenge(mut self, config: AutoChallengeConfig) -> Self {
-        self.auto_challenge_config = config;
-        self
     }
 
     /// Add a provider endpoint for commitment collection.
@@ -798,20 +626,39 @@ impl CheckpointManager {
             }
         }
 
-        // If we have manually configured endpoints, use those
+        // If we have manually configured endpoints, use those. Their accounts
+        // must come from the nodes themselves: the checkpoint extrinsic pairs
+        // each signature with an account and the pallet rejects any signer that
+        // is not in the bucket's snapshot.
         if !self.provider_endpoints.is_empty() {
-            let providers: Vec<ProviderInfo> = self
-                .provider_endpoints
-                .iter()
-                .enumerate()
-                .map(|(i, endpoint)| ProviderInfo {
-                    account_id: AccountId32::new([i as u8; 32]), // Placeholder
-                    endpoint: endpoint.clone(),
-                    public_key: Vec::new(),
-                    last_seen: None,
-                    status: ProviderStatus::Unknown,
-                })
-                .collect();
+            let ids = futures::future::join_all(
+                self.provider_endpoints
+                    .iter()
+                    .map(|endpoint| crate::ProviderClient::fetch_provider_id(endpoint)),
+            )
+            .await;
+
+            let mut providers = Vec::new();
+            for (endpoint, id) in self.provider_endpoints.iter().zip(ids) {
+                match id {
+                    Ok(account_id) => providers.push(ProviderInfo {
+                        account_id,
+                        endpoint: endpoint.clone(),
+                        public_key: Vec::new(),
+                        last_seen: None,
+                        status: ProviderStatus::Unknown,
+                    }),
+                    Err(e) => tracing::warn!(
+                        "Skipping provider {endpoint}: could not read its account from /info: {e}"
+                    ),
+                }
+            }
+
+            if providers.is_empty() {
+                return Err(ClientError::Chain(
+                    "No configured provider endpoint reported a usable account id".to_string(),
+                ));
+            }
 
             // Update cache
             self.update_provider_cache(bucket_id, providers.clone())
@@ -838,37 +685,16 @@ impl CheckpointManager {
         &self,
         bucket_id: BucketId,
     ) -> Result<Vec<ProviderInfo>, ClientError> {
-        use sp_core::twox_128;
+        let at = self.chain_client.at_current_block().await?;
 
-        let api = self.chain_client.api();
+        let bucket = fetch_bucket(&at, bucket_id)
+            .await?
+            .ok_or_else(|| ClientError::Chain(format!("Bucket {bucket_id} not found")))?;
 
-        // Build storage key for Buckets map
-        let pallet_hash = twox_128(b"StorageProvider");
-        let storage_hash = twox_128(b"Buckets");
-        let key_bytes = bucket_id.to_le_bytes();
-        let key_hash = sp_core::blake2_128(&key_bytes);
-
-        let mut bucket_storage_key = Vec::new();
-        bucket_storage_key.extend_from_slice(&pallet_hash);
-        bucket_storage_key.extend_from_slice(&storage_hash);
-        bucket_storage_key.extend_from_slice(&key_hash);
-        bucket_storage_key.extend_from_slice(&key_bytes);
-
-        let at = api
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to get storage: {e}")))?;
-
-        let bucket_bytes = match at.storage().fetch_raw(bucket_storage_key).await {
-            Ok(bytes) => bytes,
-            Err(subxt::error::StorageError::NoValueFound) => {
-                return Err(ClientError::Chain(format!("Bucket {bucket_id} not found")))
-            }
-            Err(e) => return Err(ClientError::Chain(format!("Failed to fetch bucket: {e}"))),
-        };
-
-        // Extract primary_providers from bucket raw bytes
-        let provider_accounts = self.extract_primary_providers_from_raw(&bucket_bytes)?;
+        let provider_accounts: Vec<AccountId32> = convert::unbounded(bucket.primary_providers)
+            .iter()
+            .map(convert::to_sp_account)
+            .collect();
 
         if provider_accounts.is_empty() {
             return Err(ClientError::Chain(format!(
@@ -876,213 +702,46 @@ impl CheckpointManager {
             )));
         }
 
-        // Query each provider for their info
+        // Read every provider at the same block, validating the address once.
+        let entry = at
+            .storage()
+            .entry(api::storage().storage_provider().providers())
+            .map_err(|e| ClientError::Chain(format!("Failed to prepare provider query: {e}")))?;
+
         let mut providers = Vec::new();
         for account_id in provider_accounts {
-            match self.query_provider_info(&account_id).await {
-                Ok(info) => providers.push(info),
-                Err(_e) => {
-                    // Failed to get provider info, include with unknown status
-                    providers.push(ProviderInfo {
-                        account_id,
-                        endpoint: String::new(),
-                        public_key: Vec::new(),
-                        last_seen: None,
-                        status: ProviderStatus::Unknown,
-                    });
+            // A provider that is unreadable or unreachable still belongs in the
+            // list, flagged Unknown, so callers see the full membership.
+            let mut info = ProviderInfo {
+                account_id: account_id.clone(),
+                endpoint: String::new(),
+                public_key: Vec::new(),
+                last_seen: None,
+                status: ProviderStatus::Unknown,
+            };
+
+            if let Ok(Some(value)) = entry
+                .try_fetch((convert::to_subxt_account(&account_id),))
+                .await
+            {
+                if let Ok(registration) = value.decode() {
+                    match Self::parse_multiaddr_to_http(&convert::unbounded(registration.multiaddr))
+                    {
+                        Ok(endpoint) => {
+                            info.endpoint = endpoint;
+                            info.public_key = convert::unbounded(registration.public_key);
+                        }
+                        Err(e) => {
+                            tracing::warn!("Provider {account_id} has an unusable multiaddr: {e}")
+                        }
+                    }
                 }
             }
+
+            providers.push(info);
         }
 
         Ok(providers)
-    }
-
-    /// Query provider info from chain using raw storage.
-    async fn query_provider_info(
-        &self,
-        account_id: &AccountId32,
-    ) -> Result<ProviderInfo, ClientError> {
-        use sp_core::twox_128;
-
-        let api = self.chain_client.api();
-
-        // Build storage key for Providers map
-        let pallet_hash = twox_128(b"StorageProvider");
-        let storage_hash = twox_128(b"Providers");
-        let key_bytes: &[u8] = account_id.as_ref();
-        let key_hash = sp_core::blake2_128(key_bytes);
-
-        let mut provider_storage_key = Vec::new();
-        provider_storage_key.extend_from_slice(&pallet_hash);
-        provider_storage_key.extend_from_slice(&storage_hash);
-        provider_storage_key.extend_from_slice(&key_hash);
-        provider_storage_key.extend_from_slice(key_bytes);
-
-        let at = api
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to get storage: {e}")))?;
-
-        let provider_bytes = match at.storage().fetch_raw(provider_storage_key).await {
-            Ok(bytes) => bytes,
-            Err(subxt::error::StorageError::NoValueFound) => {
-                return Err(ClientError::Chain(format!(
-                    "Provider {account_id:?} not found on chain"
-                )))
-            }
-            Err(e) => return Err(ClientError::Chain(format!("Failed to fetch provider: {e}"))),
-        };
-
-        // Extract multiaddr and public_key from provider raw bytes
-        let (multiaddr_bytes, public_key) =
-            self.extract_provider_fields_from_raw(&provider_bytes)?;
-
-        // Parse multiaddr to HTTP endpoint
-        let endpoint = Self::parse_multiaddr_to_http(&multiaddr_bytes)?;
-
-        Ok(ProviderInfo {
-            account_id: account_id.clone(),
-            endpoint,
-            public_key,
-            last_seen: None,
-            status: ProviderStatus::Unknown,
-        })
-    }
-
-    /// Extract primary_providers from bucket raw bytes.
-    ///
-    /// Uses raw storage fetch and manual SCALE decoding.
-    fn extract_primary_providers_from_raw(
-        &self,
-        raw_bytes: &[u8],
-    ) -> Result<Vec<AccountId32>, ClientError> {
-        // Bucket SCALE structure (simplified):
-        // - members: BoundedVec<Member> - compact length + members
-        // - frozen_start_seq: Option<u64> - 1 byte tag + optional 8 bytes
-        // - min_providers: u32 - 4 bytes
-        // - primary_providers: BoundedVec<AccountId> - compact length + 32-byte AccountIds
-        //
-        // We need to skip to primary_providers and decode the list.
-        // This is complex because Member has variable size.
-        //
-        // For now, we'll scan for a pattern: a compact length followed by 32-byte chunks.
-        // This is a simplified heuristic.
-
-        let mut accounts = Vec::new();
-
-        // Try to find sequences of 32-byte account IDs
-        // Look for patterns where we have compact-encoded length followed by N * 32 bytes
-        if raw_bytes.len() >= 33 {
-            // Try different starting positions to find the primary_providers array
-            for start in 0..raw_bytes.len().saturating_sub(33) {
-                // Check if this looks like a compact-encoded length
-                let (count, offset) = match raw_bytes[start] {
-                    0..=63 => (raw_bytes[start] as usize / 4, 1), // Single byte compact
-                    _ => continue,
-                };
-
-                // Verify we have enough bytes for 'count' account IDs
-                if start + offset + count * 32 <= raw_bytes.len() && count > 0 && count <= 10 {
-                    let mut potential_accounts = Vec::new();
-                    let mut valid = true;
-
-                    for i in 0..count {
-                        let acc_start = start + offset + i * 32;
-                        let acc_end = acc_start + 32;
-                        if acc_end <= raw_bytes.len() {
-                            let mut arr = [0u8; 32];
-                            arr.copy_from_slice(&raw_bytes[acc_start..acc_end]);
-                            // Basic sanity check - account ID shouldn't be all zeros or all 0xFF
-                            if arr != [0u8; 32] && arr != [0xFF; 32] {
-                                potential_accounts.push(AccountId32::from(arr));
-                            } else {
-                                valid = false;
-                                break;
-                            }
-                        }
-                    }
-
-                    if valid && potential_accounts.len() == count {
-                        accounts = potential_accounts;
-                        break;
-                    }
-                }
-            }
-        }
-
-        Ok(accounts)
-    }
-
-    /// Extract multiaddr and public_key from provider raw bytes.
-    fn extract_provider_fields_from_raw(
-        &self,
-        raw_bytes: &[u8],
-    ) -> Result<(Vec<u8>, Vec<u8>), ClientError> {
-        // ProviderInfo SCALE structure:
-        // - multiaddr: BoundedVec<u8> - compact length + bytes
-        // - public_key: BoundedVec<u8> - compact length + bytes
-        // - stake: u128 - 16 bytes
-        // - ...
-        //
-        // multiaddr is the first field, so we can decode it directly.
-
-        if raw_bytes.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
-        }
-
-        // Decode multiaddr (first field)
-        let (multiaddr, multiaddr_end) = self.decode_bounded_vec(raw_bytes, 0)?;
-
-        // Decode public_key (second field)
-        let (public_key, _) = self.decode_bounded_vec(raw_bytes, multiaddr_end)?;
-
-        Ok((multiaddr, public_key))
-    }
-
-    /// Decode a compact-prefixed bounded vec from raw bytes.
-    fn decode_bounded_vec(
-        &self,
-        bytes: &[u8],
-        start: usize,
-    ) -> Result<(Vec<u8>, usize), ClientError> {
-        if start >= bytes.len() {
-            return Ok((Vec::new(), start));
-        }
-
-        // Read compact length
-        let first_byte = bytes[start];
-        let (length, header_size) = match first_byte & 0b11 {
-            0b00 => ((first_byte >> 2) as usize, 1),
-            0b01 => {
-                if start + 2 > bytes.len() {
-                    return Ok((Vec::new(), start));
-                }
-                let val = u16::from_le_bytes([bytes[start], bytes[start + 1]]);
-                ((val >> 2) as usize, 2)
-            }
-            0b10 => {
-                if start + 4 > bytes.len() {
-                    return Ok((Vec::new(), start));
-                }
-                let val = u32::from_le_bytes([
-                    bytes[start],
-                    bytes[start + 1],
-                    bytes[start + 2],
-                    bytes[start + 3],
-                ]);
-                ((val >> 2) as usize, 4)
-            }
-            _ => return Ok((Vec::new(), start)), // Big integer mode not supported
-        };
-
-        let data_start = start + header_size;
-        let data_end = data_start + length;
-
-        if data_end > bytes.len() {
-            return Ok((Vec::new(), start));
-        }
-
-        Ok((bytes[data_start..data_end].to_vec(), data_end))
     }
 
     /// Parse a libp2p multiaddr to an HTTP(S) base URL.
@@ -1194,7 +853,9 @@ impl CheckpointManager {
 
     /// Collect commitments from all providers for a bucket.
     ///
-    /// This queries all providers in parallel and categorizes results.
+    /// Responses that cannot be part of a checkpoint (unusable signature,
+    /// unparsable root, a range that regresses below the on-chain snapshot)
+    /// are dropped rather than allowed to spoil the batch.
     pub async fn collect_commitments(
         &self,
         bucket_id: BucketId,
@@ -1208,31 +869,46 @@ impl CheckpointManager {
             )));
         }
 
+        let at = self
+            .chain_client
+            .api()
+            .at_current_block()
+            .await
+            .map_err(|e| ClientError::Chain(format!("Failed to read chain state: {e}")))?;
+        let snapshot = Self::snapshot(&at, bucket_id).await?;
+
         // Query all providers in parallel
-        let futures: Vec<_> = providers
+        let provider_commitment_futures: Vec<_> = providers
             .iter()
             .map(|p| self.query_provider_commitment(p, bucket_id))
             .collect();
 
-        let results = futures::future::join_all(futures).await;
+        let provider_commitment_results =
+            futures::future::join_all(provider_commitment_futures).await;
 
-        // Categorize results by MMR root
+        // Categorize results by MMR root, keeping only usable responses
         let mut commitments_by_root: HashMap<H256, Vec<(AccountId32, CommitmentResponse)>> =
             HashMap::new();
         let mut unreachable = Vec::new();
 
-        for (provider, result) in providers.iter().zip(results) {
-            match result {
-                Ok(commitment) => {
-                    let mmr_root = self.parse_h256(&commitment.mmr_root)?;
-                    commitments_by_root
-                        .entry(mmr_root)
-                        .or_default()
-                        .push((provider.account_id.clone(), commitment));
-                }
-                Err(_) => {
-                    unreachable.push(provider.account_id.clone());
-                }
+        for (provider, provider_commitment_result) in
+            providers.iter().zip(provider_commitment_results)
+        {
+            let account = provider.account_id.clone();
+            let Ok(commitment) = provider_commitment_result else {
+                unreachable.push(account);
+                continue;
+            };
+
+            if Self::commitment_within_floor(bucket_id, &account, &commitment, snapshot.as_ref()) {
+                commitments_by_root
+                    .entry(commitment.mmr_root)
+                    .or_default()
+                    .push((account, commitment));
+            } else {
+                // An unusable response is no better than no response: the
+                // provider contributes nothing this round.
+                unreachable.push(account);
             }
         }
 
@@ -1255,20 +931,14 @@ impl CheckpointManager {
             })
             .collect();
 
-        // Extract signature bytes from agreeing providers
         let signatures: Vec<_> = agreeing
             .iter()
-            .map(|(id, c)| {
-                let sig_bytes = self
-                    .decode_signature(&c.provider_signature)
-                    .unwrap_or_default();
-                (id.clone(), sig_bytes)
-            })
+            .map(|(id, valid)| (id.clone(), valid.provider_signature.clone()))
             .collect();
 
         let (start_seq, leaf_count) = agreeing
             .first()
-            .map(|(_, c)| (c.start_seq, c.leaf_count))
+            .map(|(_, valid)| (valid.start_seq, valid.leaf_count))
             .unwrap_or((0, 0));
 
         Ok(CommitmentCollection {
@@ -1280,7 +950,63 @@ impl CheckpointManager {
             agreeing_providers: agreeing.iter().map(|(id, _)| id.clone()).collect(),
             disagreeing_providers: disagreeing,
             unreachable_providers: unreachable,
+            snapshot,
         })
+    }
+
+    /// The bucket's on-chain snapshot, if any.
+    async fn snapshot<C>(
+        at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
+        bucket_id: BucketId,
+    ) -> Result<Option<Commitment>, ClientError>
+    where
+        C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
+    {
+        let Some(bucket) = fetch_bucket(at, bucket_id).await? else {
+            return Ok(None);
+        };
+
+        Ok(bucket
+            .snapshot
+            .map(|s| convert::to_sp_commitment(&s.commitment)))
+    }
+
+    /// Whether a provider response may take part in a checkpoint: `false`
+    /// (with a warning) when its range sits behind the on-chain snapshot. A
+    /// response with the snapshot's range is usable: it makes the result
+    /// `UpToDate`, not a failure.
+    ///
+    /// Root and signature arrived already typed — an undecodable value fails
+    /// the provider's HTTP round at deserialization — so this floor check is
+    /// the only rejection left before consensus.
+    fn commitment_within_floor(
+        bucket_id: BucketId,
+        account: &AccountId32,
+        commitment: &CommitmentResponse,
+        snapshot: Option<&Commitment>,
+    ) -> bool {
+        let Some(snapshot) = snapshot else {
+            return true;
+        };
+        let reported = Commitment {
+            mmr_root: commitment.mmr_root,
+            start_seq: commitment.start_seq,
+            leaf_count: commitment.leaf_count,
+        };
+        let same_range =
+            reported.start_seq == snapshot.start_seq && reported.leaf_count == snapshot.leaf_count;
+        if reported.moves_forward_from(snapshot) || same_range {
+            return true;
+        }
+        tracing::warn!(
+            "Bucket {bucket_id}: provider {account} reported range (start_seq={}, \
+             leaf_count={}) behind the on-chain snapshot (start_seq={}, leaf_count={})",
+            reported.start_seq,
+            reported.leaf_count,
+            snapshot.start_seq,
+            snapshot.leaf_count
+        );
+        false
     }
 
     /// Query a single provider for their commitment with health tracking.
@@ -1296,10 +1022,16 @@ impl CheckpointManager {
         loop {
             let url = format!("{}/commitment?bucket_id={}", provider.endpoint, bucket_id);
 
-            let result = tokio::time::timeout(self.config.provider_timeout, async {
-                self.http_client.get(&url).send().await
-            })
-            .await;
+            // `GET /commitment` is Reader-gated on private buckets; sign when
+            // a signer is configured (public buckets serve it anonymously, so
+            // a signer-less manager still works there). Rebuilt per attempt so
+            // the timestamp stays inside the provider's skew window.
+            let mut req = self.http_client.get(&url);
+            if let Ok(signer) = self.chain_client.signer() {
+                req = req.header("Authorization", signer.auth_header("GET", bucket_id));
+            }
+
+            let result = tokio::time::timeout(self.config.provider_timeout, req.send()).await;
 
             match result {
                 Ok(Ok(response)) => {
@@ -1324,16 +1056,19 @@ impl CheckpointManager {
                             }
                         }
                     } else {
-                        let error = format!("Provider returned status {}", response.status());
+                        let error = ClientError::HttpStatus {
+                            request: "GET /commitment",
+                            status: response.status().as_u16(),
+                        };
                         if retries < self.config.max_retries {
                             retries += 1;
                             tokio::time::sleep(delay).await;
                             delay *= 2;
                             continue;
                         }
-                        self.record_provider_failure(&provider.account_id, error.clone())
+                        self.record_provider_failure(&provider.account_id, error.to_string())
                             .await;
-                        return Err(ClientError::Api(error));
+                        return Err(error);
                     }
                 }
                 Ok(Err(e)) => {
@@ -1343,10 +1078,10 @@ impl CheckpointManager {
                         delay *= 2;
                         continue;
                     }
-                    let error = format!("Request failed: {e}");
-                    self.record_provider_failure(&provider.account_id, error.clone())
+                    let error = ClientError::Http(e);
+                    self.record_provider_failure(&provider.account_id, error.to_string())
                         .await;
-                    return Err(ClientError::Api(error));
+                    return Err(error);
                 }
                 Err(_) => {
                     if retries < self.config.max_retries {
@@ -1355,10 +1090,13 @@ impl CheckpointManager {
                         delay *= 2;
                         continue;
                     }
-                    let error = "Request timeout".to_string();
-                    self.record_provider_failure(&provider.account_id, error.clone())
+                    let error = ClientError::ProviderUnavailable(format!(
+                        "{} did not answer GET /commitment within {:?}",
+                        provider.endpoint, self.config.provider_timeout
+                    ));
+                    self.record_provider_failure(&provider.account_id, error.to_string())
                         .await;
-                    return Err(ClientError::Api(error));
+                    return Err(error);
                 }
             }
         }
@@ -1410,6 +1148,10 @@ impl CheckpointManager {
             };
         }
 
+        if !collection.advances_snapshot() {
+            return CheckpointResult::UpToDate;
+        }
+
         // Submit on-chain
         match self.submit_commitment_onchain(&collection).await {
             Ok(block_hash) => CheckpointResult::Submitted {
@@ -1422,61 +1164,25 @@ impl CheckpointManager {
         }
     }
 
-    /// Submit the commitment transaction on-chain.
+    /// Submit the commitment transaction on-chain via the `checkpoint`
+    /// extrinsic.
+    ///
+    /// Providers excluded from this batch can be appended later via the
+    /// pallet's `extend_checkpoint`, which verifies late signatures against the
+    /// payload reconstructed from the stored snapshot's commitment (this SDK
+    /// does not expose that extrinsic yet).
     async fn submit_commitment_onchain(
         &self,
         collection: &CommitmentCollection,
     ) -> Result<H256, ClientError> {
-        let api = self.chain_client.api();
-        let signer = self.chain_client.signer()?;
-
-        // Build signatures array for the extrinsic
-        // Format: Vec<(AccountId, MultiSignature)>
-        let signatures_value: Vec<Value> = collection
-            .signatures
-            .iter()
-            .map(|(account_id, sig_bytes)| {
-                // Create tuple (AccountId, MultiSignature)
-                Value::unnamed_composite(vec![
-                    Value::from_bytes(account_id.as_ref() as &[u8]),
-                    // MultiSignature::Sr25519(Signature)
-                    Value::unnamed_variant("Sr25519", vec![Value::from_bytes(sig_bytes)]),
-                ])
-            })
-            .collect();
-
-        // Build the extrinsic
-        let tx = subxt::dynamic::tx(
-            "StorageProvider",
-            "submit_commitment",
-            vec![
-                // bucket_id: u64
-                Value::u128(collection.bucket_id as u128),
-                // mmr_root: H256
-                Value::from_bytes(collection.mmr_root.as_bytes()),
-                // start_seq: u64
-                Value::u128(collection.start_seq as u128),
-                // leaf_count: u64
-                Value::u128(collection.leaf_count as u128),
-                // signatures: Vec<(AccountId, MultiSignature)>
-                Value::unnamed_composite(signatures_value),
-            ],
+        let tx = extrinsics::checkpoint(
+            collection.bucket_id,
+            collection.commitment(),
+            &collection.signatures,
         );
 
         // Submit and wait for finalization
-        let tx_progress = api
-            .at_current_block()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit: {e}")))?
-            .transactions()
-            .sign_and_submit_then_watch_default(&tx, signer)
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to submit: {e}")))?;
-
-        let _events = tx_progress
-            .wait_for_finalized_success()
-            .await
-            .map_err(|e| ClientError::Chain(format!("Transaction failed: {e}")))?;
+        self.chain_client.submit(&tx).await?;
 
         // Return a success hash (we can't easily get block hash from events in this subxt version)
         Ok(collection.mmr_root)
@@ -1485,26 +1191,6 @@ impl CheckpointManager {
     // ========================================================================
     // Helpers
     // ========================================================================
-
-    /// Parse a hex string to H256.
-    fn parse_h256(&self, hex_str: &str) -> Result<H256, ClientError> {
-        let s = hex_str.strip_prefix("0x").unwrap_or(hex_str);
-        let bytes = hex::decode(s).map_err(|e| ClientError::Serialization(e.to_string()))?;
-        if bytes.len() != 32 {
-            return Err(ClientError::Serialization(
-                "Invalid H256 length".to_string(),
-            ));
-        }
-        let mut arr = [0u8; 32];
-        arr.copy_from_slice(&bytes);
-        Ok(H256::from(arr))
-    }
-
-    /// Decode a hex signature string to bytes.
-    fn decode_signature(&self, sig_str: &str) -> Result<Vec<u8>, ClientError> {
-        let s = sig_str.strip_prefix("0x").unwrap_or(sig_str);
-        hex::decode(s).map_err(|e| ClientError::Serialization(e.to_string()))
-    }
 
     /// Invalidate the provider cache for a bucket.
     pub async fn invalidate_cache(&self, bucket_id: BucketId) {
@@ -1555,115 +1241,30 @@ impl CheckpointManager {
                 Ok(())
             }
             Ok(Ok(response)) => {
-                let error = format!("Health check returned {}", response.status());
-                self.record_provider_failure(&provider.account_id, error.clone())
+                let error = ClientError::HttpStatus {
+                    request: "GET /health",
+                    status: response.status().as_u16(),
+                };
+                self.record_provider_failure(&provider.account_id, error.to_string())
                     .await;
-                Err(ClientError::Api(error))
+                Err(error)
             }
             Ok(Err(e)) => {
-                let error = format!("Health check failed: {e}");
-                self.record_provider_failure(&provider.account_id, error.clone())
+                let error = ClientError::Http(e);
+                self.record_provider_failure(&provider.account_id, error.to_string())
                     .await;
-                Err(ClientError::Api(error))
+                Err(error)
             }
             Err(_) => {
-                let error = "Health check timeout".to_string();
-                self.record_provider_failure(&provider.account_id, error.clone())
+                let error = ClientError::ProviderUnavailable(format!(
+                    "{} did not answer GET /health within 5s",
+                    provider.endpoint
+                ));
+                self.record_provider_failure(&provider.account_id, error.to_string())
                     .await;
-                Err(ClientError::Api(error))
+                Err(error)
             }
         }
-    }
-
-    // ========================================================================
-    // Conflict Detection
-    // ========================================================================
-
-    /// Analyze a commitment collection for conflicts.
-    ///
-    /// Returns Some(ProviderConflict) if any providers disagree with the majority.
-    pub fn analyze_conflicts(&self, collection: &CommitmentCollection) -> Option<ProviderConflict> {
-        if collection.disagreeing_providers.is_empty() {
-            return None;
-        }
-
-        let _majority_leaf_count = collection.leaf_count;
-        let mut conflicts = Vec::new();
-
-        for (account_id, their_root) in &collection.disagreeing_providers {
-            // Determine conflict type
-            // Note: We don't have their leaf_count directly, so we make assumptions
-            // In a full implementation, we'd query each provider for full commitment
-            let conflict_type = if their_root == &collection.mmr_root {
-                // Same root - shouldn't be in disagreeing list
-                continue;
-            } else {
-                // Different root - assume data divergence for now
-                // A full implementation would compare leaf counts
-                ConflictType::DataDivergence
-            };
-
-            conflicts.push(ConflictingProvider {
-                account_id: account_id.clone(),
-                mmr_root: *their_root,
-                leaf_count: 0, // Unknown without additional query
-                conflict_type,
-            });
-        }
-
-        if conflicts.is_empty() {
-            return None;
-        }
-
-        // Determine resolution strategy
-        let total_providers = collection.agreeing_providers.len()
-            + collection.disagreeing_providers.len()
-            + collection.unreachable_providers.len();
-
-        let majority_percentage =
-            collection.agreeing_providers.len() as f64 / total_providers as f64 * 100.0;
-
-        let resolution = if majority_percentage >= self.config.consensus_threshold_percent as f64 {
-            ConflictResolution::ProceedWithMajority
-        } else if conflicts
-            .iter()
-            .all(|c| matches!(c.conflict_type, ConflictType::SyncDelay { .. }))
-        {
-            ConflictResolution::WaitForSync {
-                estimated_blocks: 10, // Estimate
-            }
-        } else if conflicts.len() == 1 {
-            ConflictResolution::ConsiderChallenge {
-                provider: conflicts[0].account_id.clone(),
-            }
-        } else {
-            ConflictResolution::ManualIntervention {
-                reason: format!(
-                    "{} providers disagree, only {:.0}% consensus",
-                    conflicts.len(),
-                    majority_percentage
-                ),
-            }
-        };
-
-        Some(ProviderConflict {
-            bucket_id: collection.bucket_id,
-            majority_root: collection.mmr_root,
-            majority_count: collection.agreeing_providers.len(),
-            conflicts,
-            detected_at: Instant::now(),
-            resolution,
-        })
-    }
-
-    /// Collect commitments and return any detected conflicts.
-    pub async fn collect_commitments_with_conflicts(
-        &self,
-        bucket_id: BucketId,
-    ) -> Result<(CommitmentCollection, Option<ProviderConflict>), ClientError> {
-        let collection = self.collect_commitments(bucket_id).await?;
-        let conflict = self.analyze_conflicts(&collection);
-        Ok((collection, conflict))
     }
 
     // ========================================================================
@@ -1776,374 +1377,6 @@ impl CheckpointManager {
             .write()
             .await
             .record_attempt(result, duration_ms);
-    }
-
-    /// Record a conflict in metrics and history.
-    ///
-    /// Called when a conflict is detected. Stores the conflict for
-    /// auto-challenge analysis and updates metrics.
-    pub async fn record_conflict(&self, bucket_id: BucketId, conflict: &ProviderConflict) {
-        // Update metrics
-        self.metrics.write().await.record_conflict(conflict);
-
-        // Store in conflict history for auto-challenge analysis
-        let mut history = self.conflict_history.write().await;
-        for conflicting in &conflict.conflicts {
-            let key = (bucket_id, conflicting.account_id.clone());
-            history
-                .entry(key)
-                .or_insert_with(Vec::new)
-                .push(conflict.clone());
-        }
-    }
-
-    // ========================================================================
-    // Auto-Challenge Analysis (Phase 3)
-    // ========================================================================
-
-    /// Analyze conflict history and generate challenge recommendations.
-    ///
-    /// Returns a list of providers that should potentially be challenged
-    /// based on repeated conflicts and the configured auto-challenge settings.
-    pub async fn analyze_challenge_candidates(
-        &self,
-        bucket_id: BucketId,
-    ) -> Vec<ChallengeRecommendation> {
-        let history = self.conflict_history.read().await;
-        let mut recommendations = Vec::new();
-
-        // Get all conflicts for this bucket
-        let bucket_conflicts: Vec<_> = history
-            .iter()
-            .filter(|((bid, _), _)| *bid == bucket_id)
-            .collect();
-
-        for ((_, provider), conflicts) in bucket_conflicts {
-            // Check if enough conflicts to consider challenge
-            if conflicts.len() < self.auto_challenge_config.min_conflict_count as usize {
-                continue;
-            }
-
-            // Analyze conflict types
-            let divergence_count = conflicts
-                .iter()
-                .flat_map(|c| &c.conflicts)
-                .filter(|c| c.account_id == *provider)
-                .filter(|c| matches!(c.conflict_type, ConflictType::DataDivergence))
-                .count();
-
-            let sync_delay_count = conflicts
-                .iter()
-                .flat_map(|c| &c.conflicts)
-                .filter(|c| c.account_id == *provider)
-                .filter(|c| matches!(c.conflict_type, ConflictType::SyncDelay { .. }))
-                .count();
-
-            // Generate recommendation based on conflict patterns
-            if self.auto_challenge_config.challenge_on_divergence && divergence_count > 0 {
-                // Data divergence - high confidence recommendation
-                if let Some(latest_conflict) = conflicts.last() {
-                    if let Some(provider_conflict) = latest_conflict
-                        .conflicts
-                        .iter()
-                        .find(|c| c.account_id == *provider)
-                    {
-                        recommendations.push(ChallengeRecommendation {
-                            provider: provider.clone(),
-                            reason: ChallengeReason::DataDivergence {
-                                majority_root: latest_conflict.majority_root,
-                                provider_root: provider_conflict.mmr_root,
-                                leaf_count: provider_conflict.leaf_count,
-                            },
-                            confidence: 0.9, // High confidence for data divergence
-                            occurrence_count: divergence_count as u32,
-                            evidence: ChallengeEvidence {
-                                bucket_id,
-                                majority_commitment: (
-                                    latest_conflict.majority_root,
-                                    0, // start_seq not tracked in conflict
-                                    provider_conflict.leaf_count,
-                                ),
-                                majority_signatures: Vec::new(), // Would need to be collected
-                                provider_commitment: Some((
-                                    provider_conflict.mmr_root,
-                                    0,
-                                    provider_conflict.leaf_count,
-                                )),
-                                observation_times: conflicts
-                                    .iter()
-                                    .map(|c| c.detected_at)
-                                    .collect(),
-                            },
-                        });
-                    }
-                }
-            } else if sync_delay_count as u32 >= self.auto_challenge_config.min_conflict_count * 2 {
-                // Persistently syncing - lower confidence
-                if let Some(latest_conflict) = conflicts.last() {
-                    if let Some(provider_conflict) = latest_conflict
-                        .conflicts
-                        .iter()
-                        .find(|c| c.account_id == *provider)
-                    {
-                        if let ConflictType::SyncDelay { behind_by } =
-                            provider_conflict.conflict_type
-                        {
-                            let first_seen = conflicts
-                                .first()
-                                .map(|c| c.detected_at)
-                                .unwrap_or_else(Instant::now);
-                            let duration = first_seen.elapsed();
-
-                            if duration >= self.auto_challenge_config.sync_wait_duration {
-                                recommendations.push(ChallengeRecommendation {
-                                    provider: provider.clone(),
-                                    reason: ChallengeReason::PersistentlySyncing {
-                                        behind_by,
-                                        duration,
-                                    },
-                                    confidence: 0.5, // Lower confidence for sync issues
-                                    occurrence_count: sync_delay_count as u32,
-                                    evidence: ChallengeEvidence {
-                                        bucket_id,
-                                        majority_commitment: (
-                                            latest_conflict.majority_root,
-                                            0,
-                                            provider_conflict.leaf_count + behind_by,
-                                        ),
-                                        majority_signatures: Vec::new(),
-                                        provider_commitment: Some((
-                                            provider_conflict.mmr_root,
-                                            0,
-                                            provider_conflict.leaf_count,
-                                        )),
-                                        observation_times: conflicts
-                                            .iter()
-                                            .map(|c| c.detected_at)
-                                            .collect(),
-                                    },
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Sort by confidence (highest first)
-        recommendations.sort_by(|a, b| {
-            b.confidence
-                .partial_cmp(&a.confidence)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-
-        recommendations
-    }
-
-    /// Check if auto-challenge is enabled.
-    pub fn is_auto_challenge_enabled(&self) -> bool {
-        self.auto_challenge_config.enabled
-    }
-
-    /// Get auto-challenge configuration.
-    pub fn auto_challenge_config(&self) -> &AutoChallengeConfig {
-        &self.auto_challenge_config
-    }
-
-    /// Clear conflict history for a bucket.
-    pub async fn clear_conflict_history(&self, bucket_id: BucketId) {
-        let mut history = self.conflict_history.write().await;
-        history.retain(|(bid, _), _| *bid != bucket_id);
-    }
-
-    /// Get conflict count for a specific provider in a bucket.
-    pub async fn get_conflict_count(&self, bucket_id: BucketId, provider: &AccountId32) -> usize {
-        let history = self.conflict_history.read().await;
-        history
-            .get(&(bucket_id, provider.clone()))
-            .map(|v| v.len())
-            .unwrap_or(0)
-    }
-
-    // ========================================================================
-    // Auto-Challenge Execution
-    // ========================================================================
-
-    /// Execute auto-challenges for a bucket based on conflict analysis.
-    ///
-    /// This method:
-    /// 1. Analyzes conflict history to find providers to challenge
-    /// 2. Filters by confidence threshold
-    /// 3. Submits challenges on-chain using the provided ChallengerClient
-    /// 4. Updates metrics and clears conflict history for challenged providers
-    ///
-    /// # Arguments
-    ///
-    /// * `bucket_id` - The bucket to check for conflicts
-    /// * `challenger` - A connected ChallengerClient for submitting challenges
-    /// * `min_confidence` - Minimum confidence threshold (0.0 - 1.0)
-    ///
-    /// # Returns
-    ///
-    /// `AutoChallengeResult` with details of submitted and failed challenges.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// // Setup challenger client
-    /// let mut challenger = ChallengerClient::with_defaults(Signer::from_seed("//Alice")?)?;
-    /// challenger.connect().await?;
-    ///
-    /// // Execute auto-challenges
-    /// let result = manager.execute_auto_challenges(bucket_id, &challenger, 0.7).await?;
-    /// println!("Submitted {} challenges", result.challenges_submitted.len());
-    /// ```
-    pub async fn execute_auto_challenges(
-        &self,
-        bucket_id: BucketId,
-        challenger: &ChallengerClient,
-        min_confidence: f64,
-    ) -> Result<AutoChallengeResult, ClientError> {
-        // Check if auto-challenge is enabled
-        if !self.auto_challenge_config.enabled {
-            return Err(ClientError::Config(
-                "Auto-challenge is not enabled. Use with_auto_challenge() to enable.".to_string(),
-            ));
-        }
-
-        // Get challenge recommendations
-        let recommendations = self.analyze_challenge_candidates(bucket_id).await;
-
-        let mut result = AutoChallengeResult {
-            providers_analyzed: recommendations.len(),
-            challenges_submitted: Vec::new(),
-            challenges_failed: Vec::new(),
-            providers_skipped: 0,
-        };
-
-        for recommendation in recommendations {
-            // Skip if below confidence threshold
-            if recommendation.confidence < min_confidence {
-                result.providers_skipped += 1;
-                continue;
-            }
-
-            // Determine leaf_index and chunk_index based on challenge reason
-            let (leaf_index, chunk_index) = match &recommendation.reason {
-                ChallengeReason::DataDivergence { leaf_count, .. } => {
-                    // Challenge a random leaf within the divergent range
-                    // For simplicity, pick the last leaf and first chunk
-                    (leaf_count.saturating_sub(1), 0u64)
-                }
-                ChallengeReason::PersistentlySyncing { behind_by, .. } => {
-                    // Challenge at the point where they fell behind
-                    let majority_count = recommendation.evidence.majority_commitment.2;
-                    (majority_count.saturating_sub(*behind_by), 0u64)
-                }
-                ChallengeReason::ClaimingAhead {
-                    majority_leaf_count,
-                    ..
-                } => {
-                    // Challenge at the majority's edge
-                    (majority_leaf_count.saturating_sub(1), 0u64)
-                }
-            };
-
-            // Convert AccountId32 to SS58 string
-            let provider_ss58 = format!("{}", recommendation.provider);
-
-            // Submit the challenge
-            match challenger
-                .challenge_checkpoint(
-                    bucket_id,
-                    provider_ss58,
-                    ChunkLocation {
-                        leaf_index,
-                        chunk_index,
-                    },
-                )
-                .await
-            {
-                Ok(challenge_id) => {
-                    tracing::info!(
-                        "Auto-challenge submitted for provider {:?} on bucket {} (confidence: {:.2})",
-                        recommendation.provider,
-                        bucket_id,
-                        recommendation.confidence
-                    );
-
-                    result.challenges_submitted.push(SubmittedChallenge {
-                        provider: recommendation.provider.clone(),
-                        challenge_id,
-                        reason: recommendation.reason.clone(),
-                        confidence: recommendation.confidence,
-                    });
-
-                    // Clear conflict history for this provider since we've challenged them
-                    let mut history = self.conflict_history.write().await;
-                    history.remove(&(bucket_id, recommendation.provider.clone()));
-
-                    // Update metrics
-                    let mut metrics = self.metrics.write().await;
-                    metrics.auto_challenge_recommended += 1;
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to submit auto-challenge for provider {:?}: {}",
-                        recommendation.provider,
-                        e
-                    );
-
-                    result.challenges_failed.push(FailedChallenge {
-                        provider: recommendation.provider,
-                        reason: recommendation.reason,
-                        error: e.to_string(),
-                    });
-                }
-            }
-        }
-
-        Ok(result)
-    }
-
-    /// Execute auto-challenges for all buckets with tracked conflicts.
-    ///
-    /// This is a convenience method that iterates over all buckets with
-    /// recorded conflicts and executes auto-challenges for each.
-    pub async fn execute_all_auto_challenges(
-        &self,
-        challenger: &ChallengerClient,
-        min_confidence: f64,
-    ) -> Result<Vec<(BucketId, AutoChallengeResult)>, ClientError> {
-        // Get all bucket IDs with conflicts
-        let bucket_ids: Vec<BucketId> = {
-            let history = self.conflict_history.read().await;
-            history
-                .keys()
-                .map(|(bid, _)| *bid)
-                .collect::<std::collections::HashSet<_>>()
-                .into_iter()
-                .collect()
-        };
-
-        let mut results = Vec::new();
-        for bucket_id in bucket_ids {
-            match self
-                .execute_auto_challenges(bucket_id, challenger, min_confidence)
-                .await
-            {
-                Ok(result) => results.push((bucket_id, result)),
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to execute auto-challenges for bucket {}: {}",
-                        bucket_id,
-                        e
-                    );
-                }
-            }
-        }
-
-        Ok(results)
     }
 
     // ========================================================================
@@ -2319,7 +1552,7 @@ impl CheckpointManager {
         status.last_result = Some(result.clone());
 
         match &result {
-            CheckpointResult::Submitted { .. } => {
+            CheckpointResult::Submitted { .. } | CheckpointResult::UpToDate => {
                 status.dirty = false;
                 status.consecutive_failures = 0;
             }
@@ -2350,7 +1583,7 @@ impl CheckpointManager {
 
     /// Save the current state to a persistence file.
     ///
-    /// This saves metrics, provider health history, and conflict history
+    /// This saves metrics and provider health history
     /// so they can be restored after a restart.
     ///
     /// # Example
@@ -2374,7 +1607,7 @@ impl CheckpointManager {
 
     /// Restore state from a persistence file.
     ///
-    /// This restores metrics, provider health history, and conflict history
+    /// This restores metrics and provider health history
     /// from a previous session.
     ///
     /// # Example
@@ -2453,23 +1686,6 @@ impl CheckpointManager {
         provider: &AccountId32,
     ) -> Option<ProviderHealthHistory> {
         self.health_history.read().await.get(provider).cloned()
-    }
-
-    /// Clear all conflict history for all buckets.
-    ///
-    /// Useful after resolving conflicts or starting fresh.
-    pub async fn clear_all_conflict_history(&self) {
-        self.conflict_history.write().await.clear();
-    }
-
-    /// Get the total number of recorded conflicts for a bucket across all providers.
-    pub async fn get_bucket_conflict_count(&self, bucket_id: BucketId) -> usize {
-        let history = self.conflict_history.read().await;
-        history
-            .iter()
-            .filter(|((bid, _), _)| *bid == bucket_id)
-            .map(|(_, conflicts)| conflicts.len())
-            .sum()
     }
 }
 
@@ -2751,55 +1967,6 @@ mod tests {
     }
 
     // ========================================================================
-    // ConflictType Tests
-    // ========================================================================
-
-    #[test]
-    fn test_conflict_type_equality() {
-        assert_eq!(ConflictType::DataDivergence, ConflictType::DataDivergence);
-        assert_eq!(
-            ConflictType::SyncDelay { behind_by: 5 },
-            ConflictType::SyncDelay { behind_by: 5 }
-        );
-        assert_eq!(
-            ConflictType::Ahead { ahead_by: 3 },
-            ConflictType::Ahead { ahead_by: 3 }
-        );
-        assert_ne!(
-            ConflictType::SyncDelay { behind_by: 5 },
-            ConflictType::SyncDelay { behind_by: 10 }
-        );
-    }
-
-    // ========================================================================
-    // ConflictResolution Tests
-    // ========================================================================
-
-    #[test]
-    fn test_conflict_resolution_equality() {
-        assert_eq!(
-            ConflictResolution::ProceedWithMajority,
-            ConflictResolution::ProceedWithMajority
-        );
-        assert_eq!(
-            ConflictResolution::WaitForSync {
-                estimated_blocks: 10
-            },
-            ConflictResolution::WaitForSync {
-                estimated_blocks: 10
-            }
-        );
-
-        let account = AccountId32::new([1u8; 32]);
-        assert_eq!(
-            ConflictResolution::ConsiderChallenge {
-                provider: account.clone()
-            },
-            ConflictResolution::ConsiderChallenge { provider: account }
-        );
-    }
-
-    // ========================================================================
     // CommitmentCollection Tests
     // ========================================================================
 
@@ -2814,6 +1981,7 @@ mod tests {
             agreeing_providers: vec![],
             disagreeing_providers: vec![],
             unreachable_providers: vec![],
+            snapshot: None,
         };
 
         let cloned = collection.clone();
@@ -2821,9 +1989,121 @@ mod tests {
         assert_eq!(cloned.leaf_count, 10);
     }
 
-    // ========================================================================
-    // ProviderInfo Tests
-    // ========================================================================
+    fn test_mmr_root() -> H256 {
+        H256::from([7u8; 32])
+    }
+
+    fn valid_signature() -> sp_runtime::MultiSignature {
+        sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from([9u8; 64]))
+    }
+
+    fn snapshot(start_seq: u64, leaf_count: u64) -> Commitment {
+        Commitment {
+            mmr_root: H256::from([3u8; 32]),
+            start_seq,
+            leaf_count,
+        }
+    }
+
+    fn collection(
+        start_seq: u64,
+        leaf_count: u64,
+        snapshot: Option<Commitment>,
+    ) -> CommitmentCollection {
+        CommitmentCollection {
+            bucket_id: 1,
+            mmr_root: test_mmr_root(),
+            start_seq,
+            leaf_count,
+            signatures: vec![],
+            agreeing_providers: vec![],
+            disagreeing_providers: vec![],
+            unreachable_providers: vec![],
+            snapshot,
+        }
+    }
+
+    #[test]
+    fn advances_snapshot_follows_the_chain_rule() {
+        // The chain rejects a checkpoint that does not move the bucket
+        // forward (`SnapshotNotForward`); submitting one only pays a fee.
+        assert!(collection(5, 10, None).advances_snapshot());
+        assert!(collection(5, 11, Some(snapshot(5, 10))).advances_snapshot());
+        assert!(collection(8, 7, Some(snapshot(5, 10))).advances_snapshot());
+        assert!(!collection(5, 10, Some(snapshot(5, 10))).advances_snapshot());
+        assert!(!collection(5, 9, Some(snapshot(5, 10))).advances_snapshot());
+    }
+
+    #[test]
+    fn commitment_within_floor_accepts_matching_response() {
+        let account = AccountId32::new([1u8; 32]);
+        let response = CommitmentResponse::new(1, test_mmr_root(), 5, 10, valid_signature());
+
+        assert!(
+            CheckpointManager::commitment_within_floor(
+                1,
+                &account,
+                &response,
+                Some(&snapshot(5, 10))
+            ),
+            "a well-formed response must be accepted"
+        );
+        assert!(
+            CheckpointManager::commitment_within_floor(1, &account, &response, None),
+            "without a snapshot there is nothing to be behind"
+        );
+        // The response itself is what consensus carries forward, so pin the
+        // fields it is grouped and submitted by.
+        assert_eq!(response.mmr_root, H256::from([7u8; 32]));
+        assert_eq!((response.start_seq, response.leaf_count), (5, 10));
+        assert_eq!(response.provider_signature, valid_signature());
+    }
+
+    #[test]
+    fn commitment_within_floor_rejects_range_regression() {
+        let account = AccountId32::new([1u8; 32]);
+
+        // start_seq unchanged but the range *end* moved backwards (5+9=14 < 5+10=15):
+        // data disappeared with no compensating delete. Must be refused.
+        let shrunk_end = CommitmentResponse::new(1, test_mmr_root(), 5, 9, valid_signature());
+        assert!(
+            !CheckpointManager::commitment_within_floor(
+                1,
+                &account,
+                &shrunk_end,
+                Some(&snapshot(5, 10))
+            ),
+            "a range end behind the on-chain snapshot must be refused"
+        );
+
+        let rewound_start = CommitmentResponse::new(1, test_mmr_root(), 4, 10, valid_signature());
+        assert!(!CheckpointManager::commitment_within_floor(
+            1,
+            &account,
+            &rewound_start,
+            Some(&snapshot(5, 10))
+        ));
+    }
+
+    #[test]
+    fn commitment_within_floor_accepts_legitimate_delete() {
+        // Design: "Delete: Increase start_seq (old leaves no longer in range)".
+        // A delete moves start_seq forward and leaf_count down by the same
+        // amount, so the range end (start_seq + leaf_count) is unchanged.
+        // This must NOT be treated as a regression.
+        let account = AccountId32::new([1u8; 32]);
+        let post_delete = CommitmentResponse::new(1, test_mmr_root(), 8, 7, valid_signature());
+
+        assert!(
+            CheckpointManager::commitment_within_floor(
+                1,
+                &account,
+                &post_delete,
+                Some(&snapshot(5, 10))
+            ),
+            "a post-delete range with an unchanged end must be accepted"
+        );
+    }
 
     #[test]
     fn test_provider_info_clone() {
@@ -2962,7 +2242,6 @@ mod tests {
         assert_eq!(metrics.insufficient_consensus_count, 0);
         assert_eq!(metrics.unreachable_failures, 0);
         assert_eq!(metrics.transaction_failures, 0);
-        assert_eq!(metrics.conflicts_detected, 0);
         assert_eq!(metrics.success_rate(), 1.0); // No attempts = 100%
     }
 
@@ -2981,6 +2260,17 @@ mod tests {
         assert_eq!(metrics.successful_submissions, 1);
         assert_eq!(metrics.providers_responded, 2);
         assert_eq!(metrics.success_rate(), 1.0);
+    }
+
+    #[test]
+    fn up_to_date_is_neither_a_submission_nor_a_failure() {
+        let mut metrics = CheckpointMetrics::default();
+        metrics.record_attempt(&CheckpointResult::UpToDate, 10);
+        assert_eq!(metrics.total_attempts, 1);
+        assert_eq!(metrics.successful_submissions, 0);
+        assert_eq!(metrics.transaction_failures, 0);
+        assert_eq!(metrics.insufficient_consensus_count, 0);
+        assert_eq!(metrics.unreachable_failures, 0);
     }
 
     #[test]
@@ -3014,214 +2304,6 @@ mod tests {
         assert_eq!(metrics.total_attempts, 3);
         assert_eq!(metrics.successful_submissions, 0);
         assert_eq!(metrics.success_rate(), 0.0);
-    }
-
-    #[test]
-    fn test_checkpoint_metrics_record_conflict() {
-        let mut metrics = CheckpointMetrics::default();
-
-        let conflict = ProviderConflict {
-            bucket_id: 1,
-            majority_root: H256::zero(),
-            majority_count: 2,
-            conflicts: vec![ConflictingProvider {
-                account_id: AccountId32::new([1u8; 32]),
-                mmr_root: H256::repeat_byte(0x11),
-                leaf_count: 10,
-                conflict_type: ConflictType::DataDivergence,
-            }],
-            detected_at: Instant::now(),
-            resolution: ConflictResolution::ConsiderChallenge {
-                provider: AccountId32::new([1u8; 32]),
-            },
-        };
-
-        metrics.record_conflict(&conflict);
-
-        assert_eq!(metrics.conflicts_detected, 1);
-        assert_eq!(metrics.auto_challenge_recommended, 1);
-    }
-
-    // ========================================================================
-    // Phase 3: Auto-Challenge Config Tests
-    // ========================================================================
-
-    #[test]
-    fn test_auto_challenge_config_default() {
-        let config = AutoChallengeConfig::default();
-        assert!(!config.enabled); // Disabled by default
-        assert_eq!(config.min_conflict_count, 3);
-        assert_eq!(config.sync_wait_duration, Duration::from_secs(60));
-        assert!(config.challenge_on_divergence);
-    }
-
-    // ========================================================================
-    // Phase 3: Challenge Reason Tests
-    // ========================================================================
-
-    #[test]
-    fn test_challenge_reason_data_divergence() {
-        let reason = ChallengeReason::DataDivergence {
-            majority_root: H256::zero(),
-            provider_root: H256::repeat_byte(0x11),
-            leaf_count: 100,
-        };
-
-        match reason {
-            ChallengeReason::DataDivergence { leaf_count, .. } => {
-                assert_eq!(leaf_count, 100);
-            }
-            _ => panic!("Expected DataDivergence"),
-        }
-    }
-
-    #[test]
-    fn test_challenge_reason_persistently_syncing() {
-        let reason = ChallengeReason::PersistentlySyncing {
-            behind_by: 50,
-            duration: Duration::from_secs(120),
-        };
-
-        match reason {
-            ChallengeReason::PersistentlySyncing {
-                behind_by,
-                duration,
-            } => {
-                assert_eq!(behind_by, 50);
-                assert_eq!(duration, Duration::from_secs(120));
-            }
-            _ => panic!("Expected PersistentlySyncing"),
-        }
-    }
-
-    #[test]
-    fn test_challenge_evidence() {
-        let evidence = ChallengeEvidence {
-            bucket_id: 1,
-            majority_commitment: (H256::zero(), 0, 100),
-            majority_signatures: vec![],
-            provider_commitment: Some((H256::repeat_byte(0x11), 0, 100)),
-            observation_times: vec![Instant::now()],
-        };
-
-        assert_eq!(evidence.bucket_id, 1);
-        assert!(evidence.provider_commitment.is_some());
-        assert_eq!(evidence.observation_times.len(), 1);
-    }
-
-    // ========================================================================
-    // Auto-Challenge Execution Tests
-    // ========================================================================
-
-    #[test]
-    fn test_auto_challenge_result_empty() {
-        let result = AutoChallengeResult {
-            providers_analyzed: 5,
-            challenges_submitted: vec![],
-            challenges_failed: vec![],
-            providers_skipped: 3,
-        };
-
-        assert_eq!(result.providers_analyzed, 5);
-        assert!(result.challenges_submitted.is_empty());
-        assert!(result.challenges_failed.is_empty());
-        assert_eq!(result.providers_skipped, 3);
-    }
-
-    #[test]
-    fn test_submitted_challenge() {
-        let challenge = SubmittedChallenge {
-            provider: AccountId32::new([1u8; 32]),
-            challenge_id: ChallengeId {
-                deadline: 1000,
-                index: 1,
-            },
-            reason: ChallengeReason::DataDivergence {
-                majority_root: H256::zero(),
-                provider_root: H256::repeat_byte(0x11),
-                leaf_count: 100,
-            },
-            confidence: 0.9,
-        };
-
-        assert_eq!(challenge.challenge_id.deadline, 1000);
-        assert_eq!(challenge.challenge_id.index, 1);
-        assert_eq!(challenge.confidence, 0.9);
-    }
-
-    #[test]
-    fn test_failed_challenge() {
-        let failed = FailedChallenge {
-            provider: AccountId32::new([2u8; 32]),
-            reason: ChallengeReason::PersistentlySyncing {
-                behind_by: 10,
-                duration: Duration::from_secs(60),
-            },
-            error: "Transaction failed".to_string(),
-        };
-
-        assert_eq!(failed.error, "Transaction failed");
-        match failed.reason {
-            ChallengeReason::PersistentlySyncing { behind_by, .. } => {
-                assert_eq!(behind_by, 10);
-            }
-            _ => panic!("Expected PersistentlySyncing"),
-        }
-    }
-
-    #[test]
-    fn test_auto_challenge_result_with_submissions() {
-        let result = AutoChallengeResult {
-            providers_analyzed: 10,
-            challenges_submitted: vec![
-                SubmittedChallenge {
-                    provider: AccountId32::new([1u8; 32]),
-                    challenge_id: ChallengeId {
-                        deadline: 1000,
-                        index: 0,
-                    },
-                    reason: ChallengeReason::DataDivergence {
-                        majority_root: H256::zero(),
-                        provider_root: H256::repeat_byte(0x11),
-                        leaf_count: 100,
-                    },
-                    confidence: 0.95,
-                },
-                SubmittedChallenge {
-                    provider: AccountId32::new([2u8; 32]),
-                    challenge_id: ChallengeId {
-                        deadline: 1000,
-                        index: 1,
-                    },
-                    reason: ChallengeReason::DataDivergence {
-                        majority_root: H256::zero(),
-                        provider_root: H256::repeat_byte(0x22),
-                        leaf_count: 100,
-                    },
-                    confidence: 0.85,
-                },
-            ],
-            challenges_failed: vec![FailedChallenge {
-                provider: AccountId32::new([3u8; 32]),
-                reason: ChallengeReason::PersistentlySyncing {
-                    behind_by: 5,
-                    duration: Duration::from_secs(120),
-                },
-                error: "Insufficient funds".to_string(),
-            }],
-            providers_skipped: 7,
-        };
-
-        assert_eq!(result.providers_analyzed, 10);
-        assert_eq!(result.challenges_submitted.len(), 2);
-        assert_eq!(result.challenges_failed.len(), 1);
-        assert_eq!(result.providers_skipped, 7);
-
-        // Verify first submitted challenge
-        assert_eq!(result.challenges_submitted[0].confidence, 0.95);
-
-        // Verify failed challenge error
-        assert_eq!(result.challenges_failed[0].error, "Insufficient funds");
     }
 
     // ========================================================================

@@ -24,7 +24,7 @@ extern crate alloc;
 use alloc::borrow::Cow;
 use alloc::{vec, vec::Vec};
 use cumulus_pallet_parachain_system::RelayNumberMonotonicallyIncreases;
-use cumulus_primitives_core::{AggregateMessageOrigin, ParaId};
+use cumulus_primitives_core::{AggregateMessageOrigin, ParaId, VerifySchedulingSignature};
 use frame_support::{
     derive_impl,
     dispatch::DispatchClass,
@@ -54,9 +54,6 @@ use sp_version::RuntimeVersion;
 #[cfg(feature = "runtime-benchmarks")]
 use {constants::currency::UNIT, xcm_config::AssetHubLocation};
 
-#[cfg(feature = "std")]
-use sp_version::NativeVersion;
-
 pub use frame_support::weights::constants::{
     BlockExecutionWeight, ExtrinsicBaseWeight, RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND,
 };
@@ -75,7 +72,7 @@ pub use pallet_storage_provider;
 use constants::{
     consensus::{
         async_backing::UNINCLUDED_SEGMENT_CAPACITY, BLOCK_PROCESSING_VELOCITY,
-        MAXIMUM_BLOCK_WEIGHT, RELAY_CHAIN_SLOT_DURATION_MILLIS, SLOT_DURATION,
+        MAXIMUM_BLOCK_WEIGHT, RELAY_CHAIN_SLOT_DURATION_MILLIS, RELAY_PARENT_OFFSET, SLOT_DURATION,
     },
     currency::{EXISTENTIAL_DEPOSIT, MICROUNIT},
     system::{AVERAGE_ON_INITIALIZE_RATIO, NORMAL_DISPATCH_RATIO},
@@ -130,6 +127,7 @@ pub type TxExtension = cumulus_pallet_weight_reclaim::StorageWeightReclaim<
         frame_metadata_hash_extension::CheckMetadataHash<Runtime>,
         // lets the runtime accept Ethereum-signed transactions via `pallet_revive::eth_transact`
         pallet_revive::evm::tx_extension::SetOrigin<Runtime>,
+        pallet_storage_provider::CheckChallengeResponse<Runtime>,
     ),
 >;
 
@@ -174,21 +172,29 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 3,
+    spec_version: 4_020,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
-    transaction_version: 1,
+    // Bumped whenever call encoding changes, so offline signers and stale-metadata
+    // clients fail loudly rather than mis-encode a call.
+    // * 1 on the initial paseo runtime (#58);
+    // * 2 in the v0.2.0-paseo release, still the deployed value;
+    // * 3 for dropping the commitment nonce: `checkpoint` and `challenge_offchain` each lost
+    //   a `nonce` argument, and `respond_to_challenge`'s `ChallengeResponse::Deleted` variant
+    //   lost its `nonce` field (#339);
+    // * 4 for the `visibility` argument appended to `establish_storage_agreement`
+    //   (now `create_bucket_with_primary`),
+    //   `create_drive` and `create_s3_bucket` (#330);
+    // * 5 for the `MmrProof` argument of `respond_to_challenge`, which now
+    //   contains library proof `items` instead of `peaks` and `leaf_proof` (#517);
+    // * 6 for `leaf_version`, the new first field of the `MmrLeaf` inside that
+    //   `MmrProof`;
+    // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
+    //   `Deleted` and `Superseded` to the next variant index;
+    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475).
+    transaction_version: 8,
     system_version: 1,
 };
-
-/// The version information used to identify this runtime when compiled natively.
-#[cfg(feature = "std")]
-pub fn native_version() -> NativeVersion {
-    NativeVersion {
-        runtime_version: VERSION,
-        can_author_with: Default::default(),
-    }
-}
 
 /// Aura consensus hook
 type ConsensusHook = cumulus_pallet_aura_ext::FixedVelocityConsensusHook<
@@ -249,7 +255,7 @@ impl frame_system::Config for Runtime {
     type Version = Version;
     type PalletInfo = PalletInfo;
     type OnNewAccount = ();
-    type OnKilledAccount = ();
+    type OnKilledAccount = StorageProvider;
     type AccountData = pallet_balances::AccountData<Balance>;
     type SystemWeightInfo = weights::frame_system::WeightInfo<Runtime>;
     type ExtensionsWeightInfo = weights::frame_system_extensions::WeightInfo<Runtime>;
@@ -291,8 +297,6 @@ impl pallet_balances::Config for Runtime {
     type ReserveIdentifier = [u8; 8];
     type RuntimeHoldReason = RuntimeHoldReason;
     type RuntimeFreezeReason = RuntimeFreezeReason;
-    type FreezeIdentifier = RuntimeFreezeReason;
-    type MaxFreezes = ConstU32<1>;
     type DoneSlashHandler = ();
 }
 
@@ -344,7 +348,9 @@ impl cumulus_pallet_parachain_system::Config for Runtime {
     type CheckAssociatedRelayNumber = RelayNumberMonotonicallyIncreases;
     type ConsensusHook = ConsensusHook;
     type WeightInfo = weights::cumulus_pallet_parachain_system::WeightInfo<Runtime>;
-    type RelayParentOffset = ConstU32<0>;
+    type RelayParentOffset = ConstU32<RELAY_PARENT_OFFSET>;
+    // V3 scheduling stays off; enabling it before collators support it stalls the chain.
+    type SchedulingSignatureVerifier = ();
 }
 
 impl parachain_info::Config for Runtime {}
@@ -554,14 +560,6 @@ mod runtime {
     #[runtime::pallet_index(50)]
     pub type StorageProvider = pallet_storage_provider;
 
-    // Drive Registry (Layer 1: File System)
-    #[runtime::pallet_index(51)]
-    pub type DriveRegistry = pallet_drive_registry;
-
-    // S3 Registry (Layer 1: S3-Compatible Interface)
-    #[runtime::pallet_index(52)]
-    pub type S3Registry = pallet_s3_registry;
-
     // Smart contracts (PolkaVM + EVM-compatible)
     #[runtime::pallet_index(60)]
     pub type Revive = pallet_revive;
@@ -585,8 +583,6 @@ mod benches {
         [pallet_session, SessionBench::<Runtime>]
         [pallet_sudo, Sudo]
         [pallet_storage_provider, StorageProvider]
-        [pallet_drive_registry, DriveRegistry]
-        [pallet_s3_registry, S3Registry]
         [pallet_revive, Revive]
         [pallet_utility, Utility]
         [cumulus_pallet_xcmp_queue, XcmpQueue]
@@ -742,7 +738,17 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
     impl cumulus_primitives_core::RelayParentOffsetApi<Block> for Runtime {
         fn relay_parent_offset() -> u32 {
-            0
+            RELAY_PARENT_OFFSET
+        }
+
+        fn max_claim_queue_offset() -> u8 {
+            cumulus_pallet_parachain_system::Pallet::<Runtime>::max_claim_queue_offset()
+        }
+    }
+
+    impl cumulus_primitives_core::SchedulingV3EnabledApi<Block> for Runtime {
+        fn scheduling_v3_enabled() -> bool {
+            <Runtime as cumulus_pallet_parachain_system::Config>::SchedulingSignatureVerifier::V3_SCHEDULING_ENABLED
         }
     }
 
@@ -836,6 +842,13 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             limit: u32,
         ) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse)> {
             StorageProvider::query_providers_with_capacity(bytes_needed, offset, limit)
+        }
+
+        fn challenge_candidates(
+            max_reputation: u8,
+            limit: u32,
+        ) -> Vec<pallet_storage_provider::runtime_api::ChallengeCandidate> {
+            StorageProvider::query_challenge_candidates(max_reputation, limit)
         }
 
         fn current_anchor_block() -> pallet_storage_provider::BlockNumberFor<Runtime> {

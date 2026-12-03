@@ -1,0 +1,316 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Challenge, Response and Slash",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1380,
+      762
+    ],
+    "column_fit": "spread",
+    "legend": {
+      "entries": {
+        "dashed": {
+          "label": "optional step"
+        },
+        "security": {
+          "label": "hold or slash"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "evidence",
+        "label": "Evidence",
+        "focus": [
+          "challenger",
+          "provider",
+          "pallet"
+        ],
+        "note": "Provider signatures from POST /commit or GET /commitment for challenge_offchain; the on-chain snapshot for challenge_checkpoint."
+      },
+      {
+        "id": "create",
+        "label": "Create",
+        "focus": [
+          "challenger",
+          "pallet",
+          "challenges",
+          "holds"
+        ],
+        "note": "The pallet checks the caller and the target leaf, holds the fixed ChallengeDeposit and stores the challenge under its deadline."
+      },
+      {
+        "id": "defend",
+        "label": "Defend",
+        "focus": [
+          "provider",
+          "pallet",
+          "holds"
+        ],
+        "note": "A valid response before the deadline leaves the stake untouched. The deposit reimburses the response fee."
+      },
+      {
+        "id": "timeout",
+        "label": "Timeout and slash",
+        "focus": [
+          "challenger",
+          "pallet",
+          "challenges",
+          "holds"
+        ],
+        "note": "After the deadline anyone calls resolve_expired_challenge; it slashes a provider that did not respond, or each liable member."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "challenger",
+      "type": "external",
+      "label": "Challenger"
+    },
+    {
+      "id": "provider",
+      "type": "backend",
+      "label": "Provider Node"
+    },
+    {
+      "id": "pallet",
+      "type": "backend",
+      "label": "Storage Pallet"
+    },
+    {
+      "id": "challenges",
+      "type": "database",
+      "label": "Challenges"
+    },
+    {
+      "id": "holds",
+      "type": "database",
+      "label": "Holds"
+    }
+  ],
+  "segments": [
+    {
+      "from": 166,
+      "to": 264,
+      "label": "Evidence: what the provider committed to"
+    },
+    {
+      "from": 278,
+      "to": 406,
+      "label": "Create: checks, deposit, deadline"
+    },
+    {
+      "from": 418,
+      "to": 514,
+      "label": "Defend: respond before the deadline"
+    },
+    {
+      "from": 526,
+      "to": 688,
+      "label": "No response: add signers, then resolve_expired_challenge slashes"
+    }
+  ],
+  "messages": [
+    {
+      "id": "commit",
+      "from": "challenger",
+      "to": "provider",
+      "y": 186,
+      "label": "POST /commit (agreement_id, base, data_roots) or GET /commitment",
+      "variant": "default"
+    },
+    {
+      "id": "signed",
+      "from": "provider",
+      "to": "challenger",
+      "y": 218,
+      "label": "provider_signatures over CommitmentPayload",
+      "variant": "return"
+    },
+    {
+      "id": "snapshot",
+      "from": "challenger",
+      "to": "pallet",
+      "y": 250,
+      "label": "challenge_checkpoint: read the on-chain snapshot",
+      "variant": "dashed"
+    },
+    {
+      "id": "challenge",
+      "from": "challenger",
+      "to": "pallet",
+      "y": 298,
+      "label": "challenge_checkpoint | challenge_offchain | challenge_replica",
+      "variant": "emphasis",
+      "note": "checks NotAuthorizedForPrivateBucket, LeafNotInCommitment; tier to Challenge.authorized"
+    },
+    {
+      "id": "deposit",
+      "from": "pallet",
+      "to": "holds",
+      "y": 330,
+      "label": "hold the fixed ChallengeDeposit (challenger)",
+      "variant": "security"
+    },
+    {
+      "id": "store",
+      "from": "pallet",
+      "to": "challenges",
+      "y": 362,
+      "label": "Challenges[deadline, index]",
+      "variant": "default",
+      "note": "deadline = now + ChallengeTimeout (48h, anchor blocks); stores commitment, kind, target"
+    },
+    {
+      "id": "created",
+      "from": "pallet",
+      "to": "provider",
+      "y": 394,
+      "label": "ChallengeCreated { respond_by }",
+      "variant": "return"
+    },
+    {
+      "id": "respond",
+      "from": "provider",
+      "to": "pallet",
+      "y": 438,
+      "label": "respond_to_challenge(challenge_id, response)",
+      "variant": "emphasis",
+      "note": "Proof | ChunkOutOfRange | Deleted | Superseded (off-chain challenges only)"
+    },
+    {
+      "id": "settle",
+      "from": "pallet",
+      "to": "holds",
+      "y": 470,
+      "label": "fee share to provider, excess to challenger",
+      "variant": "default",
+      "note": "public 100%; authorized per table, challenger >= 50%"
+    },
+    {
+      "id": "defended",
+      "from": "pallet",
+      "to": "provider",
+      "y": 502,
+      "label": "ChallengeDefended",
+      "variant": "return",
+      "note": "response_time_blocks, challenger_cost, provider_cost"
+    },
+    {
+      "id": "extend",
+      "from": "challenger",
+      "to": "pallet",
+      "y": 546,
+      "label": "extend_challenge(challenge_id, additional_signatures)",
+      "variant": "dashed",
+      "note": "anyone, before the deadline; off-chain challenge against a virtual provider"
+    },
+    {
+      "id": "resolve",
+      "from": "challenger",
+      "to": "pallet",
+      "y": 578,
+      "label": "resolve_expired_challenge(challenge_id)",
+      "variant": "emphasis",
+      "note": "anyone may call, free on success; ChallengeNotExpired while anchor <= deadline"
+    },
+    {
+      "id": "slash",
+      "from": "pallet",
+      "to": "holds",
+      "y": 610,
+      "label": "slash ProviderStake to T::OnSlash",
+      "variant": "security",
+      "note": "physical: whole stake; virtual: per_provider_stake of each liable member"
+    },
+    {
+      "id": "refund",
+      "from": "pallet",
+      "to": "holds",
+      "y": 642,
+      "label": "release ChallengeDeposit to the challenger",
+      "variant": "default",
+      "note": "in full, no reward"
+    },
+    {
+      "id": "slashed",
+      "from": "pallet",
+      "to": "provider",
+      "y": 674,
+      "label": "ChallengeSlashed { slashed_amount }",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "provider",
+      "from": 181,
+      "to": 223,
+      "type": "backend"
+    },
+    {
+      "participant": "pallet",
+      "from": 293,
+      "to": 399,
+      "type": "backend"
+    },
+    {
+      "participant": "pallet",
+      "from": 433,
+      "to": 507,
+      "type": "backend"
+    },
+    {
+      "participant": "pallet",
+      "from": 573,
+      "to": 679,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Which challenge extrinsic",
+      "items": [
+        "challenge_checkpoint: a leaf the current snapshot contains; the snapshot is the evidence",
+        "challenge_offchain: a leaf past the snapshot's end; the provider-signed commitment is the evidence",
+        "challenge_replica: a replica; its last_sync commitment is the evidence",
+        "The target is ChunkLocation { seq, chunk_index }: the leaf's sequence number and the chunk in it"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Invalid response",
+      "items": [
+        "The chain rejects it with InvalidProof, InvalidDeletionClaim or InvalidSupersededClaim; the provider pays the tx fee",
+        "A proof for another leaf is InvalidProof: the leaf position is target.seq - start_seq in an MMR of the commitment's leaf_count",
+        "The challenge stays open; the provider may answer again before the deadline",
+        "Only a timeout slashes: resolve_expired_challenge after the deadline",
+        "Bucket deleted: resolve_expired_challenge slashes nothing, refunds the deposit and emits ChallengeCancelled"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "pending_challenges",
+      "items": [
+        "ProviderInfo.pending_challenges counts the open challenges against the provider; each resolution decrements it once",
+        "Above 0: the provider's stake locks stay active and deregister_provider fails; for a virtual provider, the locks of its members too",
+        "The provider may call resolve_expired_challenge against itself",
+        "Settlement, burn, refund, extension and replacement activation proceed while a challenge is open"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Virtual provider",
+      "items": [
+        "The challenge copies the agreement's member snapshot into Challenge.virtual_liability; any member of it may respond",
+        "A second response to the same challenge is rejected at pool import and pays no fee",
+        "extend_challenge adds further signers of the challenged commitment to virtual_liability.liable (ChallengeExtended)",
+        "Timeout: each member in liable loses the snapshotted per_provider_stake"
+      ]
+    }
+  ]
+}

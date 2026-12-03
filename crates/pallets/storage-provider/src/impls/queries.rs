@@ -3,8 +3,8 @@
 use crate::*;
 use alloc::vec::Vec;
 use frame_support::pallet_prelude::*;
-use sp_runtime::traits::{CheckedMul, SaturatedConversion};
-use storage_primitives::{BucketId, BucketSnapshot, ProviderRole, ReplicaSyncRecord};
+use sp_runtime::traits::SaturatedConversion;
+use storage_primitives::BucketId;
 
 fn challenge_to_response<T: Config>(
     deadline: BlockNumberFor<T>,
@@ -15,13 +15,12 @@ fn challenge_to_response<T: Config>(
         bucket_id: c.bucket_id,
         provider: c.provider.encode(),
         challenger: c.challenger.encode(),
-        mmr_root: c.mmr_root,
-        start_seq: c.start_seq,
-        leaf_index: c.target.leaf_index,
-        chunk_index: c.target.chunk_index,
+        commitment: c.commitment,
+        target: c.target,
         deadline: deadline.saturated_into(),
         index,
         deposit: c.deposit.saturated_into::<u128>(),
+        authorized: c.authorized,
     }
 }
 
@@ -62,15 +61,11 @@ fn agreement_to_response<T: Config>(
 
 impl<T: Config> Pallet<T> {
     /// The anchor block: the clock every pallet duration (timeouts, expiries,
-    /// `valid_until`, nonce age) is measured against. Whether that is a relay
+    /// `valid_until`) is measured against. Whether that is a relay
     /// chain block, parachain block, or something else is a
     /// [`Config::BlockNumberProvider`] detail — callers (including off-chain
     /// consumers via the `current_anchor_block` runtime API) need not care.
     /// The relay chain in production, `System` in tests.
-    ///
-    /// During `on_initialize` this returns the *previous* block's anchor value
-    /// (the validation-data inherent has not run yet); everywhere else it is
-    /// the current block's.
     pub fn current_anchor_block() -> BlockNumberFor<T> {
         <T::BlockNumberProvider as sp_runtime::traits::BlockNumberProvider>::current_block_number()
     }
@@ -108,15 +103,11 @@ impl<T: Config> Pallet<T> {
                     .replica_sync_price
                     .map(|p| p.saturated_into::<u128>()),
                 accepting_extensions: info.settings.accepting_extensions,
-                registered_at: info.stats.registered_at.saturated_into::<u32>(),
-                agreements_total: info.stats.agreements_total,
-                agreements_extended: info.stats.agreements_extended,
-                agreements_not_extended: info.stats.agreements_not_extended,
-                agreements_burned: info.stats.agreements_burned,
-                challenges_received: info.stats.challenges_received,
-                challenges_failed: info.stats.challenges_failed,
                 max_capacity,
+                min_agreement_bytes: info.settings.min_agreement_bytes,
                 available_capacity,
+                deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
+                stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
             }
         })
     }
@@ -153,15 +144,11 @@ impl<T: Config> Pallet<T> {
                             .replica_sync_price
                             .map(|p| p.saturated_into::<u128>()),
                         accepting_extensions: info.settings.accepting_extensions,
-                        registered_at: info.stats.registered_at.saturated_into::<u32>(),
-                        agreements_total: info.stats.agreements_total,
-                        agreements_extended: info.stats.agreements_extended,
-                        agreements_not_extended: info.stats.agreements_not_extended,
-                        agreements_burned: info.stats.agreements_burned,
-                        challenges_received: info.stats.challenges_received,
-                        challenges_failed: info.stats.challenges_failed,
                         max_capacity,
+                        min_agreement_bytes: info.settings.min_agreement_bytes,
                         available_capacity,
+                        deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
+                        stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
                     },
                 )
             })
@@ -191,13 +178,16 @@ impl<T: Config> Pallet<T> {
                 commitment: s.commitment,
                 checkpoint_block: s.checkpoint_block.saturated_into::<u32>(),
                 primary_signers: s.primary_signers.clone(),
-                commitment_nonce: s.commitment_nonce,
             }),
             total_snapshots: bucket.total_snapshots,
+            visibility: bucket.visibility,
         })
     }
 
     /// Query bucket providers.
+    ///
+    /// Returns every primary, including one just added by
+    /// `add_primary_provider` that has not received the bucket's data yet.
     pub fn query_bucket_providers(bucket_id: BucketId) -> Vec<T::AccountId> {
         Buckets::<T>::get(bucket_id)
             .map(|bucket| bucket.primary_providers.to_vec())
@@ -264,12 +254,15 @@ impl<T: Config> Pallet<T> {
             .collect()
     }
 
-    /// Query all challenges targeting a specific provider.
+    /// Challenges targeting a provider that it can still answer
+    /// (`deadline >= current_anchor_block`). Expired ones are omitted; they
+    /// wait for `resolve_expired_challenge`.
     pub fn query_provider_challenges(
         provider: &T::AccountId,
     ) -> Vec<crate::runtime_api::ChallengeResponse> {
+        let now = Self::current_anchor_block();
         Challenges::<T>::iter()
-            .filter(|(_, _, c)| &c.provider == provider)
+            .filter(|(deadline, _, c)| &c.provider == provider && *deadline >= now)
             .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
             .collect()
     }
@@ -286,24 +279,7 @@ impl<T: Config> Pallet<T> {
 
     /// Check if provider can accept additional bytes.
     pub fn query_can_accept_bytes(provider: &T::AccountId, additional_bytes: u64) -> bool {
-        if let Some(provider_info) = Providers::<T>::get(provider) {
-            let new_committed_bytes = provider_info
-                .committed_bytes
-                .saturating_add(additional_bytes);
-
-            // Check capacity constraint
-            if provider_info.settings.max_capacity > 0
-                && new_committed_bytes > provider_info.settings.max_capacity
-            {
-                return false;
-            }
-
-            let bytes_as_balance: BalanceOf<T> = new_committed_bytes.saturated_into();
-
-            if let Some(required_stake) = T::MinStakePerByte::get().checked_mul(&bytes_as_balance) {
-                return provider_info.stake >= required_stake;
-            }
-        }
-        false
+        Providers::<T>::get(provider)
+            .is_some_and(|info| Self::ensure_can_commit_bytes(&info, additional_bytes).is_ok())
     }
 }

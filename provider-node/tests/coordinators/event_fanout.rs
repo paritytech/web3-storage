@@ -4,24 +4,22 @@
 //! reacting to [`BlockEvent`]s fanned out by the chain-state coordinator,
 //! including the bootstrap scan on `Resubscribed` and lag recovery.
 
-use super::{test_state, test_state_with_data, wait_for, ALICE_SS58};
+use super::{alice_account, proof_source, test_storage_with_data, wait_for, ALICE_SS58};
+use provider_events::BlockEvent;
+use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
+use provider_storage::temp_rocksdb;
 use sp_core::H256;
 use sp_runtime::AccountId32;
-use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use storage_primitives::BucketId;
-use storage_provider_node::chain_events::BlockEvent;
-use storage_provider_node::replica_sync_coordinator::{BucketSnapshot, ReplicaAgreementInfo};
+use storage_provider_node::challenge_responder::ChallengeError;
 use storage_provider_node::{
-    ChallengeChainClient, ChallengeResponder, ChallengeResponderConfig, DetectedChallenge, Error,
-    ReplicaSyncChainClient, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,
+    ChallengeChainClient, ChallengeResponder, ChallengeResponderConfig, ChallengeResponse,
+    DetectedChallenge, ReplicaSyncChainClient, ReplicaSyncCoordinator,
+    ReplicaSyncCoordinatorConfig,
 };
-
-fn alice_account() -> AccountId32 {
-    AccountId32::from_str(ALICE_SS58).unwrap()
-}
 
 // ── challenge responder ───────────────────────────────────────────────────────
 
@@ -46,7 +44,7 @@ impl MockChallengeClient {
 
 #[async_trait::async_trait]
 impl ChallengeChainClient for MockChallengeClient {
-    async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, Error> {
+    async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, ChallengeError> {
         self.scanned.fetch_add(1, Ordering::SeqCst);
         Ok(vec![])
     }
@@ -55,7 +53,7 @@ impl ChallengeChainClient for MockChallengeClient {
         &self,
         deadline: u32,
         index: u16,
-    ) -> Result<Option<DetectedChallenge>, Error> {
+    ) -> Result<Option<DetectedChallenge>, ChallengeError> {
         self.fetched.fetch_add(1, Ordering::SeqCst);
         if (deadline, index) == (self.challenge.deadline, self.challenge.index) {
             Ok(Some(self.challenge.clone()))
@@ -67,10 +65,8 @@ impl ChallengeChainClient for MockChallengeClient {
     async fn submit_response(
         &self,
         challenge_id: (u32, u16),
-        _chunk_data: Vec<u8>,
-        _mmr_proof: storage_primitives::MmrProof,
-        _chunk_proof: storage_primitives::MerkleProof,
-    ) -> Result<H256, Error> {
+        _response: ChallengeResponse,
+    ) -> Result<H256, ChallengeError> {
         self.submitted.lock().unwrap().push(challenge_id);
         Ok(H256::zero())
     }
@@ -80,18 +76,21 @@ impl ChallengeChainClient for MockChallengeClient {
 fn event_only_config() -> ChallengeResponderConfig {
     ChallengeResponderConfig {
         poll_interval: Duration::ZERO,
-        ..Default::default()
+        ..ChallengeResponderConfig::new(alice_account())
     }
 }
 
 #[tokio::test]
 async fn challenge_event_triggers_point_read_and_response() {
-    let (state, challenge) = test_state_with_data();
+    let (storage, challenge, _dir) = test_storage_with_data();
     let (deadline, index) = (challenge.deadline, challenge.index);
     let bucket_id = challenge.bucket_id;
     let mock = MockChallengeClient::new(challenge);
-    let responder =
-        ChallengeResponder::new(event_only_config(), state, Box::new(Arc::clone(&mock)));
+    let responder = ChallengeResponder::new(
+        event_only_config(),
+        proof_source(&storage),
+        Box::new(Arc::clone(&mock)),
+    );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
     let handle = responder.start(events_rx, None).await.unwrap();
@@ -127,12 +126,15 @@ async fn challenge_event_triggers_point_read_and_response() {
 
 #[tokio::test]
 async fn foreign_challenge_event_is_ignored() {
-    let (state, challenge) = test_state_with_data();
+    let (storage, challenge, _dir) = test_storage_with_data();
     let (deadline, index) = (challenge.deadline, challenge.index);
     let bucket_id = challenge.bucket_id;
     let mock = MockChallengeClient::new(challenge);
-    let responder =
-        ChallengeResponder::new(event_only_config(), state, Box::new(Arc::clone(&mock)));
+    let responder = ChallengeResponder::new(
+        event_only_config(),
+        proof_source(&storage),
+        Box::new(Arc::clone(&mock)),
+    );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
     let handle = responder.start(events_rx, None).await.unwrap();
@@ -159,10 +161,13 @@ async fn foreign_challenge_event_is_ignored() {
 
 #[tokio::test]
 async fn resubscribe_triggers_bootstrap_scan() {
-    let (state, challenge) = test_state_with_data();
+    let (storage, challenge, _dir) = test_storage_with_data();
     let mock = MockChallengeClient::new(challenge);
-    let responder =
-        ChallengeResponder::new(event_only_config(), state, Box::new(Arc::clone(&mock)));
+    let responder = ChallengeResponder::new(
+        event_only_config(),
+        proof_source(&storage),
+        Box::new(Arc::clone(&mock)),
+    );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
     let handle = responder.start(events_rx, None).await.unwrap();
@@ -185,15 +190,49 @@ async fn resubscribe_triggers_bootstrap_scan() {
 }
 
 #[tokio::test]
+async fn membership_scope_unknown_does_not_trigger_bootstrap_scan() {
+    // `MembershipScopeUnknown` is the auth cache's own escalation (an
+    // undecodable or unreachable membership event) - it says nothing about
+    // whether the challenge responder's view of chain state is stale, so it
+    // must not cost this coordinator a full scan the way `Resubscribed` does.
+    let (storage, challenge, _dir) = test_storage_with_data();
+    let mock = MockChallengeClient::new(challenge);
+    let responder = ChallengeResponder::new(
+        event_only_config(),
+        proof_source(&storage),
+        Box::new(Arc::clone(&mock)),
+    );
+
+    let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
+    let handle = responder.start(events_rx, None).await.unwrap();
+
+    events_tx
+        .send(BlockEvent::MembershipScopeUnknown { at_block: 42 })
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        mock.scanned.load(Ordering::SeqCst),
+        0,
+        "a membership-only escalation must not trigger a reconciliation scan"
+    );
+
+    handle.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn event_sent_while_paused_survives_until_resume() {
     // The safety net is off here, so a dropped event would be unrecoverable:
     // the queued event is the only thing that can produce a response.
-    let (state, challenge) = test_state_with_data();
+    let (storage, challenge, _dir) = test_storage_with_data();
     let (deadline, index) = (challenge.deadline, challenge.index);
     let bucket_id = challenge.bucket_id;
     let mock = MockChallengeClient::new(challenge);
-    let responder =
-        ChallengeResponder::new(event_only_config(), state, Box::new(Arc::clone(&mock)));
+    let responder = ChallengeResponder::new(
+        event_only_config(),
+        proof_source(&storage),
+        Box::new(Arc::clone(&mock)),
+    );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
     let handle = responder.start(events_rx, None).await.unwrap();
@@ -244,7 +283,7 @@ struct MockReplicaClient {
 
 #[async_trait::async_trait]
 impl ReplicaSyncChainClient for MockReplicaClient {
-    async fn get_current_block(&self) -> Result<u64, Error> {
+    async fn get_current_block(&self) -> Result<u64, provider_replica::ChainClientError> {
         Ok(100)
     }
 
@@ -252,27 +291,40 @@ impl ReplicaSyncChainClient for MockReplicaClient {
         &self,
         _provider_account: &str,
         _local_buckets: Vec<BucketId>,
-    ) -> Result<Vec<ReplicaAgreementInfo>, Error> {
+    ) -> Result<Vec<ReplicaAgreementInfo>, provider_replica::ChainClientError> {
         self.duty_passes.fetch_add(1, Ordering::SeqCst);
         Ok(self.agreement.clone().into_iter().collect())
     }
 
-    async fn fetch_bucket_snapshot(&self, _bucket_id: BucketId) -> Result<BucketSnapshot, Error> {
+    async fn fetch_bucket_snapshot(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<BucketSnapshot, provider_replica::ChainClientError> {
         Ok(BucketSnapshot {
             mmr_root: self.snapshot_root,
             leaf_count: 1,
         })
     }
 
-    async fn fetch_primary_endpoints(&self, _bucket_id: BucketId) -> Result<Vec<String>, Error> {
+    async fn fetch_primary_endpoints(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Vec<String>, provider_replica::ChainClientError> {
+        Ok(vec![])
+    }
+
+    async fn fetch_replica_endpoints(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Vec<String>, provider_replica::ChainClientError> {
         Ok(vec![])
     }
 
     async fn submit_sync_confirmation(
         &self,
         _bucket_id: BucketId,
-        _target_mmr_root: H256,
-    ) -> Result<(u8, u128), Error> {
+        _attestation: provider_replica::SignedSyncRoots,
+    ) -> Result<(u8, u128), provider_replica::ChainClientError> {
         Ok((0, 0))
     }
 }
@@ -289,8 +341,14 @@ async fn replica_agreement_event_triggers_duty_pass() {
         poll_interval: Duration::ZERO,
         ..Default::default()
     };
-    let coordinator =
-        ReplicaSyncCoordinator::new(config, test_state(), Box::new(Arc::clone(&mock)));
+    let (storage, _dir) = temp_rocksdb();
+    let coordinator = ReplicaSyncCoordinator::new(
+        config,
+        storage.clone(),
+        ALICE_SS58.to_string(),
+        Box::new(Arc::clone(&mock)),
+        None,
+    );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
     let handle = coordinator.start(events_rx, None).await.unwrap();
@@ -329,9 +387,11 @@ async fn replica_agreement_event_triggers_duty_pass() {
 async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
     // A client checkpoint on a bucket we hold locally must trigger a duty pass, and
     // the resulting duty (new root, no reachable primaries) must surface as
-    // PrimaryUnavailable through the callback — all without any network.
-    let state = test_state();
-    state.storage.init_bucket(7, 1024 * 1024).unwrap();
+    // SourcesUnavailable through the callback — all without any network.
+    let (storage, _dir) = temp_rocksdb();
+    storage
+        .init_bucket(7, 1024 * 1024)
+        .expect("bucket initialises");
 
     let mock = Arc::new(MockReplicaClient {
         duty_passes: AtomicUsize::new(0),
@@ -348,7 +408,13 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
         poll_interval: Duration::ZERO,
         ..Default::default()
     };
-    let coordinator = ReplicaSyncCoordinator::new(config, state, Box::new(Arc::clone(&mock)));
+    let coordinator = ReplicaSyncCoordinator::new(
+        config,
+        storage.clone(),
+        ALICE_SS58.to_string(),
+        Box::new(Arc::clone(&mock)),
+        None,
+    );
 
     let results: Arc<Mutex<Vec<storage_provider_node::SyncResult>>> =
         Arc::new(Mutex::new(Vec::new()));
@@ -387,7 +453,7 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
     assert!(
         matches!(
             results.lock().unwrap()[0],
-            storage_provider_node::SyncResult::PrimaryUnavailable { bucket_id: 7, .. }
+            storage_provider_node::SyncResult::SourcesUnavailable { bucket_id: 7, .. }
         ),
         "unexpected result: {:?}",
         results.lock().unwrap()[0]

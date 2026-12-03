@@ -5,12 +5,12 @@
  *
  * Accounts: //Alice (provider w/ node), //Dave (client)
  *
- * The provider node reads its own on-chain registration (settings + replay
- * window) in a background reconciler rather than once at startup. These tests
- * prove that, end to end:
+ * The provider node reads its own on-chain registration (settings) in a
+ * background reconciler rather than once at startup. These tests prove
+ * that, end to end:
  *
  *   11.1 `/info` exposes a readiness object and reports the running provider
- *        as signing-configured, registered, and nonce-counter-ready.
+ *        as signing-configured and registered.
  *   11.2 A change to the provider's on-chain settings is picked up *without*
  *        restarting the node — a quote reflects the new listed price after a
  *        reconcile tick.
@@ -111,11 +111,6 @@ async function main() {
         true,
         "Alice is registered, so the reconciler must have loaded provider_info",
       );
-      assert.strictEqual(
-        info.readiness.nonce_counter_ready,
-        true,
-        "the nonce counter must be bootstrapped from the replay window",
-      );
     },
   });
 
@@ -134,6 +129,7 @@ async function main() {
         replica_sync_price: stored.settings.replica_sync_price ?? undefined,
         accepting_extensions: stored.settings.accepting_extensions,
         max_capacity: stored.settings.max_capacity,
+        min_agreement_bytes: stored.settings.min_agreement_bytes,
       };
       const originalPrice = BigInt(base.price_per_byte);
       const bumpedPrice = originalPrice + 1n;

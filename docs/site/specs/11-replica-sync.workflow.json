@@ -1,0 +1,60 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Replica Sync",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "happy-path", "label": "Chain-first sync", "focus": ["snapshot", "read_chain", "fetch_peaks", "verify", "traverse", "fetch_nodes", "confirm", "sync_check"], "note": "The replica reads the trusted root from the chain and verifies every fetched node against it." },
+      { "id": "untrusted-sources", "label": "Untrusted sources", "focus": ["peak_source", "node_source", "verify", "mismatch"], "note": "Any primary or replica of the bucket can serve. The replica rejects a source whose peaks do not give the mmr_root from the chain." },
+      { "id": "payment", "label": "Confirmation and payment", "focus": ["confirm", "sync_check", "sync_balance"], "note": "confirm_replica_sync pays sync_price from sync_balance when the matched commitment advances over last_sync and min_sync_interval has passed." }
+    ]
+  },
+  "lanes": [
+    { "id": "chain", "label": "Chain" },
+    { "id": "replica", "label": "Replica Provider" },
+    { "id": "sources", "label": "Data Sources" },
+    { "id": "recovery", "label": "Recovery", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "anchor", "label": "Trusted root", "fromCol": 0, "toCol": 1 },
+    { "id": "walk", "label": "Verify and walk", "fromCol": 2, "toCol": 3, "variant": "emphasis" },
+    { "id": "settle", "label": "Fetch and confirm", "fromCol": 4, "toCol": 5 }
+  ],
+  "mainPath": ["read_chain", "fetch_peaks", "verify", "traverse", "fetch_nodes", "confirm", "sync_check"],
+  "nodes": [
+    { "id": "snapshot", "lane": "chain", "col": 0, "type": "database", "label": "Bucket State", "sublabel": "snapshot, historical_roots", "width": 150 },
+    { "id": "sync_balance", "lane": "chain", "col": 4, "type": "database", "label": "sync_balance", "sublabel": "held on owner", "width": 140 },
+    { "id": "sync_check", "lane": "chain", "col": 5, "type": "security", "label": "Match and Pay", "sublabel": "sync_price per sync", "tag": "ReplicaSynced", "width": 150 },
+    { "id": "read_chain", "lane": "replica", "col": 0, "type": "backend", "label": "Read Chain State", "sublabel": "runtime API", "width": 140 },
+    { "id": "fetch_peaks", "lane": "replica", "col": 1, "type": "backend", "label": "Fetch Peaks", "sublabel": "GET /mmr_peaks", "width": 140 },
+    { "id": "verify", "lane": "replica", "col": 2, "type": "security", "label": "Verify Peaks", "sublabel": "peaks give mmr_root", "width": 140 },
+    { "id": "traverse", "lane": "replica", "col": 3, "type": "backend", "label": "Walk MMR", "sublabel": "POST /fetch_mmr_nodes", "width": 140 },
+    { "id": "fetch_nodes", "lane": "replica", "col": 4, "type": "backend", "label": "Walk Chunk Trees", "sublabel": "POST /fetch_nodes", "width": 150 },
+    { "id": "confirm", "lane": "replica", "col": 5, "type": "backend", "label": "confirm_replica_sync", "sublabel": "roots[7] + signatures", "width": 150 },
+    { "id": "peak_source", "lane": "sources", "col": 1, "type": "cloud", "label": "MMR Source", "sublabel": "private: replicas only", "width": 150 },
+    { "id": "node_source", "lane": "sources", "col": 4, "type": "cloud", "label": "Chunk-Tree Source", "sublabel": "primary or replica", "width": 140 },
+    { "id": "mismatch", "lane": "recovery", "col": 2, "type": "security", "label": "Peak Mismatch", "sublabel": "source rejected", "width": 140 }
+  ],
+  "edges": [
+    { "id": "trusted-root", "from": "snapshot", "to": "read_chain", "label": "trusted root", "variant": "emphasis" },
+    { "id": "start-sync", "from": "read_chain", "to": "fetch_peaks", "role": "main" },
+    { "id": "peaks-served", "from": "peak_source", "to": "fetch_peaks", "label": "peaks", "variant": "dashed" },
+    { "id": "check-peaks", "from": "fetch_peaks", "to": "verify", "role": "main", "variant": "security" },
+    { "id": "peaks-ok", "from": "verify", "to": "traverse", "label": "root matches", "role": "main", "variant": "emphasis" },
+    { "id": "peaks-bad", "from": "verify", "to": "mismatch", "label": "hash mismatch", "role": "error", "variant": "security" },
+    { "id": "retry-source", "from": "mismatch", "to": "fetch_peaks", "label": "try another holder", "role": "branch", "variant": "dashed" },
+    { "id": "walk-down", "from": "traverse", "to": "fetch_nodes", "label": "leaf data_roots", "role": "main" },
+    { "id": "nodes-served", "from": "node_source", "to": "fetch_nodes", "label": "nodes", "variant": "dashed" },
+    { "id": "sync-done", "from": "fetch_nodes", "to": "confirm", "label": "all verified", "role": "main", "variant": "emphasis" },
+    { "id": "submit", "from": "confirm", "to": "sync_check", "role": "main" },
+    { "id": "fund", "from": "sync_balance", "to": "sync_check", "label": "funds" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Chain first", "items": ["The replica reads the snapshot's commitment (mmr_root, start_seq, leaf_count) from the chain, not from a provider", "Before the walk it checks peaks.len() == popcount(leaf_count) and mmr_root(start_seq, leaf_count, peaks) == mmr_root", "It checks every fetched node against its hash, with the hash prefix of the node's kind"] },
+    { "dot": "emerald", "title": "Top-down walk", "items": ["From each peak: MMR nodes, then MMR leaves, then each leaf's chunk tree under its data_root", "MMR nodes and leaves: POST /fetch_mmr_nodes. Chunk-tree nodes and chunks: POST /fetch_nodes or GET /node", "A node the replica already stores skips its whole subtree", "Sync state is the set of missing nodes, so a sync can resume"] },
+    { "dot": "amber", "title": "confirm_replica_sync", "items": ["roots: current snapshot plus 6 historical_roots positions (primes 3, 7, 11, 23, 47, 113)", "The first matching position that advances over last_sync is credited: position_matched 0 is current, 1-6 historical", "The matched commitment must advance over last_sync: a larger leaf_count at the same start_seq, or a larger start_seq", "min_sync_interval must have passed and the agreement must not have expired (AgreementExpired)", "The replica signs ReplicaSyncPayload: version, genesis_hash, bucket_id, agreement_id, roots", "last_sync records the matched commitment (root, start_seq, leaf_count), for historical positions too; challenge_replica binds proofs to it", "Anyone can fund syncs with top_up_replica_sync_balance"] },
+    { "dot": "violet", "title": "Private buckets", "items": ["Primaries reject GET /mmr_peaks and POST /fetch_mmr_nodes: both gate at Reader, and a replica provider is not a member", "The replica fetches peaks, MMR nodes and leaves from other replicas", "Primaries still serve chunk-tree nodes and chunks: POST /fetch_nodes is a capability read", "Replicas serve everyone, on public and private buckets"] },
+    { "dot": "rose", "title": "Replica role", "items": ["A replica accepts no uploads, commits or deletes: PUT /node, POST /commit and POST /delete answer 403 not_primary", "It never signs a CommitmentPayload; it is liable for its last confirmed sync", "Virtual provider: a member proposes roots, collects at least k member signatures over ReplicaSyncPayload and submits", "The pallet stores the signers in last_sync_signers and pays sync_price equally to the snapshotted members"] }
+  ]
+}

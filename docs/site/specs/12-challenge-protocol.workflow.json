@@ -1,0 +1,364 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Challenge Protocol",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "happy-path",
+        "label": "Defended challenge",
+        "focus": [
+          "open",
+          "gate",
+          "window",
+          "respond",
+          "verify",
+          "defended"
+        ],
+        "note": "A valid response before the deadline leaves the stake untouched. The deposit reimburses the response fee per tier."
+      },
+      {
+        "id": "gate-view",
+        "label": "Who may challenge",
+        "focus": [
+          "open",
+          "gate",
+          "denied"
+        ],
+        "note": "The chain rejects a non-member's challenge of a private bucket's primary, and a target leaf outside the commitment."
+      },
+      {
+        "id": "failure",
+        "label": "Slash",
+        "focus": [
+          "window",
+          "verify",
+          "rejected",
+          "expire",
+          "slashed"
+        ],
+        "note": "The chain rejects an invalid response; the challenge stays open. After the deadline, resolve_expired_challenge (anyone) slashes."
+      },
+      {
+        "id": "exit",
+        "label": "Cancel",
+        "focus": [
+          "open",
+          "window",
+          "cancelled"
+        ],
+        "note": "cancel_challenge: the challenger cancels before the response. Deposit refunded in full. A timeout on a deleted bucket ends the same way."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "challenger",
+      "label": "Challenger"
+    },
+    {
+      "id": "chain",
+      "label": "Chain"
+    },
+    {
+      "id": "provider",
+      "label": "Provider"
+    },
+    {
+      "id": "outcome",
+      "label": "Rejections and Slash",
+      "variant": "exception"
+    }
+  ],
+  "phases": [
+    {
+      "id": "open_phase",
+      "label": "Open",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "wait_phase",
+      "label": "Wait and answer",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "emphasis"
+    },
+    {
+      "id": "judge_phase",
+      "label": "Judge",
+      "fromCol": 4,
+      "toCol": 5,
+      "variant": "security"
+    }
+  ],
+  "mainPath": [
+    "open",
+    "gate",
+    "window",
+    "respond",
+    "verify",
+    "defended"
+  ],
+  "nodes": [
+    {
+      "id": "open",
+      "lane": "challenger",
+      "col": 0,
+      "type": "frontend",
+      "label": "Open Challenge",
+      "sublabel": "3 modes, ChunkLocation",
+      "tag": "fixed ChallengeDeposit",
+      "width": 140
+    },
+    {
+      "id": "cancelled",
+      "lane": "challenger",
+      "col": 2,
+      "type": "messagebus",
+      "label": "ChallengeCancelled",
+      "sublabel": "deposit refunded in full",
+      "tag": "no slash",
+      "width": 140
+    },
+    {
+      "id": "gate",
+      "lane": "chain",
+      "col": 1,
+      "type": "security",
+      "label": "Authorization Gate",
+      "sublabel": "tier fixed at creation",
+      "width": 140
+    },
+    {
+      "id": "window",
+      "lane": "chain",
+      "col": 2,
+      "type": "messagebus",
+      "label": "Challenge Window",
+      "sublabel": "ChallengeTimeout, 48h",
+      "tag": "ChallengeCreated",
+      "width": 140
+    },
+    {
+      "id": "verify",
+      "lane": "chain",
+      "col": 4,
+      "type": "security",
+      "label": "Verify Response",
+      "sublabel": "verify_challenge_response",
+      "width": 150
+    },
+    {
+      "id": "defended",
+      "lane": "chain",
+      "col": 5,
+      "type": "backend",
+      "label": "ChallengeDefended",
+      "sublabel": "stake untouched",
+      "width": 140
+    },
+    {
+      "id": "respond",
+      "lane": "provider",
+      "col": 3,
+      "type": "backend",
+      "label": "respond_to_challenge",
+      "sublabel": "4 response types",
+      "width": 150,
+      "tag": "virtual: any snapshotted member"
+    },
+    {
+      "id": "denied",
+      "lane": "outcome",
+      "col": 1,
+      "type": "security",
+      "label": "Call Rejected",
+      "sublabel": "LeafNotInCommitment",
+      "width": 150,
+      "tag": "NotAuthorizedForPrivateBucket"
+    },
+    {
+      "id": "expire",
+      "lane": "outcome",
+      "col": 3,
+      "type": "backend",
+      "label": "resolve_expired_challenge",
+      "sublabel": "anyone, after the deadline",
+      "tag": "free on success",
+      "width": 170
+    },
+    {
+      "id": "rejected",
+      "lane": "provider",
+      "col": 4,
+      "type": "security",
+      "label": "Response Rejected",
+      "sublabel": "challenge stays open",
+      "tag": "provider pays the tx fee",
+      "width": 150
+    },
+    {
+      "id": "slashed",
+      "lane": "outcome",
+      "col": 5,
+      "type": "security",
+      "label": "ChallengeSlashed",
+      "sublabel": "full stake slashed",
+      "width": 140,
+      "tag": "virtual: liable members"
+    }
+  ],
+  "edges": [
+    {
+      "id": "submit",
+      "from": "open",
+      "to": "gate",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "not-allowed",
+      "from": "gate",
+      "to": "denied",
+      "label": "not allowed",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "admitted",
+      "from": "gate",
+      "to": "window",
+      "label": "authorized or public",
+      "role": "main"
+    },
+    {
+      "id": "must-answer",
+      "from": "window",
+      "to": "respond",
+      "label": "before deadline",
+      "role": "main"
+    },
+    {
+      "id": "cancel",
+      "from": "window",
+      "to": "cancelled",
+      "label": "cancel_challenge",
+      "role": "branch",
+      "variant": "dashed"
+    },
+    {
+      "id": "expired",
+      "from": "window",
+      "to": "expire",
+      "label": "no response by the deadline",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "judge",
+      "from": "respond",
+      "to": "verify",
+      "role": "main",
+      "variant": "security"
+    },
+    {
+      "id": "valid",
+      "from": "verify",
+      "to": "defended",
+      "label": "valid",
+      "role": "main",
+      "variant": "emphasis"
+    },
+    {
+      "id": "invalid",
+      "from": "verify",
+      "to": "rejected",
+      "label": "invalid",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "timed-out",
+      "from": "expire",
+      "to": "slashed",
+      "role": "error",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Three challenge modes",
+      "items": [
+        "challenge_checkpoint: a primary with a set bit in the current snapshot's primary_signers, for a leaf the snapshot contains; no signatures",
+        "challenge_offchain: a commitment with the provider's signatures, for a leaf past the snapshot's end or in a bucket without a snapshot; else LeafInSnapshot or ChallengedLeafDeleted",
+        "challenge_replica: the commitment the replica confirmed in last_sync; no signatures",
+        "The challenged agreement must be live: AgreementNotFound, AgreementExpired",
+        "The challenge stores the commitment, the kind, the tier and the target (ChunkLocation: seq, chunk_index). Agreements settle, extend and get replaced while it is open",
+        "Use a challenge after off-chain requests fail"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Who may challenge",
+      "items": [
+        "Any signed account, including the challenged provider and the members of a challenged virtual provider",
+        "Private bucket, provider with role Primary: bucket members only (NotAuthorizedForPrivateBucket)",
+        "The gate reads the provider's role from its current agreement; replicas are open to anyone",
+        "Tier: authorized (bucket member or owner of the challenged agreement) or public, stored in Challenge.authorized at creation",
+        "The target leaf must exist: target.seq in [start_seq, start_seq + leaf_count) of the commitment, else LeafNotInCommitment"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Authorized cost split, illustrative (challenger / provider)",
+      "items": [
+        "Response in anchor block 1: 90% / 10%",
+        "Blocks 2-5: 80% / 20%",
+        "Blocks 6-24: 70% / 30%",
+        "Blocks 25-95: 60% / 40%",
+        "Blocks 96+: 50% / 50%",
+        "Fixed rule: challenger pays at least 50%. Public challenger: 100% / 0%",
+        "The fixed ChallengeDeposit pays the challenger's share; the pallet returns the excess"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Responses and rejections",
+      "items": [
+        "Proof: chunk in the leaf, leaf at position target.seq - start_seq in the committed MMR, chunk of the length its index implies; else InvalidProof",
+        "ChunkOutOfRange: the leaf at that position has chunk_index >= ceil(data_size / CHUNK_SIZE); else InvalidProof",
+        "Deleted: the current snapshot's start_seq is above the challenged seq. Not valid for a challenge_replica challenge (InvalidDeletionClaim)",
+        "Superseded: challenge_offchain challenges only. The current snapshot covers the challenged seq and its commitment differs from the challenged one; else InvalidSupersededClaim",
+        "A rejected response costs the provider its tx fee; the challenge stays open until the deadline",
+        "cancel_challenge (challenger only, before the response): deposit refunded in full, provider stats untouched (ChallengeCancelled)",
+        "A runtime transaction extension drops, before inclusion and without a fee, a response to a challenge that does not exist or is past its deadline (Stale), from an ineligible signer (BadSigner), or a second response to the same challenge"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "No response by the deadline",
+      "items": [
+        "Anyone calls resolve_expired_challenge (free on success); only a timeout slashes",
+        "Physical provider: its whole stake goes to T::OnSlash, not a per-bucket share",
+        "The challenger gets its deposit back in full and no reward; it pays its own fee for creating the challenge",
+        "Bucket deleted: no slash, deposit refunded in full (ChallengeCancelled)",
+        "An open challenge keeps the provider's stake locked (pending_challenges) and blocks deregister_provider. The provider may call resolve_expired_challenge against itself"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Virtual provider",
+      "items": [
+        "The challenge names the virtual account and copies the agreement's member snapshot into Challenge.virtual_liability",
+        "Any member of that snapshot may respond. Responses to one challenge share a pool tag, so a duplicate is free",
+        "liable: the signers of the challenged commitment (offchain), the checkpoint's set bits (checkpoint), last_sync_signers (replica)",
+        "extend_challenge (anyone, open off-chain challenge): adds further signers of the same payload to liable (ChallengeExtended)",
+        "Timeout: each liable member loses the snapshotted per_provider_stake",
+        "The responding member bears the provider share of the fee; the pallet adds it to its response_cost_borne"
+      ]
+    }
+  ]
+}

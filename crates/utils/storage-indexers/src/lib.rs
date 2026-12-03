@@ -13,11 +13,10 @@
 
 mod block_stream;
 mod error;
+mod event_filter;
 mod event_stream;
 
 pub use block_stream::BlockStream;
 pub use error::IndexerError;
-pub use event_stream::{
-    BlockEvent, EventFilter, EventStream, DRIVE_REGISTRY_PALLET, S3_REGISTRY_PALLET,
-    STORAGE_PALLETS, STORAGE_PROVIDER_PALLET,
-};
+pub use event_filter::{BlockEvent, EventFilter, STORAGE_PROVIDER_PALLET};
+pub use event_stream::EventStream;
