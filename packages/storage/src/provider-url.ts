@@ -66,6 +66,91 @@ export async function resolveBucketProviders(
   );
 }
 
+/** A provider of a bucket and what the chain records about its copy. */
+export interface ReadProvider {
+  /** HTTP(S) base URL of the provider node. */
+  url: string;
+  /** Primary agreement (`true`) or replica agreement (`false`). */
+  primary: boolean;
+  /**
+   * The provider signed the bucket's current snapshot (primary) or confirmed
+   * a sync to it (replica).
+   */
+  acknowledgedSnapshot: boolean;
+}
+
+/**
+ * Provider URLs in the order a read queries them:
+ *
+ * 1. primaries that signed the current snapshot;
+ * 2. replicas that confirmed a sync to the current snapshot;
+ * 3. the other primaries, which can contain data appended after the last
+ *    checkpoint;
+ * 4. the other replicas.
+ *
+ * Providers of one group keep their order. A URL appears once.
+ */
+export function readOrder(providers: readonly ReadProvider[]): string[] {
+  const group = (p: ReadProvider) => (p.acknowledgedSnapshot ? 0 : 2) + (p.primary ? 0 : 1);
+  const sorted = providers
+    .map((provider, index) => ({ provider, index }))
+    .sort((a, b) => group(a.provider) - group(b.provider) || a.index - b.index);
+  return [...new Set(sorted.map(({ provider }) => provider.url))];
+}
+
+/**
+ * Read the bucket's providers from chain and return their URLs in read order
+ * (see {@link readOrder}). The list omits a provider without a registration
+ * or with a multiaddr that is not an HTTP(S) endpoint. Throws when the bucket
+ * does not exist.
+ */
+export async function resolveReadProviderUrls(
+  api: ParachainApi,
+  bucketId: bigint,
+  readOpts: { at: "best" | "finalized" } = { at: "finalized" },
+): Promise<string[]> {
+  const [bucket, agreements] = await Promise.all([
+    api.query.StorageProvider.Buckets.getValue(bucketId, readOpts),
+    api.query.StorageProvider.StorageAgreements.getEntries(bucketId, readOpts),
+  ]);
+  if (!bucket) throw new Error(`Bucket ${bucketId} not found on chain`);
+
+  const snapshot = bucket.snapshot;
+  const signers = snapshot ? Array.from(snapshot.primary_signers) : [];
+  const accounts: { account: string; primary: boolean; acknowledgedSnapshot: boolean }[] =
+    bucket.primary_providers.map((account, i) => ({
+      account,
+      primary: true,
+      acknowledgedSnapshot: Boolean(signers[i]),
+    }));
+  for (const { keyArgs, value } of agreements) {
+    if (value.role.type !== "Replica") continue;
+    const synced = value.role.value.last_sync?.commitment;
+    accounts.push({
+      account: keyArgs[1],
+      primary: false,
+      acknowledgedSnapshot:
+        synced !== undefined &&
+        snapshot !== undefined &&
+        synced.mmr_root.toLowerCase() === snapshot.commitment.mmr_root.toLowerCase() &&
+        synced.start_seq === snapshot.commitment.start_seq &&
+        synced.leaf_count === snapshot.commitment.leaf_count,
+    });
+  }
+
+  const records = await api.query.StorageProvider.Providers.getValues(
+    accounts.map(({ account }) => [account] as const),
+    readOpts,
+  );
+  const providers: ReadProvider[] = [];
+  accounts.forEach(({ primary, acknowledgedSnapshot }, i) => {
+    const record = records[i];
+    const url = record ? parseMultiaddrToUrl(new TextDecoder().decode(record.multiaddr)) : null;
+    if (url) providers.push({ url, primary, acknowledgedSnapshot });
+  });
+  return readOrder(providers);
+}
+
 /**
  * Resolve a provider's multiaddr to a base URL and negotiate signed terms in
  * one step — the shared core of the create-bucket / create-drive flows. Returns
@@ -97,6 +182,7 @@ export async function negotiateProviderTerms(
 
 export class ProviderUrlResolver {
   private cache = new Map<string, string>();
+  private readCache = new Map<string, string[]>();
 
   constructor(
     private readonly api: ParachainApi,
@@ -116,9 +202,33 @@ export class ProviderUrlResolver {
     return url;
   }
 
+  /**
+   * The provider URLs a read of `bucketId` queries, in order (see
+   * {@link readOrder}). The resolver returns the same array for a bucket
+   * until {@link invalidate}; `readBlobFromProviders` moves the provider that
+   * served a blob to its front. The order does not follow later checkpoints.
+   */
+  async getReadUrls(bucketId: bigint): Promise<string[]> {
+    if (this.override) return [this.override];
+    const key = bucketId.toString();
+    const cached = this.readCache.get(key);
+    if (cached) return cached;
+    const urls = await resolveReadProviderUrls(this.api, bucketId, this.readOpts);
+    if (urls.length === 0) {
+      throw new Error(`Bucket ${bucketId} has no provider with an HTTP endpoint`);
+    }
+    this.readCache.set(key, urls);
+    return urls;
+  }
+
   invalidate(bucketId?: bigint): void {
-    if (bucketId !== undefined) this.cache.delete(bucketId.toString());
-    else this.cache.clear();
+    if (bucketId !== undefined) {
+      this.cache.delete(bucketId.toString());
+      this.readCache.delete(bucketId.toString());
+    } else {
+      this.cache.clear();
+      this.readCache.clear();
+    }
   }
 
   /**

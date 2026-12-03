@@ -20,6 +20,7 @@ import {
 import type { ParachainApi } from "./address.js";
 import { FakeProvider } from "./fake-provider.testing.js";
 import {
+  BlobTooLargeError,
   BlobVerificationError,
   commitDataRoots,
   downloadChunk,
@@ -30,6 +31,7 @@ import {
   putChunk,
   putInternalNode,
   readBlob,
+  readBlobFromProviders,
   uploadBlob,
   uploadChunk,
 } from "./provider-http.js";
@@ -100,6 +102,67 @@ describe("uploadBlob / readBlob", () => {
     await expect(readBlob(PROVIDER, BUCKET, r.dataRoot, { fetch: provider.fetch, size: bytes.length })).rejects.toThrow(
       /does not match its proof/,
     );
+  });
+
+  describe("readBlobFromProviders", () => {
+    const UNREACHABLE = "http://unreachable.test";
+    const EMPTY = "http://empty.test";
+
+    /** Routes each request by host: no connection, a provider without the data, or `provider`. */
+    function route(provider: FakeProvider, empty = new FakeProvider()): typeof fetch {
+      return (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const origin = new URL(String(input)).origin;
+        if (origin === UNREACHABLE) throw new TypeError("fetch failed");
+        return (origin === EMPTY ? empty : provider).fetch(input, init);
+      }) as typeof fetch;
+    }
+
+    it("reads from the next provider when one is unreachable or has no data", async () => {
+      const provider = new FakeProvider();
+      const bytes = blob(DEFAULT_CHUNK_SIZE + 10);
+      const r = await uploadBlob(PROVIDER, BUCKET, bytes, signer, { fetch: provider.fetch });
+      const urls = [UNREACHABLE, EMPTY, PROVIDER];
+      const fetch = route(provider);
+      expect(await readBlobFromProviders(urls, BUCKET, r.dataRoot, { fetch })).toEqual(bytes);
+      // The provider that served the blob is first; the others keep their order.
+      expect(urls).toEqual([PROVIDER, UNREACHABLE, EMPTY]);
+      expect(await readBlobFromProviders(urls, BUCKET, r.dataRoot, { fetch, size: bytes.length })).toEqual(bytes);
+      expect(await readBlobFromProviders([EMPTY, PROVIDER], BUCKET, r.dataRoot, { fetch, size: bytes.length })).toEqual(
+        bytes,
+      );
+    });
+
+    it("reads from the next provider when one returns tampered data", async () => {
+      const provider = new FakeProvider();
+      const tampered = new FakeProvider();
+      const bytes = blob(DEFAULT_CHUNK_SIZE + 10);
+      const r = await uploadBlob(PROVIDER, BUCKET, bytes, signer, { fetch: provider.fetch });
+      await uploadBlob(EMPTY, BUCKET, bytes, signer, { fetch: tampered.fetch });
+      tampered.tamper(toHex(r.chunkHashes[1]), new Uint8Array(10));
+      const fetch = route(provider, tampered);
+      expect(await readBlobFromProviders([EMPTY, PROVIDER], BUCKET, r.dataRoot, { fetch })).toEqual(bytes);
+    });
+
+    it("throws the last provider's error when every provider fails", async () => {
+      const provider = new FakeProvider();
+      const r = await uploadBlob(PROVIDER, BUCKET, blob(10), signer, { fetch: provider.fetch });
+      const fetch = route(provider);
+      const urls = [UNREACHABLE, EMPTY];
+      await expect(readBlobFromProviders(urls, BUCKET, r.dataRoot, { fetch })).rejects.toThrow(/404/);
+      expect(urls).toEqual([UNREACHABLE, EMPTY]);
+      await expect(readBlobFromProviders([], BUCKET, r.dataRoot, { fetch })).rejects.toThrow(/no provider URL/);
+    });
+
+    it("does not query the next provider for a blob over the size limit", async () => {
+      const provider = new FakeProvider();
+      const bytes = blob(DEFAULT_CHUNK_SIZE + 10);
+      const r = await uploadBlob(PROVIDER, BUCKET, bytes, signer, { fetch: provider.fetch });
+      const second = new FakeProvider();
+      await expect(
+        readBlobFromProviders([PROVIDER, EMPTY], BUCKET, r.dataRoot, { fetch: route(provider, second), maxSize: 10 }),
+      ).rejects.toThrow(BlobTooLargeError);
+      expect(second.calls).toEqual([]);
+    });
   });
 
   it("rejects a wrong chunk_count, start_chunk or empty page on the /read path", async () => {

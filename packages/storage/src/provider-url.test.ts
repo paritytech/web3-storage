@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import { toSs58 } from "./address.js";
 
-import { discoverAcceptingProvider, resolveCreationTerms } from "./provider-url.js";
+import {
+  discoverAcceptingProvider,
+  ProviderUrlResolver,
+  readOrder,
+  resolveCreationTerms,
+  resolveReadProviderUrls,
+} from "./provider-url.js";
 
 const SIGNED = {
   terms: {
@@ -194,5 +200,122 @@ describe("discoverAcceptingProvider", () => {
     await expect(
       discoverAcceptingProvider(fakeApi({ matches: [match(1, 1, "DurationMismatch")] }), want),
     ).rejects.toThrow(/1024 bytes for 100 blocks/);
+  });
+});
+
+describe("readOrder", () => {
+  const provider = (url: string, primary: boolean, acknowledgedSnapshot: boolean) => ({
+    url,
+    primary,
+    acknowledgedSnapshot,
+  });
+
+  it("puts the providers that acknowledged the snapshot first", () => {
+    expect(
+      readOrder([
+        provider("primary-unsigned", true, false),
+        provider("replica-behind", false, false),
+        provider("replica-synced", false, true),
+        provider("primary-signed", true, true),
+      ]),
+    ).toEqual(["primary-signed", "replica-synced", "primary-unsigned", "replica-behind"]);
+  });
+
+  it("keeps the order inside one group and lists a URL once", () => {
+    expect(
+      readOrder([provider("b", true, true), provider("a", true, true), provider("b", false, false)]),
+    ).toEqual(["b", "a"]);
+  });
+});
+
+describe("resolveReadProviderUrls", () => {
+  const root = (seed: number) => "0x" + seed.toString(16).padStart(2, "0").repeat(32);
+  const commitment = (seed: number) => ({ mmr_root: root(seed), start_seq: 0n, leaf_count: 2n });
+  const replica = (account: string, synced?: number) => ({
+    keyArgs: [7n, account],
+    value: {
+      role: {
+        type: "Replica",
+        value: { last_sync: synced === undefined ? undefined : { commitment: commitment(synced), block: 1 } },
+      },
+    },
+  });
+  const primary = (account: string) => ({ keyArgs: [7n, account], value: { role: { type: "Primary" } } });
+  /** Port per account; an account without a port has no registration. */
+  const PORTS: Record<string, number> = { p1: 3001, p2: 3002, r1: 4001, r2: 4002 };
+
+  function chain(bucket: unknown, agreements: unknown[] = []) {
+    const getValues = vi.fn(async (keys: [string][]) =>
+      keys.map(([account]) =>
+        PORTS[account] === undefined ? undefined : { multiaddr: utf8(`/ip4/127.0.0.1/tcp/${PORTS[account]}`) },
+      ),
+    );
+    const api = {
+      query: {
+        StorageProvider: {
+          Buckets: { getValue: vi.fn(async () => bucket) },
+          StorageAgreements: { getEntries: vi.fn(async () => agreements) },
+          Providers: { getValues },
+        },
+      },
+    } as never;
+    return { api, getValues };
+  }
+
+  it("orders by what each provider acknowledged on chain", async () => {
+    const { api } = chain(
+      {
+        primary_providers: ["p1", "p2"],
+        snapshot: { commitment: commitment(1), primary_signers: [0, 1] },
+      },
+      [primary("p1"), primary("p2"), replica("r1", 9), replica("r2", 1)],
+    );
+    expect(await resolveReadProviderUrls(api, 7n)).toEqual([
+      "http://127.0.0.1:3002",
+      "http://127.0.0.1:4002",
+      "http://127.0.0.1:3001",
+      "http://127.0.0.1:4001",
+    ]);
+  });
+
+  it("lists primaries before replicas when the bucket has no snapshot", async () => {
+    const { api } = chain({ primary_providers: ["p1"], snapshot: undefined }, [replica("r1"), primary("p1")]);
+    expect(await resolveReadProviderUrls(api, 7n)).toEqual(["http://127.0.0.1:3001", "http://127.0.0.1:4001"]);
+  });
+
+  it("leaves out a provider without a registration", async () => {
+    const { api } = chain({ primary_providers: ["gone", "p1"], snapshot: undefined });
+    expect(await resolveReadProviderUrls(api, 7n)).toEqual(["http://127.0.0.1:3001"]);
+  });
+
+  it("throws for a bucket that is not on chain", async () => {
+    const { api } = chain(undefined);
+    await expect(resolveReadProviderUrls(api, 7n)).rejects.toThrow(/Bucket 7 not found/);
+  });
+
+  describe("ProviderUrlResolver.getReadUrls", () => {
+    it("reads the chain once per bucket until invalidated", async () => {
+      const { api, getValues } = chain({ primary_providers: ["p1"], snapshot: undefined });
+      const resolver = new ProviderUrlResolver(api);
+      expect(await resolver.getReadUrls(7n)).toEqual(["http://127.0.0.1:3001"]);
+      await resolver.getReadUrls(7n);
+      expect(getValues).toHaveBeenCalledTimes(1);
+      resolver.invalidate(7n);
+      await resolver.getReadUrls(7n);
+      expect(getValues).toHaveBeenCalledTimes(2);
+    });
+
+    it("returns only the override when one is set", async () => {
+      const { api, getValues } = chain({ primary_providers: ["p1"], snapshot: undefined });
+      expect(await new ProviderUrlResolver(api, "http://override.test").getReadUrls(7n)).toEqual([
+        "http://override.test",
+      ]);
+      expect(getValues).not.toHaveBeenCalled();
+    });
+
+    it("throws when no provider of the bucket has an HTTP endpoint", async () => {
+      const { api } = chain({ primary_providers: ["gone"], snapshot: undefined });
+      await expect(new ProviderUrlResolver(api).getReadUrls(7n)).rejects.toThrow(/no provider with an HTTP endpoint/);
+    });
   });
 });
