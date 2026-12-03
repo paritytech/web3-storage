@@ -333,8 +333,9 @@ pub async fn refresh_if_relevant_event(
     block_number: u32,
 ) {
     if event_providers.contains(provider_account) {
-        tracing::debug!(
-            "chain-state coordinator: provider event in block {block_number}, refreshing state"
+        tracing::info!(
+            "chain-state coordinator: provider lifecycle event for this node in block \
+             {block_number}, refreshing state"
         );
         refresh_provider_state(chain, chain_state, provider_account).await;
     }
