@@ -2,8 +2,8 @@
 
 //! CLI argument parsing for the storage provider node.
 
+use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
-use provider_chain::chain_connection::{ChainTransport, SpecSource};
 use provider_storage::StorageBackendSpec;
 use std::path::PathBuf;
 
@@ -43,6 +43,9 @@ pub struct Cli {
     pub rpc: RpcParams,
 
     #[clap(flatten)]
+    pub read_limits: provider_http::ReadLimits,
+
+    #[clap(flatten)]
     pub key: KeyParams,
 
     #[clap(flatten)]
@@ -62,7 +65,7 @@ pub struct StorageParams {
     #[arg(long, value_enum, default_value_t = StorageBackendKind::RocksDb)]
     pub storage_backend: StorageBackendKind,
 
-    /// Directory holding the chunks, the MMR state and the nonce counter.
+    /// Directory holding the chunks and the MMR state.
     #[arg(long, default_value = "./provider-data", env = "STORAGE_PATH")]
     pub storage_path: PathBuf,
 }
@@ -106,6 +109,17 @@ pub struct RpcParams {
     )]
     pub chain_transport: TransportKind,
 
+    /// Time limit, in seconds, for connecting to the chain. If the limit
+    /// passes at startup, the node exits; on a reconnect, the node retries.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 300,
+        value_parser = clap::value_parser!(u64).range(1..),
+        env = "CHAIN_CONNECT_TIMEOUT"
+    )]
+    pub chain_connect_timeout: u64,
+
     /// Relay-chain spec for the light transport: a spec file path (a raw
     /// spec with reachable boot nodes — the trust-preserving option), or a
     /// ws:// / wss:// node URL to fetch it from at startup (dev convenience;
@@ -133,7 +147,8 @@ pub struct RpcParams {
 
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
-    /// When unset, all origins are allowed (permissive) — set this in production.
+    /// A `*` entry allows any origin. When unset, all origins are allowed
+    /// (permissive) - set this in production.
     #[arg(
         long,
         value_name = "ORIGIN",
@@ -381,6 +396,7 @@ mod tests {
         assert_eq!(cli.storage.storage_path, PathBuf::from("./provider-data"));
         assert_eq!(cli.rpc.bind_addr, "0.0.0.0:3333");
         assert_eq!(cli.rpc.chain_rpc, "ws://127.0.0.1:2222");
+        assert_eq!(cli.rpc.chain_connect_timeout, 300);
         assert!(cli.key.keyfile.is_none());
         assert!(cli.key.provider_id.is_none());
         assert!(!cli.replica_sync.enable_replica_sync);
@@ -389,6 +405,39 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
         assert!(!cli.challenge_responder.enable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
+        assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
+    }
+
+    #[test]
+    fn read_limits_parse_and_reject_zero() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--read-max-bytes",
+            "1048576",
+            "--read-max-chunks",
+            "64",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.read_limits,
+            provider_http::ReadLimits {
+                max_bytes: 1 << 20,
+                max_chunks: 64,
+            }
+        );
+        for flag in ["--read-max-bytes", "--read-max-chunks"] {
+            assert!(Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err());
+        }
+    }
+
+    #[test]
+    fn chain_connect_timeout_parses_and_rejects_zero() {
+        let cli = Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "900"])
+            .unwrap();
+        assert_eq!(cli.rpc.chain_connect_timeout, 900);
+        assert!(
+            Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "0"]).is_err()
+        );
     }
 
     #[test]

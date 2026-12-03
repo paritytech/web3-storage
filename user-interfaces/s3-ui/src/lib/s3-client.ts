@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 /**
- * S3 Client — s3-ui's thin adapter over the SDK's S3Client + layer0 pallet
+ * S3 Client — s3-ui's thin adapter over the SDK's Web3Storage + storage pallet
  * wrappers, mirroring drive-ui's DriveClient. Everything chain/HTTP-mechanical
  * (bucket/object ops, tx submission, provider resolution + caching, retry,
  * request signing, the negotiate→establish flow, MultiSignature encoding)
  * lives in @web3-storage/sdk. What stays here is app-shaped: the mutable
  * api/signer lifecycle the RxJS state layer drives, the UI view types, and the
- * reads/subscriptions the SDK's S3Client doesn't model (provider discovery via
- * the `find_matching_providers` runtime API, bucket members, checkpoint/
- * challenge state).
+ * reads/subscriptions the SDK does not model (provider discovery via the
+ * `find_matching_providers` runtime API, checkpoint/challenge state).
  */
 
 import { Subscription } from "rxjs";
@@ -17,14 +16,15 @@ import { parachain } from "@polkadot-api/descriptors";
 import { getSs58AddressInfo } from "@polkadot-api/substrate-bindings";
 import {
   buildSignedTermsArgs,
-  httpFetch,
+  getMmrProof,
+  hexToBytes,
+  leafChunkCount,
   negotiateTerms,
   parseMultiaddrToUrl,
-  removeMember as removeMemberTx,
   requireOneEvent,
+  resolveExpiredChallenge as resolveExpiredChallengeTx,
   getBucketVisibility as getBucketVisibilityQuery,
   setBucketVisibility as setBucketVisibilityTx,
-  setMember as setMemberTx,
   submitTx,
   toSs58,
   type ChainSigner,
@@ -32,9 +32,20 @@ import {
   type NegotiateRequest,
   type SignedTerms,
   type Visibility,
+  Web3Storage,
+  type BucketInfo,
+  type BucketMember,
+  type MemberRole,
+  findMatchingProviders,
+  getCheckpointInfo,
+  listProviders,
+  type AvailableProvider,
+  type CheckpointInfo,
+  type MatchingProviders,
+  type QueryMatchingProvidersParams,
 } from "@web3-storage/sdk";
-import { S3Client as SdkS3Client } from "@web3-storage/sdk/s3";
-import type { PrimaryProviderInfo } from "@web3-storage/sdk/s3";
+
+export type { AvailableProvider, CheckpointInfo, MatchingProviders, QueryMatchingProvidersParams };
 import type { ParachainApi } from "@/state/chain.state";
 
 export type Signer = ChainSigner["signer"];
@@ -42,7 +53,7 @@ export type Signer = ChainSigner["signer"];
 // Re-export the SDK negotiate primitives + types the create-bucket components
 // (NewBucketDialog, ProviderPickerPanel) and the state layer import from here.
 export { buildSignedTermsArgs, negotiateTerms };
-export type { NegotiateRequest, SignedTerms, Visibility };
+export type { BucketInfo, BucketMember, MemberRole, NegotiateRequest, SignedTerms, Visibility };
 
 /** `parseMultiaddrToHttp` is the SDK's `parseMultiaddrToUrl` under the old name. */
 export const parseMultiaddrToHttp = parseMultiaddrToUrl;
@@ -52,71 +63,17 @@ export function isValidSs58(address: string): boolean {
   return getSs58AddressInfo(address).isValid;
 }
 
-// ── View types (UI-shaped; the SDK's S3Client returns its own structs that we
-// map onto these so components keep a stable surface) ───────────────────────────
-
-export interface BucketInfo {
-  s3BucketId: bigint;
-  name: string;
-  layer0BucketId: bigint;
-  owner: string;
-  createdAt: bigint;
-  /** Primary providers of the underlying layer-0 bucket. */
-  providerInfo: PrimaryProviderInfo[];
-}
+// ── View types (UI-shaped; buckets use the SDK's `BucketInfo` as is) ─────────
 
 export interface S3ObjectInfo {
   key: string;
   size: number;
   lastModified: number;
-  etag: string;
 }
 
 export interface UploadResult {
   cid: string;
   size: number;
-}
-
-export interface AvailableProvider {
-  account: string;
-  multiaddr: string;
-  stake: bigint;
-  availableCapacity: bigint;
-  maxCapacity: bigint;
-  pricePerByte: bigint;
-  minDuration: number;
-  maxDuration: number;
-  acceptingPrimary: boolean;
-  agreementsTotal: number;
-}
-
-export interface MatchingProviders extends AvailableProvider {
-  matchScore: number;
-  partialReason: string;
-  committedBytes: bigint;
-  replicaSyncPrice?: bigint;
-  acceptingExtensions: boolean;
-  registeredAt: number;
-  agreementsExtended: number;
-  agreementsNotExtended: number;
-  agreementsBurned: number;
-  /** Challenges resolved in the provider's favor (authorized + public tiers). */
-  challengesDefended: number;
-  challengesFailed: number;
-}
-
-export type MemberRole = "Admin" | "Writer" | "Reader";
-
-export interface BucketMember {
-  account: string;
-  role: MemberRole;
-}
-
-export interface CheckpointInfo {
-  mmrRoot: string;
-  startSeq: bigint;
-  leafCount: bigint;
-  checkpointBlock: number;
 }
 
 export interface ChallengeResult {
@@ -149,19 +106,18 @@ export interface ChallengeSlashResult {
   challengeId: { deadline: number; index: number };
   provider: string;
   slashedAmount: bigint;
-  challengerReward: bigint;
   blockNumber: number;
   blockHash: string;
 }
 
-export interface QueryMatchingProvidersParams {
-  query: {
-    bytesNeeded: bigint;
-    minDuration: number;
-    maxPricePerByte: bigint;
-    primaryOnly: boolean;
-  };
-  limit: number;
+export interface ChallengeCancelResult {
+  challengeId: { deadline: number; index: number };
+  bucketId: bigint;
+  provider: string;
+  challenger: string;
+  deposit: bigint;
+  blockNumber: number;
+  blockHash: string;
 }
 
 // ── S3Client class ────────────────────────────────────────────────────────────
@@ -172,11 +128,11 @@ export class S3Client {
   private signerAddress: string | null = null;
   private keypair: Keypair | null = null;
   private owner: ChainSigner | null = null;
-  private s3: SdkS3Client | null = null;
+  private w3s: Web3Storage | null = null;
 
   private rebuild(): void {
     if (!this.api) {
-      this.s3 = null;
+      this.w3s = null;
       this.owner = null;
       return;
     }
@@ -190,7 +146,7 @@ export class S3Client {
       };
     }
     this.owner = chainSigner;
-    this.s3 = new SdkS3Client({ api: this.api, signer: chainSigner });
+    this.w3s = new Web3Storage({ api: this.api, signer: chainSigner });
   }
 
   setApi(api: ParachainApi | null): void {
@@ -228,9 +184,9 @@ export class S3Client {
     return this.api;
   }
 
-  private requireS3(): SdkS3Client {
-    if (!this.s3) throw new Error("Not connected to chain");
-    return this.s3;
+  private requireW3s(): Web3Storage {
+    if (!this.w3s) throw new Error("Not connected to chain");
+    return this.w3s;
   }
 
   private requireOwner(): ChainSigner {
@@ -241,61 +197,42 @@ export class S3Client {
   // ── Provider resolution (delegated to the SDK's resolver + cache) ───────────
 
   getProviderUrl(bucketId: bigint): Promise<string> {
-    return this.requireS3().getProviderUrl(bucketId);
+    return this.requireW3s().getProviderUrl(bucketId);
   }
 
   invalidateProviderUrl(bucketId: bigint): void {
-    this.s3?.invalidateProviderUrl(bucketId);
+    this.w3s?.invalidateProviderUrl(bucketId);
   }
 
-  // ── S3 Bucket operations (on-chain, via the SDK's S3Client) ─────────────────
+  // ── S3 Bucket operations (on-chain, via the SDK's Web3Storage) ─────────────
 
   /**
-   * Redeem provider-signed terms in `create_s3_bucket` (negotiate→establish).
-   * The terms are pre-negotiated by the create-bucket UI; `providerUrl` primes
-   * nothing here — the SDK resolves the provider from chain on first use.
+   * Redeem provider-signed terms in `create_bucket_with_primary`
+   * (negotiate→establish). The terms are pre-negotiated by the create-bucket
+   * UI. Returns the new bucket id.
    */
   async createBucket(
-    name: string,
     providerAccount: string,
     providerUrl: string,
     signed: SignedTerms,
     visibility?: Visibility,
-  ): Promise<BucketInfo> {
-    const info = await this.requireS3().createBucket(name, {
+  ): Promise<bigint> {
+    const { bucketId } = await this.requireW3s().createBucket({
       maxCapacity: BigInt(signed.terms.max_bytes),
       duration: signed.terms.duration,
       provider: { address: providerAccount, url: providerUrl },
       signedTerms: signed,
       visibility,
     });
-    return {
-      s3BucketId: info.s3BucketId,
-      name: info.name,
-      layer0BucketId: info.layer0BucketId,
-      owner: info.owner,
-      createdAt: BigInt(info.createdAt),
-      providerInfo: [{ account: providerAccount, multiaddr: "", url: providerUrl }],
-    };
+    return bucketId;
   }
 
+  /** Every bucket the signer is a member of (`StorageProvider.MemberBuckets`). */
   async listBuckets(): Promise<BucketInfo[]> {
-    const list = await this.requireS3().listBuckets();
-    return list.map((b) => ({
-      s3BucketId: b.s3BucketId,
-      name: b.name,
-      layer0BucketId: b.layer0BucketId,
-      owner: b.owner,
-      createdAt: BigInt(b.createdAt),
-      providerInfo: b.providerInfo,
-    }));
+    return this.requireW3s().listBuckets();
   }
 
-  async deleteBucket(s3BucketId: bigint): Promise<void> {
-    await this.requireS3().deleteBucket(s3BucketId);
-  }
-
-  // ── S3 Object operations (HTTP, via the SDK's S3Client) ─────────────────────
+  // ── S3 Object operations (the bucket's own tree, via the SDK's S3Bucket) ────
 
   async putObject(
     bucketId: bigint,
@@ -303,56 +240,52 @@ export class S3Client {
     data: Uint8Array,
     options?: { signal?: AbortSignal },
   ): Promise<UploadResult> {
-    const result = await this.requireS3().putObject({ layer0BucketId: bucketId }, key, data, {
-      signal: options?.signal,
-    });
-    return { cid: result.cid ?? "", size: result.size };
+    const objects = await this.requireW3s().objects(bucketId, { signal: options?.signal });
+    const result = await objects.putObject(key, data);
+    return { cid: result.cid, size: result.size };
   }
 
+  /** Download an object by key. The SDK checks the content against the bucket's tree. */
   async getObject(bucketId: bigint, key: string): Promise<Uint8Array> {
-    const { data } = await this.requireS3().getObject({ layer0BucketId: bucketId }, key);
+    const bucketObjects = await this.requireW3s().objects(bucketId);
+    const { data } = await bucketObjects.getObject(key);
     return data;
   }
 
+  /**
+   * Every object whose key starts with `prefix`, in key order, from one
+   * read of the bucket's tree (paging would read the tree once per page
+   * and could mix two bucket roots).
+   */
   async listObjects(bucketId: bigint, prefix?: string): Promise<S3ObjectInfo[]> {
-    const summaries = await this.requireS3().listObjects({ layer0BucketId: bucketId }, prefix);
-    return summaries.map((o) => ({
+    const bucketObjects = await this.requireW3s().objects(bucketId);
+    const { objects } = await bucketObjects.listAllObjects({ prefix });
+    return objects.map((o) => ({
       key: o.key,
       size: o.size,
-      lastModified: o.lastModified ?? 0,
-      etag: o.etag ?? "",
+      lastModified: o.lastModified,
     }));
   }
 
   async deleteObject(bucketId: bigint, key: string): Promise<void> {
-    await this.requireS3().deleteObject({ layer0BucketId: bucketId }, key);
+    const bucketObjects = await this.requireW3s().objects(bucketId);
+    await bucketObjects.deleteObject(key);
   }
 
-  // ── Members (read is a chain query; writes go through layer0 wrappers) ───────
+  // ── Members ─────────────────────────────────────────────────────────────────
 
   async getBucketMembers(bucketId: bigint): Promise<BucketMember[]> {
-    const api = this.requireApi();
-    const bucket = await api.query.StorageProvider.Buckets.getValue(bucketId);
-    if (!bucket) throw new Error(`Bucket ${bucketId} not found`);
-
-    const roleMap: Record<string, MemberRole> = {
-      Admin: "Admin",
-      Writer: "Writer",
-      Reader: "Reader",
-    };
-
-    return (bucket.members ?? []).map((m: { account: string; role: { type?: string } | string }) => {
-      const roleType = typeof m.role === "string" ? m.role : m.role?.type ?? "Reader";
-      return { account: m.account, role: roleMap[roleType] ?? "Reader" };
-    });
+    const info = await this.requireW3s().getBucket(bucketId);
+    if (!info) throw new Error(`Bucket ${bucketId} not found`);
+    return info.members;
   }
 
-  async addMember(bucketId: bigint, account: string, role: MemberRole): Promise<void> {
-    await setMemberTx(this.requireApi(), this.requireOwner(), bucketId, { address: account }, role);
+  addMember(bucketId: bigint, account: string, role: MemberRole): Promise<void> {
+    return this.requireW3s().setMember(bucketId, account, role);
   }
 
-  async removeMember(bucketId: bigint, account: string): Promise<void> {
-    await removeMemberTx(this.requireApi(), this.requireOwner(), bucketId, { address: account });
+  removeMember(bucketId: bigint, account: string): Promise<void> {
+    return this.requireW3s().removeMember(bucketId, account);
   }
 
   async getBucketVisibility(bucketId: bigint): Promise<Visibility> {
@@ -363,117 +296,26 @@ export class S3Client {
     await setBucketVisibilityTx(this.requireApi(), this.requireOwner(), bucketId, visibility);
   }
 
-  // ── Provider discovery (UI-side; raw `StorageProvider.Providers` + the
-  // `find_matching_providers` runtime API — not modelled by the SDK) ──────────
+  // ── Provider discovery (UI-side; the `providers` and
+  // `find_matching_providers` runtime APIs — not modelled by the SDK) ─────────
 
-  async listAvailableProviders(): Promise<AvailableProvider[]> {
-    const api = this.requireApi();
-    const entries = await api.query.StorageProvider.Providers.getEntries();
-    const providers: AvailableProvider[] = [];
-
-    for (const entry of entries) {
-      const provider = entry.value;
-      const account = entry.keyArgs[0] as string;
-      const settings = provider.settings;
-
-      const multiaddrStr = new TextDecoder().decode(provider.multiaddr);
-      const maxCapacity = BigInt(settings.max_capacity ?? 0);
-      const committedBytes = BigInt(provider.committed_bytes ?? 0);
-      const availableCapacity =
-        maxCapacity > committedBytes ? maxCapacity - committedBytes : 0n;
-
-      providers.push({
-        account,
-        multiaddr: multiaddrStr,
-        stake: BigInt(provider.stake ?? 0),
-        availableCapacity,
-        maxCapacity,
-        pricePerByte: BigInt(settings.price_per_byte ?? 0),
-        minDuration: settings.min_duration ?? 0,
-        maxDuration: settings.max_duration ?? 0,
-        acceptingPrimary: settings.accepting_primary ?? false,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        agreementsTotal: (provider.stats as any)?.agreements_total ?? 0,
-      });
-    }
-
-    providers.sort((a, b) => {
-      if (b.availableCapacity > a.availableCapacity) return 1;
-      if (b.availableCapacity < a.availableCapacity) return -1;
-      return 0;
-    });
-
-    return providers;
+  /** Every registered provider, most free capacity first. */
+  listAvailableProviders(): Promise<AvailableProvider[]> {
+    return listProviders(this.requireApi());
   }
 
-  async queryMatchingProviders(
+  /** Providers scored against storage requirements, best match first. */
+  queryMatchingProviders(
     query: QueryMatchingProvidersParams["query"],
     limit: QueryMatchingProvidersParams["limit"],
   ): Promise<MatchingProviders[]> {
-    const api = this.requireApi();
-    const matches = await api.apis.StorageProviderApi.find_matching_providers(
-      {
-        bytes_needed: query.bytesNeeded,
-        min_duration: query.minDuration,
-        max_price_per_byte: query.maxPricePerByte,
-        primary_only: query.primaryOnly,
-      },
-      limit,
-    );
-
-    return matches
-      .map((match) => {
-        const info = match.info;
-        const maxCapacity = BigInt(info.max_capacity ?? 0);
-        const committedBytes = BigInt(info.committed_bytes ?? 0);
-        const availableCapacity =
-          maxCapacity > committedBytes ? maxCapacity - committedBytes : 0n;
-
-        return {
-          account: toSs58(match.account),
-          multiaddr: new TextDecoder().decode(info.multiaddr),
-          stake: BigInt(info.stake ?? 0),
-          availableCapacity,
-          maxCapacity,
-          committedBytes,
-          pricePerByte: BigInt(info.price_per_byte ?? 0),
-          minDuration: info.min_duration ?? 0,
-          maxDuration: info.max_duration ?? 0,
-          acceptingPrimary: info.accepting_primary ?? false,
-          replicaSyncPrice:
-            info.replica_sync_price != null ? BigInt(info.replica_sync_price) : undefined,
-          acceptingExtensions: info.accepting_extensions ?? false,
-          registeredAt: Number(info.registered_at ?? 0),
-          agreementsTotal: info.agreements_total ?? 0,
-          agreementsExtended: info.agreements_extended ?? 0,
-          agreementsNotExtended: info.agreements_not_extended ?? 0,
-          agreementsBurned: info.agreements_burned ?? 0,
-          challengesDefended:
-            (info.challenges_received_authorized ?? 0) + (info.challenges_received_public ?? 0),
-          challengesFailed: info.challenges_failed ?? 0,
-          matchScore: match.match_score,
-          partialReason: match.partial_reason?.type ?? "",
-        };
-      })
-      .sort((a, b) => b.matchScore - a.matchScore);
+    return findMatchingProviders(this.requireApi(), query, limit);
   }
 
   // ── Checkpoint (chain-state read) ────────────────────────────────────────
 
-  async getCheckpointInfo(bucketId: bigint): Promise<CheckpointInfo | null> {
-    const api = this.requireApi();
-    const bucket = await api.query.StorageProvider.Buckets.getValue(bucketId);
-    if (!bucket) throw new Error(`Bucket ${bucketId} not found`);
-
-    const snapshot = bucket.snapshot;
-    if (!snapshot) return null;
-
-    return {
-      mmrRoot: snapshot.commitment.mmr_root,
-      startSeq: snapshot.commitment.start_seq,
-      leafCount: snapshot.commitment.leaf_count,
-      checkpointBlock: snapshot.checkpoint_block,
-    };
+  getCheckpointInfo(bucketId: bigint): Promise<CheckpointInfo | null> {
+    return getCheckpointInfo(this.requireApi(), bucketId);
   }
 
   // ── Challenge (write via SDK submitTx; reads/subscriptions are chain queries) ─
@@ -492,7 +334,7 @@ export class S3Client {
   /**
    * Open a checkpoint challenge against a provider. The chain submission
    * (finalized — the challenge id must survive to the response) goes through
-   * the SDK's `submitTx`; we extract `respond_by` ourselves because layer0's
+   * the SDK's `submitTx`; we extract `respond_by` ourselves because the storage package's
    * `challengeCheckpoint` wrapper returns only the id and forces chunk 0.
    */
   async challengeCheckpoint(
@@ -523,28 +365,60 @@ export class S3Client {
     };
   }
 
-  async getLeafChunkCount(bucketId: bigint, leafIndex: bigint): Promise<number> {
-    const providerUrl = await this.getProviderUrl(bucketId);
-    const params = new URLSearchParams({
-      bucket_id: Number(bucketId).toString(),
-      leaf_index: leafIndex.toString(),
-    });
-    const response = await httpFetch(`${providerUrl}/mmr_proof?${params.toString()}`);
-    if (!response.ok) {
-      throw new Error(`MMR proof request failed: ${response.status}`);
-    }
-    const result = await response.json();
-    const dataSize: number = result.leaf?.data_size ?? 0;
-    const chunkSize = 262144; // 256 KiB — DEFAULT_CHUNK_SIZE
-    return dataSize === 0 ? 1 : Math.ceil(dataSize / chunkSize);
+  /**
+   * Cancel an open challenge this account created. Finalized mode so the
+   * open-challenges refresh that follows does not return it.
+   */
+  async cancelChallenge(challengeId: { deadline: number; index: number }): Promise<void> {
+    const api = this.requireApi();
+    await submitTx(
+      api.tx.StorageProvider.cancel_challenge({ challenge_id: challengeId }),
+      this.requireOwner().signer,
+      { label: "cancel_challenge", mode: "finalized" },
+    );
   }
 
-  async isChallengeActive(deadline: number): Promise<boolean> {
+  /** Chunk count of leaf `leafIndex`, counted from `checkpoint.startSeq`, of `checkpoint`. */
+  async getLeafChunkCount(bucketId: bigint, checkpoint: CheckpointInfo, leafIndex: bigint): Promise<number> {
+    const providerUrl = await this.getProviderUrl(bucketId);
+    const commitment = { ...checkpoint, mmrRoot: hexToBytes(checkpoint.mmrRoot) };
+    // Reader-gated on private buckets — sign as the connected owner.
+    const { leaf } = await getMmrProof(providerUrl, bucketId, commitment, leafIndex, { signer: this.requireOwner() });
+    return leafChunkCount({ leaf_version: leaf.leafVersion, data_size: leaf.dataSize });
+  }
+
+  /** Slash the provider of a challenge that expired unanswered; anyone may call it. */
+  async resolveExpiredChallenge(
+    challengeId: { deadline: number; index: number },
+  ): Promise<ChallengeSlashResult> {
     const api = this.requireApi();
-    // Challenges is a StorageDoubleMap keyed by (deadline, index); an active
-    // deadline has at least one entry under its prefix.
-    const entries = await api.query.StorageProvider.Challenges.getEntries(deadline);
-    return entries.length > 0;
+    const result = await resolveExpiredChallengeTx(api, this.requireOwner(), challengeId, {
+      mode: "finalized",
+    });
+    if (result.type !== "finalized") {
+      throw new Error("resolve_expired_challenge did not finalize");
+    }
+    const slashed = requireOneEvent(
+      result.events,
+      api.event.StorageProvider.ChallengeSlashed,
+      "ChallengeSlashed",
+    );
+    return {
+      challengeId: { deadline: slashed.challenge_id.deadline, index: slashed.challenge_id.index },
+      provider: slashed.provider,
+      slashedAmount: slashed.slashed_amount,
+      blockNumber: result.block.number,
+      blockHash: result.block.hash,
+    };
+  }
+
+  async isChallengeActive(challengeId: { deadline: number; index: number }): Promise<boolean> {
+    const api = this.requireApi();
+    const entry = await api.query.StorageProvider.Challenges.getValue(
+      challengeId.deadline,
+      challengeId.index,
+    );
+    return entry !== undefined;
   }
 
   async getOpenChallenges(bucketId: bigint): Promise<OpenChallenge[]> {
@@ -575,22 +449,24 @@ export class S3Client {
     return result.sort((a, b) => a.deadline - b.deadline);
   }
 
+  /** Report the outcome events of the challenge `challengeId`. */
   watchChallengeOutcome(
-    deadline: number,
-    providerAddress: string,
+    challengeId: { deadline: number; index: number },
     onDefended: (result: ChallengeDefenseResult) => void,
     onSlashed: (result: ChallengeSlashResult) => void,
+    onCancelled: (result: ChallengeCancelResult) => void,
   ): () => void {
     const api = this.requireApi();
     const sub = new Subscription();
+    const isWatched = (id: { deadline: number; index: number }) =>
+      id.deadline === challengeId.deadline && id.index === challengeId.index;
 
     sub.add(
       api.event.StorageProvider.ChallengeDefended.watch().subscribe({
         next: ({ block, events }) => {
           for (const ev of events) {
             const p = ev.payload;
-            if (p.challenge_id.deadline !== deadline) continue;
-            if (p.provider !== providerAddress) continue;
+            if (!isWatched(p.challenge_id)) continue;
             onDefended({
               challengeId: { deadline: p.challenge_id.deadline, index: p.challenge_id.index },
               provider: p.provider,
@@ -611,13 +487,32 @@ export class S3Client {
         next: ({ block, events }) => {
           for (const ev of events) {
             const p = ev.payload;
-            if (p.challenge_id.deadline !== deadline) continue;
-            if (p.provider !== providerAddress) continue;
+            if (!isWatched(p.challenge_id)) continue;
             onSlashed({
               challengeId: { deadline: p.challenge_id.deadline, index: p.challenge_id.index },
               provider: p.provider,
               slashedAmount: p.slashed_amount,
-              challengerReward: p.challenger_reward,
+              blockNumber: block.number,
+              blockHash: block.hash,
+            });
+          }
+        },
+        error: () => {},
+      }),
+    );
+
+    sub.add(
+      api.event.StorageProvider.ChallengeCancelled.watch().subscribe({
+        next: ({ block, events }) => {
+          for (const ev of events) {
+            const p = ev.payload;
+            if (!isWatched(p.challenge_id)) continue;
+            onCancelled({
+              challengeId: { deadline: p.challenge_id.deadline, index: p.challenge_id.index },
+              bucketId: BigInt(p.bucket_id),
+              provider: p.provider,
+              challenger: p.challenger,
+              deposit: p.deposit,
               blockNumber: block.number,
               blockHash: block.hash,
             });

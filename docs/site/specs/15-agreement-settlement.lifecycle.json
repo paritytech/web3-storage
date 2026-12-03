@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Agreement Settlement",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1000,
+      700
+    ],
+    "views": [
+      {
+        "id": "main-path",
+        "label": "Pay path",
+        "focus": [
+          "quoted",
+          "active",
+          "expired",
+          "settlement",
+          "paid"
+        ],
+        "note": "From provider-signed terms to payment after expiry."
+      },
+      {
+        "id": "owner-choice",
+        "label": "Pay or burn",
+        "focus": [
+          "settlement",
+          "paid",
+          "burned",
+          "claimed"
+        ],
+        "note": "The owner settles within SettlementTimeout. After that anyone calls claim_expired_agreement, which pays the provider."
+      },
+      {
+        "id": "before-expiry",
+        "label": "Before expiry",
+        "focus": [
+          "active",
+          "refunded",
+          "replaced",
+          "expired"
+        ],
+        "note": "A refund returns the payment and the agreement stays live. Only a replacement on a virtual provider ends an agreement before expiry."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Agreement"
+    },
+    {
+      "id": "gates",
+      "label": "Refund and burn"
+    },
+    {
+      "id": "terminal",
+      "label": "Replacement and claim"
+    }
+  ],
+  "states": [
+    {
+      "id": "quoted",
+      "type": "start",
+      "label": "Terms Quoted",
+      "sublabel": "signed, valid_until",
+      "lane": "main",
+      "col": 0,
+      "step": "01"
+    },
+    {
+      "id": "active",
+      "type": "active",
+      "label": "Active",
+      "sublabel": "escrow held on owner",
+      "lane": "main",
+      "col": 1,
+      "step": "02",
+      "tag": "binding"
+    },
+    {
+      "id": "expired",
+      "type": "waiting",
+      "label": "Expired",
+      "sublabel": "expires_at reached",
+      "lane": "main",
+      "col": 2,
+      "step": "03"
+    },
+    {
+      "id": "settlement",
+      "type": "decision",
+      "label": "Settlement Window",
+      "sublabel": "SettlementTimeout",
+      "lane": "main",
+      "col": 3,
+      "step": "04",
+      "tag": "owner"
+    },
+    {
+      "id": "paid",
+      "type": "success",
+      "label": "Paid",
+      "sublabel": "AgreementEnded",
+      "lane": "main",
+      "col": 4,
+      "step": "05"
+    },
+    {
+      "id": "refunded",
+      "type": "waiting",
+      "label": "Refunded",
+      "sublabel": "AgreementRefunded",
+      "lane": "gates",
+      "col": 0,
+      "tag": "live, unpaid"
+    },
+    {
+      "id": "burned",
+      "type": "failure",
+      "label": "Burned",
+      "sublabel": "payment to OnBurn",
+      "lane": "gates",
+      "col": 2
+    },
+    {
+      "id": "replaced",
+      "type": "neutral",
+      "label": "Replaced",
+      "sublabel": "ReplacementActivated",
+      "lane": "terminal",
+      "col": 0,
+      "tag": "virtual only"
+    },
+    {
+      "id": "claimed",
+      "type": "neutral",
+      "label": "Claimed",
+      "sublabel": "AgreementExpiredClaimed",
+      "lane": "terminal",
+      "col": 1,
+      "tag": "anyone"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "redeem",
+      "from": "quoted",
+      "to": "active",
+      "label": "terms redeemed",
+      "labelDy": -25,
+      "route": "straight"
+    },
+    {
+      "id": "run",
+      "from": "active",
+      "to": "expired",
+      "label": "duration elapses",
+      "labelDy": -25
+    },
+    {
+      "id": "settle-open",
+      "from": "expired",
+      "to": "settlement",
+      "label": "SettlementTimeout starts",
+      "labelDy": -25
+    },
+    {
+      "id": "pay",
+      "from": "settlement",
+      "to": "paid",
+      "label": "owner: end_agreement(Pay)",
+      "variant": "emphasis",
+      "labelDy": -25
+    },
+    {
+      "id": "burn",
+      "from": "settlement",
+      "to": "burned",
+      "label": "owner: end_agreement(Burn)",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "labelAt": [
+        640,
+        350
+      ]
+    },
+    {
+      "id": "timeout",
+      "from": "settlement",
+      "to": "claimed",
+      "label": "after SettlementTimeout: claim",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        556,
+        400
+      ]
+    },
+    {
+      "id": "refund",
+      "from": "active",
+      "to": "refunded",
+      "label": "refund_agreement",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "labelAt": [
+        320,
+        269
+      ]
+    },
+    {
+      "id": "refund-expire",
+      "from": "refunded",
+      "to": "expired",
+      "label": "duration elapses",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelAt": [
+        457,
+        238
+      ]
+    },
+    {
+      "id": "replace",
+      "from": "active",
+      "to": "replaced",
+      "label": "successor activates",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "labelAt": [
+        194,
+        483
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "While active",
+      "items": [
+        "The quote contains no price. Each call that binds the owner to the provider's terms takes expected_version and fails with ProviderVersionMismatch if the provider's version changed",
+        "top_up_agreement (owner only) raises max_bytes for the remaining duration at the current price, within a non-zero max_capacity",
+        "extend_agreement (owner only) pays the provider for the elapsed period, holds the payment for additional_duration at the current price and snapshots the provider's stake again; it fails once the agreement expired",
+        "The provider rejects extensions with accepting_extensions = false, or for one bucket with set_extensions_blocked",
+        "transfer_agreement_ownership moves the escrow hold to the new owner; a primary agreement's new owner must be a bucket admin; the storage deposit and bucket membership stay"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Pay or burn",
+      "items": [
+        "EndAction::Pay pays the whole payment_locked to the provider; for a virtual provider, in equal shares to the members the agreement snapshotted",
+        "EndAction::Burn sends the whole payment_locked to OnBurn and charges the owner BurnPremium from free balance; without the funds the burn fails",
+        "After SettlementTimeout anyone calls claim_expired_agreement; the provider is paid and the owner has forfeited the burn",
+        "Settlement removes the agreement record, lowers the provider's committed_bytes and releases the storage deposit to the depositor",
+        "An open challenge blocks none of settlement, refund, extension or replacement activation",
+        "From expires_at a primary's node rejects uploads and commits (403 agreement_expired); once the agreement is removed it answers 403 no_agreement"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Refund and replacement",
+      "items": [
+        "refund_agreement (provider only, before settlement) returns the remaining payment_locked to the owner; the agreement stays live and challengeable until expiry, and settlement then pays and burns nothing",
+        "A virtual provider's refund needs approvals from a seniority majority of its current members",
+        "create_replacement (owner only, virtual providers only) stores a pending successor with a new agreement_id and holds the payment for additional_duration",
+        "The successor activates at the first checkpoint with k signatures of its members (primary) or the first confirm_replica_sync with activate_replacement (replica); the old members are paid for the elapsed period and the rest of the payment moves to the successor",
+        "While a successor is pending, extend_agreement, top_up_agreement and transfer_agreement_ownership fail with ReplacementPending",
+        "If the old agreement expires first, the successor does not activate (ReplacementExpired) and its payment returns to the owner"
+      ]
+    }
+  ]
+}

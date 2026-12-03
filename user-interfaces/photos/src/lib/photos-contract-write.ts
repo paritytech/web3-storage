@@ -10,7 +10,7 @@
 import { ss58Decode } from '@polkadot-labs/hdkd-helpers'
 import { decodeEventLog } from 'viem'
 import type { TxCreator } from 'polkadot-api/tx-creator'
-import { toHex, type ParachainApi, type SignedTerms } from '@web3-storage/papi'
+import { signedTermsBucketId, toHex, type ParachainApi, type SignedTerms } from '@web3-storage/papi'
 // Reuse the SDK's ABI encoder and the shared gas/storage defaults so the browser
 // path can't drift from the headless flow (`scripts/*`) that already imports them.
 import { DEFAULT_GAS_LIMIT, DEFAULT_STORAGE_DEPOSIT_LIMIT, encodeCall } from '@web3-storage/sdk/revive'
@@ -20,13 +20,14 @@ import { PHOTOS_ABI } from '@/contract/photos-abi'
 /** Token base unit (12 decimals, like Polkadot). */
 export const UNIT = 10n ** 12n
 
-/** `IDriveRegistry.PrimitiveAgreementTerms`, shaped for viem ABI encoding. */
+/** `IWeb3Storage.PrimitiveAgreementTerms`, shaped for viem ABI encoding. */
 export interface PrimitiveAgreementTerms {
   owner: `0x${string}`
   maxBytes: bigint
   duration: number
   pricePerByte: bigint
   validUntil: number
+  /** Owner-chosen replay-protection nonce: must equal the owner's next expected on-chain value. */
   nonce: bigint
   hasBucketId: boolean
   bucketId: bigint
@@ -74,7 +75,7 @@ export function toContractTerms(
     min_sync_interval?: number
     sync_price?: number | bigint
   } | null
-  const bucket = t.bucket_id
+  const bucketId = signedTermsBucketId(signed)
   return {
     terms: {
       owner: toHex(ownerPublicKey) as `0x${string}`,
@@ -89,8 +90,8 @@ export function toContractTerms(
         minSyncInterval: Number(rp?.min_sync_interval ?? 0),
         syncPrice: BigInt(rp?.sync_price ?? 0),
       },
-      hasBucketId: bucket != null,
-      bucketId: BigInt(bucket ?? 0),
+      hasBucketId: bucketId != null,
+      bucketId: bucketId ?? 0n,
     },
     signature: (signed.signature.startsWith('0x')
       ? signed.signature
@@ -101,7 +102,6 @@ export function toContractTerms(
 /** Arguments for `createLibrary`, in ABI order. */
 export interface CreateLibraryArgs {
   userAccount: `0x${string}`
-  name: string
   provider: `0x${string}`
   terms: PrimitiveAgreementTerms
   signature: `0x${string}`
@@ -111,7 +111,6 @@ export interface CreateLibraryArgs {
 export function encodeCreateLibrary(args: CreateLibraryArgs): Uint8Array {
   return encodeCall(PHOTOS_ABI, 'createLibrary', [
     args.userAccount,
-    args.name,
     args.provider,
     args.terms,
     args.signature,
@@ -126,8 +125,9 @@ function stringifyDispatchError(dispatchError: unknown): string {
 // A submission can be rejected as `Stale` (nonce too low) when two same-signer
 // txs go out back-to-back faster than the client's chain view advances — here,
 // `map_account` immediately followed by the `createLibrary` call. PAPI rejects
-// with `{ type: 'Invalid', value: { type: 'Stale' } }`. Mirror the headless
-// flow (`scripts/lib/papi.ts`): wait for a fresh block and re-sign.
+// with `{ type: 'Invalid', value: { type: 'Stale' } }`. Same approach as
+// `submitTx`'s `retryStale`, which the headless scripts use: wait about one
+// block and re-sign.
 const STALE_MAX_ATTEMPTS = 4
 
 function isStaleError(err: unknown): boolean {
@@ -205,10 +205,11 @@ async function createAndSubmitWithRetry<T>(
 export type CreateLibraryErrorKind =
   | 'payment-exceeds-max'
   | 'terms-expired'
-  | 'terms-reused'
+  | 'nonce-mismatch'
   | 'bad-signature'
   | 'already-exists'
   | 'capacity'
+  | 'min-size'
   | 'reverted'
   | 'negotiate'
   | 'unknown'
@@ -248,16 +249,27 @@ export function classifyDispatchError(dispatchError: unknown): CreateLibraryErro
         'The payment was rejected as too low for these terms. Lower the size/duration or pick a cheaper provider, then try again.',
     }
   }
+  if (raw.includes('MaxBytesBelowMinimum')) {
+    return {
+      kind: 'min-size',
+      message:
+        "The library size is below the provider's minimum agreement size. Increase the size or pick another provider.",
+    }
+  }
+  if (raw.includes('InvalidMaxBytesRequest')) {
+    return { kind: 'min-size', message: 'The library size is 0 bytes. Enter a size above 0.' }
+  }
   if (raw.includes('TermsExpired') || raw.includes('AgreementExpired')) {
     return {
       kind: 'terms-expired',
       message: 'The provider-signed terms expired before the transaction landed. Try again to re-negotiate.',
     }
   }
-  if (raw.includes('NonceAlreadyUsed')) {
+  if (raw.includes('NonceMismatch')) {
     return {
-      kind: 'terms-reused',
-      message: 'The signed terms were already used. Try again to re-negotiate fresh terms.',
+      kind: 'nonce-mismatch',
+      message:
+        "The signed terms' nonce no longer matches the owner's agreement nonce, usually because another transaction through this contract used it first. Try again.",
     }
   }
   if (raw.includes('InvalidSignature') || raw.includes('BadSignature')) {
@@ -286,7 +298,7 @@ export async function ensureAccountMapped(api: ParachainApi, signer: TxCreator):
 }
 
 export type SubmitCreateLibraryResult =
-  | { ok: true; driveId?: bigint }
+  | { ok: true; bucketId?: bigint }
   | { ok: false; error: CreateLibraryError }
 
 /**
@@ -294,12 +306,12 @@ export type SubmitCreateLibraryResult =
  * attaching `value` (the buffered payment). Returns a discriminated result so
  * the caller can surface a classified error inline rather than catching throws.
  *
- * A contract revert (the `createDrive` precompile rejecting the payment/terms,
- * or Photos.sol's `require`) does NOT fail the `Revive.call` extrinsic —
- * `result.ok` stays true with no drive created. So success is confirmed the way
- * the headless flow asserts it (`scripts/photos-flow.ts`): the on-chain
- * `DriveRegistry.DriveCreated` event (and the contract's `LibraryCreated` log).
- * Their absence means the call reverted.
+ * A contract revert (the `createBucketWithPrimary` precompile rejecting the
+ * payment/terms, or Photos.sol's `require`) does NOT fail the `Revive.call`
+ * extrinsic — `result.ok` stays true with no bucket created. So success is
+ * confirmed the way the headless flow asserts it (`scripts/photos-flow.ts`): the
+ * on-chain `StorageProvider.BucketCreated` event (and the contract's
+ * `LibraryCreated` log). Their absence means the call reverted.
  */
 export async function submitCreateLibrary(
   api: ParachainApi,
@@ -319,13 +331,13 @@ export async function submitCreateLibrary(
   if (!result.ok) {
     return { ok: false, error: classifyDispatchError(result.dispatchError) }
   }
-  const driveId = driveIdFromEvents(result.events, api, toHex(contractAddressBytes))
+  const bucketId = bucketIdFromEvents(result.events, api, toHex(contractAddressBytes))
   const created =
-    driveId !== undefined || api.event.DriveRegistry.DriveCreated.filter(result.events).length > 0
+    bucketId !== undefined || api.event.StorageProvider.BucketCreated.filter(result.events).length > 0
   if (!created) {
     return { ok: false, error: contractRevertedError() }
   }
-  return { ok: true, driveId }
+  return { ok: true, bucketId }
 }
 
 /**
@@ -361,18 +373,18 @@ function decodeContractLogs(
 }
 
 /**
- * Decode the `driveId` from the contract's `LibraryCreated` log in a successful
+ * Decode the `bucketId` from the contract's `LibraryCreated` log in a successful
  * `createLibrary` result, or `undefined` if it can't be found. Best-effort: the
  * UI flips to State B from the unsigned `libraryOf` re-read regardless.
  */
-export function driveIdFromEvents(
+export function bucketIdFromEvents(
   events: unknown[],
   api: ParachainApi,
   contractAddress: string,
 ): bigint | undefined {
   for (const log of decodeContractLogs(events, api, contractAddress)) {
-    const driveId = (log.args as { driveId?: bigint } | undefined)?.driveId
-    if (log.eventName === 'LibraryCreated' && driveId != null) return driveId
+    const bucketId = (log.args as { bucketId?: bigint } | undefined)?.bucketId
+    if (log.eventName === 'LibraryCreated' && bucketId != null) return bucketId
   }
   return undefined
 }
@@ -396,7 +408,7 @@ export function encodeSetRoot(rootCid: RootCid): Uint8Array {
 }
 
 /**
- * Anchor the drive's metadata Merkle root on-chain via `setRoot(rootCid)` — a
+ * Anchor the library bucket's metadata Merkle root on-chain via `setRoot(rootCid)` — a
  * signed, value-less `Revive.call`. The browser port of
  * `scripts/lib/photos.ts:anchorRoot`, submitting with `createAndSubmit` (+ the
  * shared stale-nonce retry) instead of the script's `submitTx` loop.

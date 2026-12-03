@@ -3,23 +3,24 @@
 //! The error a provider chain-client trait reports, shared so that a chain
 //! failure keeps one shape across the provider crates and the node.
 
+use sp_core::H256;
 use std::fmt;
 
 /// Why a call against the chain failed.
 ///
-/// The error type of `ReplicaSyncChainClient` and of the node's own chain
-/// calls, so a failure keeps the same shape whether it crosses a
-/// provider-crate trait or stays inside the node. Implementations map their
-/// transport errors into these variants; naming no transport type keeps this
-/// usable from crates that do not compile subxt.
+/// The error type of `ReplicaSyncChainClient`, `ChainStateChainClient`,
+/// `ChainFollower` and the node's own chain calls, so a failure keeps the same
+/// shape whether it crosses a provider-crate trait or stays inside the node.
+/// Implementations map their transport errors into these variants; naming no
+/// transport type keeps this usable from crates that do not compile subxt.
 ///
-/// Two chain-client traits do not use it yet and still report their own
-/// stringly errors: `ChallengeChainClient` reports `ChallengeError::Chain`,
-/// and `ChainStateChainClient` reports `provider_coordinator::Error::Internal`.
+/// `ChallengeChainClient` does not use it yet and still reports its own
+/// stringly `ChallengeError::Chain`.
 #[derive(Debug, thiserror::Error)]
 pub enum ChainClientError {
-    /// A read against chain state (RPC call, storage fetch/iter, runtime API
-    /// call) failed.
+    /// A call to the chain failed: connecting, subscribing to blocks, or a
+    /// read against chain state (RPC call, storage fetch/iter, runtime API
+    /// call).
     #[error("Chain query failed ({what}): {reason}")]
     Query { what: &'static str, reason: String },
 
@@ -41,6 +42,10 @@ pub enum ChainClientError {
     /// identically.
     #[error("{what} rejected: {reason}")]
     TxRejected { what: &'static str, reason: String },
+
+    /// The connected chain is not the chain this node's store is bound to.
+    #[error("Connected chain {connected:?} is not the bound chain {expected:?}")]
+    ChainMismatch { expected: H256, connected: H256 },
 }
 
 impl ChainClientError {

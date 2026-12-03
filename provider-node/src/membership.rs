@@ -2,16 +2,18 @@
 
 //! Chain-backed [`MembershipResolver`] and [`MembershipInvalidations`].
 
+use crate::chain_connection::{self, ChainWatch};
 use provider_auth::{
-    BucketAccess, Invalidation, Member, MembershipError, MembershipInvalidations,
-    MembershipResolver,
+    AgreementRole, BucketAccess, Invalidation, LocalBucketAgreement, Member, MembershipError,
+    MembershipInvalidations, MembershipResolver,
 };
-use provider_chain::chain_connection::{self, ChainWatch};
-use provider_chain::{BlockEvent, BlockEventRx};
+use provider_events::{BlockEvent, BlockEventRx};
 use sp_core::crypto::AccountId32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use storage_primitives::BucketId;
-use storage_subxt::api::runtime_types::pallet_storage_provider::pallet::Member as RuntimeMember;
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
+    Member as RuntimeMember, ProviderRole,
+};
 use subxt::{OnlineClient, PolkadotConfig};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -19,11 +21,20 @@ use tokio::sync::broadcast::error::TryRecvError;
 /// follow reconnects instead of pinning their own socket.
 pub struct ChainMembershipResolver {
     chain_rx: ChainWatch,
+    /// `provider_id` parsed to an account, for resolving this node's own
+    /// agreement on a bucket (replicas serve reads to everyone, and the
+    /// agreement's quota bounds uploads). A provider id that is not an SS58
+    /// account (the chainless dev placeholder) makes every bucket resolve as
+    /// having no agreement.
+    provider_account: Option<AccountId32>,
 }
 
 impl ChainMembershipResolver {
-    pub fn new(chain_rx: ChainWatch) -> Self {
-        Self { chain_rx }
+    pub fn new(chain_rx: ChainWatch, provider_account: Option<AccountId32>) -> Self {
+        Self {
+            chain_rx,
+            provider_account,
+        }
     }
 
     /// Resolved per lookup so reconnects are picked up.
@@ -76,9 +87,49 @@ impl MembershipResolver for ChainMembershipResolver {
             tracing::debug!(bucket_id, count = members.len(), "auth: resolved members");
         }
 
+        // Existence of the agreement is the proxy - expiry is not re-checked
+        // here, so a lapsed-but-unpruned agreement keeps serving until the
+        // entry is invalidated or falls out of the TTL, the same freshness
+        // bound the member set lives under.
+        let local_agreement = match &self.provider_account {
+            Some(own) => {
+                let agreement_address = storage_subxt::api::storage()
+                    .storage_provider()
+                    .storage_agreements()
+                    .unvalidated();
+                let result = at
+                    .storage()
+                    .try_fetch(
+                        agreement_address,
+                        (bucket_id, crate::runtime_conversions::subxt_account(own)),
+                    )
+                    .await
+                    .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
+                match result {
+                    Some(agreement_value) => {
+                        let agreement =
+                            agreement_value
+                                .decode()
+                                .map_err(|e| MembershipError::Decode {
+                                    bucket_id,
+                                    reason: e.to_string(),
+                                })?;
+                        Some(LocalBucketAgreement {
+                            role: agreement_role(&agreement.role),
+                            max_bytes: agreement.max_bytes,
+                            expires_at: agreement.expires_at,
+                        })
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        };
+
         Ok(BucketAccess {
             members,
             visibility: bucket.visibility.into(),
+            local_agreement,
         })
     }
 }
@@ -122,6 +173,12 @@ impl MembershipInvalidations for BlockEventInvalidations {
                 Ok(BlockEvent::BucketMembershipChanged { bucket_id }) if !all => {
                     buckets.push(bucket_id)
                 }
+                // A new replica agreement changes the cached agreement of the
+                // bucket, whoever the replica is (cheaper to drop the entry
+                // than to check whether it is us).
+                Ok(BlockEvent::ReplicaAgreementEstablished { bucket_id, .. }) if !all => {
+                    buckets.push(bucket_id)
+                }
                 // The follower re-read chain state wholesale, or this task
                 // fell behind the fan-out — either way, events before this
                 // point were missed for good. Keep draining rather than
@@ -149,13 +206,25 @@ impl MembershipInvalidations for BlockEventInvalidations {
                 }
             }
         }
+        // Released before logging, so the lock covers only the receive loop.
+        drop(events);
         if all {
+            tracing::info!("membership feed: every bucket changed or was missed");
             Invalidation::All
         } else if buckets.is_empty() {
             Invalidation::None
         } else {
+            tracing::debug!(?buckets, "membership feed: drained bucket changes");
             Invalidation::Buckets(buckets)
         }
+    }
+}
+
+/// The role of an on-chain agreement, without the replica sync terms.
+fn agreement_role(role: &ProviderRole<u128, u32>) -> AgreementRole {
+    match role {
+        ProviderRole::Primary => AgreementRole::Primary,
+        ProviderRole::Replica { .. } => AgreementRole::Replica,
     }
 }
 
@@ -164,12 +233,29 @@ mod tests {
     use super::*;
     use storage_primitives::Role;
 
+    #[test]
+    fn agreement_role_maps_both_variants() {
+        assert_eq!(
+            agreement_role(&ProviderRole::Primary),
+            AgreementRole::Primary
+        );
+        assert_eq!(
+            agreement_role(&ProviderRole::Replica {
+                sync_balance: 700,
+                sync_price: 25,
+                min_sync_interval: 600,
+                last_sync: None,
+            }),
+            AgreementRole::Replica
+        );
+    }
+
     #[tokio::test]
     async fn chain_resolver_fails_cleanly_before_first_connect() {
         // Before the chain-state coordinator publishes a connection, auth
         // lookups must surface a retryable error rather than panic or hang.
         let (_tx, rx) = tokio::sync::watch::channel(None);
-        let resolver = ChainMembershipResolver::new(rx);
+        let resolver = ChainMembershipResolver::new(rx, None);
         let err = resolver
             .fetch_access(1)
             .await
@@ -184,11 +270,16 @@ mod tests {
     /// Pins the generated-type -> primitives conversion for every role.
     #[test]
     fn member_roles_converts_accounts_and_roles() {
-        use storage_subxt::api::runtime_types::storage_primitives::Role as RuntimeRole;
+        use storage_subxt::api::runtime_types::{
+            frame_support::traits::tokens::fungible::HoldConsideration,
+            storage_primitives::Role as RuntimeRole,
+        };
 
         let member = |byte: u8, role: RuntimeRole| RuntimeMember {
             account: subxt::utils::AccountId32([byte; 32]),
             role,
+            depositor: subxt::utils::AccountId32([byte; 32]),
+            deposit: HoldConsideration(0),
         };
 
         let expected: Vec<Member> = vec![
@@ -209,6 +300,20 @@ mod tests {
     // ── BlockEventInvalidations ─────────────────────────────────────────────
 
     use tokio::sync::broadcast;
+
+    #[test]
+    fn a_replica_agreement_invalidates_its_bucket() {
+        // The node's agreement is resolved into the bucket's cached entry, so a
+        // new replica agreement must drop it like a member change does.
+        let (tx, rx) = broadcast::channel(4);
+        let _ = tx.send(BlockEvent::ReplicaAgreementEstablished {
+            bucket_id: 5,
+            provider: AccountId32::new([1u8; 32]),
+        });
+
+        let feed = BlockEventInvalidations::new(rx);
+        assert_eq!(feed.drain(), Invalidation::Buckets(vec![5]));
+    }
 
     #[test]
     fn a_lagged_feed_invalidates_everything() {
