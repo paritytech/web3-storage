@@ -40,8 +40,14 @@ const NEGOTIATE_RATE_LIMIT_BURST: u64 = 16;
 /// `/fetch_nodes`.
 const MAX_REQUEST_BODY: usize = 4 * storage_primitives::DEFAULT_CHUNK_SIZE as usize;
 
+/// `status` value of `GET /health` and `GET /info`.
+const HEALTHY: &str = "healthy";
+
 /// Create the API router with all endpoints.
-pub fn create_router(state: Arc<ProviderState>) -> Router {
+///
+/// `cors_allowed_origins` lists the browser origins allowed via CORS. `None`
+/// or an empty list keeps the permissive policy.
+pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
     let negotiate_limiter = Arc::new(
         RateLimiter::builder()
@@ -52,7 +58,7 @@ pub fn create_router(state: Arc<ProviderState>) -> Router {
     );
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
-    let cors = match &state.cors_allowed_origins {
+    let cors = match cors_allowed_origins {
         Some(origins) if !origins.is_empty() => {
             let allowed: Vec<axum::http::HeaderValue> =
                 origins.iter().filter_map(|o| o.parse().ok()).collect();
@@ -156,10 +162,10 @@ async fn store_uploaded_node(
 // Health and Info
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn health() -> Json<HealthResponse> {
+async fn health(State(state): State<Arc<ProviderState>>) -> Json<HealthResponse> {
     Json(HealthResponse {
-        status: "healthy".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        status: HEALTHY.to_string(),
+        version: state.version.to_string(),
     })
 }
 
@@ -167,6 +173,9 @@ async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
     let provider_registration_info = state.chain_state.provider_info.read().clone();
 
     Json(InfoResponse {
+        status: HEALTHY.to_string(),
+        version: state.version.to_string(),
+        leaf_versions: storage_primitives::SUPPORTED_LEAF_VERSIONS.to_vec(),
         provider_id: state.provider_id.clone(),
         readiness: ProviderReadiness {
             signing_configured: state.signer.is_some(),
