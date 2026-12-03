@@ -5,6 +5,7 @@
 use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
 use provider_storage::StorageBackendSpec;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 /// Placeholder provider ID used when no identity is configured.
@@ -44,6 +45,9 @@ pub struct Cli {
 
     #[clap(flatten)]
     pub read_limits: provider_http::ReadLimits,
+
+    #[clap(flatten)]
+    pub prometheus: PrometheusParams,
 
     #[clap(flatten)]
     pub key: KeyParams,
@@ -156,10 +160,14 @@ pub struct RpcParams {
         value_delimiter = ','
     )]
     pub cors_allowed_origins: Option<Vec<String>>,
+}
 
-    /// Port of the Prometheus `/metrics` exporter. It listens on 0.0.0.0, on
-    /// its own listener, never on the API router. The default avoids the
-    /// collator's 9615. If the port cannot be bound, only metrics are lost.
+/// Parameters for the Prometheus `/metrics` exporter, named as on a Polkadot
+/// SDK node. The exporter has its own listener, never the API router; if its
+/// port cannot be bound, only metrics are lost.
+#[derive(Debug, clap::Args)]
+pub struct PrometheusParams {
+    /// Port of the Prometheus exporter. The default avoids a collator's 9615.
     #[arg(
         long,
         value_name = "PORT",
@@ -167,6 +175,30 @@ pub struct RpcParams {
         env = "PROMETHEUS_PORT"
     )]
     pub prometheus_port: u16,
+
+    /// Serve the Prometheus exporter on all interfaces. By default it listens
+    /// on localhost only.
+    #[arg(long, env = "PROMETHEUS_EXTERNAL")]
+    pub prometheus_external: bool,
+
+    /// Do not serve the Prometheus exporter.
+    #[arg(long, env = "NO_PROMETHEUS")]
+    pub no_prometheus: bool,
+}
+
+impl PrometheusParams {
+    /// Address the exporter listens on, or `None` when it is disabled.
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        if self.no_prometheus {
+            return None;
+        }
+        let ip = if self.prometheus_external {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
+        Some(SocketAddr::from((ip, self.prometheus_port)))
+    }
 }
 
 /// Chain transport selection for `--chain-transport`.
@@ -408,7 +440,10 @@ mod tests {
         assert_eq!(cli.rpc.bind_addr, "0.0.0.0:3333");
         assert_eq!(cli.rpc.chain_rpc, "ws://127.0.0.1:2222");
         assert_eq!(cli.rpc.chain_connect_timeout, 300);
-        assert_eq!(cli.rpc.prometheus_port, 9620);
+        assert_eq!(
+            cli.prometheus.listen_addr(),
+            Some(SocketAddr::from(([127, 0, 0, 1], 9620)))
+        );
         assert!(cli.key.keyfile.is_none());
         assert!(cli.key.provider_id.is_none());
         assert!(!cli.replica_sync.enable_replica_sync);
@@ -453,6 +488,17 @@ mod tests {
     }
 
     #[test]
+    fn no_prometheus_disables_the_exporter() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--no-prometheus",
+            "--prometheus-external",
+        ])
+        .unwrap();
+        assert_eq!(cli.prometheus.listen_addr(), None);
+    }
+
+    #[test]
     fn all_args_parse() {
         let cli = Cli::try_parse_from([
             "storage-provider-node",
@@ -466,6 +512,7 @@ mod tests {
             "ws://example.com:9944",
             "--prometheus-port",
             "9621",
+            "--prometheus-external",
             "--keyfile",
             "/tmp/test-key",
             "--enable-replica-sync",
@@ -485,7 +532,10 @@ mod tests {
         assert_eq!(cli.storage.storage_path, PathBuf::from("/data"));
         assert_eq!(cli.rpc.bind_addr, "127.0.0.1:4444");
         assert_eq!(cli.rpc.chain_rpc, "ws://example.com:9944");
-        assert_eq!(cli.rpc.prometheus_port, 9621);
+        assert_eq!(
+            cli.prometheus.listen_addr(),
+            Some(SocketAddr::from(([0, 0, 0, 0], 9621)))
+        );
         assert_eq!(
             cli.key.keyfile.as_ref().unwrap().to_str().unwrap(),
             "/tmp/test-key"

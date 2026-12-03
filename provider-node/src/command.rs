@@ -108,10 +108,18 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
-    // Node-local registry, served on its own listener below, never on the API
-    // router. A failure here only disables metrics.
-    let registry = substrate_prometheus_endpoint::Registry::new();
-    let metrics = ProviderMetrics::register(&registry, storage.clone());
+    // Node-local registry, served on its own listener, never on the API router.
+    // With the exporter off, or if registering fails, nothing is recorded.
+    let metrics = cli.prometheus.listen_addr().and_then(|addr| {
+        let registry = substrate_prometheus_endpoint::Registry::new();
+        let metrics = ProviderMetrics::register(&registry, storage.clone())?;
+        tokio::spawn(async move {
+            if let Err(e) = substrate_prometheus_endpoint::init_prometheus(addr, registry).await {
+                tracing::warn!("Prometheus exporter failed ({e}); metrics not served");
+            }
+        });
+        Some(metrics)
+    });
 
     let deps = ProviderDeps {
         storage,
@@ -142,15 +150,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     .with_metrics(metrics);
 
     let state = Arc::new(state);
-
-    let prometheus_addr = SocketAddr::from(([0, 0, 0, 0], cli.rpc.prometheus_port));
-    tokio::spawn(async move {
-        if let Err(e) =
-            substrate_prometheus_endpoint::init_prometheus(prometheus_addr, registry).await
-        {
-            tracing::warn!("Prometheus exporter failed ({e}); metrics not served");
-        }
-    });
 
     // The signing chain client shared by every coordinator: one signer (the
     // provider's own account) over the shared watch connection; coordinators

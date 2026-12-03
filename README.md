@@ -254,7 +254,9 @@ The provider node uses environment variables for configuration:
 | `PROVIDER_ID` | Provider's on-chain account ID (SS58 format) | **Required** |
 | `CHAIN_RPC` | Parachain WebSocket RPC endpoint | `ws://127.0.0.1:2222` |
 | `BIND_ADDR` | HTTP server bind address | `0.0.0.0:3333` |
-| `PROMETHEUS_PORT` | Prometheus `/metrics` port (separate listener) | `9620` |
+| `PROMETHEUS_PORT` | Prometheus `/metrics` port (separate listener, localhost unless `PROMETHEUS_EXTERNAL`) | `9620` |
+| `PROMETHEUS_EXTERNAL` | Serve `/metrics` on all interfaces | `false` |
+| `NO_PROMETHEUS` | Do not serve `/metrics` | `false` |
 | `DATA_DIR` | Directory for storing data | `./data` |
 | `RUST_LOG` | Log level configuration. HTTP handlers log under `provider_http`, the rest of the node under `storage_provider_node` | `storage_provider_node=debug,provider_http=debug,tower_http=debug` |
 
