@@ -123,7 +123,7 @@ impl<T: Config> Pallet<T> {
         // Challenger tier, evaluated once here and snapshotted in the
         // challenge: membership/agreement changes between creation and
         // response cannot alter the fee split in `respond_to_challenge`.
-        let authorized = Self::is_authorized(&challenger, bucket_id, bucket);
+        let authorized = Self::is_authorized(&challenger, bucket_id);
 
         // Deposit comes from `T::ChallengeDeposit` — a runtime constant
         // sized to make spam expensive without pricing out legitimate

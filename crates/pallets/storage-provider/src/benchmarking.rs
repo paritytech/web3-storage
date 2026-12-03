@@ -562,22 +562,12 @@ mod benchmarks {
         create_bucket(RawOrigin::Signed(admin), 1, Visibility::Private);
     }
 
-    /// Worst case: a bucket with `MaxMembers` members, each with a deposit
-    /// to release and a reverse-index entry to clear.
+    /// Worst case: the admin is the only member, with a member deposit to
+    /// release and a reverse-index entry to clear.
     #[benchmark]
-    fn delete_bucket(m: Linear<1, { T::MaxMembers::get() }>) {
+    fn delete_bucket() {
         let admin = funded_account::<T>("admin", 0);
         let bucket_id = setup_bucket::<T>(&admin);
-        for i in 1..m {
-            let member = funded_account::<T>("member", i);
-            Pallet::<T>::set_member_internal(
-                &admin,
-                bucket_id,
-                member,
-                storage_primitives::Role::Reader,
-            )
-            .expect("benchmark admin cannot add a member");
-        }
 
         #[extrinsic_call]
         delete_bucket(RawOrigin::Signed(admin), bucket_id);

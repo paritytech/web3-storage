@@ -11,9 +11,7 @@ use provider_events::{BlockEvent, BlockEventRx};
 use sp_core::crypto::AccountId32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use storage_primitives::BucketId;
-use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
-    Member as RuntimeMember, ProviderRole,
-};
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use subxt::{OnlineClient, PolkadotConfig};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -76,7 +74,7 @@ impl MembershipResolver for ChainMembershipResolver {
             reason: e.to_string(),
         })?;
 
-        let members = member_roles(bucket.members.0);
+        let members = fetch_members(&at, bucket_id).await?;
 
         // `create_bucket` seeds an admin and `remove_member` refuses to drop the
         // last one, so zero members means something changed chain-side. The
@@ -134,11 +132,38 @@ impl MembershipResolver for ChainMembershipResolver {
     }
 }
 
-fn member_roles(members: Vec<RuntimeMember>) -> Vec<Member> {
-    members
-        .into_iter()
-        .map(|m| (AccountId32::new(m.account.0), m.role.into()).into())
-        .collect()
+/// Largest page the `bucket_members` runtime API returns.
+const MEMBERS_PAGE_LIMIT: u32 = 256;
+
+async fn fetch_members<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: BucketId,
+) -> Result<Vec<Member>, MembershipError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let mut members = Vec::new();
+    let mut start_after = None;
+    loop {
+        let payload = storage_subxt::api::runtime_apis()
+            .storage_provider_api()
+            .bucket_members(bucket_id, start_after.take(), MEMBERS_PAGE_LIMIT)
+            .unvalidated();
+        let page = at
+            .runtime_apis()
+            .call(payload)
+            .await
+            .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
+        let full = page.len() >= MEMBERS_PAGE_LIMIT as usize;
+        start_after = page.last().map(|(account, _)| *account);
+        members.extend(
+            page.into_iter()
+                .map(|(account, role)| (AccountId32::new(account.0), role.into()).into()),
+        );
+        if !full {
+            return Ok(members);
+        }
+    }
 }
 
 /// [`MembershipInvalidations`] over the chain-state coordinator's per-block
@@ -231,7 +256,6 @@ fn agreement_role(role: &ProviderRole<u128, u32>) -> AgreementRole {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use storage_primitives::Role;
 
     #[test]
     fn agreement_role_maps_both_variants() {
@@ -264,36 +288,6 @@ mod tests {
         assert!(
             matches!(err, MembershipError::Unavailable(_)),
             "unexpected error: {err}"
-        );
-    }
-
-    /// Pins the generated-type -> primitives conversion for every role.
-    #[test]
-    fn member_roles_converts_accounts_and_roles() {
-        use storage_subxt::api::runtime_types::{
-            frame_support::traits::tokens::fungible::HoldConsideration,
-            storage_primitives::Role as RuntimeRole,
-        };
-
-        let member = |byte: u8, role: RuntimeRole| RuntimeMember {
-            account: subxt::utils::AccountId32([byte; 32]),
-            role,
-            depositor: subxt::utils::AccountId32([byte; 32]),
-            deposit: HoldConsideration(0),
-        };
-
-        let expected: Vec<Member> = vec![
-            (AccountId32::new([1u8; 32]), Role::Admin).into(),
-            (AccountId32::new([2u8; 32]), Role::Writer).into(),
-            (AccountId32::new([3u8; 32]), Role::Reader).into(),
-        ];
-        assert_eq!(
-            member_roles(vec![
-                member(1, RuntimeRole::Admin),
-                member(2, RuntimeRole::Writer),
-                member(3, RuntimeRole::Reader),
-            ]),
-            expected
         );
     }
 

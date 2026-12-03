@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { getBucketInfos, listMemberBuckets } from "./buckets.js";
 
+type Member = { account: string; role: { type: string } };
+
 type Bucket = {
-  members: { account: string; role: { type: string } }[];
+  members: Member[];
   visibility: { type: string };
   frozen_start_seq?: bigint;
   primary_providers: string[];
@@ -20,9 +22,18 @@ function makeApi(opts: {
   const getBuckets = vi.fn(async (keys: [bigint][]) =>
     keys.map(([id]) => opts.buckets[id.toString()]),
   );
+  const bucketMembers = vi.fn(
+    async (bucketId: bigint, startAfter: string | undefined, limit: number) => {
+      const all = opts.buckets[bucketId.toString()]?.members ?? [];
+      const from = startAfter === undefined ? 0 : all.findIndex((m) => m.account === startAfter) + 1;
+      return all.slice(from, from + limit).map((m) => [m.account, m.role] as const);
+    },
+  );
   return {
     getBuckets,
+    bucketMembers,
     api: {
+      apis: { StorageProviderApi: { bucket_members: bucketMembers } },
       query: {
         StorageProvider: {
           Buckets: { getValues: getBuckets },
@@ -90,6 +101,24 @@ describe("getBucketInfos", () => {
     expect(info!.frozen).toBe(false);
     expect(info!.maxCapacity).toBe(0n);
     expect(info!.expiresAt).toBeNull();
+  });
+
+  it("pages bucket_members until a short page", async () => {
+    const members = Array.from({ length: 300 }, (_, i) => ({
+      account: `acct${String(i).padStart(3, "0")}`,
+      role: { type: i === 0 ? "Admin" : "Reader" },
+    }));
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ members }) } });
+    const [info] = await getBucketInfos(api, [1n]);
+    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
+    expect(info!.members[0]!.role).toBe("Admin");
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
+  });
+
+  it("does not read members of a missing bucket", async () => {
+    const { api, bucketMembers } = makeApi({ buckets: {} });
+    await getBucketInfos(api, [1n]);
+    expect(bucketMembers).not.toHaveBeenCalled();
   });
 
   it("reads Buckets once", async () => {

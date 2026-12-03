@@ -21,9 +21,9 @@ fn create_bucket_with_primary_works() {
         // Bucket created with owner as sole admin and provider as the
         // single primary.
         let bucket = Buckets::<Test>::get(0).unwrap();
-        assert_eq!(bucket.members.len(), 1);
-        assert_eq!(bucket.members[0].account, 1);
-        assert_eq!(bucket.members[0].role, Role::Admin);
+        assert_eq!(bucket.member_count, 1);
+        assert_eq!(bucket.admin_count, 1);
+        assert_eq!(BucketMembers::<Test>::get(0, 1).unwrap().role, Role::Admin);
         assert_eq!(bucket.primary_providers.to_vec(), vec![2]);
 
         // Agreement opened at the signed terms.

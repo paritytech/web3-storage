@@ -6,14 +6,19 @@ use frame_support::{pallet_prelude::*, traits::Consideration};
 use storage_primitives::{BucketId, Commitment, Role, Visibility};
 
 impl<T: Config> Pallet<T> {
-    /// Removes a bucket that has no agreements left: releases every member
-    /// deposit to its depositor and clears the member's reverse-index entry,
-    /// deletes the record and releases the bucket deposit to its creator.
-    pub(crate) fn remove_bucket_internal(bucket_id: BucketId, bucket: Bucket<T>) -> DispatchResult {
-        for member in bucket.members {
-            member.deposit.drop(&member.depositor)?;
-            Self::remove_from_member_index(&member.account, bucket_id);
-        }
+    /// Removes a bucket that has no agreements left and whose only member is
+    /// `admin`: releases the member deposit to its depositor, clears the
+    /// member's reverse-index entry, deletes the record and releases the
+    /// bucket deposit to its creator.
+    pub(crate) fn remove_bucket_internal(
+        bucket_id: BucketId,
+        bucket: Bucket<T>,
+        admin: &T::AccountId,
+    ) -> DispatchResult {
+        let member =
+            BucketMembers::<T>::take(bucket_id, admin).ok_or(Error::<T>::NotBucketAdmin)?;
+        member.deposit.drop(&member.depositor)?;
+        Self::remove_from_member_index(admin, bucket_id);
 
         Buckets::<T>::remove(bucket_id);
         bucket.deposit.drop(&bucket.creator)?;
@@ -52,17 +57,12 @@ impl<T: Config> Pallet<T> {
         let bucket_id = NextBucketId::<T>::get();
         NextBucketId::<T>::put(bucket_id.saturating_add(1));
 
+        ensure!(T::MaxMembers::get() >= 1, Error::<T>::TooManyMembers);
         let admin_member = Member {
-            account: admin.clone(),
             role: Role::Admin,
             depositor: admin.clone(),
             deposit: T::StorageDeposit::new(admin, Self::member_footprint())?,
         };
-
-        let mut members = BoundedVec::new();
-        members
-            .try_push(admin_member)
-            .map_err(|_| Error::<T>::MaxMembersReached)?;
 
         let mut primary_providers = BoundedVec::new();
         if let Some(p) = initial_primary {
@@ -72,7 +72,8 @@ impl<T: Config> Pallet<T> {
         }
 
         let bucket = Bucket {
-            members,
+            member_count: 1,
+            admin_count: 1,
             frozen_start_seq: None,
             min_providers,
             primary_providers,
@@ -85,6 +86,7 @@ impl<T: Config> Pallet<T> {
         };
 
         Buckets::<T>::insert(bucket_id, bucket);
+        BucketMembers::<T>::insert(bucket_id, admin, admin_member);
 
         // Update reverse index for creator
         MemberBuckets::<T>::try_mutate(admin, |buckets| {
