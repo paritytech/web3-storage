@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Prometheus metrics for the provider HTTP API.
-//!
-//! Storage-backend failures and commit durations are recorded by
-//! `provider_storage::MeteredBackend` for every caller, not here.
 
 use crate::ProviderState;
 use axum::{
@@ -127,16 +124,4 @@ pub(crate) async fn track_http_metrics(
         .inc();
 
     response
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registering_twice_on_one_registry_fails() {
-        let registry = Registry::new();
-        assert!(HttpMetrics::register(&registry).is_ok());
-        assert!(HttpMetrics::register(&registry).is_err());
-    }
 }

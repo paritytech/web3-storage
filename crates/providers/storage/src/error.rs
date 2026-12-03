@@ -121,35 +121,3 @@ pub enum Error {
         connected: H256,
     },
 }
-
-impl Error {
-    /// The variant's name in snake case: a fixed, low-cardinality label for
-    /// metrics and logs, never the error message. Exhaustive on purpose, so a
-    /// new variant fails compilation until it gets one.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::NodeNotFound(_) => "node_not_found",
-            Self::CommitmentNotReproducible(_) => "commitment_not_reproducible",
-            Self::LeavesNotHeld { .. } => "leaves_not_held",
-            Self::ChildrenMissing(_) => "children_missing",
-            Self::InvalidChildCount(_) => "invalid_child_count",
-            Self::InvalidNode => "invalid_node",
-            Self::QuotaExceeded { .. } => "quota_exceeded",
-            Self::InvalidStartSeq { .. } => "invalid_start_seq",
-            Self::ChunkTooLarge { .. } => "chunk_too_large",
-            Self::ChunkIndexOutOfRange { .. } => "chunk_index_out_of_range",
-            Self::BucketNotFound(_) => "bucket_not_found",
-            Self::RootNotFound(_) => "root_not_found",
-            Self::BucketBusy(_) => "bucket_busy",
-            Self::TreeTooLarge { .. } => "tree_too_large",
-            Self::InvalidHash { .. } => "invalid_hash",
-            Self::NonCanonicalTree(_) => "non_canonical_tree",
-            Self::Serialization(_) => "serialization",
-            Self::Mmr(_) => "mmr",
-            Self::RocksDb(_) => "rocksdb",
-            Self::ColumnFamilyMissing(_) => "column_family_missing",
-            Self::IncompatibleFormat(_) => "incompatible_format",
-            Self::ChainMismatch { .. } => "chain_mismatch",
-        }
-    }
-}

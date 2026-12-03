@@ -2,33 +2,33 @@
 
 //! The node's Prometheus exporter.
 //!
-//! The node owns one registry and serves it on its own listener, never on the
-//! API router. Each component defines its metrics next to the code it
-//! measures and registers them here: the HTTP API (`provider_http::HttpMetrics`)
-//! and the storage backend (`provider_storage::MeteredBackend`).
+//! As on a Polkadot SDK node: one registry, served on its own listener (never
+//! the API router); components register their own metrics on it, and the node
+//! adds process and storage totals read at scrape time.
 
 use provider_http::HttpMetrics;
-use provider_storage::{MeteredBackend, StorageBackend};
+use provider_storage::StorageBackend;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use substrate_prometheus_endpoint::{register, Gauge, PrometheusError, Registry, F64};
+use substrate_prometheus_endpoint::{
+    prometheus::{
+        core::{Collector, Desc},
+        proto::MetricFamily,
+        IntGauge,
+    },
+    register, Gauge, PrometheusError, Registry, F64,
+};
 
-/// Register the node's metrics and serve them on `addr`.
-///
-/// Returns the backend to run on, metered, and the HTTP API's metrics. If
-/// registering fails, the node runs on `storage` as given, without metrics.
-pub(crate) fn serve(
-    addr: SocketAddr,
-    storage: Arc<dyn StorageBackend>,
-) -> (Arc<dyn StorageBackend>, Option<HttpMetrics>) {
+/// Register the node's metrics and serve them on `addr`. Returns the HTTP
+/// API's metrics, or `None` if registering failed.
+pub(crate) fn serve(addr: SocketAddr, storage: Arc<dyn StorageBackend>) -> Option<HttpMetrics> {
     let registry = Registry::new();
-    let registered = register_all(&registry, storage.clone());
-    let (storage, http) = match registered {
-        Ok((metered, http)) => (Arc::new(metered) as Arc<dyn StorageBackend>, http),
+    let http = match register_all(&registry, storage) {
+        Ok(http) => http,
         Err(e) => {
             tracing::warn!("Failed to register Prometheus metrics ({e}); metrics disabled");
-            return (storage, None);
+            return None;
         }
     };
     tokio::spawn(async move {
@@ -36,19 +36,17 @@ pub(crate) fn serve(
             tracing::warn!("Prometheus exporter failed ({e}); metrics not served");
         }
     });
-    (storage, Some(http))
+    Some(http)
 }
 
 fn register_all(
     registry: &Registry,
     storage: Arc<dyn StorageBackend>,
-) -> Result<(MeteredBackend, HttpMetrics), PrometheusError> {
-    // The standard process metric: the registry is not the default one, so
-    // nothing else exports it. Registered during startup, close enough to the
-    // process start.
+) -> Result<HttpMetrics, PrometheusError> {
+    // Registered during startup, close enough to the process start.
     let started = register(
         Gauge::<F64>::new(
-            "process_start_time_seconds",
+            "provider_process_start_time_seconds",
             "Unix time the provider process started.",
         )?,
         registry,
@@ -58,8 +56,94 @@ fn register_all(
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64()),
     );
-    Ok((
-        MeteredBackend::register(storage, registry)?,
-        HttpMetrics::register(registry)?,
-    ))
+    registry.register(Box::new(StorageTotals::new(storage)?))?;
+    HttpMetrics::register(registry)
+}
+
+/// Storage backend totals, read from [`StorageBackend::stats`] at scrape time
+/// so they stay correct without instrumenting every write.
+struct StorageTotals {
+    storage: Arc<dyn StorageBackend>,
+    buckets: IntGauge,
+    nodes: IntGauge,
+    bytes: IntGauge,
+}
+
+impl StorageTotals {
+    fn new(storage: Arc<dyn StorageBackend>) -> Result<Self, PrometheusError> {
+        Ok(Self {
+            storage,
+            buckets: IntGauge::new("provider_storage_buckets", "Buckets held.")?,
+            nodes: IntGauge::new("provider_storage_nodes", "Nodes held, each counted once.")?,
+            bytes: IntGauge::new(
+                "provider_storage_bytes",
+                "Node bytes charged against bucket quotas.",
+            )?,
+        })
+    }
+
+    fn gauges(&self) -> [&IntGauge; 3] {
+        [&self.buckets, &self.nodes, &self.bytes]
+    }
+}
+
+impl Collector for StorageTotals {
+    fn desc(&self) -> Vec<&Desc> {
+        self.gauges()
+            .into_iter()
+            .flat_map(Collector::desc)
+            .collect()
+    }
+
+    fn collect(&self) -> Vec<MetricFamily> {
+        let stats = self.storage.stats();
+        self.buckets.set(stats.buckets as i64);
+        self.nodes.set(stats.nodes as i64);
+        self.bytes.set(stats.bytes as i64);
+        self.gauges()
+            .into_iter()
+            .flat_map(Collector::collect)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_totals_follow_the_backend_at_scrape_time() {
+        let (storage, _dir) = provider_storage::temp_rocksdb();
+        let registry = Registry::new();
+        register_all(&registry, storage.clone()).unwrap();
+        let gauge = |name: &str| {
+            let families = registry.gather();
+            let family = families.iter().find(|f| f.get_name() == name).unwrap();
+            family.get_metric()[0].get_gauge().get_value()
+        };
+        assert_eq!(gauge("provider_storage_buckets"), 0.0);
+        assert!(gauge("provider_process_start_time_seconds") > 0.0);
+
+        let data = b"metrics test data".to_vec();
+        storage.init_bucket(1, u64::MAX).unwrap();
+        storage
+            .store_node(
+                1,
+                storage_primitives::hash_leaf(&data),
+                provider_storage::ChunkTreeNode::Chunk(data.clone()),
+            )
+            .unwrap();
+
+        assert_eq!(gauge("provider_storage_buckets"), 1.0);
+        assert_eq!(gauge("provider_storage_nodes"), 1.0);
+        assert_eq!(gauge("provider_storage_bytes"), data.len() as f64);
+    }
+
+    #[test]
+    fn registering_twice_on_one_registry_fails() {
+        let (storage, _dir) = provider_storage::temp_rocksdb();
+        let registry = Registry::new();
+        assert!(register_all(&registry, storage.clone()).is_ok());
+        assert!(register_all(&registry, storage).is_err());
+    }
 }

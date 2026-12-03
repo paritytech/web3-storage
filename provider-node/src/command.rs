@@ -109,12 +109,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
-    // Metrics wrap the backend itself, so every component that reads or
-    // writes it is measured. With the exporter off, nothing is recorded.
-    let (storage, http_metrics) = match cli.prometheus.listen_addr() {
-        Some(addr) => metrics::serve(addr, storage),
-        None => (storage, None),
-    };
+    // With the exporter off, nothing is recorded.
+    let http_metrics = cli
+        .prometheus
+        .listen_addr()
+        .and_then(|addr| metrics::serve(addr, storage.clone()));
 
     let deps = ProviderDeps {
         storage,
