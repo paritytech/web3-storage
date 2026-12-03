@@ -147,7 +147,8 @@ pub struct RpcParams {
 
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
-    /// When unset, all origins are allowed (permissive) — set this in production.
+    /// A `*` entry allows any origin. When unset, all origins are allowed
+    /// (permissive) - set this in production.
     #[arg(
         long,
         value_name = "ORIGIN",

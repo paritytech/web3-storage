@@ -5,6 +5,7 @@
 //! These tests spin up a real HTTP server and test the full request/response cycle.
 
 mod common;
+mod server;
 
 use axum::http::StatusCode;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -17,7 +18,7 @@ use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair, H256};
 use storage_primitives::{Commitment, CommitmentPayload};
 
-use common::TestServer;
+use server::TestServer;
 
 impl TestServer {
     /// Signing provider (`//Alice`): endpoints that sign commitments work.
@@ -28,7 +29,7 @@ impl TestServer {
     /// Signing provider (`//Alice`) under the given scheme.
     async fn new_with_scheme(scheme: KeyScheme) -> Self {
         Self::start(move |deps| {
-            ProviderState::with_seed_scheme(deps, common::PROVIDER_SEED, scheme)
+            ProviderState::with_seed_scheme(deps, server::PROVIDER_SEED, scheme)
                 .expect("//Alice is a valid SURI")
         })
         .await
@@ -46,12 +47,14 @@ impl TestServer {
     /// the chain does not (yet) know about.
     async fn new_unregistered() -> Self {
         Self::start_unregistered(|deps| {
-            ProviderState::with_seed(deps, common::PROVIDER_SEED).expect("//Alice is a valid SURI")
+            ProviderState::with_seed(deps, server::PROVIDER_SEED).expect("//Alice is a valid SURI")
         })
         .await
     }
 }
 
+/// Operators read `/health` to tell which provider release a server runs; it
+/// reports the node binary's version.
 #[tokio::test]
 async fn test_health_endpoint() {
     let server = TestServer::new().await;
@@ -67,7 +70,7 @@ async fn test_health_endpoint() {
 
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["status"], "healthy");
-    assert!(body["version"].is_string());
+    assert_eq!(body["version"], server::NODE_VERSION);
 }
 
 #[tokio::test]
@@ -78,12 +81,18 @@ async fn test_info_endpoint() {
 
     assert_eq!(response.status(), StatusCode::OK);
 
-    let expect_provider_id = sr25519::Pair::from_string(common::PROVIDER_SEED, None)
+    let expect_provider_id = sr25519::Pair::from_string(server::PROVIDER_SEED, None)
         .expect("Invalid provider seed")
         .public()
         .to_ss58check();
 
     let body: Value = response.json().await.unwrap();
+    assert_eq!(body["status"], "healthy");
+    assert_eq!(body["version"], server::NODE_VERSION);
+    assert_eq!(
+        body["leaf_versions"],
+        json!(storage_primitives::SUPPORTED_LEAF_VERSIONS)
+    );
     assert_eq!(body["provider_id"], expect_provider_id);
 
     // `TestServer::new` seeds a signing key and a matching on-chain
@@ -792,7 +801,7 @@ async fn commit_signs_with_configured_ed25519_scheme() {
             leaf_count,
         },
     );
-    let alice_ed = ed25519::Pair::from_string(common::PROVIDER_SEED, None)
+    let alice_ed = ed25519::Pair::from_string(server::PROVIDER_SEED, None)
         .unwrap()
         .public();
     assert!(
@@ -1795,7 +1804,7 @@ async fn test_read_chunks_maps_bytes_to_chunks() {
 async fn test_read_chunks_respects_configured_limits() {
     for (limits, expected) in [((u64::MAX, 2), 2), ((12, u64::MAX), 1)] {
         let server = TestServer::start(|deps| {
-            ProviderState::with_seed(deps, common::PROVIDER_SEED)
+            ProviderState::with_seed(deps, server::PROVIDER_SEED)
                 .unwrap()
                 .with_read_limits(provider_http::ReadLimits {
                     max_bytes: limits.0,

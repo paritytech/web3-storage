@@ -191,6 +191,42 @@ fn can_accept_bytes_unlimited_capacity() {
 }
 
 #[test]
+fn can_accept_bytes_rejects_a_sum_that_overflows() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, u64::MAX));
+        let provider = Providers::<Test>::get(2).unwrap();
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, u64::MAX),
+            Err(Error::<Test>::ArithmeticOverflow.into())
+        );
+    });
+}
+
+#[test]
+fn capacity_queries_reject_zero_bytes_for_a_provider_above_capacity() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+        assert_eq!(
+            StorageProvider::query_providers_with_capacity(0, 0, 10).len(),
+            1
+        );
+        assert!(StorageProvider::query_can_accept_bytes(&2, 0));
+
+        // Lower the capacity below the bytes already committed.
+        Providers::<Test>::mutate(2, |provider| {
+            provider.as_mut().unwrap().settings.max_capacity = 40;
+        });
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, 0));
+        assert!(StorageProvider::query_providers_with_capacity(0, 0, 10).is_empty());
+    });
+}
+
+#[test]
 fn find_matching_providers_scores() {
     new_test_ext().execute_with(|| {
         // Register a provider that matches requirements

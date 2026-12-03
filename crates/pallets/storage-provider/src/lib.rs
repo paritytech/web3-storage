@@ -74,6 +74,7 @@ pub mod pallet {
     use frame_system::pallet_prelude::*;
     use sp_core::H256;
     use sp_runtime::traits::{CheckedAdd, Saturating, Zero};
+    use sp_runtime::Percent;
     #[cfg(feature = "try-runtime")]
     use sp_runtime::TryRuntimeError;
     use storage_primitives::{
@@ -757,7 +758,8 @@ pub mod pallet {
             challenge_id: ChallengeId<BlockNumberFor<T>>,
             /// The slashed provider.
             provider: T::AccountId,
-            /// Stake taken from the provider.
+            /// Stake taken from the provider. 0 if the provider has no stake
+            /// left or no provider record.
             slashed_amount: BalanceOf<T>,
         },
         /// The challenger withdrew the challenge before the provider
@@ -808,7 +810,8 @@ pub mod pallet {
         ProviderNotSlashed,
         /// Cannot set max_capacity below current committed_bytes.
         CapacityBelowCommitted,
-        /// Provider capacity exceeded on accept (committed + request > max_capacity).
+        /// A new agreement or a top-up would raise the provider's
+        /// `committed_bytes` above its `max_capacity`; request fewer bytes.
         CapacityExceeded,
         /// Stake insufficient to back declared capacity.
         InsufficientStakeForCapacity,
@@ -899,7 +902,10 @@ pub mod pallet {
         /// sync.
         SyncTooFrequent,
         /// None of the submitted roots match the bucket's current snapshot or
-        /// its recent root history.
+        /// its recent root history, or none is newer than the replica's
+        /// previous sync; submit a published root from a newer checkpoint.
+        /// `challenge_replica` returns it for a replica with no confirmed
+        /// sync.
         InvalidSyncRoot,
         /// The sync balance cannot cover one more `sync_price`; top it up with
         /// `top_up_replica_sync_balance`.
@@ -1037,7 +1043,9 @@ pub mod pallet {
         ///
         /// Parameters:
         /// - `multiaddr`: Network address for clients to connect
-        /// - `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)
+        /// - `public_key`: Public key for signature verification, raw bytes: 32
+        ///   (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length
+        ///   fails with `InvalidPublicKey`.
         /// - `stake`: Initial stake to lock
         #[pallet::call_index(0)]
         #[pallet::weight(T::WeightInfo::register_provider())]
@@ -1618,7 +1626,7 @@ pub mod pallet {
             // Update provider committed_bytes
             Providers::<T>::mutate(&provider, |maybe_provider| {
                 if let Some(info) = maybe_provider {
-                    info.committed_bytes = info.committed_bytes.saturating_sub(agreement.max_bytes);
+                    Self::subtract_committed_bytes(info, agreement.max_bytes);
                 }
             });
 
@@ -1672,14 +1680,19 @@ pub mod pallet {
             Self::add_replica_provider_internal(&who, bucket_id, &provider, terms, &sig)
         }
 
-        /// Owner only. Settle and close an agreement, choosing whether the
-        /// remaining escrow goes to the provider or is (partly) burned.
+        /// Settle and close an agreement: pay the remaining escrow to the
+        /// provider or burn part of it.
         ///
-        /// Before expiry the owner must also be a bucket admin, and only
-        /// primary agreements can be ended early. After expiry the owner has
-        /// `SettlementTimeout` to call this; then only the provider can
-        /// settle, via `claim_expired_agreement`. Blocked while a challenge
-        /// against the agreement is pending.
+        /// - Before expiry: any bucket admin (`NotBucketAdmin`), primary
+        ///   agreements only (`CannotTerminateReplica`). The admin does not
+        ///   have to be the agreement owner.
+        /// - After expiry: the agreement owner (`NotAgreementOwner`), within
+        ///   `SettlementTimeout`; later the call fails with
+        ///   `SettlementWindowPassed` and the provider calls
+        ///   `claim_expired_agreement`.
+        ///
+        /// Fails with `AgreementHasPendingChallenge` while a challenge against
+        /// the agreement is pending.
         #[pallet::call_index(25)]
         #[pallet::weight(match action {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
@@ -1784,6 +1797,10 @@ pub mod pallet {
         ///
         /// Increases max_bytes, does not change duration.
         /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
+        ///
+        /// Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the
+        /// provider's capacity or stake does not cover the added bytes, and
+        /// with `ArithmeticOverflow` if its `committed_bytes` would overflow.
         #[pallet::call_index(28)]
         #[pallet::weight(T::WeightInfo::top_up_agreement())]
         pub fn top_up_agreement(
@@ -1795,72 +1812,68 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            let provider_info =
-                Providers::<T>::get(&provider).ok_or(Error::<T>::ProviderNotFound)?;
-            Self::ensure_provider_active(&provider_info)?;
+            Providers::<T>::try_mutate(&provider, |maybe_provider| -> DispatchResult {
+                let provider_info = maybe_provider
+                    .as_mut()
+                    .ok_or(Error::<T>::ProviderNotFound)?;
+                Self::ensure_provider_active(provider_info)?;
 
-            StorageAgreements::<T>::try_mutate(
-                bucket_id,
-                &provider,
-                |maybe_agreement| -> DispatchResult {
-                    let agreement = maybe_agreement
-                        .as_mut()
-                        .ok_or(Error::<T>::AgreementNotFound)?;
+                StorageAgreements::<T>::try_mutate(
+                    bucket_id,
+                    &provider,
+                    |maybe_agreement| -> DispatchResult {
+                        let agreement = maybe_agreement
+                            .as_mut()
+                            .ok_or(Error::<T>::AgreementNotFound)?;
 
-                    ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+                        ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
 
-                    let anchor_block = Self::current_anchor_block();
-                    let remaining_duration = if anchor_block < agreement.expires_at {
-                        agreement.expires_at.saturating_sub(anchor_block)
-                    } else {
-                        return Err(Error::<T>::AgreementExpired.into());
-                    };
+                        let anchor_block = Self::current_anchor_block();
+                        let remaining_duration = if anchor_block < agreement.expires_at {
+                            agreement.expires_at.saturating_sub(anchor_block)
+                        } else {
+                            return Err(Error::<T>::AgreementExpired.into());
+                        };
 
-                    // Calculate payment for additional bytes over remaining duration
-                    let payment = Self::calculate_payment(
-                        provider_info.settings.price_per_byte,
-                        additional_bytes,
-                        remaining_duration,
-                    )?;
+                        Self::add_committed_bytes(provider_info, additional_bytes)?;
 
-                    ensure!(payment <= max_payment, Error::<T>::PaymentExceedsMax);
+                        // Calculate payment for additional bytes over remaining duration
+                        let payment = Self::calculate_payment(
+                            provider_info.settings.price_per_byte,
+                            additional_bytes,
+                            remaining_duration,
+                        )?;
 
-                    // Owner-gated above, so `who == agreement.owner`; routed
-                    // through `hold_payment_from` anyway so every escrow in
-                    // the pallet reaches the owner by the same rule.
-                    Self::hold_payment_from(&who, &agreement.owner, payment)?;
+                        ensure!(payment <= max_payment, Error::<T>::PaymentExceedsMax);
 
-                    // Update agreement
-                    let new_max_bytes = agreement
-                        .max_bytes
-                        .checked_add(additional_bytes)
-                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                        // Owner-gated above, so `who == agreement.owner`; routed
+                        // through `hold_payment_from` anyway so every escrow in
+                        // the pallet reaches the owner by the same rule.
+                        Self::hold_payment_from(&who, &agreement.owner, payment)?;
 
-                    agreement.max_bytes = new_max_bytes;
-                    agreement.payment_locked = agreement
-                        .payment_locked
-                        .checked_add(&payment)
-                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                        // Update agreement
+                        let new_max_bytes = agreement
+                            .max_bytes
+                            .checked_add(additional_bytes)
+                            .ok_or(Error::<T>::ArithmeticOverflow)?;
 
-                    // Update provider committed_bytes
-                    Providers::<T>::mutate(&provider, |maybe_provider| {
-                        if let Some(provider_info) = maybe_provider {
-                            provider_info.committed_bytes = provider_info
-                                .committed_bytes
-                                .saturating_add(additional_bytes);
-                        }
-                    });
+                        agreement.max_bytes = new_max_bytes;
+                        agreement.payment_locked = agreement
+                            .payment_locked
+                            .checked_add(&payment)
+                            .ok_or(Error::<T>::ArithmeticOverflow)?;
 
-                    Self::deposit_event(Event::AgreementToppedUp {
-                        bucket_id,
-                        provider: provider.clone(),
-                        amount: payment,
-                        new_max_bytes,
-                    });
+                        Self::deposit_event(Event::AgreementToppedUp {
+                            bucket_id,
+                            provider: provider.clone(),
+                            amount: payment,
+                            new_max_bytes,
+                        });
 
-                    Ok(())
-                },
-            )
+                        Ok(())
+                    },
+                )
+            })
         }
 
         /// Transfer the agreement to `new_owner` (current owner only). The
@@ -1923,6 +1936,8 @@ pub mod pallet {
         /// Price change rules:
         /// - If provider's current price <= agreement's locked price: anyone can extend
         /// - If provider's current price > agreement's locked price: only owner can extend
+        ///   (`NotAgreementOwner`)
+        /// - For a replica the same rule also applies to the sync price
         ///
         /// This enables permissionless persistence for frozen buckets while protecting
         /// owners from unwanted price increases.
@@ -1966,9 +1981,15 @@ pub mod pallet {
 
                     let anchor_block = Self::current_anchor_block();
 
-                    // Check if price increased
-                    let price_increased =
-                        provider_info.settings.price_per_byte > agreement.price_per_byte;
+                    // Check if price increased. For a replica, the extension
+                    // also applies the provider's current sync price.
+                    let sync_price_increased = matches!(
+                        &agreement.role,
+                        ProviderRole::Replica { sync_price, .. }
+                            if provider_info.settings.replica_sync_price > Some(*sync_price)
+                    );
+                    let price_increased = sync_price_increased
+                        || provider_info.settings.price_per_byte > agreement.price_per_byte;
 
                     // If price increased, only owner can extend
                     if price_increased {
@@ -2175,11 +2196,10 @@ pub mod pallet {
             })
         }
 
-        /// Writer or admin. Add signatures from primary providers that signed
-        /// the current snapshot late. A primary added after the checkpoint
-        /// becomes challengeable for this snapshot once its signature is added
-        /// here. Signers already in the bitfield are skipped without
-        /// verification.
+        /// Anyone may call. Add late signatures from primary providers to the
+        /// current snapshot; each added primary becomes challengeable for it.
+        /// Signers already recorded are skipped without verification. Emits
+        /// `BucketCheckpointed` only if a signer is added.
         #[pallet::call_index(31)]
         #[pallet::weight(T::WeightInfo::extend_checkpoint())]
         pub fn extend_checkpoint(
@@ -2190,13 +2210,10 @@ pub mod pallet {
                 T::MaxPrimaryProviders,
             >,
         ) -> DispatchResult {
-            let who = ensure_signed(origin)?;
+            ensure_signed(origin)?;
 
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
-
-                // Must be writer or admin
-                Self::ensure_writer_or_admin(&who, bucket)?;
 
                 // Must have existing snapshot
                 let snapshot = bucket.snapshot.as_mut().ok_or(Error::<T>::NoSnapshot)?;
@@ -2235,11 +2252,13 @@ pub mod pallet {
                 // Update snapshot
                 snapshot.primary_signers = primary_signers;
 
-                Self::deposit_event(Event::BucketCheckpointed {
-                    bucket_id,
-                    commitment: snapshot.commitment,
-                    providers: added_providers,
-                });
+                if !added_providers.is_empty() {
+                    Self::deposit_event(Event::BucketCheckpointed {
+                        bucket_id,
+                        commitment: snapshot.commitment,
+                        providers: added_providers,
+                    });
+                }
 
                 Ok(())
             })
@@ -2535,20 +2554,21 @@ pub mod pallet {
             //   Block 1: 90/10, 2-5: 80/20, 6-24: 70/30, 25-95: 60/40,
             //   96+: 50/50 (challenger/provider).
             let challenger_percent = if !challenge.authorized {
-                100u32
+                100u8
             } else if response_time <= BlockNumberFor::<T>::from(1u32) {
-                90u32
+                90u8
             } else if response_time <= BlockNumberFor::<T>::from(5u32) {
-                80u32
+                80u8
             } else if response_time <= BlockNumberFor::<T>::from(24u32) {
-                70u32
+                70u8
             } else if response_time <= BlockNumberFor::<T>::from(95u32) {
-                60u32
+                60u8
             } else {
-                50u32
+                50u8
             };
 
-            let challenger_share = challenge.deposit * challenger_percent.into() / 100u32.into();
+            let challenger_share =
+                Percent::from_percent(challenger_percent).mul_floor(challenge.deposit);
 
             // Pay the challenger's share to the provider for the work of
             // responding and give the rest of the deposit back to the
@@ -2665,8 +2685,10 @@ pub mod pallet {
 
         /// Replica provider only. Attest, with a signature over `roots`, that
         /// the replica holds the bucket at one of them. If a root matches the
-        /// current snapshot or recent history, the replica is paid
-        /// `sync_price` from its sync balance. Rate-limited by
+        /// current snapshot or recent history and is newer than the state of
+        /// the previous sync (`InvalidSyncRoot` otherwise), the replica is
+        /// paid `sync_price` from its sync balance. With several matching
+        /// roots, the first one that is newer counts. Rate-limited by
         /// `min_sync_interval`. Fails with `AgreementExpired` once the anchor
         /// block reaches the agreement's `expires_at`.
         #[pallet::call_index(50)]
@@ -2682,8 +2704,8 @@ pub mod pallet {
             // The replica attests which roots it actually holds by signing
             // the SCALE-encoded `roots` array with its registered key.
             // There is no nonce: a replayed confirmation re-attests the same
-            // roots, and the new-root / sync-interval checks below already
-            // make that a no-op.
+            // roots. It is paid only if the sync interval has passed and one
+            // of those roots is newer than the last sync.
             Self::verify_signature(&signature, &roots.encode(), &who)?;
 
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
@@ -2723,15 +2745,11 @@ pub mod pallet {
                         ensure!(anchor_block >= min_next_block, Error::<T>::SyncTooFrequent);
                     }
 
-                    let matched = Self::find_matching_root(&bucket, &roots)?;
-
-                    // Check it's a new root
-                    if let Some(record) = last_sync {
-                        ensure!(
-                            matched.commitment.mmr_root != record.commitment.mmr_root,
-                            Error::<T>::InvalidSyncRoot
-                        );
-                    }
+                    let matched = Self::find_matching_root(
+                        &bucket,
+                        &roots,
+                        last_sync.as_ref().map(|record| &record.commitment),
+                    )?;
 
                     // Pay for sync
                     ensure!(
