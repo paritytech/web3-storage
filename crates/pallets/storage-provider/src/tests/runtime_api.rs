@@ -3,7 +3,7 @@
 use super::*;
 use codec::Encode;
 use sp_core::H256;
-use storage_primitives::{BucketSnapshot, ChunkLocation, Commitment};
+use storage_primitives::{ChunkLocation, Commitment};
 
 #[test]
 fn query_provider_info_returns_data() {
@@ -43,7 +43,7 @@ fn query_bucket_info_returns_data() {
                         leaf_count: 10,
                     },
                     checkpoint_block: 1,
-                    primary_signers: vec![0x01],
+                    primary_signers: bitvec::bitvec![u8, Lsb0; 1],
                 });
             }
         });
@@ -86,10 +86,7 @@ fn query_agreement_info_returns_data() {
         assert_eq!(response.owner, 1u64.encode());
         assert_eq!(response.provider, 2u64.encode());
         assert!(!response.extensions_blocked);
-        assert!(matches!(
-            response.role,
-            storage_primitives::ProviderRole::Primary
-        ));
+        assert!(matches!(response.role, ProviderRole::Primary));
     });
 }
 
@@ -107,7 +104,7 @@ fn query_bucket_agreements_returns_data() {
         register_provider(2, 200);
         register_provider(4, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
-        add_primary_to_bucket(4, 1, bucket_id, 30);
+        setup_added_primary(4, 1, bucket_id, 30, 200);
 
         let agreements = StorageProvider::query_bucket_agreements(bucket_id);
         assert_eq!(agreements.len(), 2);
@@ -190,6 +187,42 @@ fn can_accept_bytes_unlimited_capacity() {
         assert!(StorageProvider::query_can_accept_bytes(&2, 100));
         assert!(StorageProvider::query_can_accept_bytes(&2, 200));
         assert!(!StorageProvider::query_can_accept_bytes(&2, 201));
+    });
+}
+
+#[test]
+fn can_accept_bytes_rejects_a_sum_that_overflows() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, u64::MAX));
+        let provider = Providers::<Test>::get(2).unwrap();
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, u64::MAX),
+            Err(Error::<Test>::ArithmeticOverflow.into())
+        );
+    });
+}
+
+#[test]
+fn capacity_queries_reject_zero_bytes_for_a_provider_above_capacity() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+        assert_eq!(
+            StorageProvider::query_providers_with_capacity(0, 0, 10).len(),
+            1
+        );
+        assert!(StorageProvider::query_can_accept_bytes(&2, 0));
+
+        // Lower the capacity below the bytes already committed.
+        Providers::<Test>::mutate(2, |provider| {
+            provider.as_mut().unwrap().settings.max_capacity = 40;
+        });
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, 0));
+        assert!(StorageProvider::query_providers_with_capacity(0, 0, 10).is_empty());
     });
 }
 
@@ -304,7 +337,7 @@ fn query_challenges_at_returns_data() {
         register_provider(2, 200);
         register_provider(4, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
-        add_primary_to_bucket(4, 1, bucket_id, 50);
+        setup_added_primary(4, 1, bucket_id, 50, 200);
 
         // Insert snapshot signed by both primaries (bits 0 and 1).
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
@@ -316,7 +349,7 @@ fn query_challenges_at_returns_data() {
                         leaf_count: 10,
                     },
                     checkpoint_block: 1,
-                    primary_signers: vec![0x03],
+                    primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
                 });
             }
         });
@@ -375,12 +408,12 @@ fn query_challenges_at_returns_data() {
                     leaf_count: 10,
                 },
                 checkpoint_block: 1,
-                primary_signers: vec![0x03],
+                primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
             });
         });
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
-            storage_primitives::ChallengeId {
+            ChallengeId {
                 deadline: 101,
                 index: 0,
             },
@@ -404,7 +437,7 @@ fn setup_two_challenges() -> u64 {
     register_provider(2, 200);
     register_provider(4, 200);
     let bucket_id = setup_agreement(2, 1, 50, 200);
-    add_primary_to_bucket(4, 1, bucket_id, 50);
+    setup_added_primary(4, 1, bucket_id, 50, 200);
 
     Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
         if let Some(bucket) = maybe_bucket {
@@ -415,7 +448,7 @@ fn setup_two_challenges() -> u64 {
                     leaf_count: 10,
                 },
                 checkpoint_block: 1,
-                primary_signers: vec![0x03],
+                primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
             });
         }
     });
@@ -478,6 +511,24 @@ fn query_provider_challenges_returns_data() {
     });
 }
 
+/// The provider responder acts on this list, so an expired challenge (which
+/// `respond_to_challenge` rejects) must drop out of it the block after its
+/// deadline.
+#[test]
+fn query_provider_challenges_omits_expired() {
+    new_test_ext().execute_with(|| {
+        setup_two_challenges();
+        let deadline = u64::from(StorageProvider::query_provider_challenges(&2)[0].deadline);
+
+        System::set_block_number(deadline);
+        assert_eq!(StorageProvider::query_provider_challenges(&2).len(), 1);
+
+        System::set_block_number(deadline + 1);
+        assert!(StorageProvider::query_provider_challenges(&2).is_empty());
+        assert_eq!(StorageProvider::query_challenger_challenges(&3).len(), 1);
+    });
+}
+
 #[test]
 fn query_provider_challenges_empty_for_unknown() {
     new_test_ext().execute_with(|| {
@@ -527,17 +578,21 @@ fn set_challenge_stats(who: u64, defended: u32, failed: u32) {
 
 #[test]
 fn reputation_score_matches_client_cases() {
-    use crate::runtime_api::reputation_score;
+    let stats = |defended: u32, failed: u32| ProviderStats::<Test> {
+        challenges_received_public: defended,
+        challenges_failed: failed,
+        ..Default::default()
+    };
     // No resolved challenges yet: benefit of the doubt.
-    assert_eq!(reputation_score(0, 0), 100);
+    assert_eq!(stats(0, 0).reputation(), 100);
     // Every challenge defended.
-    assert_eq!(reputation_score(10, 0), 100);
+    assert_eq!(stats(10, 0).reputation(), 100);
     // Half failed.
-    assert_eq!(reputation_score(5, 5), 50);
+    assert_eq!(stats(5, 5).reputation(), 50);
     // All failed.
-    assert_eq!(reputation_score(0, 10), 0);
+    assert_eq!(stats(0, 10).reputation(), 0);
     // Mostly failed: floor of the defended share.
-    assert_eq!(reputation_score(3, 9), 25);
+    assert_eq!(stats(3, 9).reputation(), 25);
 }
 
 #[test]
@@ -562,6 +617,77 @@ fn query_provider_info_reports_deregister_at() {
                 .unwrap()
                 .deregister_at,
             announced.map(|b| b as u32),
+        );
+    });
+}
+
+#[test]
+fn query_provider_info_reports_lifetime_revenue() {
+    new_test_ext().execute_with(|| {
+        register_provider_with_settings(
+            2,
+            200,
+            ProviderSettings {
+                price_per_byte: 1,
+                accepting_primary: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            StorageProvider::query_provider_info(&2)
+                .unwrap()
+                .stats
+                .lifetime_revenue,
+            0
+        );
+
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        run_to_block(101);
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            storage_primitives::EndAction::Pay
+        ));
+
+        let revenue = Providers::<Test>::get(2).unwrap().stats.lifetime_revenue;
+        assert_eq!(revenue, 1000, "sanity check on the underlying storage");
+        assert_eq!(
+            StorageProvider::query_provider_info(&2)
+                .unwrap()
+                .stats
+                .lifetime_revenue,
+            revenue as u128,
+        );
+    });
+}
+
+#[test]
+fn query_providers_reports_lifetime_revenue() {
+    new_test_ext().execute_with(|| {
+        register_provider_with_settings(
+            2,
+            200,
+            ProviderSettings {
+                price_per_byte: 1,
+                accepting_primary: true,
+                ..Default::default()
+            },
+        );
+        let bucket_id = setup_agreement(2, 1, 10, 100);
+        run_to_block(101);
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            storage_primitives::EndAction::Pay
+        ));
+
+        let listed = StorageProvider::query_providers(0, 10);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].1.stats.lifetime_revenue,
+            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue as u128,
         );
     });
 }

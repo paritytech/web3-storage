@@ -46,6 +46,8 @@ fn end_agreement_pay_after_expiry() {
         // Provider committed_bytes decreased
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(provider.committed_bytes, 0);
+        // Full payment counted as lifetime revenue
+        assert_eq!(provider.stats.lifetime_revenue, payment);
     });
 }
 
@@ -87,6 +89,45 @@ fn end_agreement_burn_after_expiry() {
         assert_eq!(
             Balances::free_balance(999),
             treasury_balance_before + burned
+        );
+        // Only the unburned portion counts as lifetime revenue, not the
+        // full locked payment.
+        assert_eq!(
+            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue,
+            to_provider
+        );
+    });
+}
+
+#[test]
+fn end_agreement_burn_above_100_percent_burns_the_whole_payment() {
+    new_test_ext().execute_with(|| {
+        register_provider_with_settings(
+            2,
+            200,
+            ProviderSettings {
+                price_per_byte: 1,
+                accepting_primary: true,
+                ..Default::default()
+            },
+        );
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        let provider_balance_before = Balances::free_balance(2);
+        let treasury_balance_before = Balances::free_balance(999);
+
+        run_to_block(agreement.expires_at + 1);
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            EndAction::Burn { burn_percent: 200 }
+        ));
+
+        assert_eq!(Balances::free_balance(2), provider_balance_before);
+        assert_eq!(
+            Balances::free_balance(999),
+            treasury_balance_before + agreement.payment_locked
         );
     });
 }
@@ -185,6 +226,7 @@ fn claim_expired_agreement_works() {
         let payment = agreement.payment_locked;
 
         let provider_balance_before = Balances::free_balance(2);
+        let owner_deposits_before = held(HoldReason::StorageDeposit, 1);
 
         // Wait past settlement deadline (expires_at + SettlementTimeout(50) + 1)
         run_to_block(agreement.expires_at + 51);
@@ -196,6 +238,11 @@ fn claim_expired_agreement_works() {
 
         assert_eq!(Balances::free_balance(2), provider_balance_before + payment);
         assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
+        // The provider settled, but the record's deposit belongs to the owner.
+        assert_eq!(
+            held(HoldReason::StorageDeposit, 1),
+            owner_deposits_before - 10
+        );
     });
 }
 

@@ -7,12 +7,17 @@
  * workflow file can focus on scenario logic.
  */
 
-import type { PolkadotSigner } from "polkadot-api/signer";
+import assert from "node:assert";
+import type { TxCreator } from "polkadot-api/tx-creator";
 import {
+  bytesEq,
   connect,
-  establishStorageAgreement,
+  createBucketWithPrimary,
   formatDispatchError,
+  getAgreementNonce,
+  hashChildren,
   negotiateTerms,
+  putInternalNode,
   READ_OPTS,
   waitForBlockProduction,
   waitForChainReady,
@@ -21,7 +26,10 @@ import {
   type ChainSigner,
   type ParachainApi,
   type SignedTerms,
+  type FsTree,
   type SubmittableTx,
+  Web3Storage,
+  type NegotiateRequest,
 } from "@web3-storage/sdk";
 
 // ── Test runner primitives ──────────────────────────────────────────────────
@@ -103,7 +111,7 @@ export async function runSuite<C>(
  * Submit a transaction and assert it is *included* but *dispatches with an
  * error* whose stringified representation contains `expectedError`.
  *
- * The included-block result (`txBestBlocksState`) is the source of truth: a
+ * The included-block result (`inBestBlock`) is the source of truth: a
  * dispatch failure surfaces as `result.ok === false` with a typed
  * `result.dispatchError`, which we match via {@link formatDispatchError}. The
  * "tx succeeded" and "wrong error" assertions are checked on that typed result
@@ -118,13 +126,13 @@ export async function runSuite<C>(
  */
 export async function submitTxExpectFailure(
   tx: SubmittableTx,
-  signer: PolkadotSigner,
+  signer: TxCreator,
   expectedError: string,
   label: string,
 ) {
   let result: any;
   try {
-    const observable = tx.signSubmitAndWatch(signer);
+    const observable = tx.createSubmitAndWatch(signer);
     result = await new Promise<any>((resolve, reject) => {
       let done = false;
       let sub: { unsubscribe(): void } | undefined;
@@ -142,7 +150,7 @@ export async function submitTxExpectFailure(
       sub = observable.subscribe({
         next: (ev) => {
           if (done) return;
-          if (ev.type === "txBestBlocksState" && ev.found) {
+          if (ev.type === "inBestBlock") {
             cleanup();
             resolve(ev);
           }
@@ -204,9 +212,9 @@ export async function getFree(api: ParachainApi, who: ChainSigner): Promise<bigi
 export interface NegotiateOpts {
   maxBytes: bigint;
   duration: number;
-  /** Set for replica agreements against an existing bucket. */
+  /** Set for a quote against an existing bucket. */
   bucketId?: bigint | null;
-  replicaParams?: { sync_balance: bigint; min_sync_interval: number } | null;
+  replicaParams?: NegotiateRequest["replica_params"];
   /** Defaults to the provider's current on-chain price_per_byte. */
   pricePerByte?: bigint | null;
 }
@@ -222,23 +230,26 @@ export async function negotiateSigned(
   provider: ChainSigner,
   { maxBytes, duration, bucketId = null, replicaParams = null, pricePerByte = null }: NegotiateOpts,
 ): Promise<SignedTerms> {
-  let price = pricePerByte;
-  if (price == null) {
-    const info = await api.query.StorageProvider.Providers.getValue(provider.address, READ_OPTS);
-    price = info?.settings?.price_per_byte ?? 1n;
-  }
+  const [nonce, price] = await Promise.all([
+    getAgreementNonce(api, owner.address),
+    pricePerByte ??
+      api.query.StorageProvider.Providers.getValue(provider.address, READ_OPTS).then(
+        (info) => info?.settings?.price_per_byte ?? 1n,
+      ),
+  ]);
   return negotiateTerms(providerUrl, {
     owner: owner.address,
     max_bytes: maxBytes,
     duration,
     price_per_byte: price,
-    bucket_id: bucketId,
+    nonce,
+    bucket: bucketId,
     replica_params: replicaParams,
   });
 }
 
 /**
- * Negotiate signed terms and redeem them via establish_storage_agreement.
+ * Negotiate signed terms and redeem them via create_bucket_with_primary.
  * Returns the new bucket id plus the signed terms (handy for replica flows).
  */
 export async function negotiateAndEstablish(
@@ -253,7 +264,7 @@ export async function negotiateAndEstablish(
   finalized = false,
 ): Promise<{ bucketId: bigint; signed: SignedTerms }> {
   const signed = await negotiateSigned(api, providerUrl, owner, provider, opts);
-  const { bucketId } = await establishStorageAgreement(
+  const { bucketId } = await createBucketWithPrimary(
     api,
     owner,
     provider,
@@ -261,4 +272,81 @@ export async function negotiateAndEstablish(
     finalized ? { mode: "finalized" } : {},
   );
   return { bucketId, signed };
+}
+
+/** Upload the internal node over `left` and `right`, check its hash and return it. */
+export async function putInternal(
+  providerUrl: string,
+  bucketId: bigint,
+  signer: ChainSigner,
+  left: Uint8Array,
+  right: Uint8Array,
+): Promise<Uint8Array> {
+  const { cid } = await putInternalNode(providerUrl, bucketId, left, right, signer);
+  assert.ok(bytesEq(cid, hashChildren(left, right)), "internal node hash must equal H(left, right)");
+  return cid;
+}
+
+// ── Bucket access after a membership change ──────────────────────────────────
+
+/** Bound on how long the provider may take to apply a membership change. */
+const MEMBERSHIP_DEADLINE_MS = 60_000;
+
+export const INSUFFICIENT_ROLE = /: 403 \{"error":"insufficient_role"\}/;
+
+/**
+ * `Web3Storage` for `signer` against the provider at `providerUrl`. Chain
+ * writes wait for finalization: the provider reads bucket membership from its
+ * finalized view, so an in-block change would race the next HTTP request.
+ */
+export function storageFor(api: ParachainApi, signer: ChainSigner, providerUrl: string): Web3Storage {
+  return new Web3Storage({
+    api,
+    signer,
+    providerUrl,
+    readOpts: READ_OPTS,
+    submitMode: "finalized",
+  });
+}
+
+/** The file at `path` in `tree`, decoded as UTF-8. */
+export async function readText(tree: FsTree, path: string): Promise<string> {
+  return new TextDecoder().decode((await tree.getFile(path)).bytes);
+}
+
+/** Retry `fn` until it resolves; fail with the last error after the deadline. */
+export async function eventually<T>(fn: () => Promise<T>, label: string): Promise<T> {
+  const started = Date.now();
+  let last: unknown;
+  while (Date.now() - started < MEMBERSHIP_DEADLINE_MS) {
+    try {
+      return await fn();
+    } catch (err) {
+      last = err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.fail(`${label}: not satisfied within ${MEMBERSHIP_DEADLINE_MS}ms: ${last}`);
+}
+
+/**
+ * Retry until `fn` rejects with an error matching `expected`; rethrow any
+ * other error at once; fail if it keeps resolving past the deadline.
+ */
+export async function eventuallyRejects(
+  fn: () => Promise<unknown>,
+  expected: RegExp,
+  label: string
+): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < MEMBERSHIP_DEADLINE_MS) {
+    try {
+      await fn();
+    } catch (err) {
+      if (expected.test((err as Error).message)) return;
+      throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.fail(`${label}: still accepted after ${MEMBERSHIP_DEADLINE_MS}ms`);
 }

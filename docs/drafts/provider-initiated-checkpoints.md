@@ -1022,7 +1022,7 @@ dynamic tx). HTTP surface (wire formats in
 
 ## Client surface to restore
 
-- `packages/layer0`: tx wrappers `configureCheckpointWindow`,
+- `packages/storage`: tx wrappers `configureCheckpointWindow`,
   `fundCheckpointPool`, `submitProviderCheckpoint`, `claimCheckpointRewards`,
   `reportMissedCheckpoint` (each `submitTx` + `requireOneEvent` on its event);
   HTTP helpers `fetchCheckpointDuty`, `signCheckpointProposal`.
@@ -2870,7 +2870,7 @@ import {
   connect,
   currentRelayBlock,
   ensureProviderRegistered,
-  establishStorageAgreement,
+  createBucketWithPrimary,
   makeSigner,
   negotiateTerms,
   READ_OPTS,
@@ -2924,9 +2924,9 @@ async function main() {
       duration: 200,
       price_per_byte: 1n,
       replica_params: null,
-      bucket_id: null,
+      bucket: null,
     });
-    const { bucketId } = await establishStorageAgreement(api, client, provider, signed);
+    const { bucketId } = await createBucketWithPrimary(api, client, provider, signed);
     console.log("  Bucket + agreement opened: id=%s", bucketId);
 
     const bucket = (await api.query.StorageProvider.Buckets.getValue(
@@ -2935,7 +2935,7 @@ async function main() {
     ))!;
     assert.ok(
       bucket.primary_providers.some((p: string) => sameAddress(p, provider.address)),
-      "Provider should be primary after establish_storage_agreement"
+      "Provider should be primary after create_bucket_with_primary"
     );
 
     console.log("\n=== Step 2: configure_checkpoint_window (tight) ===");
@@ -3042,7 +3042,7 @@ main().then(() => console.log("\n=== Done ==="));
 Everything removed from `packages/`, `examples/`, `user-interfaces/`,
 `justfile`, and CI, organized by file.
 
-### packages/layer0/src/pallets/storage-provider.ts
+### packages/storage/src/pallets/storage-provider.ts
 
 ```ts
 export async function configureCheckpointWindow(
@@ -3166,7 +3166,7 @@ export async function reportMissedCheckpoint(
 }
 ```
 
-### packages/layer0/src/provider-http.ts
+### packages/storage/src/provider-http.ts
 
 ```ts
 export async function fetchCheckpointDuty(
@@ -3197,7 +3197,7 @@ export async function signCheckpointProposal(
 }
 ```
 
-### packages/layer0/src/waits.ts (doc comment, original wording)
+### packages/storage/src/waits.ts (doc comment, original wording)
 
 ```ts
 /**

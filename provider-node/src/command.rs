@@ -3,22 +3,26 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
+    chain_connection::{self, ChainHandle},
+    chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
     cli::{Cli, DEFAULT_PROVIDER_ID},
-    create_router,
     membership::{BlockEventInvalidations, ChainMembershipResolver},
+    storage::{chain_mismatch_message, open_storage},
     subxt_client::SubxtChainClient,
     ChainStateCoordinatorHandle, ChallengeResponder, ChallengeResponderConfig,
-    ChallengeResponderHandle, ProviderDeps, ProviderState, ReplicaSyncCoordinator,
-    ReplicaSyncCoordinatorConfig, ReplicaSyncCoordinatorHandle,
+    ChallengeResponderHandle, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,
+    ReplicaSyncCoordinatorHandle, StorageProofSource,
 };
 use clap::Parser;
 use provider_auth::Authenticator;
-use provider_chain::{
-    chain_connection::{self, ChainHandle, ChainTransport},
-    BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY,
-};
+use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
+use provider_http::{create_router, ProviderDeps, ProviderState};
+use provider_types::ChainClientError;
+use sp_core::crypto::{AccountId32, Ss58Codec};
+use sp_core::H256;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,8 +33,9 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::registry()
         .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "storage_provider_node=debug,tower_http=debug".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "storage_provider_node=debug,provider_http=debug,tower_http=debug".into()
+            }),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -47,25 +52,35 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // background coordinators.
     let (events_tx, _) = broadcast::channel::<BlockEvent>(EVENT_CHANNEL_CAPACITY);
 
-    // Connect eagerly so auth lookups and the one-shot multiaddr sync work
-    // right away; failure is non-fatal (the coordinator retries in the
-    // background and republishes).
-    match chain_connection::connect(&transport).await {
-        Ok(handle) => {
-            chain_tx.send_replace(Some(handle));
-        }
-        Err(e) => tracing::warn!("Chain unreachable at startup ({e}); retrying in the background"),
-    }
+    // Connect first: the store is checked against the chain when it opens,
+    // and auth lookups and the multiaddr sync need the connection.
+    let connect_timeout = Duration::from_secs(cli.rpc.chain_connect_timeout);
+    let handle = chain_connection::connect(&transport, connect_timeout).await?;
+    let genesis_hash = H256(handle.api.genesis_hash().0);
+    let storage = open_storage(&cli.storage, genesis_hash)?;
+    chain_tx.send_replace(Some(handle));
 
-    let backend = cli.storage.spec();
-    tracing::info!("Storage backend: {backend}");
-    let (storage, nonce_store) = backend.build()?;
+    // The provider identity, resolved once: the sr25519 submission account
+    // derived from the seed (whatever the signing scheme), else --provider-id.
+    let seed = cli.key.load_seed()?;
+    let provider_id = match &seed {
+        Some(seed) => ProviderState::provider_id_from_seed(seed)?,
+        None => cli
+            .key
+            .provider_id
+            .clone()
+            .unwrap_or_else(|| DEFAULT_PROVIDER_ID.to_string()),
+    };
 
     // Membership-based auth over the chain's bucket member sets, resolved
     // through the shared watch connection. Subscribed here rather than after
     // the chain-state coordinator starts, so the cache cannot miss the
     // bootstrap `Resubscribed` the coordinator broadcasts on first connect.
-    let resolver = ChainMembershipResolver::new(chain_rx.clone());
+    // The node's account serves the resolver's replica lookups and the
+    // authenticator's operator self-auth. Both stay off when the provider id
+    // is not an SS58 account (the placeholder default).
+    let provider_account = AccountId32::from_ss58check(&provider_id).ok();
+    let resolver = ChainMembershipResolver::new(chain_rx.clone(), provider_account.clone());
     // Incoherent, not unsafe - warn rather than clamp an explicit choice.
     if cli.auth.auth_max_stale <= cli.auth.auth_cache_ttl {
         tracing::warn!(
@@ -75,14 +90,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             cli.auth.auth_cache_ttl
         );
     }
-    let auth = Arc::new(
-        Authenticator::new(resolver)
-            .with_ttl(Duration::from_secs(cli.auth.auth_cache_ttl))
-            .with_max_skew(Duration::from_secs(cli.auth.auth_max_skew))
-            .with_max_stale(Duration::from_secs(cli.auth.auth_max_stale))
-            .with_max_entries(cli.auth.auth_cache_max_entries)
-            .with_invalidations(BlockEventInvalidations::new(events_tx.subscribe())),
-    );
+    let mut authenticator = Authenticator::new(resolver)
+        .with_ttl(Duration::from_secs(cli.auth.auth_cache_ttl))
+        .with_max_skew(Duration::from_secs(cli.auth.auth_max_skew))
+        .with_max_stale(Duration::from_secs(cli.auth.auth_max_stale))
+        .with_max_entries(cli.auth.auth_cache_max_entries)
+        .with_invalidations(BlockEventInvalidations::new(events_tx.subscribe()));
+    if let Some(account) = provider_account {
+        authenticator = authenticator.with_provider_account(account);
+    }
+    let auth = Arc::new(authenticator);
     tracing::info!(
         "Auth: membership cache_ttl={}s, max_stale={}s, max_skew={}s, max_entries={}",
         cli.auth.auth_cache_ttl,
@@ -93,37 +110,30 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let deps = ProviderDeps {
         storage,
-        nonce_store,
         auth,
+        version: env!("CARGO_PKG_VERSION"),
     };
 
     // Resolve provider identity
-    let seed = cli.key.load_seed()?;
     let state = match &seed {
         Some(seed) => {
             let state = ProviderState::with_seed_scheme(deps, seed, cli.key.key_scheme)?;
             tracing::info!(
                 "Signing enabled for account: {} (scheme: {:?})",
-                state.provider_id,
+                state.provider_id(),
                 cli.key.key_scheme
             );
             state
         }
         None => {
-            let provider_id = cli
-                .key
-                .provider_id
-                .clone()
-                .unwrap_or_else(|| DEFAULT_PROVIDER_ID.to_string());
             tracing::warn!(
                 "No --keyfile set, using --provider-id without signing: {}",
                 provider_id
             );
-
             ProviderState::with_provider_id(deps, provider_id)
         }
     }
-    .with_cors_origins(cli.rpc.cors_allowed_origins.clone());
+    .with_read_limits(cli.read_limits);
 
     let state = Arc::new(state);
 
@@ -147,9 +157,14 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let replica_events = events_tx.subscribe();
     let challenge_events = events_tx.subscribe();
 
-    // Start optional background services (failures are non-fatal)
-    let _chain_state_handle =
-        start_chain_state_coordinator(transport, chain_tx, events_tx, state.clone());
+    // Optional services: a startup failure here does not stop the node.
+    let follower = Arc::new(SubxtChainFollower::new(
+        transport,
+        connect_timeout,
+        chain_tx,
+        genesis_hash,
+    ));
+    let chain_state_handle = start_chain_state_coordinator(follower, events_tx, state.clone());
     let _replica_sync_handle =
         start_replica_sync_coordinator(&cli, chain_client.as_ref(), replica_events, state.clone())
             .await;
@@ -164,7 +179,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(chain_client) = &chain_client {
         chain_client
             .sync_multiaddr(
-                &state.provider_id,
+                state.provider_id(),
                 &cli.rpc.bind_addr,
                 cli.rpc.public_multiaddr.as_deref(),
             )
@@ -174,14 +189,39 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
-    let app = create_router(state);
-    axum::serve(
+    let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
+    let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    );
+    // The chain-state coordinator stops only on a chain mismatch or a panic;
+    // both end the node.
+    let storage_path = &cli.storage.storage_path;
+    tokio::select! {
+        result = serve => result?,
+        error = chain_state_fatal_error(chain_state_handle, storage_path) => return Err(error),
+    }
 
     Ok(())
+}
+
+/// Resolves with the error that stopped the chain-state coordinator, or never
+/// when there is no coordinator.
+async fn chain_state_fatal_error(
+    handle: Option<ChainStateCoordinatorHandle>,
+    storage_path: &Path,
+) -> Box<dyn std::error::Error> {
+    match handle {
+        Some(handle) => match handle.fatal_error().await {
+            Ok(ChainClientError::ChainMismatch {
+                expected,
+                connected,
+            }) => chain_mismatch_message(expected, connected, storage_path).into(),
+            Ok(e) => e.into(),
+            Err(e) => e.into(),
+        },
+        None => std::future::pending().await,
+    }
 }
 
 /// Start the chain-state coordinator, which keeps
@@ -194,27 +234,25 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// retries with a backoff if the chain is unreachable, so `current_anchor_block`
 /// is populated as soon as the chain comes up.
 fn start_chain_state_coordinator(
-    transport: ChainTransport,
-    chain_tx: watch::Sender<Option<ChainHandle>>,
+    follower: Arc<dyn provider_coordinator::ChainFollower>,
     events_tx: BlockEventTx,
     state: Arc<ProviderState>,
 ) -> Option<ChainStateCoordinatorHandle> {
-    let provider_account = match sp_runtime::AccountId32::from_str(&state.provider_id) {
+    let provider_account = match sp_runtime::AccountId32::from_str(state.provider_id()) {
         Ok(a) => a,
         Err(e) => {
             tracing::warn!(
                 "chain-state coordinator: invalid provider SS58 '{}': {e:?}",
-                state.provider_id
+                state.provider_id()
             );
             return None;
         }
     };
 
     let coordinator = ChainStateCoordinator::new(
-        transport,
+        follower,
         provider_account,
-        state.chain_state.clone(),
-        chain_tx,
+        state.chain_state().clone(),
         events_tx,
     );
 
@@ -249,7 +287,13 @@ async fn start_replica_sync_coordinator(
         auto_confirm: true,
     };
 
-    let coordinator = ReplicaSyncCoordinator::new(config, state, Box::new(chain_client));
+    let coordinator = ReplicaSyncCoordinator::new(
+        config,
+        state.storage().clone(),
+        state.provider_id().to_string(),
+        Box::new(chain_client),
+        state.signer().cloned().map(|signer| signer as _),
+    );
 
     match coordinator.start(events_rx, None).await {
         Ok(handle) => {
@@ -283,12 +327,12 @@ async fn start_challenge_responder(
         }
     };
 
-    let provider_account = match sp_runtime::AccountId32::from_str(&state.provider_id) {
+    let provider_account = match sp_runtime::AccountId32::from_str(state.provider_id()) {
         Ok(a) => a,
         Err(e) => {
             tracing::warn!(
                 "challenge responder: invalid provider SS58 '{}': {e:?}",
-                state.provider_id
+                state.provider_id()
             );
             return None;
         }
@@ -301,7 +345,7 @@ async fn start_challenge_responder(
 
     let responder = ChallengeResponder::new(
         config,
-        state.challenge_proof_source(),
+        Arc::new(StorageProofSource::new(state.storage().clone())),
         Box::new(chain_client),
     );
 

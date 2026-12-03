@@ -7,54 +7,26 @@
 mod challenge;
 mod event_fanout;
 mod membership;
-mod replica_sync;
 
-use provider_auth::{Authenticator, StaticMembershipResolver};
-use provider_storage::{build_padded_merkle_tree, temp_rocksdb, StorageBackend};
+use provider_storage::{build_merkle_tree, temp_rocksdb, ChunkTreeNode, StorageBackend};
 use sp_runtime::AccountId32;
 use std::str::FromStr;
 use std::sync::Arc;
-use storage_primitives::blake2_256;
-use storage_provider_node::{DetectedChallenge, ProviderDeps, ProviderState};
+use storage_primitives::hash_leaf;
+use storage_provider_node::{ChallengeProofSource, DetectedChallenge, StorageProofSource};
 use tempfile::TempDir;
 
 /// Full Alice SS58 address (substrate prefix 42).
 pub const ALICE_SS58: &str = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
-pub const ALICE_SEED: &str = "//Alice";
 
 /// [`ALICE_SS58`] decoded to an [`AccountId32`].
 pub fn alice_account() -> AccountId32 {
     AccountId32::from_str(ALICE_SS58).unwrap()
 }
 
-/// Standard test dependencies around the given backend: an empty static
-/// membership set.
-pub fn test_deps(
-    storage: Arc<dyn StorageBackend>,
-    nonce_store: Arc<dyn provider_storage::NonceStore>,
-) -> ProviderDeps {
-    ProviderDeps {
-        storage,
-        nonce_store,
-        auth: Arc::new(Authenticator::new(StaticMembershipResolver(vec![]))),
-    }
-}
-
-/// Create a standard test `ProviderState` for coordinator tests.
-pub fn test_state() -> (Arc<ProviderState>, TempDir) {
-    let (storage, nonce_store, dir) = temp_rocksdb();
-    let state = Arc::new(ProviderState::with_provider_id(
-        test_deps(storage, nonce_store),
-        ALICE_SS58.to_string(),
-    ));
-    (state, dir)
-}
-
-/// Create a test `ProviderState` with a keypair derived from the given seed.
-pub fn test_state_with_seed(seed: &str) -> (Arc<ProviderState>, TempDir) {
-    let (storage, nonce_store, dir) = temp_rocksdb();
-    let state = Arc::new(ProviderState::with_seed(test_deps(storage, nonce_store), seed).unwrap());
-    (state, dir)
+/// Challenge proof source over `storage`, as the node wires it.
+pub fn proof_source(storage: &Arc<dyn StorageBackend>) -> Arc<dyn ChallengeProofSource> {
+    Arc::new(StorageProofSource::new(storage.clone()))
 }
 
 /// Poll a condition with timeout. Returns `true` if the condition was met
@@ -76,40 +48,40 @@ where
     }
 }
 
-/// Create a provider state with a bucket containing a single committed chunk,
-/// and return the state along with a matching challenge.
-pub fn test_state_with_data() -> (Arc<ProviderState>, DetectedChallenge, TempDir) {
-    let (storage, nonce_store, dir) = temp_rocksdb();
+/// Create a storage backend with a bucket containing a single committed chunk,
+/// and return it along with a matching challenge.
+pub fn test_storage_with_data() -> (Arc<dyn StorageBackend>, DetectedChallenge, TempDir) {
+    let (storage, dir) = temp_rocksdb();
     storage
         .init_bucket(1, 1024 * 1024)
         .expect("bucket initialises");
 
     let chunk_data = b"test-chunk-data-for-challenge";
-    let chunk_hash = blake2_256(chunk_data);
+    let chunk_hash = hash_leaf(chunk_data);
     storage
-        .store_node(1, chunk_hash, chunk_data.to_vec(), None)
+        .store_node(1, chunk_hash, ChunkTreeNode::Chunk(chunk_data.to_vec()))
         .unwrap();
 
-    let data_root = build_padded_merkle_tree(storage.as_ref(), 1, &[chunk_hash]);
+    let data_root = build_merkle_tree(storage.as_ref(), 1, &[chunk_hash]).unwrap();
     assert_eq!(data_root, chunk_hash);
 
-    let (mmr_root, start_seq, leaf_indices) = storage.commit(1, vec![data_root]).unwrap();
-    assert_eq!(leaf_indices, vec![0]);
+    let commit = storage.commit(1, vec![data_root]).unwrap();
+    assert_eq!(commit.leaf_indices, vec![0]);
 
     let challenge = DetectedChallenge {
         bucket_id: 1,
         deadline: 1000,
         index: 0,
-        mmr_root,
-        start_seq,
-        leaf_index: 0,
-        chunk_index: 0,
-        challenger: ALICE_SS58.to_string(),
+        commitment: storage_primitives::Commitment {
+            mmr_root: commit.mmr_root,
+            start_seq: commit.start_seq,
+            leaf_count: commit.leaf_count,
+        },
+        target: storage_primitives::ChunkLocation {
+            leaf_index: 0,
+            chunk_index: 0,
+        },
     };
 
-    let state = Arc::new(ProviderState::with_provider_id(
-        test_deps(storage, nonce_store),
-        ALICE_SS58.to_string(),
-    ));
-    (state, challenge, dir)
+    (storage, challenge, dir)
 }

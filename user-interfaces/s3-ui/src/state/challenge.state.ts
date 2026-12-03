@@ -6,17 +6,19 @@
  *
  * Status lifecycle (for the current submission):
  *   idle → submitting → submitted → defended | slashed → idle
+ *   A ChallengeCancelled event resets to idle with no outcome modal and shows
+ *   up in the history as "cancelled".
  *
- * After submission, subscribes to ChallengeDefended / ChallengeSlashed events
- * to detect the outcome with full details. Falls back to polling if the event
- * subscription misses the result (e.g. reconnect).
+ * After submission, subscribes to ChallengeDefended / ChallengeSlashed /
+ * ChallengeCancelled events to detect the outcome with full details. Falls
+ * back to polling if the event subscription misses the result (e.g. reconnect).
  */
 
 import { BehaviorSubject } from "rxjs";
 import { bind } from "@react-rxjs/core";
 import type { OpenChallenge, ChallengeDefenseResult, ChallengeSlashResult } from "@/lib/s3-client";
 import { getS3Client } from "@/state/s3.state";
-import { getClient, getApi } from "@/state/chain.state";
+import { getClient, getApi, getAnchorBlock } from "@/state/chain.state";
 
 export type ChallengeStatus = "idle" | "submitting" | "submitted" | "defended" | "slashed";
 
@@ -30,7 +32,6 @@ export interface ChallengeDefenseDetails {
 
 export interface ChallengeSlashDetails {
   slashedAmount: bigint;
-  challengerReward: bigint;
   blockNumber: number;
   blockHash: string;
 }
@@ -48,7 +49,7 @@ export interface ChallengeHistoryEntry {
   challengeId: { deadline: number; index: number };
   bucketId: string;
   provider: string;
-  status: "defended" | "slashed";
+  status: "defended" | "slashed" | "cancelled";
   blockNumber: number;
   blockHash: string;
   defenseDetails?: ChallengeDefenseDetails;
@@ -73,15 +74,15 @@ export const [useChallengeHistory] = bind(challengeHistory$, []);
 export const [useChallengeHistoryLoading] = bind(challengeHistoryLoading$, false);
 export const [useShowOutcomeModal] = bind(showOutcomeModal$, false);
 
-// Per-challenge trackers keyed by "deadline:provider"
+// Per-challenge trackers keyed by challenge id ("deadline:index")
 const eventWatchers = new Map<string, () => void>();
 const pollTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 const FALLBACK_POLL_MS = 300_000; // 5 minutes before fallback poll
 const POLL_INTERVAL_MS = 6_000;
 
-function watchKey(deadline: number, provider: string): string {
-  return `${deadline}:${provider}`;
+function watchKey(challengeId: { deadline: number; index: number }): string {
+  return `${challengeId.deadline}:${challengeId.index}`;
 }
 
 function stopPolling(key?: string): void {
@@ -174,12 +175,75 @@ export async function submitChallenge(
     startEventWatch(result.challengeId, provider, bucketId);
 
     // Fallback: if no event fires within 5 min, poll to detect resolution
-    startFallbackPoll(result.challengeId, provider, bucketId);
+    startFallbackPoll(result.challengeId, bucketId);
   } catch (err) {
     challengeStatus$.next("idle");
     activeChallenge$.next(null);
     throw err;
   }
+}
+
+/**
+ * Withdraw one of this account's open challenges. The chain refunds the
+ * deposit in full. This function stops the watcher and poll timer for it
+ * and refreshes the lists.
+ */
+export async function cancelChallenge(
+  bucketId: bigint,
+  challengeId: { deadline: number; index: number },
+): Promise<void> {
+  const client = getS3Client();
+  await client.cancelChallenge(challengeId);
+
+  const key = watchKey(challengeId);
+  stopPolling(key);
+  stopEventWatch(key);
+  const current = activeChallenge$.getValue();
+  if (current && current.challengeId.deadline === challengeId.deadline
+      && current.challengeId.index === challengeId.index) {
+    activeChallenge$.next(null);
+    challengeStatus$.next("idle");
+  }
+  refreshOpenChallenges(bucketId).catch(() => {});
+  refreshChallengeHistory(bucketId).catch(() => {});
+}
+
+/** Persist a slash in the bucket's history and return its details. */
+function recordSlash(result: ChallengeSlashResult, bucketId: bigint): ChallengeSlashDetails {
+  const details: ChallengeSlashDetails = {
+    slashedAmount: result.slashedAmount,
+    blockNumber: result.blockNumber,
+    blockHash: result.blockHash,
+  };
+  publishHistory(
+    [
+      {
+        challengeId: result.challengeId,
+        bucketId: bucketId.toString(),
+        provider: result.provider,
+        status: "slashed",
+        blockNumber: result.blockNumber,
+        blockHash: result.blockHash,
+        slashDetails: details,
+      },
+    ],
+    bucketId.toString(),
+  );
+  return details;
+}
+
+/**
+ * Slash the provider of an expired challenge (anyone may) and record the
+ * outcome in this bucket's history. A challenge watched in this session is
+ * also reported through its event watcher.
+ */
+export async function resolveExpiredChallenge(
+  challengeId: { deadline: number; index: number },
+  bucketId: bigint,
+): Promise<void> {
+  const result = await getS3Client().resolveExpiredChallenge(challengeId);
+  recordSlash(result, bucketId);
+  refreshOpenChallenges(bucketId).catch(() => {});
 }
 
 function startEventWatch(
@@ -190,7 +254,7 @@ function startEventWatch(
   const client = getS3Client();
   if (!client.hasApi()) return;
 
-  const key = watchKey(challengeId.deadline, provider);
+  const key = watchKey(challengeId);
 
   const onDefended = (result: ChallengeDefenseResult): void => {
     stopPolling(key);
@@ -202,6 +266,20 @@ function startEventWatch(
       blockNumber: result.blockNumber,
       blockHash: result.blockHash,
     };
+    publishHistory(
+      [
+        {
+          challengeId,
+          bucketId: bucketId.toString(),
+          provider,
+          status: "defended",
+          blockNumber: result.blockNumber,
+          blockHash: result.blockHash,
+          defenseDetails: details,
+        },
+      ],
+      bucketId.toString(),
+    );
     // Update active challenge UI only if this is the one we're currently tracking
     const current = activeChallenge$.getValue();
     if (current && current.challengeId.deadline === challengeId.deadline
@@ -211,18 +289,12 @@ function startEventWatch(
       showOutcomeModal$.next(true);
     }
     refreshOpenChallenges(bucketId).catch(() => {});
-    refreshChallengeHistory(bucketId).catch(() => {});
   };
 
   const onSlashed = (result: ChallengeSlashResult): void => {
     stopPolling(key);
     stopEventWatch(key);
-    const details: ChallengeSlashDetails = {
-      slashedAmount: result.slashedAmount,
-      challengerReward: result.challengerReward,
-      blockNumber: result.blockNumber,
-      blockHash: result.blockHash,
-    };
+    const details = recordSlash(result, bucketId);
     const current = activeChallenge$.getValue();
     if (current && current.challengeId.deadline === challengeId.deadline
         && current.challengeId.index === challengeId.index) {
@@ -231,19 +303,30 @@ function startEventWatch(
       showOutcomeModal$.next(true);
     }
     refreshOpenChallenges(bucketId).catch(() => {});
+  };
+
+  const onCancelled = (): void => {
+    stopPolling(key);
+    stopEventWatch(key);
+    const current = activeChallenge$.getValue();
+    if (current && current.challengeId.deadline === challengeId.deadline
+        && current.challengeId.index === challengeId.index) {
+      activeChallenge$.next(null);
+      challengeStatus$.next("idle");
+    }
+    refreshOpenChallenges(bucketId).catch(() => {});
     refreshChallengeHistory(bucketId).catch(() => {});
   };
 
-  const unsub = client.watchChallengeOutcome(challengeId.deadline, provider, onDefended, onSlashed);
+  const unsub = client.watchChallengeOutcome(challengeId, onDefended, onSlashed, onCancelled);
   eventWatchers.set(key, unsub);
 }
 
 function startFallbackPoll(
   challengeId: { deadline: number; index: number },
-  provider: string,
   bucketId: bigint,
 ): void {
-  const key = watchKey(challengeId.deadline, provider);
+  const key = watchKey(challengeId);
 
   const timer = setTimeout(async () => {
     // Only poll if this challenge's event watcher is still active (not yet resolved)
@@ -253,19 +336,41 @@ function startFallbackPoll(
       try {
         const client = getS3Client();
         if (!client.hasApi()) return false;
-        const stillActive = await client.isChallengeActive(challengeId.deadline);
+        if (getAnchorBlock() > challengeId.deadline) {
+          // Expired: nothing changes until someone resolves it, and the event
+          // watcher reports the slash when that happens.
+          stopPolling(key);
+          return true;
+        }
+        const stillActive = await client.isChallengeActive(challengeId);
         if (!stillActive) {
           stopEventWatch(key);
           stopPolling(key);
-          // Update active challenge UI if this is the current one
+          // The event was missed; the history scan is the only record left.
+          await refreshChallengeHistory(bucketId);
           const current = activeChallenge$.getValue();
           if (current && current.challengeId.deadline === challengeId.deadline
               && current.challengeId.index === challengeId.index) {
-            setStatus("defended");
-            showOutcomeModal$.next(true);
+            const outcome = challengeHistory$.getValue().find(
+              (e) => e.challengeId.deadline === challengeId.deadline
+                && e.challengeId.index === challengeId.index,
+            );
+            if (outcome && outcome.status !== "cancelled") {
+              activeChallenge$.next({
+                ...current,
+                status: outcome.status,
+                defenseDetails: outcome.defenseDetails,
+                slashDetails: outcome.slashDetails,
+              });
+              challengeStatus$.next(outcome.status);
+              showOutcomeModal$.next(true);
+            } else {
+              // Cancelled, or not found: no outcome to show.
+              activeChallenge$.next(null);
+              challengeStatus$.next("idle");
+            }
           }
           refreshOpenChallenges(bucketId).catch(() => {});
-          refreshChallengeHistory(bucketId).catch(() => {});
           return true; // resolved
         }
       } catch {
@@ -311,7 +416,7 @@ interface StoredHistoryEntry {
   challengeId: { deadline: number; index: number };
   bucketId: string;
   provider: string;
-  status: "defended" | "slashed";
+  status: "defended" | "slashed" | "cancelled";
   blockNumber: number;
   blockHash: string;
   defenseDetails?: {
@@ -323,7 +428,6 @@ interface StoredHistoryEntry {
   };
   slashDetails?: {
     slashedAmount: string;    // bigint serialized as string
-    challengerReward: string;
     blockNumber: number;
     blockHash: string;
   };
@@ -345,7 +449,6 @@ function serializeEntry(e: ChallengeHistoryEntry): StoredHistoryEntry {
     slashDetails: e.slashDetails ? {
       ...e.slashDetails,
       slashedAmount: e.slashDetails.slashedAmount.toString(),
-      challengerReward: e.slashDetails.challengerReward.toString(),
     } : undefined,
   };
 }
@@ -366,7 +469,6 @@ function deserializeEntry(s: StoredHistoryEntry): ChallengeHistoryEntry {
     slashDetails: s.slashDetails ? {
       ...s.slashDetails,
       slashedAmount: BigInt(s.slashDetails.slashedAmount),
-      challengerReward: BigInt(s.slashDetails.challengerReward),
     } : undefined,
   };
 }
@@ -392,6 +494,13 @@ function saveHistory(entries: ChallengeHistoryEntry[]): void {
 
 function historyKey(e: { challengeId: { deadline: number; index: number }; status: string }): string {
   return `${e.challengeId.deadline}:${e.challengeId.index}:${e.status}`;
+}
+
+/** Merge new entries into the persisted history and publish the bucket's view. */
+function publishHistory(entries: ChallengeHistoryEntry[], bucketId: string): void {
+  const merged = mergeHistory(loadStoredHistory(), entries);
+  saveHistory(merged);
+  challengeHistory$.next(merged.filter((e) => e.bucketId === bucketId));
 }
 
 function mergeHistory(existing: ChallengeHistoryEntry[], scanned: ChallengeHistoryEntry[]): ChallengeHistoryEntry[] {
@@ -450,6 +559,7 @@ export async function refreshChallengeHistory(bucketId: bigint | null): Promise<
     type EventWithBlock = { payload: any; blockNumber: number; blockHash: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
     const allDefended: EventWithBlock[] = [];
     const allSlashed: EventWithBlock[] = [];
+    const allCancelled: EventWithBlock[] = [];
 
     for (let b = 0; b < blockHashes.length; b += SCAN_BATCH_SIZE) {
       const batch = blockHashes.slice(b, b + SCAN_BATCH_SIZE);
@@ -457,18 +567,19 @@ export async function refreshChallengeHistory(bucketId: bigint | null): Promise<
       const results = await Promise.allSettled(
         batch.map(async (hash, i) => {
           const num = blockNumbers[batchStart + i]!;
-          const [created, defended, slashed] = await Promise.all([
+          const [created, defended, slashed, cancelled] = await Promise.all([
             api.event.StorageProvider.ChallengeCreated.get(hash),
             api.event.StorageProvider.ChallengeDefended.get(hash),
             api.event.StorageProvider.ChallengeSlashed.get(hash),
+            api.event.StorageProvider.ChallengeCancelled.get(hash),
           ]);
-          return { hash, number: num, created, defended, slashed };
+          return { hash, number: num, created, defended, slashed, cancelled };
         }),
       );
 
       for (const result of results) {
         if (result.status !== "fulfilled") continue; // skip pruned blocks
-        const { hash, number, created, defended, slashed } = result.value;
+        const { hash, number, created, defended, slashed, cancelled } = result.value;
         for (const ev of created) {
           const p = ev.payload;
           if (BigInt(p.bucket_id) !== bucketId) continue;
@@ -484,6 +595,9 @@ export async function refreshChallengeHistory(bucketId: bigint | null): Promise<
         }
         for (const ev of slashed) {
           allSlashed.push({ payload: ev.payload, blockNumber: number, blockHash: hash });
+        }
+        for (const ev of cancelled) {
+          allCancelled.push({ payload: ev.payload, blockNumber: number, blockHash: hash });
         }
       }
     }
@@ -525,21 +639,27 @@ export async function refreshChallengeHistory(bucketId: bigint | null): Promise<
         blockHash,
         slashDetails: {
           slashedAmount: p.slashed_amount,
-          challengerReward: p.challenger_reward,
           blockNumber,
           blockHash,
         },
       });
     }
 
-    // Merge chain-scanned entries with localStorage-persisted history
-    const existing = loadStoredHistory();
-    const merged = mergeHistory(existing, scanned);
-    saveHistory(merged);
+    for (const { payload: p, blockNumber, blockHash } of allCancelled) {
+      const key = `${p.challenge_id.deadline}:${p.challenge_id.index}`;
+      const info = createdMap.get(key);
+      if (!info) continue;
+      scanned.push({
+        challengeId: info.challengeId,
+        bucketId: info.bucketId.toString(),
+        provider: info.provider,
+        status: "cancelled",
+        blockNumber,
+        blockHash,
+      });
+    }
 
-    // Filter for the requested bucket and publish
-    const forBucket = merged.filter((e) => e.bucketId === bucketId.toString());
-    challengeHistory$.next(forBucket);
+    publishHistory(scanned, bucketId.toString());
   } catch (err) {
     console.error("[challenge-history] scan failed:", err);
   } finally {

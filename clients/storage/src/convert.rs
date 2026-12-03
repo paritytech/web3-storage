@@ -11,6 +11,7 @@ use storage_subxt::api::runtime_types;
 
 use crate::agreement::AgreementTermsOf;
 use runtime_types::bounded_collections::bounded_vec::BoundedVec;
+use runtime_types::pallet_storage_provider::types::ChallengeId;
 use runtime_types::storage_primitives as rt;
 
 /// `sp_runtime::AccountId32` → `subxt::utils::AccountId32` (both wrap `[u8; 32]`).
@@ -26,7 +27,7 @@ pub fn to_sp_account(a: &subxt::utils::AccountId32) -> sp_runtime::AccountId32 {
 /// Render a chain-side account as the `0x…` hex string the SDK's public
 /// structs carry.
 pub fn account_hex(a: &subxt::utils::AccountId32) -> String {
-    format!("0x{}", hex::encode(a.0))
+    array_bytes::bytes2hex("0x", a.0)
 }
 
 /// Decode an account carried by a runtime-API response, where accounts arrive
@@ -83,6 +84,15 @@ pub fn commitment(c: &storage_primitives::Commitment) -> rt::Commitment {
     }
 }
 
+/// Generated twin → [`storage_primitives::Commitment`].
+pub fn to_sp_commitment(c: &rt::Commitment) -> storage_primitives::Commitment {
+    storage_primitives::Commitment {
+        mmr_root: c.mmr_root,
+        start_seq: c.start_seq,
+        leaf_count: c.leaf_count,
+    }
+}
+
 /// [`storage_primitives::ChunkLocation`] → generated twin.
 pub fn chunk_location(t: &storage_primitives::ChunkLocation) -> rt::ChunkLocation {
     rt::ChunkLocation {
@@ -127,28 +137,30 @@ pub fn end_action(a: storage_primitives::EndAction) -> rt::EndAction {
 }
 
 /// Build a generated `ChallengeId` from its parts.
-pub fn challenge_id(deadline: u32, index: u16) -> rt::ChallengeId<u32> {
-    rt::ChallengeId { deadline, index }
-}
-
-/// [`storage_primitives::MerkleProof`] → generated twin.
-pub fn merkle_proof(p: &storage_primitives::MerkleProof) -> rt::MerkleProof {
-    rt::MerkleProof {
-        siblings: p.siblings.clone(),
-        path: p.path.clone(),
-    }
+pub fn challenge_id(deadline: u32, index: u16) -> ChallengeId<u32> {
+    ChallengeId { deadline, index }
 }
 
 /// [`storage_primitives::MmrProof`] → generated twin.
-pub fn mmr_proof(p: &storage_primitives::MmrProof) -> rt::MmrProof {
-    rt::MmrProof {
-        peaks: p.peaks.clone(),
-        leaf: rt::MmrLeaf {
+pub fn mmr_proof(p: &storage_primitives::MmrProof) -> rt::mmr::MmrProof {
+    rt::mmr::MmrProof {
+        leaf: rt::mmr::MmrLeaf {
+            leaf_version: p.leaf.leaf_version,
             data_root: p.leaf.data_root,
             data_size: p.leaf.data_size,
             total_size: p.leaf.total_size,
         },
-        leaf_proof: merkle_proof(&p.leaf_proof),
+        items: p.items.clone(),
+    }
+}
+
+/// `storage_primitives::BucketTarget` → generated `BucketTarget`.
+pub fn bucket_target(b: storage_primitives::BucketTarget) -> rt::agreement_term::BucketTarget {
+    match b {
+        storage_primitives::BucketTarget::New => rt::agreement_term::BucketTarget::New,
+        storage_primitives::BucketTarget::Existing(id) => {
+            rt::agreement_term::BucketTarget::Existing(id)
+        }
     }
 }
 
@@ -167,7 +179,7 @@ pub fn agreement_terms(
         price_per_byte: t.price_per_byte,
         valid_until: t.valid_until,
         nonce: t.nonce,
-        bucket_id: t.bucket_id,
+        bucket: bucket_target(t.bucket),
         replica_params: t.replica_params.as_ref().map(|r| at::ReplicaTerms {
             sync_balance: r.sync_balance,
             min_sync_interval: r.min_sync_interval,
@@ -235,7 +247,7 @@ mod tests {
             price_per_byte: 30,
             valid_until: 40,
             nonce: 50,
-            bucket_id: Some(60),
+            bucket: storage_primitives::BucketTarget::Existing(60),
             replica_params: Some(crate::agreement::ReplicaTermsOf {
                 sync_balance: 70,
                 min_sync_interval: 80,
@@ -245,10 +257,23 @@ mod tests {
         let rt_terms = agreement_terms(&terms);
         assert_eq!(rt_terms.owner.0, [1u8; 32]);
         assert_eq!(rt_terms.max_bytes, 10);
-        assert_eq!(rt_terms.bucket_id, Some(60));
+        assert_eq!(
+            rt_terms.bucket,
+            rt::agreement_term::BucketTarget::Existing(60)
+        );
         let rp = rt_terms.replica_params.expect("replica params present");
         assert_eq!(rp.sync_balance, 70);
         assert_eq!(rp.min_sync_interval, 80);
         assert_eq!(rp.sync_price, 90, "sync_price must survive the conversion");
+    }
+
+    #[test]
+    fn commitment_round_trips() {
+        let original = storage_primitives::Commitment {
+            mmr_root: sp_core::H256::repeat_byte(0x5c),
+            start_seq: 7,
+            leaf_count: 3,
+        };
+        assert_eq!(to_sp_commitment(&commitment(&original)), original);
     }
 }

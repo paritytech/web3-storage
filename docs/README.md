@@ -4,6 +4,7 @@
 docs/
 ├── getting-started/   — quickstart
 ├── design/            — canonical system design (review-gated)
+├── site/              — architecture diagrams and dApp guide, derived from design/
 └── drafts/            — unratified / WIP notes (need triage)
 ```
 
@@ -24,6 +25,7 @@ Every public pallet item must carry a doc comment; the `missing_docs` CI gate th
 
 - **[Quick Start](./getting-started/FILE_SYSTEM_QUICKSTART.md)** — three-terminal setup (chain → provider → demo).
 - **[`CLAUDE.md`](../CLAUDE.md)** (repo root) — agent/contributor rules and the source-of-truth map.
+- **[Contributing](../CONTRIBUTING.md)** - setup, PR process, and `/cmd` bot usage (`/cmd fmt`, `/cmd bench`).
 
 ## Design
 
@@ -32,26 +34,29 @@ The canonical system design. Changes require review (see [`.github/CODEOWNERS`](
 - **[Scalable Web3 Storage](./design/scalable-web3-storage.md)** — architecture, economic model, comparisons with Filecoin/IPFS/Arweave, rebuttals to common review concerns.
 - **[Implementation Details](./design/scalable-web3-storage-implementation.md)** — pallet extrinsics, provider HTTP API, MMR layout, challenge mechanism, replica sync.
 
+## Site
+
+**[`site/`](./site/)** — architecture and workflow diagrams for web3-storage developers, and a guide for dApp developers. Every page is derived from `design/`; when `design/` changes, update the site in the same PR (`/generate-docs` skill, checked in CI by [`scripts/check-docs-site.sh`](../scripts/check-docs-site.sh)).
+
 ## Drafts
 
 Unratified / WIP notes. **These need triage** ([#308](https://github.com/paritytech/web3-storage/issues/308)) — each should be reviewed and either promoted into `design/` (design-of-record), folded into an existing doc, or dropped.
 
-- **[Layer 1 Design / Implementation](./drafts/L1_design_implementation.md)** — file-system & S3 provider interfaces on top of Layer 0 (split out of the Layer 0 implementation doc); triage tracked in [#51](https://github.com/paritytech/web3-storage/issues/51).
+- **[Layer 1 Design / Implementation](./drafts/L1_design_implementation.md)** — file-system & S3 provider interfaces on top of buckets (split out of the implementation doc); triage tracked in [#51](https://github.com/paritytech/web3-storage/issues/51).
 - **[Smart Contracts](./drafts/smart-contracts.md)** — `pallet_revive` integration, custom precompile ABI, address mapping, payment flow.
 - **[Marketplace](./drafts/marketplace.md)** — provider capacity, discovery, and matching.
 - **[Checkpoint Protocol](./drafts/CHECKPOINT_PROTOCOL.md)** — multi-provider checkpoint coordination.
 - **[Provider-Initiated Checkpoints](./drafts/provider-initiated-checkpoints.md)** — extension where providers proactively commit state; removed in #306, archived (design + implementation) for potential re-evaluation.
 - **[Client-Side Encryption](./drafts/CLIENT_SIDE_ENCRYPTION.md)** — wire format, cipher choice.
-- **[S3 Metadata Index](./drafts/S3_METADATA_INDEX.md)** — how prefix/delimiter queries are served.
+- **[S3 Metadata Index](./drafts/S3_METADATA_INDEX.md)** — a provider-side index for S3 prefix/delimiter queries. The provider node does not implement this index.
 - **[Challenge Economics — Extensions](./drafts/challenge-economics-extensions.md)** — speculative "Capped Split for the general public"; also records that the design's two-tier challenger split isn't implemented yet.
 - **[RFC draft: Bucket Lifecycle and Transfer](./drafts/RFC_BUCKET_TRANSFER.md)** — bucket states and transitions as implemented, and what is missing to move a bucket to a new primary provider under the same `bucket_id`. Questions for the design owner, no proposal yet.
 
 ## Clients
 
-- **[Storage Client SDK](../clients/storage/README.md)** — Layer-0 Rust client.
-- **[File System Client](../clients/file-system/README.md)** — Layer-1 drives, directories, and files.
-- **[S3 Interface](../clients/s3/README.md)** — Layer-1 S3-compatible Rust client.
-- **TypeScript SDK** — `@web3-storage/sdk` at `packages/sdk` (`./fs`, `./s3`, `./revive` subpaths).
+- **[Storage Client SDK](../clients/storage/README.md)** — buckets, agreements, providers, checkpoints and challenges on chain; blob upload and download over the provider's HTTP API.
+- **[Storage Formats](../clients/storage-formats/README.md)** — a directory tree and S3-style objects stored as blobs in one bucket. No chain calls.
+- **TypeScript SDK** — `@web3-storage/sdk` at `packages/sdk` (`./revive` subpath).
 
 ## External
 

@@ -57,9 +57,6 @@ use sp_version::RuntimeVersion;
 #[cfg(feature = "runtime-benchmarks")]
 use xcm_config::AssetHubLocation;
 
-#[cfg(feature = "std")]
-use sp_version::NativeVersion;
-
 pub use frame_support::weights::constants::{
     BlockExecutionWeight, ExtrinsicBaseWeight, RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND,
 };
@@ -133,6 +130,7 @@ pub type TxExtension = cumulus_pallet_weight_reclaim::StorageWeightReclaim<
         frame_metadata_hash_extension::CheckMetadataHash<Runtime>,
         // lets the runtime accept Ethereum-signed transactions via `pallet_revive::eth_transact`
         pallet_revive::evm::tx_extension::SetOrigin<Runtime>,
+        pallet_storage_provider::CheckChallengeResponse<Runtime>,
     ),
 >;
 
@@ -177,7 +175,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     impl_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     authoring_version: 1,
-    spec_version: 4_008,
+    spec_version: 5_003,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -187,20 +185,19 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     // * 3 for dropping the commitment nonce: `checkpoint` and `challenge_offchain` each lost
     //   a `nonce` argument, and `respond_to_challenge`'s `ChallengeResponse::Deleted` variant
     //   lost its `nonce` field (#339);
-    // * 4 for the `visibility` argument appended to `establish_storage_agreement`,
-    //   `create_drive` and `create_s3_bucket` (#330).
-    transaction_version: 4,
+    // * 4 for the `visibility` argument appended to `establish_storage_agreement`
+    //   (now `create_bucket_with_primary`),
+    //   `create_drive` and `create_s3_bucket` (#330);
+    // * 5 for the `MmrProof` argument of `respond_to_challenge`, which now
+    //   contains library proof `items` instead of `peaks` and `leaf_proof` (#517);
+    // * 6 for `leaf_version`, the new first field of the `MmrLeaf` inside that
+    //   `MmrProof`;
+    // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
+    //   `Deleted` and `Superseded` to the next variant index;
+    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475).
+    transaction_version: 8,
     system_version: 1,
 };
-
-/// The version information used to identify this runtime when compiled natively.
-#[cfg(feature = "std")]
-pub fn native_version() -> NativeVersion {
-    NativeVersion {
-        runtime_version: VERSION,
-        can_author_with: Default::default(),
-    }
-}
 
 /// Aura consensus hook
 type ConsensusHook = cumulus_pallet_aura_ext::FixedVelocityConsensusHook<
@@ -262,7 +259,7 @@ impl frame_system::Config for Runtime {
     type Version = Version;
     type PalletInfo = PalletInfo;
     type OnNewAccount = ();
-    type OnKilledAccount = ();
+    type OnKilledAccount = StorageProvider;
     type AccountData = pallet_balances::AccountData<Balance>;
     type SystemWeightInfo = weights::frame_system::WeightInfo<Runtime>;
     type ExtensionsWeightInfo = weights::frame_system_extensions::WeightInfo<Runtime>;
@@ -304,8 +301,6 @@ impl pallet_balances::Config for Runtime {
     type ReserveIdentifier = [u8; 8];
     type RuntimeHoldReason = RuntimeHoldReason;
     type RuntimeFreezeReason = RuntimeFreezeReason;
-    type FreezeIdentifier = RuntimeFreezeReason;
-    type MaxFreezes = ConstU32<1>;
     type DoneSlashHandler = ();
 }
 
@@ -569,14 +564,6 @@ mod runtime {
     #[runtime::pallet_index(50)]
     pub type StorageProvider = pallet_storage_provider;
 
-    // Drive Registry (Layer 1: File System)
-    #[runtime::pallet_index(51)]
-    pub type DriveRegistry = pallet_drive_registry;
-
-    // S3 Registry (Layer 1: S3-Compatible Interface)
-    #[runtime::pallet_index(52)]
-    pub type S3Registry = pallet_s3_registry;
-
     // Smart contracts (PolkaVM + EVM-compatible)
     #[runtime::pallet_index(60)]
     pub type Revive = pallet_revive;
@@ -600,8 +587,6 @@ mod benches {
         [pallet_session, SessionBench::<Runtime>]
         [pallet_sudo, Sudo]
         [pallet_storage_provider, StorageProvider]
-        [pallet_drive_registry, DriveRegistry]
-        [pallet_s3_registry, S3Registry]
         [pallet_revive, Revive]
         [pallet_utility, Utility]
         [cumulus_pallet_xcmp_queue, XcmpQueue]
