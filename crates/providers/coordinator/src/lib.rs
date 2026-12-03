@@ -224,14 +224,14 @@ impl ChainStateCoordinator {
             // Fan out the coordinator-relevant events. Send failures just mean
             // no coordinator is subscribed.
             let mut runtime_upgraded = false;
-            let mut own_provider_changed = false;
+            let mut provider_state_changed = false;
             for event in events {
                 match &event {
                     BlockEvent::RuntimeUpgraded { .. } => runtime_upgraded = true,
                     // Only this coordinator uses the event, and only for its
                     // own provider.
                     BlockEvent::ProviderChanged { provider } => {
-                        own_provider_changed |= *provider == self.provider_account;
+                        provider_state_changed |= *provider == self.provider_account;
                         continue;
                     }
                     _ => {}
@@ -250,7 +250,7 @@ impl ChainStateCoordinator {
                     self.read_chain_state(chain),
                 )
                 .await?;
-            } else if own_provider_changed {
+            } else if provider_state_changed {
                 // One read covers several events in the block: it returns
                 // the state after all of them.
                 tracing::info!(
