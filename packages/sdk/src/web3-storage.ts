@@ -189,10 +189,9 @@ export class Web3Storage {
    * no primary provider.
    */
   async drive(bucketId: bigint, opts: { signal?: AbortSignal } = {}): Promise<FsTree> {
-    const [providerUrl] = await Promise.all([
-      this.providers.get(bucketId),
-      this.providers.getReadUrls(bucketId),
-    ]);
+    const providerUrl = await this.providers.get(bucketId);
+    // The store keeps only the resolver, not this instance.
+    const providers = this.providers;
     return new FsTree(
       providerBlobStore(
         providerUrl,
@@ -201,7 +200,7 @@ export class Web3Storage {
         { fetch: this.fetchImpl, signal: opts.signal },
         // Resolved on every blob read: after `invalidateProviderUrl`, an open
         // tree reads from the bucket's current providers.
-        () => this.providers.getReadUrls(bucketId),
+        () => providers.getReadUrls(bucketId),
       ),
       { writes: this.writeQueue(bucketId) },
     );

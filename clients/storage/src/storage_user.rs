@@ -70,12 +70,10 @@ impl StorageUserClient {
     /// verification). The next read queries the provider that served this
     /// read first.
     ///
-    /// When every provider fails and at least one failure is not a 404, the
-    /// function resets the bucket's provider list to the configured or
-    /// on-chain order. If the list came from an earlier read, the function
-    /// also queries the providers that the old list did not contain. When
-    /// every provider answers 404, no provider has the data and the list
-    /// stays. Returns the last read error when no provider serves the read.
+    /// When every provider fails, returns the last error. Unless every
+    /// provider answered 404 (no provider has the data), the function also
+    /// clears the bucket's provider list, so that the next read takes it from
+    /// the configuration or the chain again.
     async fn read_from_providers<T, F, Fut>(
         &self,
         bucket_id: BucketId,
@@ -85,55 +83,10 @@ impl StorageUserClient {
         F: Fn(String) -> Fut,
         Fut: std::future::Future<Output = ClientResult<T>>,
     {
-        let (urls, from_earlier_read) = self.base.read_provider_urls(bucket_id).await?;
-        let (error, only_not_found) =
-            match self.query_read_providers(bucket_id, &urls, &request).await {
-                Ok(value) => return Ok(value),
-                Err(failure) => failure,
-            };
-        if only_not_found {
-            return Err(error);
-        }
-        self.base.clear_read_providers(bucket_id);
-        if !from_earlier_read {
-            return Err(error);
-        }
-        let current = match self.base.read_provider_urls(bucket_id).await {
-            Ok((current, _)) => current,
-            Err(e) => {
-                tracing::warn!("Failed to resolve the providers of bucket {bucket_id}: {e}");
-                return Err(error);
-            }
-        };
-        let added: Vec<String> = current
-            .into_iter()
-            .filter(|url| !urls.contains(url))
-            .collect();
-        if added.is_empty() {
-            return Err(error);
-        }
-        self.query_read_providers(bucket_id, &added, &request)
-            .await
-            .map_err(|(e, _)| e)
-    }
-
-    /// Run `request` against `urls` in order. Returns the first result that
-    /// is not an error and moves its provider to the front of the bucket's
-    /// read providers. When every provider fails, returns the last error and
-    /// whether every error is a 404. `urls` must not be empty.
-    async fn query_read_providers<T, F, Fut>(
-        &self,
-        bucket_id: BucketId,
-        urls: &[String],
-        request: &F,
-    ) -> Result<T, (ClientError, bool)>
-    where
-        F: Fn(String) -> Fut,
-        Fut: std::future::Future<Output = ClientResult<T>>,
-    {
-        let mut last_error = ClientError::Config("No provider URLs configured".to_string());
+        let urls = self.base.read_provider_urls(bucket_id).await?;
+        let mut last_error = None;
         let mut only_not_found = true;
-        for url in urls {
+        for url in urls.iter() {
             match request(url.clone()).await {
                 Ok(value) => {
                     self.base.move_read_provider_to_front(bucket_id, url);
@@ -142,11 +95,15 @@ impl StorageUserClient {
                 Err(e) => {
                     tracing::warn!("Read of bucket {bucket_id} from {url} failed: {e}");
                     only_not_found &= matches!(e, ClientError::HttpStatus { status: 404, .. });
-                    last_error = e;
+                    last_error = Some(e);
                 }
             }
         }
-        Err((last_error, only_not_found))
+        if !only_not_found {
+            self.base.clear_read_providers(bucket_id);
+        }
+        Err(last_error
+            .unwrap_or_else(|| ClientError::Config("No provider URLs configured".to_string())))
     }
 
     /// Attach the signed `Authorization` header (`method` = upper-case HTTP verb).
@@ -476,11 +433,16 @@ impl StorageUserClient {
             let size = chunk_size.unwrap_or(u64::from(DEFAULT_CHUNK_SIZE));
             let offset = next.saturating_mul(size);
             let length = end.saturating_sub(next).saturating_mul(size);
-            let mut page = self
-                .read_page(provider_url, bucket_id, data_root, offset, length)
+            let page = self
+                .read_page(
+                    provider_url,
+                    bucket_id,
+                    data_root,
+                    offset,
+                    length,
+                    &mut read,
+                )
                 .await?;
-            read.data.append(&mut page.data);
-            read.hashes.append(&mut page.hashes);
             let count = *chunk_count.get_or_insert(page.chunk_count);
             end = end.min(count);
             // The response must continue at `next`, report the same count and
@@ -513,8 +475,8 @@ impl StorageUserClient {
     }
 
     /// Send one `/read` for `length` bytes from `offset` to `provider_url`,
-    /// verify each chunk's hash and proof, and return the chunk bytes and
-    /// hashes.
+    /// verify each chunk's hash and proof, and append the chunk bytes and
+    /// hashes to `read`.
     async fn read_page(
         &self,
         provider_url: &str,
@@ -522,6 +484,7 @@ impl StorageUserClient {
         data_root: &H256,
         offset: u64,
         length: u64,
+        read: &mut ChunkRead,
     ) -> ClientResult<ReadPage> {
         let response = self
             .base
@@ -546,8 +509,6 @@ impl StorageUserClient {
         let read_response: ReadResponse = response.json().await?;
         let returned = read_response.chunks.len() as u64;
         let mut chunk_lens = Vec::new();
-        let mut data = Vec::new();
-        let mut hashes = Vec::new();
         for (index, chunk) in read_response.chunks.into_iter().enumerate() {
             let chunk_data = BASE64
                 .decode(&chunk.data)
@@ -571,13 +532,11 @@ impl StorageUserClient {
             {
                 return Err(ClientError::VerificationFailed);
             }
-            hashes.push(hash);
+            read.hashes.push(hash);
             chunk_lens.push(chunk_data.len() as u64);
-            data.extend_from_slice(&chunk_data);
+            read.data.extend_from_slice(&chunk_data);
         }
         Ok(ReadPage {
-            data,
-            hashes,
             start_chunk: read_response.start_chunk,
             chunk_count: read_response.chunk_count,
             returned,
@@ -1188,10 +1147,6 @@ struct ReadPage {
     returned: u64,
     /// Length of each returned chunk.
     chunk_lens: Vec<u64>,
-    /// The returned chunk bytes, in order.
-    data: Vec<u8>,
-    /// The returned chunk hashes, in order.
-    hashes: Vec<H256>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1360,7 +1315,7 @@ mod tests {
     }
 
     async fn read_providers(client: &StorageUserClient) -> Vec<String> {
-        client.base.read_provider_urls(1).await.unwrap().0
+        client.base.read_provider_urls(1).await.unwrap().to_vec()
     }
 
     /// Responses that pass the per-chunk checks and fail the checks on the

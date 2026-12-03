@@ -9,9 +9,10 @@
 //! `docs/design/scalable-web3-storage-implementation.md`.
 
 use crate::base::ClientError;
-use crate::checkpoint::CheckpointManager;
 use crate::convert;
-use crate::substrate::{fetch_bucket, SubstrateClient};
+use crate::substrate::{
+    fetch_bucket, fetch_bucket_agreements, parse_multiaddr_to_http, SubstrateClient,
+};
 use storage_primitives::BucketId;
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
@@ -37,14 +38,13 @@ pub(crate) struct ReadProvider {
 /// 4. the other replicas.
 ///
 /// Providers of one group keep their order. A URL appears once.
-pub(crate) fn read_order(providers: Vec<ReadProvider>) -> Vec<String> {
+pub(crate) fn read_order(mut providers: Vec<ReadProvider>) -> Vec<String> {
     let group = |p: &ReadProvider| match (p.acknowledged_snapshot, p.primary) {
         (true, true) => 0,
         (true, false) => 1,
         (false, true) => 2,
         (false, false) => 3,
     };
-    let mut providers = providers;
     providers.sort_by_key(group);
     let mut urls: Vec<String> = Vec::with_capacity(providers.len());
     for provider in providers {
@@ -65,9 +65,12 @@ pub(crate) async fn resolve_read_providers(
 ) -> Result<Vec<String>, ClientError> {
     let at = chain.at_current_block().await?;
 
-    let bucket = fetch_bucket(&at, bucket_id)
-        .await?
-        .ok_or_else(|| ClientError::Chain(format!("Bucket {bucket_id} not found")))?;
+    let (bucket, agreements) = futures::try_join!(
+        fetch_bucket(&at, bucket_id),
+        fetch_bucket_agreements(&at, bucket_id),
+    )?;
+    let bucket =
+        bucket.ok_or_else(|| ClientError::Chain(format!("Bucket {bucket_id} not found")))?;
     let snapshot = bucket.snapshot;
     let signers: Vec<bool> = snapshot
         .as_ref()
@@ -81,16 +84,6 @@ pub(crate) async fn resolve_read_providers(
             .enumerate()
             .map(|(index, account)| (account, true, signers.get(index).copied().unwrap_or(false)))
             .collect();
-
-    let agreements = at
-        .runtime_apis()
-        .call(
-            api::runtime_apis()
-                .storage_provider_api()
-                .bucket_agreements(bucket_id),
-        )
-        .await
-        .map_err(|e| ClientError::Chain(format!("bucket_agreements runtime API failed: {e}")))?;
     for agreement in agreements {
         let ProviderRole::Replica { last_sync, .. } = agreement.role else {
             continue;
@@ -110,31 +103,47 @@ pub(crate) async fn resolve_read_providers(
         .storage()
         .entry(api::storage().storage_provider().providers())
         .map_err(|e| ClientError::Chain(format!("Failed to prepare provider query: {e}")))?;
-    let mut providers = Vec::with_capacity(accounts.len());
-    for (account, primary, acknowledged_snapshot) in accounts {
-        let Some(value) = entry
-            .try_fetch((account,))
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to read provider {account}: {e}")))?
-        else {
-            continue;
-        };
-        let Ok(registration) = value.decode() else {
-            tracing::warn!("Failed to decode provider {account}");
-            continue;
-        };
-        match CheckpointManager::parse_multiaddr_to_http(&convert::unbounded(
-            registration.multiaddr,
-        )) {
-            Ok(url) => providers.push(ReadProvider {
-                url,
-                primary,
-                acknowledged_snapshot,
-            }),
-            Err(e) => tracing::warn!("Provider {account} has an unusable multiaddr: {e}"),
+    // One fetch per account, run concurrently; an account listed twice (as
+    // primary and replica) is fetched once.
+    let mut unique: Vec<subxt::utils::AccountId32> = Vec::with_capacity(accounts.len());
+    for (account, _, _) in &accounts {
+        if !unique.contains(account) {
+            unique.push(*account);
         }
     }
+    let registrations =
+        futures::future::try_join_all(unique.iter().map(|account| entry.try_fetch((*account,))))
+            .await
+            .map_err(|e| ClientError::Chain(format!("Failed to read provider: {e}")))?;
+    let urls: Vec<(subxt::utils::AccountId32, String)> = unique
+        .into_iter()
+        .zip(registrations)
+        .filter_map(|(account, value)| {
+            let Ok(registration) = value?.decode() else {
+                tracing::warn!("Failed to decode provider {account}");
+                return None;
+            };
+            match parse_multiaddr_to_http(&convert::unbounded(registration.multiaddr)) {
+                Ok(url) => Some((account, url)),
+                Err(e) => {
+                    tracing::warn!("Provider {account} has an unusable multiaddr: {e}");
+                    None
+                }
+            }
+        })
+        .collect();
 
+    let providers = accounts
+        .into_iter()
+        .filter_map(|(account, primary, acknowledged_snapshot)| {
+            let (_, url) = urls.iter().find(|(a, _)| *a == account)?;
+            Some(ReadProvider {
+                url: url.clone(),
+                primary,
+                acknowledged_snapshot,
+            })
+        })
+        .collect();
     Ok(read_order(providers))
 }
 

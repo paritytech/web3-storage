@@ -305,6 +305,23 @@ describe("resolveReadProviderUrls", () => {
       expect(getValues).toHaveBeenCalledTimes(2);
     });
 
+    it("shares one chain resolution between concurrent calls", async () => {
+      const { api, getValues } = chain({ primary_providers: ["p1"], snapshot: undefined });
+      const resolver = new ProviderUrlResolver(api);
+      const [a, b] = await Promise.all([resolver.getReadUrls(7n), resolver.getReadUrls(7n)]);
+      expect(a).toBe(b);
+      expect(getValues).toHaveBeenCalledTimes(1);
+    });
+
+    it("resolves again after a failed resolution", async () => {
+      const { api, getValues } = chain({ primary_providers: ["p1"], snapshot: undefined });
+      getValues.mockRejectedValueOnce(new Error("rpc down"));
+      const resolver = new ProviderUrlResolver(api);
+      await expect(resolver.getReadUrls(7n)).rejects.toThrow(/rpc down/);
+      expect(await resolver.getReadUrls(7n)).toEqual(["http://127.0.0.1:3001"]);
+      expect(getValues).toHaveBeenCalledTimes(2);
+    });
+
     it("returns only the override when one is set", async () => {
       const { api, getValues } = chain({ primary_providers: ["p1"], snapshot: undefined });
       expect(await new ProviderUrlResolver(api, "http://override.test").getReadUrls(7n)).toEqual([

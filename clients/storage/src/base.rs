@@ -125,7 +125,7 @@ pub struct BaseClient {
     /// Substrate API client for on-chain operations
     pub(crate) chain_client: Option<Arc<SubstrateClient>>,
     /// Per bucket, the provider URLs a read queries, in order.
-    read_providers: Mutex<HashMap<BucketId, Vec<String>>>,
+    read_providers: Mutex<HashMap<BucketId, Arc<Vec<String>>>>,
 }
 
 impl BaseClient {
@@ -188,32 +188,27 @@ impl BaseClient {
     /// providers on chain, those that acknowledged the current snapshot first
     /// (see [`crate::read_providers`]). The client keeps the list per bucket
     /// until [`Self::clear_read_providers`], so its order does not follow
-    /// later checkpoints. The flag is `true` when the list comes from an
-    /// earlier call.
+    /// later checkpoints.
     pub(crate) async fn read_provider_urls(
         &self,
         bucket_id: BucketId,
-    ) -> Result<(Vec<String>, bool), ClientError> {
+    ) -> Result<Arc<Vec<String>>, ClientError> {
         if let Some(urls) = self.read_providers_lock().get(&bucket_id) {
-            return Ok((urls.clone(), true));
+            return Ok(urls.clone());
         }
         let urls = if !self.config.provider_urls.is_empty() {
             self.config.provider_urls.clone()
         } else {
-            let chain = self.chain_client.as_deref().ok_or_else(|| {
-                ClientError::Config(
-                    "No provider URLs configured and not connected to chain".to_string(),
-                )
-            })?;
-            crate::read_providers::resolve_read_providers(chain, bucket_id).await?
+            crate::read_providers::resolve_read_providers(self.chain()?, bucket_id).await?
         };
         if urls.is_empty() {
             return Err(ClientError::Chain(format!(
                 "Bucket {bucket_id} has no provider with an HTTP endpoint"
             )));
         }
+        let urls = Arc::new(urls);
         self.read_providers_lock().insert(bucket_id, urls.clone());
-        Ok((urls, false))
+        Ok(urls)
     }
 
     /// Move `url` to the front of the bucket's read providers, so that the
@@ -221,7 +216,7 @@ impl BaseClient {
     pub(crate) fn move_read_provider_to_front(&self, bucket_id: BucketId, url: &str) {
         if let Some(urls) = self.read_providers_lock().get_mut(&bucket_id) {
             if let Some(index) = urls.iter().position(|u| u == url) {
-                urls[..=index].rotate_right(1);
+                Arc::make_mut(urls)[..=index].rotate_right(1);
             }
         }
     }
@@ -232,7 +227,7 @@ impl BaseClient {
         self.read_providers_lock().remove(&bucket_id);
     }
 
-    fn read_providers_lock(&self) -> MutexGuard<'_, HashMap<BucketId, Vec<String>>> {
+    fn read_providers_lock(&self) -> MutexGuard<'_, HashMap<BucketId, Arc<Vec<String>>>> {
         // The map stays consistent if a thread panics while it has the lock.
         self.read_providers
             .lock()

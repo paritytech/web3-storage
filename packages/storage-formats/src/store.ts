@@ -24,11 +24,10 @@ export interface BucketBlobStore extends BlobStore {
  * {@link BlobStore} over the provider's HTTP API. `signer` signs writes and
  * the root lookup of a private bucket (`GET /commitment`, `GET /mmr_proof`).
  *
- * Writes and the root lookup use `providerUrl`. Blob reads query `readUrls`
- * in order until one provider serves the blob, and move that provider to the
- * front of the array; the default is `providerUrl` only. When `readUrls` is a
- * function, the store calls it before every blob read, so the list can change
- * while the store is in use.
+ * Writes and the root lookup use `providerUrl`. Before every blob read the
+ * store calls `readUrls`, queries the returned providers in order until one
+ * serves the blob, and moves that provider to the front of the returned
+ * array. The default returns `providerUrl` only.
  *
  * A read of unknown length requests up to `length + 1` bytes, so that the tree
  * can reject a longer blob. The tree checks the MMR proof of the last leaf
@@ -39,7 +38,7 @@ export function providerBlobStore(
   bucketId: bigint,
   signer: ChainSigner | null,
   http: ProviderHttpOpts = {},
-  readUrls: string[] | (() => Promise<string[]>) = [providerUrl],
+  readUrls: () => Promise<string[]> = async () => [providerUrl],
 ): BucketBlobStore {
   const reads = { ...http, signer: signer ?? undefined };
   const requireSigner = () => {
@@ -50,7 +49,7 @@ export function providerBlobStore(
     bucketId,
     getBlob: async (cid, length, exact) =>
       readBlobFromProviders(
-        typeof readUrls === "function" ? await readUrls() : readUrls,
+        await readUrls(),
         bucketId,
         cid,
         exact ? { ...http, size: length } : { ...http, maxSize: Number(length) + 1 },
