@@ -119,8 +119,6 @@ pub struct ProviderInfo {
     /// Total payment ever received for storage service. Never resets, not
     /// even on a slash.
     pub lifetime_revenue: u128,
-    /// Block at which deregistration becomes finalisable (`None` = not deregistering).
-    pub deregister_at: Option<u32>,
     /// Reputation 0-100, computed on-chain by `ProviderStats::reputation`.
     pub reputation: u8,
 }
@@ -147,7 +145,6 @@ impl From<rt_api::ProviderInfoResponse> for ProviderInfo {
             challenges_received_public: p.stats.challenges_received_public,
             challenges_failed: p.stats.challenges_failed,
             lifetime_revenue: p.stats.lifetime_revenue,
-            deregister_at: p.deregister_at,
             reputation: p.stats.reputation,
         }
     }

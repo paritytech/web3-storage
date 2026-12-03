@@ -66,7 +66,6 @@ pub struct BlockContents {
     pub events: Vec<BlockEvent>,
     /// Provider accounts of the block's `StorageProvider` provider-lifecycle
     /// events: `ProviderRegistered`, `ProviderSettingsUpdated`,
-    /// `ProviderMultiaddrUpdated`, `DeregisterAnnounced`,
-    /// `DeregisterCancelled` and `ProviderDeregistered`.
+    /// `ProviderMultiaddrUpdated` and `ProviderDeregistered`.
     pub lifecycle: Vec<AccountId32>,
 }

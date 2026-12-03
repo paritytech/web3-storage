@@ -169,10 +169,14 @@ impl<T: Config> Pallet<T> {
         // Bump the pending-challenge counters. These are decremented
         // exactly once per resolution (defended in `respond_to_challenge`,
         // withdrawn in `cancel_challenge`, or timed out in
-        // `resolve_expired_challenge`), and an entry that reaches 0 is
-        // deleted. They gate `complete_deregister` and agreement teardown so
-        // a provider can't escape a live challenge.
-        PendingChallenges::<T>::mutate(&provider, |n| *n = n.saturating_add(1));
+        // `resolve_expired_challenge`). The per-provider count gates
+        // `deregister_provider`; the per-bucket count gates agreement teardown.
+        // Both stop a provider from escaping a live challenge.
+        Providers::<T>::mutate(&provider, |maybe_provider| {
+            if let Some(info) = maybe_provider {
+                info.pending_challenges = info.pending_challenges.saturating_add(1);
+            }
+        });
         PendingChallengesByBucket::<T>::mutate(bucket_id, &provider, |n| *n = n.saturating_add(1));
 
         let challenge_id = ChallengeId { deadline, index };
@@ -229,10 +233,14 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Marks one challenge against `provider` on `bucket_id` as resolved.
-    /// A counter that reaches 0 is deleted, so both maps only contain
-    /// providers with an open challenge.
+    /// A per-bucket counter that reaches 0 is deleted, so the map only
+    /// contains providers with an open challenge on the bucket.
     pub(crate) fn decrement_pending(bucket_id: BucketId, provider: &T::AccountId) {
-        PendingChallenges::<T>::mutate_exists(provider, Self::decrement_or_delete);
+        Providers::<T>::mutate(provider, |maybe_provider| {
+            if let Some(info) = maybe_provider {
+                info.pending_challenges = info.pending_challenges.saturating_sub(1);
+            }
+        });
         PendingChallengesByBucket::<T>::mutate_exists(
             bucket_id,
             provider,

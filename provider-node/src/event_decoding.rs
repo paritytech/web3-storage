@@ -43,8 +43,6 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
         || event.is::<pallet_events::ProviderRegistered>()
         || event.is::<pallet_events::ProviderSettingsUpdated>()
         || event.is::<pallet_events::ProviderMultiaddrUpdated>()
-        || event.is::<pallet_events::DeregisterAnnounced>()
-        || event.is::<pallet_events::DeregisterCancelled>()
         || event.is::<pallet_events::ProviderDeregistered>()
 }
 
@@ -126,9 +124,7 @@ fn lifecycle_account(event: &StorageProviderEvent) -> Option<AccountId32> {
         StorageProviderEvent::ProviderDeregistered { provider, .. }
         | StorageProviderEvent::ProviderRegistered { provider, .. }
         | StorageProviderEvent::ProviderSettingsUpdated { provider, .. }
-        | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. }
-        | StorageProviderEvent::DeregisterAnnounced { provider, .. }
-        | StorageProviderEvent::DeregisterCancelled { provider } => {
+        | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. } => {
             Some(AccountId32::new(provider.0))
         }
         // A new arm above also needs a check in `is_other_relevant_event`;
