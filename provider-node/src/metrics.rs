@@ -110,20 +110,24 @@ impl Collector for StorageTotals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use substrate_prometheus_endpoint::prometheus::TextEncoder;
 
     #[test]
     fn storage_totals_follow_the_backend_at_scrape_time() {
         let (storage, _dir) = provider_storage::temp_rocksdb();
         let registry = Registry::new();
         register_all(&registry, storage.clone()).unwrap();
-        let gauge = |name: &str| {
-            let families = registry.gather();
-            let family = families.iter().find(|f| f.get_name() == name).unwrap();
-            family.get_metric()[0].get_gauge().get_value()
+        // Duplicate registration fails rather than panicking.
+        assert!(register_all(&registry, storage.clone()).is_err());
+        let scrape = || {
+            TextEncoder::new()
+                .encode_to_string(&registry.gather())
+                .unwrap()
         };
-        assert_eq!(gauge("provider_storage_buckets"), 0.0);
-        assert!(gauge("provider_process_start_time_seconds") > 0.0);
+        assert!(scrape().contains("provider_storage_buckets 0\n"));
+        assert!(scrape().contains("provider_process_start_time_seconds "));
 
+        // A write after registration shows on the next scrape.
         let data = b"metrics test data".to_vec();
         storage.init_bucket(1, u64::MAX).unwrap();
         storage
@@ -134,16 +138,16 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(gauge("provider_storage_buckets"), 1.0);
-        assert_eq!(gauge("provider_storage_nodes"), 1.0);
-        assert_eq!(gauge("provider_storage_bytes"), data.len() as f64);
-    }
-
-    #[test]
-    fn registering_twice_on_one_registry_fails() {
-        let (storage, _dir) = provider_storage::temp_rocksdb();
-        let registry = Registry::new();
-        assert!(register_all(&registry, storage.clone()).is_ok());
-        assert!(register_all(&registry, storage).is_err());
+        let scrape = scrape();
+        for line in [
+            "provider_storage_buckets 1".to_string(),
+            "provider_storage_nodes 1".to_string(),
+            format!("provider_storage_bytes {}", data.len()),
+        ] {
+            assert!(
+                scrape.lines().any(|l| l == line),
+                "missing {line}\n{scrape}"
+            );
+        }
     }
 }

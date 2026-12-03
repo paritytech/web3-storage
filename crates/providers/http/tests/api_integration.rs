@@ -1920,36 +1920,6 @@ async fn test_chunk_proof_invalid_hex() {
 // Metrics
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Value of the series in family `name` whose labels include every pair in
-/// `labels`: a counter or gauge value, or a histogram's sample count.
-fn metric_value(
-    families: &[prometheus::proto::MetricFamily],
-    name: &str,
-    labels: &[(&str, &str)],
-) -> f64 {
-    use prometheus::proto::MetricType;
-    let family = families
-        .iter()
-        .find(|f| f.get_name() == name)
-        .unwrap_or_else(|| panic!("missing family {name}"));
-    let metric = family
-        .get_metric()
-        .iter()
-        .find(|m| {
-            labels.iter().all(|(k, v)| {
-                m.get_label()
-                    .iter()
-                    .any(|l| l.get_name() == *k && l.get_value() == *v)
-            })
-        })
-        .unwrap_or_else(|| panic!("no series in {name} matching {labels:?}"));
-    match family.get_field_type() {
-        MetricType::COUNTER => metric.get_counter().get_value(),
-        MetricType::HISTOGRAM => metric.get_histogram().get_sample_count() as f64,
-        _ => metric.get_gauge().get_value(),
-    }
-}
-
 #[tokio::test]
 async fn metrics_record_requests_and_client_traffic() {
     let registry = prometheus::Registry::new();
@@ -1964,57 +1934,45 @@ async fn metrics_record_requests_and_client_traffic() {
 
     // Upload one chunk, commit it, then read it back through `/node` and `/read`.
     let (hash_hex, _) = upload_and_commit(&server, 1).await;
-    let chunk_len = b"chunk-for-signature-tests".len() as f64;
-    for path in [
-        format!("/node?bucket_id=1&hash={hash_hex}"),
-        format!("/read?bucket_id=1&data_root={hash_hex}&offset=0&length=100"),
-    ] {
-        let resp = server.client.get(server.url(&path)).send().await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "{path}");
-    }
-
-    // A failed request, and a path no route matches.
+    let chunk_len = b"chunk-for-signature-tests".len();
     let absent = format!("{:#x}", H256::repeat_byte(0x99));
-    for path in [
-        format!("/node?bucket_id=1&hash={absent}"),
-        "/not-a-route".to_string(),
+    for (path, status) in [
+        (format!("/node?bucket_id=1&hash={hash_hex}"), StatusCode::OK),
+        (
+            format!("/read?bucket_id=1&data_root={hash_hex}&offset=0&length=100"),
+            StatusCode::OK,
+        ),
+        // A failed request, and a path no route matches.
+        (
+            format!("/node?bucket_id=1&hash={absent}"),
+            StatusCode::NOT_FOUND,
+        ),
+        ("/not-a-route".to_string(), StatusCode::NOT_FOUND),
     ] {
         let resp = server.client.get(server.url(&path)).send().await.unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(resp.status(), status, "{path}");
     }
 
-    let families = registry.gather();
-    let value = |name: &str, labels: &[(&str, &str)]| metric_value(&families, name, labels);
-
-    // Labelled by route template, method and status, never by the raw URI.
-    for (route, method, status) in [
-        ("/node", "PUT", "200"),
-        ("/commit", "POST", "200"),
-        ("/node", "GET", "200"),
-        ("/read", "GET", "200"),
-        ("/node", "GET", "404"),
-        ("unmatched", "GET", "404"),
+    // What a scrape returns: labelled by route template, method and status,
+    // never by the raw URI. `GET /node` and `GET /read` each serve the chunk.
+    let scrape = prometheus::TextEncoder::new()
+        .encode_to_string(&registry.gather())
+        .unwrap();
+    for line in [
+        r#"provider_http_requests_total{method="PUT",route="/node",status="200"} 1"#,
+        r#"provider_http_requests_total{method="POST",route="/commit",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/node",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/read",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/node",status="404"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="unmatched",status="404"} 1"#,
+        r#"provider_http_request_duration_seconds_count{route="/node"} 3"#,
+        "provider_http_requests_in_flight 0",
+        &format!("provider_http_upload_bytes_total {chunk_len}"),
+        &format!("provider_http_download_bytes_total {}", 2 * chunk_len),
     ] {
-        let labels = [("route", route), ("method", method), ("status", status)];
-        assert_eq!(
-            value("provider_http_requests_total", &labels),
-            1.0,
-            "{labels:?}"
+        assert!(
+            scrape.lines().any(|l| l == line),
+            "missing {line}\n{scrape}"
         );
     }
-    assert_eq!(
-        value(
-            "provider_http_request_duration_seconds",
-            &[("route", "/node")]
-        ),
-        3.0
-    );
-    assert_eq!(value("provider_http_requests_in_flight", &[]), 0.0);
-
-    assert_eq!(value("provider_http_upload_bytes_total", &[]), chunk_len);
-    // `GET /node` and `GET /read` each serve the chunk once.
-    assert_eq!(
-        value("provider_http_download_bytes_total", &[]),
-        2.0 * chunk_len
-    );
 }
