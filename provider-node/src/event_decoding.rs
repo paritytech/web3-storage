@@ -96,9 +96,6 @@ pub fn decode_block_events(
         }
         match event.decode_as::<Event>() {
             Ok(Event::StorageProvider(decoded)) => {
-                tracing::debug!(
-                    "decoded storage-provider event in block {block_number}: {decoded:?}"
-                );
                 block_events.extend(block_event(decoded));
             }
             Ok(_) => {}
