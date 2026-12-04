@@ -80,7 +80,7 @@ impl<T: Config> Pallet<T> {
             bucket_id,
             &bucket,
             provider,
-            &agreement.role,
+            &agreement,
             snapshot.commitment,
             target,
         )
@@ -94,7 +94,7 @@ impl<T: Config> Pallet<T> {
         bucket_id: BucketId,
         bucket: &Bucket<T>,
         provider: T::AccountId,
-        provider_role: &ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
+        agreement: &StorageAgreement<T>,
         commitment: Commitment,
         target: ChunkLocation,
     ) -> Result<ChallengeId<BlockNumberFor<T>>, DispatchError> {
@@ -112,7 +112,7 @@ impl<T: Config> Pallet<T> {
         // in its *current* agreement; replicas stay challengeable by anyone
         // (their content is public — the anti-censorship guarantee).
         if bucket.visibility == Visibility::Private
-            && matches!(provider_role, ProviderRole::Primary)
+            && matches!(agreement.role, ProviderRole::Primary)
         {
             ensure!(
                 Self::is_authorized_for_private(&challenger, bucket_id, bucket),
@@ -140,6 +140,7 @@ impl<T: Config> Pallet<T> {
             bucket_id,
             provider: provider.clone(),
             challenger: challenger.clone(),
+            agreement_id: agreement.agreement_id,
             commitment,
             target,
             deposit,

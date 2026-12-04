@@ -386,6 +386,7 @@ mod tests {
                 .unwrap(),
             LocalBucketAgreement {
                 role: AgreementRole::Primary,
+                agreement_id: Default::default(),
                 max_bytes: 1_000,
                 expires_at: u32::MAX
             }

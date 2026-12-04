@@ -59,6 +59,7 @@ async function main() {
     mmrRoot: upload.commit.mmr_root,
     startSeq: upload.commit.start_seq,
     leafCount: upload.commit.leaf_count,
+    agreementId: upload.commit.agreement_id,
     providerSignature: upload.commit.provider_signature,
   };
 

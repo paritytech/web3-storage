@@ -116,6 +116,7 @@ impl MembershipResolver for ChainMembershipResolver {
                                 })?;
                         Some(LocalBucketAgreement {
                             role: agreement_role(&agreement.role),
+                            agreement_id: agreement.agreement_id.into(),
                             max_bytes: agreement.max_bytes,
                             expires_at: agreement.expires_at,
                         })

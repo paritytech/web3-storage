@@ -197,6 +197,7 @@ fn replica_agreement_info(agreement: AgreementFromRuntimeApi) -> Option<ReplicaA
 
     Some(ReplicaAgreementInfo {
         bucket_id: agreement.bucket_id,
+        agreement_id: agreement.agreement_id.into(),
         sync_balance,
         sync_price,
         min_sync_interval: u64::from(min_sync_interval),
@@ -243,7 +244,7 @@ pub(crate) fn replica_agreements_for_local_buckets(
 mod tests {
     use super::*;
     use storage_subxt::api::runtime_types::storage_primitives::{
-        ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+        AgreementId, ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
     };
 
     const OURS: [u8; 32] = [9u8; 32];
@@ -257,6 +258,7 @@ mod tests {
         OnChainChallenge {
             bucket_id: 42,
             provider: subxt::utils::AccountId32(provider),
+            agreement_id: AgreementId(0),
             challenger: subxt::utils::AccountId32([2u8; 32]),
             commitment: RuntimeCommitment {
                 mmr_root: subxt::utils::H256([3u8; 32]),
@@ -338,6 +340,7 @@ mod tests {
     fn runtime_api_agreement(role: ProviderRole<u128, u32>) -> AgreementFromRuntimeApi {
         AgreementFromRuntimeApi {
             bucket_id: 42,
+            agreement_id: AgreementId(5),
             owner: vec![1u8; 32],
             provider: OURS.to_vec(),
             max_bytes: 1024,

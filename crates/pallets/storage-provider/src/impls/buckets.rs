@@ -3,7 +3,7 @@
 use crate::Member;
 use crate::*;
 use frame_support::{pallet_prelude::*, traits::Consideration};
-use storage_primitives::{BucketId, Commitment, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, Commitment, Role, Visibility};
 
 impl<T: Config> Pallet<T> {
     /// Removes a bucket that has no agreements left: releases every member
@@ -73,6 +73,7 @@ impl<T: Config> Pallet<T> {
 
         let bucket = Bucket {
             members,
+            next_agreement_id: AgreementId::default(),
             frozen_start_seq: None,
             min_providers,
             primary_providers,

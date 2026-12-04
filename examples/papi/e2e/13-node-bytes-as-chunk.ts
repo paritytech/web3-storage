@@ -90,6 +90,7 @@ async function main() {
         startSeq: commit.start_seq,
         leafCount: commit.leaf_count,
         leafIndex: commit.leaf_indices[0],
+        agreementId: commit.agreement_id,
         providerSignature: commit.provider_signature,
         chunkIndex: 0n,
       });

@@ -203,6 +203,7 @@ fn challenge_offchain_fails_no_agreement() {
                 RuntimeOrigin::signed(3),
                 0,
                 2,
+                agreement_id_of(2, 0),
                 Commitment {
                     mmr_root: H256::repeat_byte(0xAB),
                     start_seq: 0,
@@ -2289,6 +2290,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 bucket_id,
                 2,
+                agreement_id_of(2, bucket_id),
                 Commitment {
                     mmr_root: root,
                     start_seq: 0,
@@ -2835,6 +2837,7 @@ mod challenge_tests {
             // unrelated to what's under test here.
             let last_root = H256::repeat_byte(0x42);
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -2923,6 +2926,7 @@ mod challenge_tests {
             ));
             // Replica agreement without a confirmed sync.
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -3123,6 +3127,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 0,
                 2,
+                agreement_id_of(2, 0),
                 Commitment {
                     mmr_root,
                     start_seq: 0,
@@ -3145,6 +3150,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     0,
                     2,
+                    agreement_id_of(2, 0),
                     Commitment {
                         mmr_root,
                         start_seq: 0,
@@ -3178,6 +3184,7 @@ mod challenge_tests {
             // Replica agreement expiring at block 50, with a confirmed sync so
             // the role carries a usable `last_sync` root.
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -3804,6 +3811,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 bucket_id,
                 2,
+                agreement_id_of(2, bucket_id),
                 Commitment {
                     mmr_root: root,
                     start_seq: 0,
@@ -3855,6 +3863,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     bucket_id,
                     2,
+                    agreement_id_of(2, bucket_id),
                     Commitment {
                         mmr_root: root,
                         start_seq: 0,
@@ -3870,4 +3879,62 @@ mod challenge_tests {
             );
         });
     }
+}
+
+/// A commitment is void once its agreement ends. A provider that left and
+/// joined again cannot be challenged on a commitment it signed under the
+/// ended agreement.
+#[test]
+fn challenge_offchain_rejects_a_commitment_of_an_ended_agreement() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xAB),
+            start_seq: 0,
+            leaf_count: 10,
+        };
+        let ended_id = agreement_id_of(2, bucket_id);
+        let ended_signature = sign_commitment_by(2, bucket_id, commitment);
+
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            storage_primitives::EndAction::Pay
+        ));
+        setup_added_primary(2, 1, bucket_id, 50, 100);
+        let current_id = agreement_id_of(2, bucket_id);
+        assert_ne!(current_id, ended_id);
+
+        let challenge = |agreement_id, signature| {
+            StorageProvider::challenge_offchain(
+                RuntimeOrigin::signed(3),
+                bucket_id,
+                2,
+                agreement_id,
+                commitment,
+                ChunkLocation {
+                    leaf_index: 0,
+                    chunk_index: 0,
+                },
+                signature,
+            )
+        };
+        // Named by its own id, the ended agreement is not the current one.
+        assert_noop!(
+            challenge(ended_id, ended_signature.clone()),
+            Error::<Test>::AgreementNotFound
+        );
+        // Named by the current id, the signature does not match.
+        assert_noop!(
+            challenge(current_id, ended_signature),
+            Error::<Test>::InvalidSignature
+        );
+
+        let signature = sign_commitment_by(2, bucket_id, commitment);
+        assert_ok!(challenge(current_id, signature));
+        let (_, _, stored) = Challenges::<Test>::iter().next().unwrap();
+        assert_eq!(stored.agreement_id, current_id);
+    });
 }

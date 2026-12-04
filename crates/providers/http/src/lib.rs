@@ -25,8 +25,9 @@ use codec::Encode;
 use provider_storage::StorageBackend;
 use provider_types::{KeyScheme, ProviderKeypair, ProviderSigner, SigningRefused};
 use sp_core::crypto::Ss58Codec;
-use sp_core::{sr25519, Pair};
+use sp_core::{sr25519, Pair, H256};
 use std::sync::Arc;
+use storage_primitives::{AgreementId, BucketId, Commitment, CommitmentPayload};
 
 /// Everything a servable [`ProviderState`] requires.
 pub struct ProviderDeps {
@@ -36,6 +37,9 @@ pub struct ProviderDeps {
     pub auth: Arc<provider_auth::Authenticator>,
     /// Release version of the node binary, reported by `GET /health`.
     pub version: &'static str,
+    /// Genesis hash of the chain the node serves. The node signs it into
+    /// every commitment.
+    pub genesis_hash: H256,
 }
 
 /// Limits on one `/read` response, which the provider builds in memory.
@@ -98,6 +102,8 @@ pub struct ProviderState {
     version: &'static str,
     /// Prometheus metrics; `None` disables recording.
     metrics: Option<HttpMetrics>,
+    /// Genesis hash of the chain the node serves.
+    genesis_hash: H256,
 }
 
 impl ProviderState {
@@ -112,6 +118,7 @@ impl ProviderState {
             storage,
             auth,
             version,
+            genesis_hash,
         } = deps;
         let chain_state = Arc::new(ChainState::default());
         Self {
@@ -124,6 +131,7 @@ impl ProviderState {
             chain_state,
             version,
             metrics: None,
+            genesis_hash,
         }
     }
 
@@ -188,6 +196,11 @@ impl ProviderState {
         &self.chain_state
     }
 
+    /// Genesis hash of the chain the node serves.
+    pub fn genesis_hash(&self) -> H256 {
+        self.genesis_hash
+    }
+
     /// Set the limits on one `/read` response. A limit of 0 counts as 1.
     pub fn with_read_limits(mut self, limits: ReadLimits) -> Self {
         self.read_limits = ReadLimits {
@@ -214,6 +227,21 @@ impl ProviderState {
     pub fn sign(&self, message: &[u8]) -> Result<String, Error> {
         let signer = self.signer.as_ref().ok_or(SigningRefused::NoKey)?;
         Ok(array_bytes::bytes2hex("0x", signer.sign(message)?.encode()))
+    }
+
+    /// Sign `commitment` for `bucket_id` under this node's agreement
+    /// `agreement_id`, in the wire format of [`Self::sign`]. The pallet
+    /// verifies the same [`CommitmentPayload`] in `checkpoint` and
+    /// `challenge_offchain`.
+    pub fn sign_commitment(
+        &self,
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+        commitment: Commitment,
+    ) -> Result<String, Error> {
+        let payload =
+            CommitmentPayload::new(self.genesis_hash, bucket_id, agreement_id, commitment);
+        self.sign(&payload.encode())
     }
 
     /// Run `work` against the storage backend on the blocking thread pool.
@@ -250,6 +278,7 @@ mod tests {
                 provider_auth::StaticMembershipResolver::private(vec![]),
             )),
             version: "test",
+            genesis_hash: Default::default(),
         };
         (deps, dir)
     }

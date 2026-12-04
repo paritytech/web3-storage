@@ -1404,9 +1404,9 @@ pub mod api {
                         "agreement_info",
                         (bucket_id, provider),
                         [
-                            54u8, 115u8, 72u8, 52u8, 77u8, 212u8, 24u8, 77u8, 31u8, 216u8, 163u8,
-                            8u8, 223u8, 185u8, 26u8, 78u8, 110u8, 203u8, 140u8, 2u8, 11u8, 135u8,
-                            60u8, 202u8, 238u8, 132u8, 127u8, 103u8, 228u8, 217u8, 232u8, 118u8,
+                            14u8, 163u8, 137u8, 72u8, 253u8, 10u8, 35u8, 46u8, 187u8, 28u8, 146u8,
+                            40u8, 68u8, 165u8, 104u8, 9u8, 208u8, 245u8, 164u8, 218u8, 235u8, 42u8,
+                            149u8, 192u8, 171u8, 238u8, 255u8, 7u8, 202u8, 197u8, 243u8, 201u8,
                         ],
                     )
                 }
@@ -1423,9 +1423,9 @@ pub mod api {
                         "bucket_agreements",
                         (bucket_id,),
                         [
-                            39u8, 164u8, 145u8, 254u8, 45u8, 99u8, 175u8, 198u8, 122u8, 211u8, 8u8,
-                            234u8, 91u8, 215u8, 146u8, 220u8, 4u8, 65u8, 100u8, 10u8, 160u8, 58u8,
-                            139u8, 203u8, 220u8, 45u8, 184u8, 150u8, 132u8, 206u8, 195u8, 125u8,
+                            60u8, 236u8, 248u8, 171u8, 102u8, 13u8, 89u8, 136u8, 151u8, 107u8, 5u8,
+                            243u8, 76u8, 50u8, 107u8, 226u8, 63u8, 16u8, 216u8, 242u8, 49u8, 159u8,
+                            233u8, 170u8, 233u8, 109u8, 122u8, 191u8, 66u8, 200u8, 33u8, 165u8,
                         ],
                     )
                 }
@@ -1442,9 +1442,9 @@ pub mod api {
                         "provider_agreements",
                         (provider,),
                         [
-                            196u8, 169u8, 194u8, 163u8, 31u8, 208u8, 207u8, 98u8, 75u8, 88u8, 73u8,
-                            247u8, 32u8, 137u8, 47u8, 133u8, 27u8, 90u8, 189u8, 151u8, 193u8, 64u8,
-                            210u8, 154u8, 210u8, 149u8, 228u8, 25u8, 52u8, 124u8, 25u8, 222u8,
+                            66u8, 160u8, 44u8, 62u8, 5u8, 238u8, 192u8, 196u8, 226u8, 48u8, 208u8,
+                            227u8, 45u8, 124u8, 203u8, 233u8, 169u8, 93u8, 214u8, 153u8, 223u8,
+                            109u8, 210u8, 194u8, 52u8, 214u8, 32u8, 2u8, 16u8, 242u8, 63u8, 96u8,
                         ],
                     )
                 }
@@ -2091,10 +2091,10 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            60u8, 21u8, 61u8, 63u8, 128u8, 90u8, 99u8, 224u8, 45u8, 135u8, 143u8,
-                            243u8, 22u8, 207u8, 125u8, 141u8, 190u8, 252u8, 88u8, 205u8, 80u8,
-                            77u8, 211u8, 99u8, 140u8, 159u8, 141u8, 104u8, 227u8, 126u8, 102u8,
-                            116u8,
+                            55u8, 195u8, 218u8, 110u8, 26u8, 159u8, 53u8, 144u8, 211u8, 189u8,
+                            85u8, 154u8, 61u8, 218u8, 201u8, 85u8, 252u8, 129u8, 243u8, 56u8, 68u8,
+                            241u8, 201u8, 123u8, 237u8, 0u8, 227u8, 186u8, 6u8, 255u8, 172u8,
+                            239u8,
                         ],
                     )
                 }
@@ -2112,9 +2112,10 @@ pub mod api {
                         "dry_run_xcm",
                         (origin_location, xcm),
                         [
-                            193u8, 53u8, 195u8, 101u8, 42u8, 126u8, 248u8, 15u8, 250u8, 62u8, 47u8,
-                            151u8, 249u8, 13u8, 240u8, 17u8, 156u8, 52u8, 175u8, 139u8, 84u8, 84u8,
-                            177u8, 76u8, 156u8, 55u8, 2u8, 215u8, 146u8, 122u8, 87u8, 100u8,
+                            150u8, 193u8, 172u8, 120u8, 252u8, 107u8, 93u8, 170u8, 96u8, 130u8,
+                            20u8, 159u8, 88u8, 45u8, 232u8, 254u8, 150u8, 12u8, 245u8, 193u8,
+                            201u8, 249u8, 72u8, 96u8, 111u8, 61u8, 172u8, 200u8, 179u8, 55u8,
+                            189u8, 95u8,
                         ],
                     )
                 }
@@ -4113,9 +4114,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                144u8, 178u8, 157u8, 50u8, 250u8, 76u8, 18u8, 25u8, 198u8, 188u8, 1u8, 23u8, 59u8,
-                12u8, 6u8, 204u8, 244u8, 9u8, 57u8, 131u8, 202u8, 78u8, 72u8, 252u8, 4u8, 0u8,
-                23u8, 100u8, 53u8, 21u8, 155u8, 179u8,
+                216u8, 213u8, 57u8, 8u8, 56u8, 244u8, 50u8, 173u8, 61u8, 251u8, 146u8, 96u8, 8u8,
+                154u8, 170u8, 62u8, 53u8, 193u8, 221u8, 107u8, 164u8, 36u8, 3u8, 238u8, 76u8, 73u8,
+                154u8, 76u8, 7u8, 120u8, 214u8, 34u8,
             ]
     }
     pub mod system {
@@ -5103,9 +5104,9 @@ pub mod api {
                         "System",
                         "Events",
                         [
-                            167u8, 91u8, 238u8, 167u8, 51u8, 7u8, 74u8, 240u8, 199u8, 217u8, 83u8,
-                            254u8, 10u8, 237u8, 46u8, 225u8, 237u8, 209u8, 36u8, 20u8, 16u8, 222u8,
-                            62u8, 202u8, 208u8, 216u8, 249u8, 216u8, 120u8, 172u8, 31u8, 111u8,
+                            62u8, 66u8, 67u8, 242u8, 82u8, 37u8, 4u8, 32u8, 227u8, 54u8, 254u8,
+                            206u8, 59u8, 241u8, 100u8, 96u8, 160u8, 123u8, 62u8, 25u8, 81u8, 74u8,
+                            56u8, 45u8, 207u8, 247u8, 190u8, 182u8, 106u8, 219u8, 56u8, 189u8,
                         ],
                     )
                 }
@@ -9160,10 +9161,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                89u8, 60u8, 54u8, 65u8, 4u8, 113u8, 21u8, 113u8, 184u8, 217u8,
-                                160u8, 145u8, 70u8, 180u8, 91u8, 162u8, 21u8, 144u8, 67u8, 0u8,
-                                144u8, 19u8, 14u8, 36u8, 85u8, 127u8, 42u8, 129u8, 121u8, 187u8,
-                                226u8, 135u8,
+                                169u8, 102u8, 84u8, 54u8, 234u8, 76u8, 244u8, 173u8, 62u8, 56u8,
+                                142u8, 59u8, 142u8, 13u8, 252u8, 111u8, 140u8, 115u8, 248u8, 87u8,
+                                156u8, 156u8, 61u8, 184u8, 68u8, 16u8, 125u8, 193u8, 150u8, 1u8,
+                                188u8, 92u8,
                             ],
                         )
                     }
@@ -9186,10 +9187,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                171u8, 253u8, 246u8, 41u8, 179u8, 104u8, 10u8, 57u8, 136u8, 39u8,
-                                141u8, 128u8, 75u8, 73u8, 147u8, 230u8, 204u8, 155u8, 108u8, 104u8,
-                                253u8, 215u8, 202u8, 236u8, 118u8, 88u8, 98u8, 244u8, 77u8, 155u8,
-                                153u8, 242u8,
+                                161u8, 64u8, 32u8, 125u8, 176u8, 131u8, 144u8, 248u8, 91u8, 164u8,
+                                220u8, 72u8, 220u8, 130u8, 255u8, 141u8, 198u8, 221u8, 218u8,
+                                137u8, 114u8, 70u8, 139u8, 175u8, 151u8, 192u8, 125u8, 113u8, 62u8,
+                                242u8, 18u8, 246u8,
                             ],
                         )
                     }
@@ -9228,10 +9229,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                143u8, 204u8, 56u8, 200u8, 19u8, 158u8, 123u8, 0u8, 142u8, 120u8,
-                                81u8, 238u8, 70u8, 175u8, 100u8, 149u8, 216u8, 53u8, 154u8, 43u8,
-                                82u8, 35u8, 49u8, 66u8, 44u8, 109u8, 188u8, 159u8, 4u8, 108u8,
-                                125u8, 35u8,
+                                67u8, 132u8, 114u8, 115u8, 176u8, 202u8, 179u8, 193u8, 240u8,
+                                162u8, 111u8, 93u8, 247u8, 159u8, 65u8, 159u8, 104u8, 123u8, 122u8,
+                                78u8, 203u8, 83u8, 152u8, 1u8, 173u8, 235u8, 237u8, 17u8, 131u8,
+                                216u8, 195u8, 94u8,
                             ],
                         )
                     }
@@ -15428,10 +15429,10 @@ pub mod api {
                             "batch",
                             super::Batch { calls },
                             [
-                                155u8, 68u8, 236u8, 249u8, 190u8, 174u8, 216u8, 90u8, 10u8, 207u8,
-                                55u8, 158u8, 82u8, 46u8, 164u8, 250u8, 196u8, 222u8, 94u8, 163u8,
-                                24u8, 117u8, 31u8, 43u8, 201u8, 179u8, 52u8, 214u8, 103u8, 63u8,
-                                147u8, 200u8,
+                                58u8, 181u8, 39u8, 150u8, 45u8, 217u8, 153u8, 221u8, 125u8, 212u8,
+                                173u8, 84u8, 160u8, 28u8, 46u8, 39u8, 236u8, 191u8, 31u8, 27u8,
+                                86u8, 179u8, 253u8, 115u8, 253u8, 44u8, 152u8, 81u8, 138u8, 252u8,
+                                189u8, 40u8,
                             ],
                         )
                     }
@@ -15462,10 +15463,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                42u8, 197u8, 237u8, 57u8, 75u8, 162u8, 97u8, 75u8, 164u8, 2u8,
-                                146u8, 112u8, 104u8, 148u8, 180u8, 210u8, 179u8, 100u8, 11u8,
-                                115u8, 222u8, 42u8, 70u8, 72u8, 97u8, 51u8, 76u8, 253u8, 157u8,
-                                250u8, 31u8, 165u8,
+                                85u8, 70u8, 211u8, 100u8, 41u8, 66u8, 29u8, 197u8, 55u8, 168u8,
+                                202u8, 104u8, 107u8, 143u8, 242u8, 149u8, 116u8, 139u8, 156u8,
+                                230u8, 182u8, 243u8, 100u8, 121u8, 21u8, 190u8, 106u8, 11u8, 129u8,
+                                166u8, 187u8, 22u8,
                             ],
                         )
                     }
@@ -15491,10 +15492,10 @@ pub mod api {
                             "batch_all",
                             super::BatchAll { calls },
                             [
-                                173u8, 194u8, 29u8, 120u8, 192u8, 162u8, 70u8, 89u8, 169u8, 59u8,
-                                140u8, 175u8, 208u8, 96u8, 61u8, 16u8, 200u8, 130u8, 211u8, 126u8,
-                                86u8, 172u8, 173u8, 130u8, 245u8, 253u8, 169u8, 57u8, 78u8, 12u8,
-                                110u8, 34u8,
+                                105u8, 99u8, 209u8, 51u8, 34u8, 1u8, 11u8, 118u8, 143u8, 245u8,
+                                57u8, 135u8, 65u8, 11u8, 147u8, 223u8, 49u8, 47u8, 213u8, 22u8,
+                                173u8, 109u8, 34u8, 48u8, 122u8, 36u8, 20u8, 40u8, 193u8, 137u8,
+                                196u8, 119u8,
                             ],
                         )
                     }
@@ -15518,10 +15519,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                84u8, 144u8, 145u8, 227u8, 228u8, 82u8, 38u8, 18u8, 42u8, 233u8,
-                                28u8, 253u8, 163u8, 190u8, 240u8, 217u8, 157u8, 150u8, 93u8, 235u8,
-                                46u8, 138u8, 24u8, 20u8, 228u8, 24u8, 66u8, 68u8, 131u8, 40u8,
-                                15u8, 185u8,
+                                101u8, 170u8, 181u8, 210u8, 197u8, 236u8, 95u8, 213u8, 126u8, 77u8,
+                                181u8, 163u8, 235u8, 209u8, 79u8, 47u8, 69u8, 46u8, 127u8, 197u8,
+                                183u8, 50u8, 97u8, 73u8, 226u8, 210u8, 252u8, 174u8, 74u8, 143u8,
+                                207u8, 23u8,
                             ],
                         )
                     }
@@ -15548,10 +15549,10 @@ pub mod api {
                             "force_batch",
                             super::ForceBatch { calls },
                             [
-                                63u8, 135u8, 45u8, 127u8, 179u8, 179u8, 32u8, 6u8, 22u8, 92u8,
-                                52u8, 103u8, 43u8, 57u8, 28u8, 19u8, 199u8, 173u8, 72u8, 105u8,
-                                178u8, 218u8, 4u8, 132u8, 217u8, 104u8, 122u8, 253u8, 39u8, 38u8,
-                                134u8, 35u8,
+                                10u8, 142u8, 235u8, 94u8, 145u8, 96u8, 0u8, 8u8, 197u8, 200u8,
+                                246u8, 222u8, 100u8, 94u8, 183u8, 110u8, 90u8, 25u8, 148u8, 217u8,
+                                246u8, 172u8, 164u8, 4u8, 153u8, 46u8, 109u8, 204u8, 205u8, 130u8,
+                                81u8, 206u8,
                             ],
                         )
                     }
@@ -15575,10 +15576,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                87u8, 182u8, 88u8, 177u8, 0u8, 252u8, 168u8, 235u8, 187u8, 37u8,
-                                190u8, 227u8, 84u8, 39u8, 240u8, 45u8, 181u8, 127u8, 190u8, 175u8,
-                                33u8, 81u8, 151u8, 11u8, 90u8, 84u8, 34u8, 151u8, 219u8, 230u8,
-                                43u8, 227u8,
+                                225u8, 180u8, 3u8, 24u8, 99u8, 40u8, 70u8, 240u8, 189u8, 170u8,
+                                124u8, 28u8, 217u8, 16u8, 153u8, 31u8, 251u8, 110u8, 71u8, 67u8,
+                                250u8, 216u8, 180u8, 214u8, 111u8, 211u8, 31u8, 90u8, 170u8, 63u8,
+                                186u8, 188u8,
                             ],
                         )
                     }
@@ -15618,10 +15619,10 @@ pub mod api {
                                 fallback: ::subxt::alloc::boxed::Box::new(fallback),
                             },
                             [
-                                59u8, 202u8, 66u8, 83u8, 137u8, 217u8, 226u8, 135u8, 61u8, 88u8,
-                                182u8, 35u8, 138u8, 38u8, 192u8, 165u8, 223u8, 153u8, 106u8, 72u8,
-                                225u8, 139u8, 247u8, 232u8, 18u8, 225u8, 231u8, 172u8, 138u8, 86u8,
-                                89u8, 211u8,
+                                87u8, 200u8, 129u8, 204u8, 163u8, 136u8, 85u8, 87u8, 156u8, 105u8,
+                                39u8, 100u8, 41u8, 6u8, 65u8, 223u8, 6u8, 86u8, 31u8, 99u8, 254u8,
+                                166u8, 152u8, 83u8, 49u8, 107u8, 25u8, 125u8, 50u8, 229u8, 6u8,
+                                233u8,
                             ],
                         )
                     }
@@ -15644,10 +15645,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                185u8, 92u8, 131u8, 204u8, 64u8, 152u8, 100u8, 148u8, 207u8, 7u8,
-                                70u8, 49u8, 169u8, 47u8, 176u8, 32u8, 187u8, 141u8, 156u8, 245u8,
-                                182u8, 204u8, 248u8, 104u8, 24u8, 9u8, 108u8, 215u8, 243u8, 16u8,
-                                165u8, 242u8,
+                                242u8, 207u8, 65u8, 93u8, 236u8, 25u8, 124u8, 13u8, 228u8, 56u8,
+                                140u8, 123u8, 35u8, 112u8, 136u8, 206u8, 161u8, 124u8, 71u8, 50u8,
+                                171u8, 156u8, 96u8, 120u8, 220u8, 237u8, 217u8, 79u8, 37u8, 129u8,
+                                251u8, 159u8,
                             ],
                         )
                     }
@@ -16794,6 +16795,10 @@ pub mod api {
             #[doc = "repeated signature counts once. A frozen bucket only accepts"]
             #[doc = "commitments that keep its `frozen_start_seq`."]
             #[doc = ""]
+            #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
+            #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
+            #[doc = "agreement on the bucket and `commitment`."]
+            #[doc = ""]
             #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
             #[doc = "as the current snapshot, its end must be past the current end. A"]
             #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -16834,7 +16839,9 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Anyone may call. Add late signatures from primary providers to the"]
             #[doc = "current snapshot; each added primary becomes challengeable for it."]
-            #[doc = "Signers already recorded are skipped without verification. Emits"]
+            #[doc = "A late signer signs the same `CommitmentPayload` as for"]
+            #[doc = "`checkpoint`, with the snapshot's commitment and its own agreement"]
+            #[doc = "id. Signers already recorded are skipped without verification. Emits"]
             #[doc = "`BucketCheckpointed` only if a signer is added."]
             pub struct ExtendCheckpoint {
                 pub bucket_id: extend_checkpoint::BucketId,
@@ -16910,10 +16917,17 @@ pub mod api {
             #[doc = "Works regardless of current snapshot state - the signature proves"]
             #[doc = "the provider committed to this data."]
             #[doc = ""]
+            #[doc = "Pass the `agreement_id` and `commitment` the provider signed,"]
+            #[doc = "unchanged. Fails with `AgreementNotFound` if `agreement_id` is not"]
+            #[doc = "the provider's current agreement for the bucket, and with"]
+            #[doc = "`AgreementExpired` once that agreement has expired: a commitment"]
+            #[doc = "is valid only while its agreement is live."]
+            #[doc = ""]
             #[doc = "Preferred for hot buckets where snapshots change frequently."]
             pub struct ChallengeOffchain {
                 pub bucket_id: challenge_offchain::BucketId,
                 pub provider: challenge_offchain::Provider,
+                pub agreement_id: challenge_offchain::AgreementId,
                 pub commitment: challenge_offchain::Commitment,
                 pub target: challenge_offchain::Target,
                 pub provider_signature: challenge_offchain::ProviderSignature,
@@ -16922,6 +16936,7 @@ pub mod api {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
                 pub type Provider = ::subxt::utils::AccountId32;
+                pub type AgreementId = runtime_types::storage_primitives::AgreementId;
                 pub type Commitment = runtime_types::storage_primitives::Commitment;
                 pub type Target = runtime_types::storage_primitives::ChunkLocation;
                 pub type ProviderSignature = runtime_types::sp_runtime::MultiSignature;
@@ -17093,8 +17108,10 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
-            #[doc = "the replica holds the bucket at one of them. If a root matches the"]
+            #[doc = "Replica provider only. Attest that the replica has the bucket at"]
+            #[doc = "one of `roots`. `signature` is over the SCALE-encoded"]
+            #[doc = "`ReplicaSyncPayload` with this chain's genesis hash, `bucket_id`,"]
+            #[doc = "the replica agreement's id and `roots`. If a root matches the"]
             #[doc = "current snapshot or recent history and is newer than the state of"]
             #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
             #[doc = "paid `sync_price` from its sync balance. With several matching"]
@@ -17853,6 +17870,10 @@ pub mod api {
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
                     #[doc = ""]
+                    #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
+                    #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
+                    #[doc = "agreement on the bucket and `commitment`."]
+                    #[doc = ""]
                     #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
                     #[doc = "as the current snapshot, its end must be past the current end. A"]
                     #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -17882,7 +17903,9 @@ pub mod api {
                     }
                     #[doc = "Anyone may call. Add late signatures from primary providers to the"]
                     #[doc = "current snapshot; each added primary becomes challengeable for it."]
-                    #[doc = "Signers already recorded are skipped without verification. Emits"]
+                    #[doc = "A late signer signs the same `CommitmentPayload` as for"]
+                    #[doc = "`checkpoint`, with the snapshot's commitment and its own agreement"]
+                    #[doc = "id. Signers already recorded are skipped without verification. Emits"]
                     #[doc = "`BucketCheckpointed` only if a signer is added."]
                     pub fn extend_checkpoint(
                         &self,
@@ -17940,11 +17963,18 @@ pub mod api {
                     #[doc = "Works regardless of current snapshot state - the signature proves"]
                     #[doc = "the provider committed to this data."]
                     #[doc = ""]
+                    #[doc = "Pass the `agreement_id` and `commitment` the provider signed,"]
+                    #[doc = "unchanged. Fails with `AgreementNotFound` if `agreement_id` is not"]
+                    #[doc = "the provider's current agreement for the bucket, and with"]
+                    #[doc = "`AgreementExpired` once that agreement has expired: a commitment"]
+                    #[doc = "is valid only while its agreement is live."]
+                    #[doc = ""]
                     #[doc = "Preferred for hot buckets where snapshots change frequently."]
                     pub fn challenge_offchain(
                         &self,
                         bucket_id: super::challenge_offchain::BucketId,
                         provider: super::challenge_offchain::Provider,
+                        agreement_id: super::challenge_offchain::AgreementId,
                         commitment: super::challenge_offchain::Commitment,
                         target: super::challenge_offchain::Target,
                         provider_signature: super::challenge_offchain::ProviderSignature,
@@ -17956,15 +17986,16 @@ pub mod api {
                             super::ChallengeOffchain {
                                 bucket_id,
                                 provider,
+                                agreement_id,
                                 commitment,
                                 target,
                                 provider_signature,
                             },
                             [
-                                11u8, 203u8, 30u8, 171u8, 230u8, 222u8, 198u8, 178u8, 56u8, 157u8,
-                                66u8, 14u8, 131u8, 58u8, 157u8, 39u8, 214u8, 119u8, 113u8, 111u8,
-                                194u8, 163u8, 231u8, 15u8, 219u8, 161u8, 228u8, 113u8, 243u8,
-                                240u8, 185u8, 126u8,
+                                156u8, 54u8, 81u8, 5u8, 191u8, 98u8, 124u8, 117u8, 177u8, 180u8,
+                                84u8, 193u8, 117u8, 78u8, 122u8, 160u8, 175u8, 100u8, 148u8, 170u8,
+                                99u8, 219u8, 237u8, 1u8, 134u8, 173u8, 193u8, 15u8, 45u8, 166u8,
+                                126u8, 204u8,
                             ],
                         )
                     }
@@ -18077,8 +18108,10 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
-                    #[doc = "the replica holds the bucket at one of them. If a root matches the"]
+                    #[doc = "Replica provider only. Attest that the replica has the bucket at"]
+                    #[doc = "one of `roots`. `signature` is over the SCALE-encoded"]
+                    #[doc = "`ReplicaSyncPayload` with this chain's genesis hash, `bucket_id`,"]
+                    #[doc = "the replica agreement's id and `roots`. If a root matches the"]
                     #[doc = "current snapshot or recent history and is newer than the state of"]
                     #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
                     #[doc = "paid `sync_price` from its sync balance. With several matching"]
@@ -18898,14 +18931,17 @@ pub mod api {
             #[doc = "with a primary provider. Always follows `ProviderAddedToBucket`."]
             pub struct StorageAgreementEstablished {
                 pub bucket_id: storage_agreement_established::BucketId,
+                pub agreement_id: storage_agreement_established::AgreementId,
                 pub provider: storage_agreement_established::Provider,
                 pub owner: storage_agreement_established::Owner,
                 pub terms: storage_agreement_established::Terms,
+                pub payment_locked: storage_agreement_established::PaymentLocked,
                 pub expires_at: storage_agreement_established::ExpiresAt,
             }
             pub mod storage_agreement_established {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
+                pub type AgreementId = runtime_types::storage_primitives::AgreementId;
                 pub type Provider = ::subxt::utils::AccountId32;
                 pub type Owner = ::subxt::utils::AccountId32;
                 pub type Terms = runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -18913,6 +18949,7 @@ pub mod api {
                     ::core::primitive::u128,
                     ::core::primitive::u32,
                 >;
+                pub type PaymentLocked = ::core::primitive::u128;
                 pub type ExpiresAt = ::core::primitive::u32;
             }
             impl StorageAgreementEstablished {
@@ -18938,14 +18975,17 @@ pub mod api {
             #[doc = "opened against an existing bucket."]
             pub struct ReplicaAgreementEstablished {
                 pub bucket_id: replica_agreement_established::BucketId,
+                pub agreement_id: replica_agreement_established::AgreementId,
                 pub provider: replica_agreement_established::Provider,
                 pub owner: replica_agreement_established::Owner,
                 pub terms: replica_agreement_established::Terms,
+                pub payment_locked: replica_agreement_established::PaymentLocked,
                 pub expires_at: replica_agreement_established::ExpiresAt,
             }
             pub mod replica_agreement_established {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
+                pub type AgreementId = runtime_types::storage_primitives::AgreementId;
                 pub type Provider = ::subxt::utils::AccountId32;
                 pub type Owner = ::subxt::utils::AccountId32;
                 pub type Terms = runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -18953,6 +18993,7 @@ pub mod api {
                     ::core::primitive::u128,
                     ::core::primitive::u32,
                 >;
+                pub type PaymentLocked = ::core::primitive::u128;
                 pub type ExpiresAt = ::core::primitive::u32;
             }
             impl ReplicaAgreementEstablished {
@@ -19190,9 +19231,9 @@ pub mod api {
                         "StorageProvider",
                         "Buckets",
                         [
-                            132u8, 146u8, 27u8, 164u8, 233u8, 219u8, 110u8, 54u8, 93u8, 168u8,
-                            66u8, 251u8, 125u8, 6u8, 94u8, 212u8, 140u8, 183u8, 132u8, 92u8, 22u8,
-                            221u8, 69u8, 15u8, 72u8, 254u8, 99u8, 118u8, 40u8, 6u8, 186u8, 220u8,
+                            179u8, 44u8, 106u8, 234u8, 232u8, 63u8, 207u8, 235u8, 144u8, 149u8,
+                            109u8, 89u8, 66u8, 177u8, 17u8, 191u8, 32u8, 191u8, 51u8, 0u8, 50u8,
+                            14u8, 228u8, 179u8, 11u8, 86u8, 85u8, 147u8, 105u8, 221u8, 93u8, 103u8,
                         ],
                     )
                 }
@@ -19211,10 +19252,9 @@ pub mod api {
                         "StorageProvider",
                         "StorageAgreements",
                         [
-                            157u8, 211u8, 251u8, 120u8, 223u8, 153u8, 186u8, 100u8, 65u8, 142u8,
-                            199u8, 210u8, 173u8, 44u8, 200u8, 229u8, 2u8, 5u8, 117u8, 129u8, 79u8,
-                            230u8, 144u8, 35u8, 156u8, 224u8, 220u8, 208u8, 54u8, 173u8, 73u8,
-                            100u8,
+                            135u8, 139u8, 121u8, 188u8, 48u8, 182u8, 126u8, 118u8, 67u8, 227u8,
+                            113u8, 4u8, 212u8, 217u8, 238u8, 190u8, 226u8, 76u8, 36u8, 79u8, 39u8,
+                            33u8, 6u8, 128u8, 156u8, 233u8, 85u8, 156u8, 56u8, 99u8, 101u8, 34u8,
                         ],
                     )
                 }
@@ -19235,10 +19275,9 @@ pub mod api {
                         "StorageProvider",
                         "Challenges",
                         [
-                            37u8, 105u8, 216u8, 252u8, 113u8, 67u8, 226u8, 250u8, 20u8, 9u8, 153u8,
-                            224u8, 236u8, 154u8, 173u8, 85u8, 68u8, 254u8, 24u8, 169u8, 205u8,
-                            172u8, 143u8, 63u8, 222u8, 169u8, 104u8, 144u8, 167u8, 142u8, 164u8,
-                            200u8,
+                            113u8, 219u8, 44u8, 32u8, 75u8, 0u8, 82u8, 170u8, 179u8, 116u8, 217u8,
+                            11u8, 254u8, 228u8, 119u8, 9u8, 144u8, 255u8, 115u8, 101u8, 49u8, 65u8,
+                            81u8, 74u8, 88u8, 90u8, 75u8, 14u8, 152u8, 233u8, 13u8, 131u8,
                         ],
                     )
                 }
@@ -20554,10 +20593,10 @@ pub mod api {
                                 transaction_encoded,
                             },
                             [
-                                30u8, 249u8, 206u8, 68u8, 18u8, 50u8, 125u8, 41u8, 175u8, 19u8,
-                                84u8, 9u8, 104u8, 201u8, 68u8, 176u8, 75u8, 45u8, 127u8, 117u8,
-                                6u8, 18u8, 187u8, 184u8, 180u8, 105u8, 51u8, 183u8, 158u8, 105u8,
-                                81u8, 190u8,
+                                169u8, 197u8, 1u8, 186u8, 138u8, 62u8, 251u8, 49u8, 111u8, 165u8,
+                                106u8, 192u8, 60u8, 58u8, 241u8, 3u8, 49u8, 212u8, 96u8, 4u8,
+                                185u8, 23u8, 198u8, 231u8, 146u8, 51u8, 11u8, 50u8, 255u8, 241u8,
+                                219u8, 160u8,
                             ],
                         )
                     }
@@ -20725,10 +20764,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                201u8, 207u8, 236u8, 248u8, 46u8, 137u8, 237u8, 190u8, 122u8,
-                                161u8, 208u8, 37u8, 57u8, 202u8, 66u8, 147u8, 89u8, 139u8, 110u8,
-                                35u8, 113u8, 155u8, 98u8, 15u8, 103u8, 79u8, 197u8, 56u8, 120u8,
-                                181u8, 22u8, 221u8,
+                                120u8, 65u8, 185u8, 145u8, 163u8, 248u8, 192u8, 18u8, 237u8, 22u8,
+                                21u8, 40u8, 230u8, 169u8, 21u8, 109u8, 163u8, 116u8, 208u8, 91u8,
+                                97u8, 85u8, 242u8, 212u8, 43u8, 16u8, 166u8, 186u8, 111u8, 217u8,
+                                101u8, 9u8,
                             ],
                         )
                     }
@@ -27582,6 +27621,10 @@ pub mod api {
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
                     #[doc = ""]
+                    #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
+                    #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
+                    #[doc = "agreement on the bucket and `commitment`."]
+                    #[doc = ""]
                     #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
                     #[doc = "as the current snapshot, its end must be past the current end. A"]
                     #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -27597,7 +27640,9 @@ pub mod api {
                     #[codec(index = 31)]
                     #[doc = "Anyone may call. Add late signatures from primary providers to the"]
                     #[doc = "current snapshot; each added primary becomes challengeable for it."]
-                    #[doc = "Signers already recorded are skipped without verification. Emits"]
+                    #[doc = "A late signer signs the same `CommitmentPayload` as for"]
+                    #[doc = "`checkpoint`, with the snapshot's commitment and its own agreement"]
+                    #[doc = "id. Signers already recorded are skipped without verification. Emits"]
                     #[doc = "`BucketCheckpointed` only if a signer is added."]
                     extend_checkpoint {
                         bucket_id: ::core::primitive::u64,
@@ -27626,10 +27671,17 @@ pub mod api {
                     #[doc = "Works regardless of current snapshot state - the signature proves"]
                     #[doc = "the provider committed to this data."]
                     #[doc = ""]
+                    #[doc = "Pass the `agreement_id` and `commitment` the provider signed,"]
+                    #[doc = "unchanged. Fails with `AgreementNotFound` if `agreement_id` is not"]
+                    #[doc = "the provider's current agreement for the bucket, and with"]
+                    #[doc = "`AgreementExpired` once that agreement has expired: a commitment"]
+                    #[doc = "is valid only while its agreement is live."]
+                    #[doc = ""]
                     #[doc = "Preferred for hot buckets where snapshots change frequently."]
                     challenge_offchain {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
+                        agreement_id: runtime_types::storage_primitives::AgreementId,
                         commitment: runtime_types::storage_primitives::Commitment,
                         target: runtime_types::storage_primitives::ChunkLocation,
                         provider_signature: runtime_types::sp_runtime::MultiSignature,
@@ -27691,8 +27743,10 @@ pub mod api {
                         >,
                     },
                     #[codec(index = 50)]
-                    #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
-                    #[doc = "the replica holds the bucket at one of them. If a root matches the"]
+                    #[doc = "Replica provider only. Attest that the replica has the bucket at"]
+                    #[doc = "one of `roots`. `signature` is over the SCALE-encoded"]
+                    #[doc = "`ReplicaSyncPayload` with this chain's genesis hash, `bucket_id`,"]
+                    #[doc = "the replica agreement's id and `roots`. If a root matches the"]
                     #[doc = "current snapshot or recent history and is newer than the state of"]
                     #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
                     #[doc = "paid `sync_price` from its sync balance. With several matching"]
@@ -27830,7 +27884,10 @@ pub mod api {
                     #[doc = "provider of a private bucket."]
                     NotAuthorizedForPrivateBucket,
                     #[codec(index = 29)]
-                    #[doc = "No agreement between this bucket and provider."]
+                    #[doc = "No agreement between this bucket and provider, or the"]
+                    #[doc = "`agreement_id` passed to `challenge_offchain` is not the id of the"]
+                    #[doc = "provider's current agreement. `StorageAgreements` and the"]
+                    #[doc = "`agreement_info` runtime API return the current id."]
                     AgreementNotFound,
                     #[codec(index = 30)]
                     #[doc = "This bucket and provider already have an agreement."]
@@ -27954,7 +28011,9 @@ pub mod api {
                     #[doc = "for the deadline this challenge would land on."]
                     TooManyChallengesThisBlock,
                     #[codec(index = 59)]
-                    #[doc = "A provider signature does not verify against the commitment."]
+                    #[doc = "A signature does not verify against the payload the pallet"]
+                    #[doc = "rebuilt: the commitment or the replica sync roots, with this"]
+                    #[doc = "chain's genesis hash, the bucket and the signer's agreement id."]
                     InvalidSignature,
                     #[codec(index = 60)]
                     #[doc = "The bucket has no checkpoint yet."]
@@ -28222,6 +28281,7 @@ pub mod api {
                     #[doc = "with a primary provider. Always follows `ProviderAddedToBucket`."]
                     StorageAgreementEstablished {
                         bucket_id: ::core::primitive::u64,
+                        agreement_id: runtime_types::storage_primitives::AgreementId,
                         provider: ::subxt::utils::AccountId32,
                         owner: ::subxt::utils::AccountId32,
                         terms: runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -28229,6 +28289,7 @@ pub mod api {
                             ::core::primitive::u128,
                             ::core::primitive::u32,
                         >,
+                        payment_locked: ::core::primitive::u128,
                         expires_at: ::core::primitive::u32,
                     },
                     #[codec(index = 25)]
@@ -28236,6 +28297,7 @@ pub mod api {
                     #[doc = "opened against an existing bucket."]
                     ReplicaAgreementEstablished {
                         bucket_id: ::core::primitive::u64,
+                        agreement_id: runtime_types::storage_primitives::AgreementId,
                         provider: ::subxt::utils::AccountId32,
                         owner: ::subxt::utils::AccountId32,
                         terms: runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -28243,6 +28305,7 @@ pub mod api {
                             ::core::primitive::u128,
                             ::core::primitive::u32,
                         >,
+                        payment_locked: ::core::primitive::u128,
                         expires_at: ::core::primitive::u32,
                     },
                     #[codec(index = 26)]
@@ -28329,6 +28392,7 @@ pub mod api {
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct AgreementResponse {
                     pub bucket_id: ::core::primitive::u64,
+                    pub agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub owner: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
                     pub provider: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
                     pub max_bytes: ::core::primitive::u64,
@@ -28549,6 +28613,7 @@ pub mod api {
                     pub members: runtime_types::bounded_collections::bounded_vec::BoundedVec<
                         runtime_types::pallet_storage_provider::types::Member,
                     >,
+                    pub next_agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub visibility: runtime_types::storage_primitives::Visibility,
                     pub frozen_start_seq: ::core::option::Option<::core::primitive::u64>,
                     pub min_providers: ::core::primitive::u32,
@@ -28602,6 +28667,7 @@ pub mod api {
                     pub bucket_id: ::core::primitive::u64,
                     pub provider: ::subxt::utils::AccountId32,
                     pub challenger: ::subxt::utils::AccountId32,
+                    pub agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub commitment: runtime_types::storage_primitives::Commitment,
                     pub target: runtime_types::storage_primitives::ChunkLocation,
                     pub deposit: ::core::primitive::u128,
@@ -28811,6 +28877,7 @@ pub mod api {
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct StorageAgreement {
+                    pub agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub owner: ::subxt::utils::AccountId32,
                     pub max_bytes: ::core::primitive::u64,
                     pub payment_locked: ::core::primitive::u128,
@@ -33044,6 +33111,17 @@ pub mod api {
                     pub items: ::subxt::alloc::vec::Vec<::subxt::utils::H256>,
                 }
             }
+            #[derive(
+                :: subxt :: ext :: scale_decode :: DecodeAsType,
+                :: subxt :: ext :: scale_encode :: EncodeAsType,
+                Clone,
+                Debug,
+                Eq,
+                PartialEq,
+            )]
+            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+            pub struct AgreementId(pub ::core::primitive::u32);
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,
                 :: subxt :: ext :: scale_encode :: EncodeAsType,

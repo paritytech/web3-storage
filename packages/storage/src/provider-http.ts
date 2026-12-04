@@ -209,6 +209,11 @@ export async function putInternalNode(
  * returns it from `/commit` and `/checkpoint-signature`.
  */
 export type ProviderCommit = {
+  /**
+   * Id of the provider's agreement on the bucket. `provider_signature` is
+   * over the commitment under this id; `challenge_offchain` takes both.
+   */
+  agreement_id: number;
   mmr_root: string;
   start_seq: number | string;
   leaf_count: number | string;
@@ -488,6 +493,8 @@ export async function uploadBlob(
 }
 
 export interface CommitResult {
+  /** Id of the provider's agreement that `providerSignature` is under. */
+  agreementId: number;
   mmrRoot: string;
   startSeq: bigint;
   /** Leaves in the bucket's MMR after the commit. */
@@ -519,6 +526,7 @@ export async function commitDataRoots(
     signal: opts.signal,
   });
   return {
+    agreementId: res.agreement_id,
     mmrRoot: res.mmr_root,
     startSeq: BigInt(res.start_seq),
     leafCount: BigInt(res.leaf_count),
@@ -528,6 +536,8 @@ export async function commitDataRoots(
 }
 
 export interface BucketCommitment {
+  /** Id of the provider's agreement that `providerSignature` is under. */
+  agreementId: number;
   mmrRoot: Uint8Array;
   startSeq: bigint;
   leafCount: bigint;
@@ -563,6 +573,7 @@ export async function getCommitment(
     throw err;
   }
   return {
+    agreementId: res.agreement_id,
     mmrRoot: hexToBytes(res.mmr_root),
     startSeq: BigInt(res.start_seq),
     leafCount: BigInt(res.leaf_count),

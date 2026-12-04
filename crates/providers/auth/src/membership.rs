@@ -11,7 +11,7 @@ use sp_core::crypto::AccountId32;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use storage_primitives::{BucketId, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, Role, Visibility};
 
 /// A bucket member and the role they hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,9 @@ pub enum AgreementRole {
 pub struct LocalBucketAgreement {
     /// Whether this node is a primary or a replica for the bucket.
     pub role: AgreementRole,
+    /// The agreement's id within the bucket. The node signs it into every
+    /// commitment for the bucket.
+    pub agreement_id: AgreementId,
     /// The agreement's quota, in bytes.
     pub max_bytes: u64,
     /// Anchor block where the agreement's paid term ends.
@@ -184,6 +187,7 @@ impl StaticMembershipResolver {
         Self::new(BucketAccess {
             local_agreement: Some(LocalBucketAgreement {
                 role: AgreementRole::Primary,
+                agreement_id: Default::default(),
                 max_bytes: u64::MAX,
                 expires_at: u32::MAX,
             }),
@@ -195,6 +199,7 @@ impl StaticMembershipResolver {
     pub fn with_serves_as_replica(mut self) -> Self {
         self.access.local_agreement = Some(LocalBucketAgreement {
             role: AgreementRole::Replica,
+            agreement_id: Default::default(),
             max_bytes: u64::MAX,
             expires_at: u32::MAX,
         });
@@ -205,6 +210,7 @@ impl StaticMembershipResolver {
     pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
         self.access.local_agreement = Some(LocalBucketAgreement {
             role: AgreementRole::Primary,
+            agreement_id: Default::default(),
             max_bytes,
             expires_at: u32::MAX,
         });

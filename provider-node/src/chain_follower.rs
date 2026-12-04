@@ -905,6 +905,7 @@ mod tests {
                 "StorageAgreementEstablished",
                 [
                     ("bucket_id", Value::u128(14)),
+                    ("agreement_id", Value::unnamed_composite([Value::u128(0)])),
                     ("provider", provider()),
                     ("owner", owner()),
                     (
@@ -926,6 +927,7 @@ mod tests {
                             ),
                         ]),
                     ),
+                    ("payment_locked", Value::u128(1024)),
                     ("expires_at", Value::u128(150)),
                 ],
             )),
