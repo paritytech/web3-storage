@@ -162,7 +162,8 @@ pub trait StorageBackend: Send + Sync {
     /// Ids of every locally-held bucket.
     fn bucket_ids(&self) -> Vec<BucketId>;
 
-    /// Totals across all buckets, read from the per-bucket counters.
+    /// Totals across all buckets: the sum of the per-bucket counters. Cheap
+    /// enough to call on every metrics scrape.
     fn stats(&self) -> StorageStats;
 
     /// Store a node under the hash the caller claims for it.

@@ -64,9 +64,7 @@ fn register_all(
     HttpMetrics::register(registry)
 }
 
-/// Storage backend totals, read from [`StorageBackend::stats`] at scrape time
-/// so they stay correct without instrumenting every write. Each scrape does one
-/// pass over the bucket rows.
+/// Storage backend totals, read from [`StorageBackend::stats`] at scrape time.
 struct StorageTotals {
     storage: Arc<dyn StorageBackend>,
     buckets: IntGauge,
