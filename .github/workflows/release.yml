@@ -386,3 +386,54 @@ jobs:
             --notes-file RELEASE_NOTES.md \
             release-assets/storage-provider-node-*.tar.gz \
             release-assets/storage-provider-node-*.tar.gz.sha256
+
+  deploy-provider-node:
+    name: Deploy provider node
+    runs-on: [self-hosted, linux, web3-storage]
+    if: github.event_name == 'push' && needs.release-kind.outputs.component == 'provider-node'
+    needs: [release-kind, publish-provider-node]
+    permissions: {}
+    concurrency:
+      group: deploy-provider-node
+      cancel-in-progress: false
+    steps:
+      - name: Download linux binary artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: provider-node-linux-amd64
+          path: dl
+
+      - name: Verify and extract
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PKG="storage-provider-node-${TAG}-x86_64-unknown-linux-gnu"
+          cd dl
+          sha256sum -c "${PKG}.tar.gz.sha256"
+          tar -xzf "${PKG}.tar.gz"
+          test -x "${PKG}/storage-provider-node"
+          echo "BIN=${PWD}/${PKG}/storage-provider-node" >> "$GITHUB_ENV"
+
+      - name: Install and restart
+        run: |
+          set -euo pipefail
+          mapfile -t UNITS < <(systemctl list-unit-files --state=enabled --no-legend --plain \
+            'storage-provider-node@*.service' | awk '{print $1}')
+          [ ${#UNITS[@]} -gt 0 ] || { echo "::error::no enabled storage-provider-node@ instances"; exit 1; }
+
+          for UNIT in "${UNITS[@]}"; do
+            echo "::group::${UNIT}"
+            TARGET=$(systemctl show -p ExecStart --value "$UNIT" | sed -n 's/.*path=\([^ ;]*\).*/\1/p')
+            [ -n "$TARGET" ] || { echo "::error::cannot read ExecStart path from $UNIT"; exit 1; }
+            sudo install -D -m 0755 "$BIN" "${TARGET}.new"
+            sudo mv -f "${TARGET}.new" "$TARGET"
+            sudo systemctl restart "$UNIT"
+            sleep 10
+            systemctl is-active --quiet "$UNIT" || { echo "::error::$UNIT not running"; journalctl -u "$UNIT" -n 30 --no-pager || true; exit 1; }
+            echo "::endgroup::"
+          done
+
+      - name: Clean workspace
+        if: always()
+        run: rm -rf dl
