@@ -20,7 +20,7 @@ import {
   deregisterProvider,
   completeDeregister,
 } from '@/state/provider.state'
-import type { TxStatus } from '@/state/provider.state'
+import type { ProviderInfo, TxStatus } from '@/state/provider.state'
 import { useSelectedAccount } from '@/state/wallet.state'
 import { useSelectedNetwork, useSelectedNetworkId } from '@/state/network.state'
 import { useChainInfo, useConnectionStatus, useAnchorBlock } from '@/state/chain.state'
@@ -456,11 +456,7 @@ function OverviewContent() {
             <div>
               <CardTitle>Storage Capacity</CardTitle>
               <CardDescription>
-                {providerInfo
-                  ? providerInfo.capacity > 0
-                    ? `${formatBytes(providerInfo.usedCapacity)} used of ${formatBytes(providerInfo.capacity)}`
-                    : `${formatBytes(providerInfo.usedCapacity)} committed (no capacity limit set)`
-                  : 'No capacity data'}
+                {providerInfo ? capacityText(providerInfo) : 'No capacity data'}
               </CardDescription>
             </div>
             <HardDrive className="h-5 w-5 text-gray-400" />
@@ -530,4 +526,10 @@ function OverviewContent() {
       <DangerZone />
     </div>
   )
+}
+
+function capacityText(info: ProviderInfo): string {
+  const limit = info.capacity > 0 ? ` of ${formatBytes(info.capacity)}` : ' (no capacity limit set)'
+  const stored = info.storedBytes !== undefined ? `, ${formatBytes(info.storedBytes)} stored` : ''
+  return `${formatBytes(info.committedBytes)} committed${limit}${stored}`
 }
