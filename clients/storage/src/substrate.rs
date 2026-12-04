@@ -11,7 +11,7 @@ use futures::StreamExt;
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::str::FromStr;
-use storage_primitives::{ChunkLocation, Commitment};
+use storage_primitives::{AgreementId, ChunkLocation, Commitment};
 use subxt::{OnlineClient, PolkadotConfig};
 
 /// Substrate client for chain interactions.
@@ -265,6 +265,7 @@ pub mod extrinsics {
     pub fn challenge_offchain(
         bucket_id: u64,
         provider: AccountId32,
+        agreement_id: AgreementId,
         commitment: Commitment,
         target: ChunkLocation,
         provider_signature: &sp_runtime::MultiSignature,
@@ -272,6 +273,7 @@ pub mod extrinsics {
         api::tx().storage_provider().challenge_offchain(
             bucket_id,
             convert::to_subxt_account(&provider),
+            agreement_id.into(),
             convert::commitment(&commitment),
             convert::chunk_location(&target),
             convert::multisig(provider_signature),
