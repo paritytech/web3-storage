@@ -105,37 +105,37 @@ pub(crate) async fn track_http_metrics(
 
     // Labels take bounded values only: the route template (never the raw
     // URI) and a fixed method set (clients can send any method name).
-    let route = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or("unmatched", MatchedPath::as_str)
-        .to_owned();
+    let matched = request.extensions().get::<MatchedPath>().cloned();
     let method = method_label(request.method());
 
     let started = Instant::now();
     let response = next.run(request).await;
 
+    let route = matched.as_ref().map_or("unmatched", MatchedPath::as_str);
     metrics
         .request_duration
-        .with_label_values(&[&route, method])
+        .with_label_values(&[route, method])
         .observe(started.elapsed().as_secs_f64());
     metrics
         .requests
-        .with_label_values(&[&route, method, response.status().as_str()])
+        .with_label_values(&[route, method, response.status().as_str()])
         .inc();
 
     response
 }
 
-/// The methods the router serves, plus `HEAD` and `OPTIONS` (CORS preflight).
-/// Extend this set when adding a route with another method.
+/// The standard method name, or `other` for an extension method.
 fn method_label(method: &Method) -> &'static str {
     match *method {
         Method::GET => "GET",
-        Method::PUT => "PUT",
-        Method::POST => "POST",
         Method::HEAD => "HEAD",
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        Method::DELETE => "DELETE",
+        Method::CONNECT => "CONNECT",
         Method::OPTIONS => "OPTIONS",
+        Method::TRACE => "TRACE",
+        Method::PATCH => "PATCH",
         _ => "other",
     }
 }
