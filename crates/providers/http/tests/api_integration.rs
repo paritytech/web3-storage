@@ -1924,7 +1924,8 @@ async fn test_chunk_proof_invalid_hex() {
 async fn metrics_record_requests_and_client_traffic() {
     use substrate_prometheus_endpoint::prometheus::{Registry, TextEncoder};
 
-    let registry = Registry::new();
+    // Prefixed as the node's registry is.
+    let registry = Registry::new_custom(Some("provider".into()), None).unwrap();
     let server = TestServer::start(|deps| {
         ProviderState::with_seed(deps, server::PROVIDER_SEED)
             .expect("//Alice is a valid SURI")

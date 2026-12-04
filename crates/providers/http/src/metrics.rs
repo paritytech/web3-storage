@@ -16,7 +16,8 @@ use substrate_prometheus_endpoint::{
     U64,
 };
 
-/// Request and client-traffic metrics of the HTTP API.
+/// Request and client-traffic metrics of the HTTP API. The names carry no
+/// binary prefix; the node's registry adds it.
 #[derive(Clone)]
 pub struct HttpMetrics {
     /// Completed requests by route, method, and status.
@@ -39,7 +40,7 @@ impl HttpMetrics {
             requests: register(
                 CounterVec::new(
                     Opts::new(
-                        "provider_http_requests_total",
+                        "http_requests_total",
                         "Completed HTTP requests by route, method, and status.",
                     ),
                     &["route", "method", "status"],
@@ -49,7 +50,7 @@ impl HttpMetrics {
             request_duration: register(
                 HistogramVec::new(
                     HistogramOpts::new(
-                        "provider_http_request_duration_seconds",
+                        "http_request_duration_seconds",
                         "HTTP request latency by route and method.",
                     )
                     .buckets(vec![
@@ -61,14 +62,14 @@ impl HttpMetrics {
             )?,
             upload_bytes: register(
                 Counter::new(
-                    "provider_http_upload_bytes_total",
+                    "http_upload_bytes_total",
                     "Chunk-tree node bytes accepted from clients.",
                 )?,
                 registry,
             )?,
             download_bytes: register(
                 Counter::new(
-                    "provider_http_download_bytes_total",
+                    "http_download_bytes_total",
                     "Chunk-tree node bytes served to clients.",
                 )?,
                 registry,

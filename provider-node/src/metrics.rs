@@ -3,8 +3,9 @@
 //! The node's Prometheus exporter.
 //!
 //! As on a Polkadot SDK node: one registry, served on its own listener (never
-//! the API router); components register their own metrics on it, and the node
-//! adds process and storage totals read at scrape time.
+//! the API router), that prefixes every metric name with `provider_`;
+//! components register their own metrics on it, and the node adds process and
+//! storage totals read at scrape time.
 
 use provider_http::HttpMetrics;
 use provider_storage::StorageBackend;
@@ -23,9 +24,10 @@ use substrate_prometheus_endpoint::{
 /// Register the node's metrics and serve them on `addr`. Returns the HTTP
 /// API's metrics, or `None` if registering failed.
 pub(crate) fn serve(addr: SocketAddr, storage: Arc<dyn StorageBackend>) -> Option<HttpMetrics> {
-    let registry = Registry::new();
-    let http = match register_all(&registry, storage) {
-        Ok(http) => http,
+    let registered = new_registry()
+        .and_then(|registry| register_all(&registry, storage).map(|http| (registry, http)));
+    let (registry, http) = match registered {
+        Ok(registered) => registered,
         Err(e) => {
             tracing::warn!("Failed to register Prometheus metrics ({e}); metrics disabled");
             return None;
@@ -39,6 +41,10 @@ pub(crate) fn serve(addr: SocketAddr, storage: Arc<dyn StorageBackend>) -> Optio
     Some(http)
 }
 
+fn new_registry() -> Result<Registry, PrometheusError> {
+    Registry::new_custom(Some("provider".into()), None)
+}
+
 fn register_all(
     registry: &Registry,
     storage: Arc<dyn StorageBackend>,
@@ -46,7 +52,7 @@ fn register_all(
     // Registered during startup, close enough to the process start.
     let started = register(
         Gauge::<F64>::new(
-            "provider_process_start_time_seconds",
+            "process_start_time_seconds",
             "Unix time the provider process started.",
         )?,
         registry,
@@ -72,12 +78,9 @@ impl StorageTotals {
     fn new(storage: Arc<dyn StorageBackend>) -> Result<Self, PrometheusError> {
         Ok(Self {
             storage,
-            buckets: IntGauge::new("provider_storage_buckets", "Buckets held.")?,
-            nodes: IntGauge::new("provider_storage_nodes", "Nodes held, each counted once.")?,
-            bytes: IntGauge::new(
-                "provider_storage_bytes",
-                "Node bytes charged against bucket quotas.",
-            )?,
+            buckets: IntGauge::new("storage_buckets", "Buckets held.")?,
+            nodes: IntGauge::new("storage_nodes", "Nodes held, each counted once.")?,
+            bytes: IntGauge::new("storage_bytes", "Node bytes charged against bucket quotas.")?,
         })
     }
 
@@ -114,7 +117,7 @@ mod tests {
     #[test]
     fn storage_totals_follow_the_backend_at_scrape_time() {
         let (storage, _dir) = provider_storage::temp_rocksdb();
-        let registry = Registry::new();
+        let registry = new_registry().unwrap();
         register_all(&registry, storage.clone()).unwrap();
         // Duplicate registration fails rather than panicking.
         assert!(register_all(&registry, storage.clone()).is_err());
