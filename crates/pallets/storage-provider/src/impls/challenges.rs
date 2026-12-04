@@ -98,6 +98,9 @@ impl<T: Config> Pallet<T> {
         commitment: Commitment,
         target: ChunkLocation,
     ) -> Result<ChallengeId<BlockNumberFor<T>>, DispatchError> {
+        // DRIFT-035: the design lets the challenged provider challenge itself; a private bucket's
+        // primary can be challenged only by bucket members; the authorized tier is a member or the
+        // owner of the challenged agreement. Proposal: change the code.
         ensure!(challenger != provider, Error::<T>::SelfChallenge);
         // A challenge on a leaf the commitment does not cover has no defense
         // and would resolve only by timeout slash.

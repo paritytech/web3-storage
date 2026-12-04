@@ -167,10 +167,15 @@ pub mod pallet {
         type RuntimeHoldReason: From<HoldReason>;
 
         /// Treasury account to receive burned payments.
+        // DRIFT-028: the design has the handlers `OnSlash` and `OnBurn` and the constant
+        // `BurnPremium`; `EndAction::Burn` is a unit variant that burns the whole payment and
+        // takes the premium from the caller. Proposal: change the code.
         type Treasury: Get<Self::AccountId>;
 
         /// Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes).
         /// Prevents providers from over-committing relative to their collateral.
+        // DRIFT-026: the design enforces no relation between stake and capacity ("Stake vs.
+        // capacity"). Proposal: remove this item and its two checks.
         #[pallet::constant]
         type MinStakePerByte: Get<BalanceOf<Self>>;
 
@@ -1072,6 +1077,9 @@ pub mod pallet {
 
         /// Lock more stake for the calling provider. Stake caps the bytes and
         /// capacity a provider may commit to.
+        // DRIFT-025: the design replaces this call with `set_stake` (raise or lower, stake locks,
+        // per-agreement stake snapshot, `ProviderStakeChanged`) and requires `stake >=
+        // MinProviderStake` at every redemption and extension. Proposal: implement.
         #[pallet::call_index(1)]
         #[pallet::weight(T::WeightInfo::add_stake())]
         pub fn add_stake(origin: OriginFor<T>, amount: BalanceOf<T>) -> DispatchResult {
@@ -1118,6 +1126,9 @@ pub mod pallet {
         /// The two-step flow closes the slashing race where a provider
         /// could withdraw stake between the end of their last agreement
         /// and the deadline of a challenge created against it.
+        // DRIFT-027: the design has one call that fails while `committed_bytes > 0` or
+        // `pending_challenges > 0` and then releases stake and deposit. No announcement period, no
+        // `complete_deregister` / `cancel_deregister`. Proposal: change the code.
         #[pallet::call_index(2)]
         #[pallet::weight(T::WeightInfo::deregister_provider())]
         pub fn deregister_provider(origin: OriginFor<T>) -> DispatchResult {
@@ -1595,6 +1606,8 @@ pub mod pallet {
         /// Fails with `AgreementHasPendingChallenge` while a challenge against
         /// this provider on this bucket is open: the agreement remains until
         /// every challenge on it resolves.
+        // DRIFT-041: the design has no early end in `end_agreement` and no `remove_slashed`;
+        // `RemovalReason` has only `Expired`. Proposal: remove from the code.
         #[pallet::call_index(15)]
         #[pallet::weight(T::WeightInfo::remove_slashed())]
         pub fn remove_slashed(
@@ -1703,6 +1716,8 @@ pub mod pallet {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
             EndAction::Burn { .. } => T::WeightInfo::end_agreement(1),
         })]
+        // DRIFT-041: the design has no early end in `end_agreement` and no `remove_slashed`;
+        // `RemovalReason` has only `Expired`. Proposal: remove from the code.
         pub fn end_agreement(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1760,6 +1775,8 @@ pub mod pallet {
         /// Provider only. Collect the escrow of an expired agreement once the
         /// owner's `SettlementTimeout` window has passed without settlement.
         /// Blocked while a challenge against the agreement is pending.
+        // DRIFT-019: the design makes this call permissionless with a `provider` argument and the
+        // event `AgreementExpiredClaimed`. Proposal: change the code.
         #[pallet::call_index(26)]
         #[pallet::weight(T::WeightInfo::claim_expired_agreement())]
         pub fn claim_expired_agreement(
@@ -1951,6 +1968,8 @@ pub mod pallet {
         ///
         /// This enables permissionless persistence for frozen buckets while protecting
         /// owners from unwanted price increases.
+        // DRIFT-040: the design makes this call owner-only and re-snapshots the stake; the code
+        // has no stake snapshot (DRIFT-025). Proposal: change the code (#505).
         #[pallet::call_index(27)]
         #[pallet::weight(T::WeightInfo::extend_agreement())]
         pub fn extend_agreement(
@@ -2114,6 +2133,9 @@ pub mod pallet {
         /// as the current snapshot, its end must be past the current end. A
         /// deletion moves the start forward and keeps the end, so with a later
         /// start the end must not be before the current end.
+        // DRIFT-032: the design takes `(u8 slot, Signature)` pairs bounded by `MaxPrimarySlots`,
+        // and rejects a repeated or out-of-range slot and, also in `extend_checkpoint`, a slot whose
+        // agreement expired. Proposal: change the code.
         #[pallet::call_index(30)]
         #[pallet::weight(T::WeightInfo::checkpoint())]
         pub fn checkpoint(
@@ -2303,6 +2325,9 @@ pub mod pallet {
         /// the provider committed to this data.
         ///
         /// Preferred for hot buckets where snapshots change frequently.
+        // DRIFT-036: the design adds `agreement_id` and rejects a target below the snapshot's end
+        // (`ChallengedLeafDeleted`, `LeafInSnapshot`). Proposal: change the code (#656, open,
+        // covers `agreement_id`).
         #[pallet::call_index(42)]
         #[pallet::weight(T::WeightInfo::challenge_off_chain())]
         pub fn challenge_offchain(
@@ -2577,6 +2602,9 @@ pub mod pallet {
                 50u8
             };
 
+            // DRIFT-037: the design reimburses the provider's actual response fee from the deposit
+            // (in full for the public, by the table fraction for authorized challengers) and
+            // returns the remaining deposit to the challenger. Proposal: change the code.
             let challenger_share =
                 Percent::from_percent(challenger_percent).mul_floor(challenge.deposit);
 
@@ -2626,6 +2654,11 @@ pub mod pallet {
         /// deposit is released in full. The provider's stats do not change.
         /// Fails with `ChallengeNotFound` once the challenge was answered,
         /// cancelled or resolved.
+        // DRIFT-023: no deadline check, so the challenger can also cancel an
+        // expired, unresolved challenge and the provider is not slashed. The
+        // design lists the cancel under the response window and slashes a
+        // provider with no proof by the deadline. Proposal: restrict to
+        // `anchor <= deadline`, or document the post-deadline cancel.
         #[pallet::call_index(44)]
         #[pallet::weight(T::WeightInfo::cancel_challenge())]
         pub fn cancel_challenge(
@@ -2701,6 +2734,10 @@ pub mod pallet {
         /// roots, the first one that is newer counts. Rate-limited by
         /// `min_sync_interval`. Fails with `AgreementExpired` once the anchor
         /// block reaches the agreement's `expires_at`.
+        // DRIFT-030: the design signs `CommitmentPayload { version, genesis_hash, bucket_id,
+        // agreement_id, commitment }` and `ReplicaSyncPayload { version, genesis_hash, bucket_id,
+        // agreement_id, roots }`; each agreement has a per-bucket `AgreementId`. Proposal: change
+        // the code (#656, open).
         #[pallet::call_index(50)]
         #[pallet::weight(T::WeightInfo::confirm_replica_sync())]
         pub fn confirm_replica_sync(

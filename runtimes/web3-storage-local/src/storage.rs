@@ -28,6 +28,9 @@ parameter_types! {
     // Reserved from the challenger when opening a challenge. 1 token at 12
     // decimals = floor on spam economics. Previously hardcoded `100u32`
     // (1e-10 of a token) which made challenge spam effectively free.
+    // DRIFT-046: the design's values table has `ChallengeDeposit` 10 * UNIT, `SettlementTimeout`
+    // 48 * RC_HOURS, `MaxMembers` 1000, `MaxPrimarySlots` 8 (replaces `MaxPrimaryProviders`). The
+    // same values are in the paseo runtime. Proposal: change the code.
     pub const ChallengeDeposit: Balance = UNIT;
     pub const SettlementTimeout: BlockNumber = 24 * RC_HOURS;
     pub const RequestTimeout: BlockNumber = 6 * RC_HOURS;

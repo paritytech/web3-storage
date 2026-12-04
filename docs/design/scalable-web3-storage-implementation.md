@@ -229,6 +229,10 @@ pub trait Config: frame_system::Config<RuntimeEvent: From<Event<Self>>> {
     /// The runtime's overarching hold reason.
     type RuntimeHoldReason: From<HoldReason>;
 
+    // DRIFT-028: the code has one `Config::Treasury` account for slashes and
+    // burns, no `OnSlash` / `OnBurn` / `BurnPremium`. `EndAction::Burn {
+    // burn_percent }` burns a part and takes no premium. `ProviderStats` has
+    // no `amount_burned`. Proposal: change the code.
     /// Receives slashed stake. The runtime decides the destination; on a
     /// Polkadot system parachain the convention is
     /// `pallet_accumulate_and_forward`, which forwards to the DAP on Asset Hub.
@@ -333,6 +337,10 @@ pub trait Config: frame_system::Config<RuntimeEvent: From<Event<Self>>> {
 Reference runtime values (see `runtimes/web3-storage-local/src/storage.rs`).
 All durations are in anchor (relay-chain) blocks — `RC_HOURS`, not the
 parachain `HOURS`:
+
+<!-- DRIFT-046: both runtimes differ: `MaxMembers` 100, `MaxPrimaryProviders` 5
+(design: `MaxPrimarySlots` 8), `ChallengeDeposit` UNIT, `SettlementTimeout` 24
+* RC_HOURS. Proposal: change the code. -->
 
 | Constant | Value |
 |---|---|
@@ -562,6 +570,14 @@ pub type Buckets<T: Config> = StorageMap<
     Bucket<T>,
 >;
 
+// DRIFT-031: the code stores members inline: `Bucket.members:
+// BoundedVec<Member, MaxMembers>` (`Member.account`), no `member_count` /
+// `admin_count`, `Buckets` is `#[pallet::unbounded]`. `MemberBuckets` is a
+// `StorageMap` to a `BoundedVec` bounded by `Config::MaxBucketsPerMember`;
+// `ProviderBuckets` does not exist. Any admin can delete a bucket that has
+// other members. The runtime API has no `bucket_members` / `member_buckets` /
+// `provider_buckets`, and `provider_agreements` scans all agreements. The
+// provider node reads `Buckets(bucket_id).members`. Proposal: change the code.
 /// Bucket members: bucket → account → `Member`. Every membership check is a
 /// point read of `(bucket_id, account)`. The `bucket_members` runtime API
 /// lists a bucket's members by prefix iteration. No call iterates over them.
@@ -944,6 +960,15 @@ pub struct ChallengeId<BlockNumber> {
     pub index: u16,
 }
 
+// DRIFT-034: the code's `Challenge` has no `agreement_id`, `kind` or
+// `virtual_liability` and reads the live agreement at response time. The
+// target is `ChunkLocation { leaf_index, chunk_index }`, not a sequence
+// number. Open challenges are counted in the maps `PendingChallenges` and
+// `PendingChallengesByBucket`, which block `end_agreement`,
+// `claim_expired_agreement` and `delete_bucket`. A challenge on a deleted
+// bucket has no resolution branch. `NextChallengeIndex` is removed only in
+// `resolve_expired_challenge`, and unconditionally. Proposal: change the code
+// (#656, open, covers `agreement_id`).
 pub struct Challenge<T: Config> {
     /// Bucket containing the challenged data
     pub bucket_id: BucketId,
@@ -1049,6 +1074,12 @@ pub type ProviderBuckets<T: Config> = StorageDoubleMap<
 
 ### Changeable Stake
 
+<!-- DRIFT-025: the code has only `add_stake` (increase only, event
+`ProviderStakeAdded`). No `set_stake`, `cur_until`, `higher_stake_lock`,
+`StorageAgreement.stake` snapshot, `ProviderStakeChanged`, `StakeStillLocked`
+or `StakeBelowMinimum`. The code checks `MinProviderStake` only at
+registration, not at redemption, extension or replacement. Proposal: implement. -->
+
 Stake is **not** grow-only. A provider may raise it any time, and lower it in a
 way that never weakens an agreement already struck: **each agreement snapshots
 the stake in force when it was created**, and a provider stays liable at that
@@ -1147,6 +1178,11 @@ slash is resolved. The challenge contains everything its resolution needs
 
 ### Stake vs. capacity
 
+<!-- DRIFT-026: the code enforces a stake-per-byte relation:
+`Config::MinStakePerByte`, `InsufficientStakeForCapacity` in
+`validate_settings`, `InsufficientStakeForBytes` in `ensure_can_commit_bytes`.
+Proposal: remove from the code. -->
+
 **The chain enforces no relation between stake and capacity.** `max_capacity` is
 self-declared and unverifiable, so it is advisory only (a "not accepting past
 here" hint). `committed_bytes` — the sum of `max_bytes` over agreements the
@@ -1157,6 +1193,12 @@ provider accepted — is verifiable, but a stake-per-byte constraint on it
 how loaded a provider is, and deregistration requires it to reach zero.
 
 ### Replacement agreements
+
+<!-- DRIFT-043: the code has no `create_replacement`, `PendingReplacement`,
+activation in `checkpoint` or `confirm_replica_sync`, `ReplacementPending`, or
+the events `ReplacementCreated` / `ReplacementActivated` /
+`ReplacementExpired`. Proposal: implement with the virtual providers
+(DRIFT-024). -->
 
 The owner-only path that ends an agreement early. Virtual providers only
 (`NotVirtual` otherwise): the base defines the mechanism; only the virtual-provider
@@ -1309,6 +1351,14 @@ read from `ProviderInfo` at redemption. Snapshotting some terms from the provide
 and carrying others in the quote would give two sources of truth for what an
 agreement was struck against; the version pin makes a single source sufficient.
 
+<!-- DRIFT-029: the code pins the price in the quote and has no provider version:
+`AgreementTerms.price_per_byte` and `ReplicaTerms.sync_price` exist,
+`AgreementTerms.provider` does not; `ProviderInfo.version`, `expected_version`
+and `ProviderVersionMismatch` do not exist; `top_up_agreement` and
+`extend_agreement` take `max_payment`; `POST /negotiate` takes and checks a
+price. The quote preimage has no genesis hash and the contexts are
+`primary-term-v1:` / `replica-term-v1:`. Proposal: change the code. -->
+
 The pin is the client's, and it is checked the same way everywhere. Every call
 that binds an owner to the provider's terms — `create_bucket_with_primary`,
 `add_primary_provider`, `add_replica_provider`, `extend_agreement`,
@@ -1375,6 +1425,17 @@ protocol can evolve without breaking existing signatures, and all include the
 chain's genesis hash in the preimage — "Chain binding" under
 `CommitmentPayload`):
 
+<!-- DRIFT-030: the code has no `AgreementId`, `Bucket.next_agreement_id` or
+`StorageAgreement.agreement_id`. `CommitmentPayload` is `{ version, bucket_id,
+commitment }` with `CURRENT_VERSION = 1`. `ReplicaSyncPayload` does not exist:
+`confirm_replica_sync` verifies one signature over `roots.encode()`, which
+names no bucket, agreement or chain, and takes no `provider` or
+`activate_replacement` argument. `StorageAgreementEstablished` /
+`ReplicaAgreementEstablished` lack `agreement_id` and `payment_locked`.
+`BucketId` is a `u64` alias. Proposal: change the code (#656, open, covers
+all but the `provider` / `activate_replacement` arguments and the `BucketId`
+newtype). -->
+
 - `CommitmentPayload { version, genesis_hash, bucket_id, agreement_id, commitment }` —
   what providers sign for `/commit`, `/delete`, `checkpoint`,
   `extend_checkpoint`, `challenge_offchain` and `extend_challenge`
@@ -1409,6 +1470,10 @@ the quote or one of these payloads takes a signature set, so the same call
 serves physical and virtual providers:
 
 ```rust
+// DRIFT-014: (cosmetic) the `Signature` alias in the sketches is not defined;
+// the code uses `sp_runtime::MultiSignature`, as "Provider Public Key &
+// Signature Type" states. Proposal: define the alias in this section or write
+// `MultiSignature`.
 /// Signatures on behalf of one provider.
 pub type ProviderSignatures<T> =
     BoundedVec<(T::AccountId, Signature), T::MaxPhysicalMembers>;
@@ -1712,6 +1777,14 @@ agreements, and watch challenges without submitting transactions. Defined in
 
 ```rust
 sp_api::decl_runtime_apis! {
+    // DRIFT-045: the code still has `can_accept_bytes`,
+    // `find_matching_providers`, `providers_with_capacity` and
+    // `challenge_candidates`. Its response types use `Vec<u8>` accounts,
+    // `u128` and `u32`; `BucketResponse` contains the member list;
+    // `ProviderInfoResponse` has no `version` or `locked_stake`. This listing
+    // omits `current_anchor_block` and `anchor_block_time_millis`, which the
+    // code has and "Anchor clock" refers to. Proposal: change the code; add
+    // the two anchor methods to this listing.
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -1852,6 +1925,11 @@ impl<T: Config> Pallet<T> {
         new_stake: BalanceOf<T>,
     ) -> DispatchResult;
 
+    // DRIFT-027: the code deregisters in two steps: `deregister_provider`
+    // announces, then `complete_deregister` or `cancel_deregister`;
+    // `ProviderInfo.deregister_at`, `Config::DeregisterAnnouncementPeriod`,
+    // events `DeregisterAnnounced` / `DeregisterCancelled`. Proposal: change
+    // the code to the one call.
     /// Deregister and withdraw stake.
     ///
     /// A provider offboards by not accepting new agreements/extensions and
@@ -2032,6 +2110,10 @@ impl<T: Config> Pallet<T> {
         visibility: Visibility,
     ) -> DispatchResult;
 
+    // DRIFT-044: the code has no `OwnsPrimaryAgreement` or `NewOwnerNotAdmin`:
+    // an admin that owns a primary agreement can demote or remove itself, and
+    // `transfer_agreement_ownership` accepts a non-admin owner for a primary
+    // agreement. Proposal: change the code.
     /// Add or update a member's role (admin only).
     /// 
     /// Admins cannot demote other admins - they can only:
@@ -2328,6 +2410,10 @@ impl<T: Config> Pallet<T> {
         expected_version: u32,
     ) -> DispatchResult;
 
+    // DRIFT-040: in the code anyone can extend when the provider's price
+    // and, for a replica, its sync price are not above the stored values;
+    // the design re-snapshots the stake, the code has no stake snapshot
+    // (DRIFT-025). Proposal: change the code (#505).
     /// Extend agreement duration (**owner only**).
     /// Only while the agreement is live — an expired one settles via
     /// `end_agreement` / `claim_expired_agreement`, never here.
@@ -2444,6 +2530,10 @@ impl<T: Config> Pallet<T> {
         new_owner: T::AccountId,
     ) -> DispatchResult;
 
+    // DRIFT-041: the code lets an admin end a live primary agreement in
+    // `end_agreement` and has `remove_slashed` (`SlashedProviderRemoved`,
+    // `ProviderNotSlashed`); `RemovalReason` has `Slashed` and
+    // `AdminTerminated`. Proposal: remove from the code.
     /// End agreement with pay/burn decision.
     /// 
     /// **After expiry:** Owner can call within T::SettlementTimeout (48h) to
@@ -2486,6 +2576,10 @@ impl<T: Config> Pallet<T> {
         action: EndAction,
     ) -> DispatchResult;
 
+    // DRIFT-019: the code has no `AgreementExpiredClaimed` event.
+    // `claim_expired_agreement` takes no `provider` argument, only the
+    // provider can call it, and it emits `AgreementEnded` and
+    // `PrimaryProviderRemoved`. Proposal: change the code.
     /// Settle an expired agreement with payment to the provider (anyone can
     /// call).
     /// Can only be called after agreement expired + T::SettlementTimeout
@@ -2511,6 +2605,8 @@ impl<T: Config> Pallet<T> {
         provider: T::AccountId,
     ) -> DispatchResult;
 
+    // DRIFT-042: the code has no `refund_agreement`, `AgreementRefunded` or
+    // `ProviderStats.agreements_refunded`. Proposal: implement.
     /// Give the agreement's remaining payment back to its owner (**provider
     /// only**).
     ///
@@ -2539,6 +2635,13 @@ impl<T: Config> Pallet<T> {
     // Checkpoints
     // ─────────────────────────────────────────────────────────────
 
+    // DRIFT-033: the code accepts any commitment for which
+    // `Commitment::moves_forward_from` holds: it rejects an identical
+    // commitment, accepts a later `start_seq` from a Writer, takes no
+    // consistency proof (`MmrConsistencyProof` does not exist), checks nothing
+    // when the bucket has no snapshot, does not check the empty root, and
+    // saturates `start_seq + leaf_count`. `leaf_count` is a plain `u64` (no
+    // `LeafCount` cap). Proposal: change the code.
     /// Submit a new checkpoint with provider signatures (writers/admin only;
     /// admin for a deletion or an activation).
     /// 
@@ -2626,6 +2729,14 @@ impl<T: Config> Pallet<T> {
     /// A commitment with `leaf_count` above 2^48 does not decode (`LeafCount`).
     /// For frozen buckets: start_seq must equal frozen_start_seq (append only;
     /// `SnapshotViolatesFrozen` otherwise).
+    // DRIFT-032: the code takes `(AccountId, MultiSignature)` pairs bounded by
+    // `MaxPrimaryProviders` and counts a repeated signer once. No slot
+    // indices, no `MaxPrimarySlots`, no `InvalidSlot` / `DuplicateSlot` /
+    // `ConflictingSigners`, no pending slots, and no expiry check on the
+    // signer's agreement in `checkpoint` or `extend_checkpoint`.
+    // `set_min_providers` accepts up to `primary_providers.len()`.
+    // `freeze_bucket` counts signers whose agreement expired. Proposal: change
+    // the code.
     pub fn checkpoint(
         origin: OriginFor<T>,
         bucket_id: BucketId,
@@ -2713,6 +2824,11 @@ impl<T: Config> Pallet<T> {
     // the ones slashed).
     //
     // **Who may challenge, and at what cost (all three modes):**
+    // DRIFT-035: the code rejects a challenge by the challenged provider
+    // (`SelfChallenge`). `is_authorized_for_private` also accepts the owner of
+    // any primary agreement on the bucket, and `is_authorized` accepts the
+    // owner of any agreement on the bucket through an unbounded `iter_prefix`.
+    // Proposal: change the code.
     // Any signed account may challenge, including the challenged provider and
     // the members of a challenged virtual provider. One exception: on a
     // `Private` bucket, challenging a provider whose agreement role is
@@ -2814,6 +2930,11 @@ impl<T: Config> Pallet<T> {
     /// bit in the snapshot, first add its signature over the snapshot's
     /// `CommitmentPayload` with `extend_checkpoint`.
     /// A commitment with `leaf_count` above 2^48 does not decode (`LeafCount`).
+    // DRIFT-036: the code takes no `agreement_id` (a signature from an ended
+    // agreement of the same provider is accepted), takes one signature, and
+    // does not reject a target inside or before the snapshot's range
+    // (`LeafInSnapshot`, `ChallengedLeafDeleted`). Proposal: change the code
+    // (#656, open, covers `agreement_id`).
     pub fn challenge_offchain(
         origin: OriginFor<T>,
         bucket_id: BucketId,
@@ -3046,6 +3167,12 @@ pub enum ChallengeResponse<T: Config> {
     ChunkOutOfRange {
         mmr_proof: MmrProof,
     },
+    // DRIFT-038: in the code `Deleted` contains `{ new_mmr_root,
+    // new_start_seq, admin, admin_signature }` and is verified against the
+    // admin signature, not against the on-chain snapshot. `Superseded` is
+    // accepted for a checkpoint challenge and compares only `mmr_root`.
+    // `Proof` has no chunk length check and `chunk_proof` is an unbounded
+    // `Vec<H256>`. Proposal: change the code.
     /// Data was deleted: the current snapshot's `start_seq` is past the
     /// challenged leaf. Only an admin's checkpoint raises `start_seq`
     /// (`checkpoint`), so the chain checks this from state; no evidence needed.
@@ -3361,6 +3488,19 @@ If a node exists, skip its subtree. Upload missing nodes bottom-up.
 After uploading, the client names a commitment, `base`, and requests the
 provider to append data roots to it.
 
+<!-- DRIFT-048: the code's `/commit` takes `{ bucket_id, data_roots }`, appends to
+the provider's one MMR per bucket and returns `mmr_root`, `start_seq`,
+`leaf_count`, `leaf_indices` and one `provider_signature`. No `base`,
+`agreement_id` or `leaf_version`, no forks, `root_not_found` is 404. `/commit`
+writes `LEAF_VERSION` into every leaf, does not check the `leaf_versions` that
+`GET /info` lists and has no `unsupported_leaf_version` error. The client
+submits the commitment the providers return and does not compute or verify it.
+`/commitment`, `/checkpoint-signature` and `/delete` take no `agreement_id`, so
+a replica node or a node with an expired agreement returns a signed
+`CommitmentPayload`. Signing endpoints return one signature string, not
+`provider_signatures`. `PUT /node` requires the hash in the request and checks
+the canonical tree at commit, not at upload. Proposal: change the code. -->
+
 ```
 Commit
 ──────
@@ -3544,6 +3684,20 @@ Response:
 ```
 
 ### Other Endpoints
+
+<!-- DRIFT-050: the code's `/delete` takes `{ bucket_id, new_start_seq }`, removes
+the leaves below it from the local MMR and keeps the sequence numbers of the
+rest. The bound is the local state, not the on-chain snapshot, and there is no
+frozen-bucket check. Proposal: change the code. -->
+
+<!-- DRIFT-051: smaller differences in the provider node: `GET /info` also
+returns `provider_id`, `provider_registration_info` and `readiness`;
+`GET /chunk_proof` also returns `chunk_data` and uses `404 not_found`;
+`/replica/sync_status` returns `last_sync_block`, always null; error fields are
+nested under `details` and a stale timestamp returns `401 auth_required`; the
+auth message has no genesis hash; a request signed by the node's own account
+passes every Reader check; the client takes the chunk count from the response's
+`chunk_count`. Proposal: change the code. -->
 
 ```
 Provider Info
@@ -3950,6 +4104,14 @@ requests when syncing many nodes.
 
 **Top-down sync algorithm:**
 
+<!-- DRIFT-049: the code's replica requests the source's current peaks, does not
+verify them against the on-chain commitment, fetches chunk-tree nodes with `GET
+/node`, and does not fetch MMR nodes or leaves. It uses primaries first for
+every bucket. `GET /mmr_peaks` takes only `bucket_id`; `POST /fetch_mmr_nodes`
+does not exist; `GET /mmr_proof` requires `start_seq` and `leaf_count`;
+`/checkpoint-signature` returns no `consistency_proof`. Proposal: change the
+code. -->
+
 ```
 1. Query chain for bucket's current snapshot (mmr_root, start_seq, leaf_count)
    Also note historical_roots for fallback positions
@@ -4148,6 +4310,12 @@ Every hash in the chunk tree and the MMR is `blake2_256` over a one-byte
 prefix and the payload. Each hash kind has its own prefix, so the bytes of
 one kind never verify as another kind. Integers in a preimage are `u64`
 little-endian.
+
+<!-- DRIFT-047: the code has three prefixes: `0x00` for chunks and MMR leaves,
+`0x01` for chunk-tree nodes and MMR nodes, `0x02` for the peak bag. The root is
+`bag_peaks(peaks)` and does not bind `start_seq` or `leaf_count`; the empty
+root is `H256::zero()`. `MmrLeaf` still has `total_size`. `MmrProof.items` is
+an unbounded `Vec<H256>`. Proposal: change the code. -->
 
 | Prefix | Preimage | Hashes | Function |
 |---|---|---|---|
@@ -4386,6 +4554,10 @@ chooses, and its root binds no leaf count.
 - **Monetary exposure is bounded to chosen counterparties**: a provider is made to bear cost only for accounts it accepted agreements with (or the admin added)—it controls that risk by vetting whom it signs with.
 - **Off-chain resolution preferred**: answering on-chain means posting the data as a transaction—far costlier than serving the same bytes off-chain (the bandwidth is spent either way)—plus in-window hassle and reputation damage, even when the fee is reimbursed. So the provider serves directly.
 
+<!-- DRIFT-037: the code pays the provider a percentage of the whole
+`ChallengeDeposit` and never reads the response fee; a public challenger always
+loses the whole deposit. Proposal: change the code. -->
+
 > **Note on the deposit/fee mechanic.** The deposit is sized to the *transaction cost* of the provider's response, not a slice of stake. A simple implementation: the provider pays the response fee from its account when it submits the proof, and the challenge-resolution logic refunds that fee out of the locked deposit (in full for public challengers, or the table fraction for authorized ones), returning any remainder to the challenger. No stake movement occurs on a valid response—stake is only ever touched by the slash in 3f.
 
 ### Verification
@@ -4506,6 +4678,9 @@ dominated by length. Without a check both would be included and both charged:
 transaction validity does not consult pallet state, and a dispatch that fails
 still pays. A runtime `TransactionExtension` (the `CheckNonce` pattern) handles
 both:
+
+<!-- DRIFT-039: the code's extension validates only `respond_to_challenge`;
+`confirm_replica_sync` passes unchanged. Proposal: implement. -->
 
 - `respond_to_challenge { challenge_id, .. }`: `validate` fails with `Stale` if
   the challenge does not exist or the anchor block is past its deadline, and

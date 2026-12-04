@@ -79,6 +79,8 @@ where
         _inherited_implication: &impl Encode,
         _source: TransactionSource,
     ) -> ValidateResult<Self::Val, RuntimeCallOf<T>> {
+        // DRIFT-039: the design also validates `confirm_replica_sync` here (`Stale`, `BadSigner`,
+        // `provides: [(bucket_id, provider)]`). Proposal: implement.
         let Some(Call::respond_to_challenge { challenge_id, .. }) = call.is_sub_type() else {
             return Ok((ValidTransaction::default(), (), origin));
         };
