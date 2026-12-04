@@ -262,7 +262,7 @@ health:
 
 # Storage totals of the local provider node, from its Prometheus metrics
 stats:
-    curl -s "http://127.0.0.1:${PROMETHEUS_PORT:-9620}/metrics" | grep '^provider_storage_'
+    curl -sf "http://127.0.0.1:${PROMETHEUS_PORT:-9620}/metrics" | grep '^provider_storage_'
 
 # Generate chain spec
 generate-chain-spec: build-runtime

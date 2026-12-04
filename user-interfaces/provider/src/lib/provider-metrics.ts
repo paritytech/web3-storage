@@ -11,6 +11,9 @@
  */
 export const PROVIDER_METRICS_URL: string = import.meta.env.VITE_PROVIDER_METRICS_URL ?? ''
 
+/** The dashboard polls the chain together with the metrics; a slow node must not hold back the chain data. */
+const FETCH_TIMEOUT_MS = 3000
+
 /**
  * The integer value of an unlabelled sample in a Prometheus text exposition,
  * or `undefined` if the sample is missing or not an integer.
@@ -26,7 +29,7 @@ export function readGauge(text: string, name: string): bigint | undefined {
 /** Node bytes the provider stores, or `undefined` if the metrics are unavailable. */
 export async function fetchStoredBytes(metricsUrl: string): Promise<bigint | undefined> {
   try {
-    const res = await fetch(metricsUrl)
+    const res = await fetch(metricsUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     return res.ok ? readGauge(await res.text(), 'provider_storage_bytes') : undefined
   } catch {
     return undefined

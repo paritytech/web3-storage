@@ -53,4 +53,21 @@ describe('fetchStoredBytes', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
     expect(await fetchStoredBytes('/provider-metrics')).toBeUndefined()
   })
+
+  it('gives up on a node that does not answer', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+          }),
+      ),
+    )
+    const stored = fetchStoredBytes('/provider-metrics')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await stored).toBeUndefined()
+    vi.useRealTimers()
+  })
 })
