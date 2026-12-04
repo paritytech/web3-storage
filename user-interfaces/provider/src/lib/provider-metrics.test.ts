@@ -18,6 +18,11 @@ describe('readGauge', () => {
     expect(readGauge(SCRAPE, 'provider_storage_bytes_extra')).toBe(7n)
   })
 
+  it('accepts any whitespace between name and value', () => {
+    expect(readGauge('provider_storage_bytes \t 42', 'provider_storage_bytes')).toBe(42n)
+    expect(readGauge('provider_storage_bytes ', 'provider_storage_bytes')).toBeUndefined()
+  })
+
   it('returns undefined for a missing metric', () => {
     expect(readGauge(SCRAPE, 'provider_storage_nodes')).toBeUndefined()
     expect(readGauge('', 'provider_storage_bytes')).toBeUndefined()
