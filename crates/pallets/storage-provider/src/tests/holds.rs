@@ -294,7 +294,7 @@ fn remove_slashed_releases_the_replica_escrow_and_sync_balance() {
 }
 
 #[test]
-fn extend_after_top_up_cannot_settle_more_than_the_escrow() {
+fn extend_after_top_up_keeps_other_agreements_escrow() {
     new_test_ext().execute_with(|| {
         // Owner 1's two escrows share one AgreementPayment hold.
         priced_provider(2, 200);
@@ -307,6 +307,8 @@ fn extend_after_top_up_cannot_settle_more_than_the_escrow() {
 
         // The top-up payment covers blocks 60..100. The extension below pays
         // the provider a share of payment_locked computed over blocks 0..100.
+        // A top-up of 3 bytes makes `payment_locked × 99 / 100` a non-integer,
+        // so the test also checks that the share rounds down.
         run_to_block(60);
         assert_ok!(StorageProvider::top_up_agreement(
             RuntimeOrigin::signed(1),
