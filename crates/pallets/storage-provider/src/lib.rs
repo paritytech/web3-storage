@@ -73,13 +73,10 @@ pub mod pallet {
     pub use frame_system::pallet_prelude::BlockNumberFor as SystemBlockNumberFor;
     use frame_system::pallet_prelude::*;
     use sp_core::H256;
+    use sp_runtime::traits::{CheckedAdd, Saturating, Zero};
+    use sp_runtime::Percent;
     #[cfg(feature = "try-runtime")]
     use sp_runtime::TryRuntimeError;
-    use sp_runtime::{
-        helpers_128bit::multiply_by_rational_with_rounding,
-        traits::{CheckedAdd, SaturatedConversion, Saturating, Zero},
-        Percent, Rounding,
-    };
     use storage_primitives::{
         BucketId, ChunkLocation, Commitment, CommitmentPayload, EndAction, Role, Visibility,
     };
@@ -2031,23 +2028,7 @@ pub mod pallet {
                         Error::<T>::DurationTooLong
                     );
 
-                    // The elapsed part of the term `[started_at, expires_at)`
-                    // is paid by its share of the blocks: after an earlier
-                    // extension `payment_locked` covers blocks paid at more
-                    // than one price. The payment never exceeds
-                    // `payment_locked`. A top-up pays for the blocks after it
-                    // only and keeps `started_at`, so this share then includes
-                    // part of the top-up payment for earlier blocks.
-                    let term = agreement.expires_at.saturating_sub(agreement.started_at);
-                    let elapsed = anchor_block.saturating_sub(agreement.started_at);
-                    let elapsed_payment: BalanceOf<T> = multiply_by_rational_with_rounding(
-                        agreement.payment_locked.saturated_into(),
-                        elapsed.saturated_into(),
-                        term.saturated_into(),
-                        Rounding::Down,
-                    )
-                    .ok_or(Error::<T>::ArithmeticOverflow)?
-                    .saturated_into();
+                    let elapsed_payment = Self::elapsed_payment(agreement, anchor_block)?;
 
                     // Pay the provider for the elapsed period straight out of
                     // escrow — one atomic move, never briefly spendable.
