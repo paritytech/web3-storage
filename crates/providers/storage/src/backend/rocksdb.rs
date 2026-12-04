@@ -10,7 +10,8 @@
 use super::types::{NodeKind, RefcountEntry, FORMAT_VERSION};
 use super::{
     canonical_size, BucketInfo, BucketState, ChunkTreeNode, CommitOutcome, DeletionReceipt,
-    EraseOutcome, NodeShape, PrunedRange, PrunedRangeInfo, StorageBackend, StorageStats,
+    EraseOutcome, NodeShape, PrunedRange, PrunedRangeInfo, StatsTotals, StorageBackend,
+    StorageStats,
 };
 use crate::error::Error;
 use codec::{DecodeAll, Encode};
@@ -21,7 +22,6 @@ use rocksdb::{
 use sp_core::H256;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use storage_primitives::{
     mmr::{self, MmrLeaf},
@@ -67,54 +67,9 @@ const BUCKET_LOCK_TIMEOUT_MS: i64 = 30_000;
 pub struct DiskStorage {
     db: Arc<TransactionDB>,
     max_tree_walk_visits: u64,
-    totals: Totals,
-}
-
-/// The sum of the per-bucket counters, kept in memory so that
-/// [`DiskStorage::stats`] reads no storage. `open` sums the bucket rows once;
-/// each transaction that changes a bucket's counters, or adds or removes a
-/// bucket row, applies the same change here after it commits.
-///
-/// Two transactions on one bucket can apply their changes in either order
-/// after they commit, so a total can go below zero for a moment. The
-/// arithmetic wraps, so the order does not change the result, and `get`
-/// reports a negative value as zero.
-#[derive(Default)]
-struct Totals {
-    buckets: AtomicU64,
-    nodes: AtomicU64,
-    bytes: AtomicU64,
-}
-
-impl Totals {
-    fn add(&self, buckets: u64, nodes: u64, bytes: u64) {
-        self.buckets.fetch_add(buckets, Ordering::Relaxed);
-        self.nodes.fetch_add(nodes, Ordering::Relaxed);
-        self.bytes.fetch_add(bytes, Ordering::Relaxed);
-    }
-
-    fn sub(&self, buckets: u64, nodes: u64, bytes: u64) {
-        self.buckets.fetch_sub(buckets, Ordering::Relaxed);
-        self.nodes.fetch_sub(nodes, Ordering::Relaxed);
-        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
-    }
-
-    fn get(&self) -> StorageStats {
-        // A wrapped value above i64::MAX is a total below zero.
-        let read = |total: &AtomicU64| {
-            let value = total.load(Ordering::Relaxed);
-            if value > i64::MAX as u64 {
-                0
-            } else {
-                value
-            }
-        };
-        StorageStats {
-            buckets: read(&self.buckets),
-            nodes: read(&self.nodes),
-            bytes: read(&self.bytes),
-        }
-    }
+    /// The sum of the bucket rows' counters: summed by `open`, then changed
+    /// by each write after it commits.
+    totals: StatsTotals,
 }
 
 impl StorageStats {
@@ -190,7 +145,7 @@ impl DiskStorage {
         let storage = Self {
             db: Arc::new(db),
             max_tree_walk_visits: super::MAX_TREE_WALK_VISITS,
-            totals: Totals::default(),
+            totals: StatsTotals::default(),
         };
         let StorageStats {
             buckets,
@@ -446,7 +401,7 @@ impl DiskStorage {
         self.iter_buckets(|bucket_id, _| bucket_id)
     }
 
-    /// Totals across all buckets, from memory: no storage read.
+    /// Totals across all buckets, read from memory.
     pub fn stats(&self) -> StorageStats {
         self.totals.get()
     }
@@ -1833,18 +1788,6 @@ mod tests {
         drop(storage);
         let storage = DiskStorage::open(dir.path(), None).unwrap();
         assert_eq!(storage.stats(), stats);
-    }
-
-    #[test]
-    fn totals_do_not_depend_on_the_order_changes_arrive_in() {
-        // A bucket is created, stores a node and is condemned, and the three
-        // changes arrive in reverse order.
-        let totals = Totals::default();
-        totals.sub(1, 1, 16);
-        assert_eq!(totals.get(), StorageStats::default(), "below zero reads 0");
-        totals.add(0, 1, 16);
-        totals.add(1, 0, 0);
-        assert_eq!(totals.get(), StorageStats::default());
     }
 
     #[test]

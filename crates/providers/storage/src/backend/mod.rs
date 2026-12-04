@@ -15,6 +15,7 @@ use crate::error::Error;
 use sp_core::H256;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use storage_primitives::{merkle_root, BucketId, Commitment, DEFAULT_CHUNK_SIZE};
 
@@ -122,6 +123,49 @@ pub struct StorageStats {
     pub nodes: u64,
     /// Bytes of node data charged against bucket quotas.
     pub bytes: u64,
+}
+
+/// [`StorageStats`] kept in memory, so that a backend's `stats` reads no
+/// storage. The backend sets the totals when it opens and applies each change
+/// after the write commits. Two writes may apply their changes in either
+/// order: the arithmetic wraps, so the result is the same, and a total below
+/// zero reads as 0.
+#[derive(Default)]
+pub(crate) struct StatsTotals {
+    buckets: AtomicU64,
+    nodes: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl StatsTotals {
+    pub(crate) fn add(&self, buckets: u64, nodes: u64, bytes: u64) {
+        self.buckets.fetch_add(buckets, Ordering::Relaxed);
+        self.nodes.fetch_add(nodes, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn sub(&self, buckets: u64, nodes: u64, bytes: u64) {
+        self.buckets.fetch_sub(buckets, Ordering::Relaxed);
+        self.nodes.fetch_sub(nodes, Ordering::Relaxed);
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn get(&self) -> StorageStats {
+        // A wrapped value above i64::MAX is a total below zero.
+        let read = |total: &AtomicU64| {
+            let value = total.load(Ordering::Relaxed);
+            if value > i64::MAX as u64 {
+                0
+            } else {
+                value
+            }
+        };
+        StorageStats {
+            buckets: read(&self.buckets),
+            nodes: read(&self.nodes),
+            bytes: read(&self.bytes),
+        }
+    }
 }
 
 /// View of one pruned-but-not-yet-erased leaf range (the GC work queue).
@@ -664,6 +708,18 @@ mod tests {
     use super::*;
     use storage_primitives::{build_merkle_proofs, hash_leaf, verify_merkle_proof};
     use tempfile::TempDir;
+
+    #[test]
+    fn totals_do_not_depend_on_the_order_changes_arrive_in() {
+        // A bucket is created, stores a node and is condemned, and the three
+        // changes arrive in reverse order.
+        let totals = StatsTotals::default();
+        totals.sub(1, 1, 16);
+        assert_eq!(totals.get(), StorageStats::default(), "below zero reads 0");
+        totals.add(0, 1, 16);
+        totals.add(1, 0, 0);
+        assert_eq!(totals.get(), StorageStats::default());
+    }
 
     /// A database with bucket 1 of `quota` bytes that stores `chunks`, and the
     /// chunk hashes.
