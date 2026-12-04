@@ -403,7 +403,8 @@ pub mod pallet {
         /// ("0x..."); must fit `T::MaxMultiaddrLength`.
         #[serde(with = "sp_core::bytes")]
         pub multiaddr: Vec<u8>,
-        /// Raw public key bytes (32, 33 or 64), hex-encoded in JSON.
+        /// Raw public key bytes, hex-encoded in JSON; the lengths
+        /// `register_provider` accepts.
         #[serde(with = "sp_core::bytes")]
         pub public_key: Vec<u8>,
         /// Stake to hold; must be at least `T::MinProviderStake`.
