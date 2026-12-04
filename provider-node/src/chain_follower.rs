@@ -374,6 +374,7 @@ mod tests {
                 agreements_extended: 0,
                 agreements_not_extended: 0,
                 agreements_burned: 0,
+                amount_burned: 0,
                 total_bytes_committed: 500,
                 challenges_received_authorized: 2,
                 challenges_received_public: 0,
