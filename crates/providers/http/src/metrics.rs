@@ -5,73 +5,75 @@
 use crate::ProviderState;
 use axum::{
     extract::{MatchedPath, Request, State},
+    http::Method,
     middleware::Next,
     response::Response,
 };
-use prometheus::{
-    HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge, Opts, Registry,
-};
 use std::sync::Arc;
 use std::time::Instant;
+use substrate_prometheus_endpoint::{
+    register, Counter, CounterVec, HistogramOpts, HistogramVec, Opts, PrometheusError, Registry,
+    U64,
+};
 
 /// Request and client-traffic metrics of the HTTP API.
 #[derive(Clone)]
 pub struct HttpMetrics {
-    /// Completed requests by matched route, method, and status.
-    requests: IntCounterVec,
-    /// Request latency by matched route.
+    /// Completed requests by route, method, and status.
+    requests: CounterVec<U64>,
+    /// Request latency by route and method.
     request_duration: HistogramVec,
-    /// Requests currently being served.
-    in_flight: IntGauge,
     /// Chunk-tree node bytes accepted by `PUT /node`.
     ///
     /// TODO: give replica sync its own traffic metrics (peer pulls, and the
     /// `/fetch_nodes` it serves), kept apart from these client counters.
-    upload_bytes: IntCounter,
+    upload_bytes: Counter<U64>,
     /// Chunk-tree node bytes served by `GET /node` and `GET /read`.
-    download_bytes: IntCounter,
+    download_bytes: Counter<U64>,
 }
 
 impl HttpMetrics {
-    /// Register every family on `registry`.
-    pub fn register(registry: &Registry) -> Result<Self, prometheus::Error> {
-        let metrics = Self {
-            requests: IntCounterVec::new(
-                Opts::new(
-                    "provider_http_requests_total",
-                    "Completed HTTP requests by matched route, method, and status.",
-                ),
-                &["route", "method", "status"],
+    /// Register every metric on `registry`.
+    pub fn register(registry: &Registry) -> Result<Self, PrometheusError> {
+        Ok(Self {
+            requests: register(
+                CounterVec::new(
+                    Opts::new(
+                        "provider_http_requests_total",
+                        "Completed HTTP requests by route, method, and status.",
+                    ),
+                    &["route", "method", "status"],
+                )?,
+                registry,
             )?,
-            request_duration: HistogramVec::new(
-                HistogramOpts::new(
-                    "provider_http_request_duration_seconds",
-                    "HTTP request latency by matched route.",
-                )
-                .buckets(vec![
-                    0.005, 0.02, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0,
-                ]),
-                &["route"],
+            request_duration: register(
+                HistogramVec::new(
+                    HistogramOpts::new(
+                        "provider_http_request_duration_seconds",
+                        "HTTP request latency by route and method.",
+                    )
+                    .buckets(vec![
+                        0.005, 0.02, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0,
+                    ]),
+                    &["route", "method"],
+                )?,
+                registry,
             )?,
-            in_flight: IntGauge::new(
-                "provider_http_requests_in_flight",
-                "HTTP requests currently being served.",
+            upload_bytes: register(
+                Counter::new(
+                    "provider_http_upload_bytes_total",
+                    "Chunk-tree node bytes accepted from clients.",
+                )?,
+                registry,
             )?,
-            upload_bytes: IntCounter::new(
-                "provider_http_upload_bytes_total",
-                "Chunk-tree node bytes accepted from clients.",
+            download_bytes: register(
+                Counter::new(
+                    "provider_http_download_bytes_total",
+                    "Chunk-tree node bytes served to clients.",
+                )?,
+                registry,
             )?,
-            download_bytes: IntCounter::new(
-                "provider_http_download_bytes_total",
-                "Chunk-tree node bytes served to clients.",
-            )?,
-        };
-        registry.register(Box::new(metrics.requests.clone()))?;
-        registry.register(Box::new(metrics.request_duration.clone()))?;
-        registry.register(Box::new(metrics.in_flight.clone()))?;
-        registry.register(Box::new(metrics.upload_bytes.clone()))?;
-        registry.register(Box::new(metrics.download_bytes.clone()))?;
-        Ok(metrics)
+        })
     }
 }
 
@@ -90,7 +92,8 @@ impl ProviderState {
     }
 }
 
-/// Record count, latency, and in-flight requests for every request.
+/// Record the count and latency of every completed request. The middleware
+/// does not record a request that the client drops before the response.
 pub(crate) async fn track_http_metrics(
     State(state): State<Arc<ProviderState>>,
     request: Request,
@@ -100,28 +103,39 @@ pub(crate) async fn track_http_metrics(
         return next.run(request).await;
     };
 
-    // Label with the route template, never the raw URI: raw paths and query
-    // strings would blow up label cardinality.
+    // Labels take bounded values only: the route template (never the raw
+    // URI) and a fixed method set (clients can send any method name).
     let route = request
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str)
         .to_owned();
-    let method = request.method().clone();
+    let method = method_label(request.method());
 
-    metrics.in_flight.inc();
     let started = Instant::now();
     let response = next.run(request).await;
-    metrics.in_flight.dec();
 
     metrics
         .request_duration
-        .with_label_values(&[&route])
+        .with_label_values(&[&route, method])
         .observe(started.elapsed().as_secs_f64());
     metrics
         .requests
-        .with_label_values(&[&route, method.as_str(), response.status().as_str()])
+        .with_label_values(&[&route, method, response.status().as_str()])
         .inc();
 
     response
+}
+
+/// The methods the router serves, plus `HEAD` and `OPTIONS` (CORS preflight).
+/// Extend this set when adding a route with another method.
+fn method_label(method: &Method) -> &'static str {
+    match *method {
+        Method::GET => "GET",
+        Method::PUT => "PUT",
+        Method::POST => "POST",
+        Method::HEAD => "HEAD",
+        Method::OPTIONS => "OPTIONS",
+        _ => "other",
+    }
 }

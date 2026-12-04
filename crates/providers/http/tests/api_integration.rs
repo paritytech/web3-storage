@@ -1922,7 +1922,9 @@ async fn test_chunk_proof_invalid_hex() {
 
 #[tokio::test]
 async fn metrics_record_requests_and_client_traffic() {
-    let registry = prometheus::Registry::new();
+    use substrate_prometheus_endpoint::prometheus::{Registry, TextEncoder};
+
+    let registry = Registry::new();
     let server = TestServer::start(|deps| {
         ProviderState::with_seed(deps, server::PROVIDER_SEED)
             .expect("//Alice is a valid SURI")
@@ -1952,10 +1954,18 @@ async fn metrics_record_requests_and_client_traffic() {
         let resp = server.client.get(server.url(&path)).send().await.unwrap();
         assert_eq!(resp.status(), status, "{path}");
     }
+    // A method name outside the fixed label set.
+    let resp = server
+        .client
+        .request_bucket(Method::from_bytes(b"FOO").unwrap(), server.url("/node"), 1)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
 
     // What a scrape returns: labelled by route template, method and status,
     // never by the raw URI. `GET /node` and `GET /read` each serve the chunk.
-    let scrape = prometheus::TextEncoder::new()
+    let scrape = TextEncoder::new()
         .encode_to_string(&registry.gather())
         .unwrap();
     for line in [
@@ -1965,8 +1975,9 @@ async fn metrics_record_requests_and_client_traffic() {
         r#"provider_http_requests_total{method="GET",route="/read",status="200"} 1"#,
         r#"provider_http_requests_total{method="GET",route="/node",status="404"} 1"#,
         r#"provider_http_requests_total{method="GET",route="unmatched",status="404"} 1"#,
-        r#"provider_http_request_duration_seconds_count{route="/node"} 3"#,
-        "provider_http_requests_in_flight 0",
+        r#"provider_http_requests_total{method="other",route="/node",status="405"} 1"#,
+        r#"provider_http_request_duration_seconds_count{method="GET",route="/node"} 2"#,
+        r#"provider_http_request_duration_seconds_count{method="PUT",route="/node"} 1"#,
         &format!("provider_http_upload_bytes_total {chunk_len}"),
         &format!("provider_http_download_bytes_total {}", 2 * chunk_len),
     ] {

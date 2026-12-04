@@ -180,7 +180,6 @@ tracing-subscriber = { version = "0.3.23" }
 axum = "0.7"
 moka = { version = "0.12", features = ["future"] }
 parking_lot = "0.12"
-prometheus = { version = "0.13", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rocksdb = { version = "0.22", default-features = false }
 substrate-prometheus-endpoint = { version = "0.17.7" }

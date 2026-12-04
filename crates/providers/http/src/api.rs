@@ -120,7 +120,7 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
         .layer(TraceLayer::new_for_http())
         .layer(cors)
-        // Outermost, so latency and in-flight cover the whole middleware stack.
+        // Last layer, so latency includes the body limit, tracing and CORS.
         .layer(from_fn_with_state(
             state.clone(),
             crate::metrics::track_http_metrics,

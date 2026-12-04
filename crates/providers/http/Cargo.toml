@@ -13,7 +13,6 @@ axum = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true, optional = true, features = ["derive", "env"] }
 codec = { workspace = true, features = ["std"] }
-prometheus = { workspace = true }
 provider-auth = { workspace = true }
 provider-negotiation = { workspace = true }
 provider-storage = { workspace = true }
@@ -22,6 +21,7 @@ serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
 sp-core = { workspace = true, features = ["std"] }
 storage-primitives = { workspace = true, features = ["serde", "std"] }
+substrate-prometheus-endpoint = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-rate-limit = { workspace = true }

@@ -51,17 +51,16 @@ fn register_all(
         )?,
         registry,
     )?;
-    started.set(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64()),
-    );
+    if let Ok(since_epoch) = SystemTime::now().duration_since(UNIX_EPOCH) {
+        started.set(since_epoch.as_secs_f64());
+    }
     registry.register(Box::new(StorageTotals::new(storage)?))?;
     HttpMetrics::register(registry)
 }
 
 /// Storage backend totals, read from [`StorageBackend::stats`] at scrape time
-/// so they stay correct without instrumenting every write.
+/// so they stay correct without instrumenting every write. Each scrape does one
+/// pass over the bucket rows.
 struct StorageTotals {
     storage: Arc<dyn StorageBackend>,
     buckets: IntGauge,
