@@ -130,9 +130,7 @@ pub fn visibility(v: storage_primitives::Visibility) -> rt::Visibility {
 pub fn end_action(a: storage_primitives::EndAction) -> rt::EndAction {
     match a {
         storage_primitives::EndAction::Pay => rt::EndAction::Pay,
-        storage_primitives::EndAction::Burn { burn_percent } => {
-            rt::EndAction::Burn { burn_percent }
-        }
+        storage_primitives::EndAction::Burn => rt::EndAction::Burn,
     }
 }
 

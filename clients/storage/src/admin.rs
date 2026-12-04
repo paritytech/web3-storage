@@ -362,7 +362,8 @@ impl AdminClient {
 
     /// Terminate an agreement early (admin only for primaries).
     ///
-    /// You can choose to pay the provider in full or burn a percentage.
+    /// You can choose to pay the provider in full or to burn the whole
+    /// payment. A burn also takes the burn premium from your free balance.
     pub async fn terminate_agreement(
         &self,
         bucket_id: BucketId,

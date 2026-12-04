@@ -195,8 +195,9 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
     //   `Deleted` and `Superseded` to the next variant index;
     // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
-    // * 9 for the `agreement_id` argument of `challenge_offchain`.
-    transaction_version: 9,
+    // * 9 for the `agreement_id` argument of `challenge_offchain`;
+    // * 10 for `EndAction::Burn`, which lost its `burn_percent` field.
+    transaction_version: 10,
     system_version: 1,
 };
 

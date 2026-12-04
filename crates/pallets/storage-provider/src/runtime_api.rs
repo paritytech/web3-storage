@@ -68,6 +68,8 @@ pub struct ProviderStatsInfo {
     pub agreements_not_extended: u32,
     /// Agreements the owner closed with a burn.
     pub agreements_burned: u32,
+    /// Total payment burned in those agreements, without the burn premiums.
+    pub amount_burned: u128,
     /// Lifetime cumulative quota ever committed — NOT current usage.
     pub total_bytes_committed: u64,
     /// Successfully defended challenges from authorized challengers
@@ -249,7 +251,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(3)]
+    #[api_version(4)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,

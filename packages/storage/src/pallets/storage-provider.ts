@@ -574,18 +574,14 @@ export async function endAgreement(
   client: ChainSigner,
   provider: ChainSigner | { address: string },
   bucketId: bigint,
-  action: string = "Pay",
-  actionValue?: unknown,
+  action: "Pay" | "Burn" = "Pay",
   opts: SubmitOpts = {},
 ) {
   return submitTx(
     api.tx.StorageProvider.end_agreement({
       bucket_id: bucketId,
       provider: provider.address,
-      action:
-        actionValue !== undefined
-          ? Enum(action as never, actionValue as never)
-          : Enum(action as never),
+      action: Enum(action),
     }),
     client.signer,
     { label: `end_agreement(${action})`, ...opts },

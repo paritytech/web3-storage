@@ -775,18 +775,26 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // a == 0 → Pay (single transfer to provider)
-        // a == 1 → Burn with burn_percent in (0, 100) → both owner→provider
-        //          and owner→treasury transfers run (worst case).
+        // a == 0 → Pay: one transfer to the provider.
+        // a == 1 → Burn: the payment and the caller's premium go to `OnBurn`
+        //          (worst case).
         let action = match a {
             0 => storage_primitives::EndAction::Pay,
-            _ => storage_primitives::EndAction::Burn { burn_percent: 50 },
+            _ => storage_primitives::EndAction::Burn,
         };
 
-        // Ensure the treasury account exists so the burn-path settlement
-        // doesn't fail with "Account cannot exist with the funds that would be
-        // given".
-        let _ = T::Currency::set_balance(&T::Treasury::get(), funding::<T>());
+        // Lock enough for the burned payment and its premium to each reach
+        // the existential deposit, so that `OnBurn` can create its
+        // destination account.
+        let extra = <T::Currency as frame_support::traits::fungible::Inspect<T::AccountId>>::minimum_balance()
+            .saturating_mul(1_000u32.into());
+        StorageProvider::<T>::hold_payment(&admin, extra).expect("the admin has the funds");
+        StorageAgreements::<T>::mutate(bucket_id, &provider, |agreement| {
+            let agreement = agreement
+                .as_mut()
+                .expect("the benchmark opened this agreement");
+            agreement.payment_locked = agreement.payment_locked.saturating_add(extra);
+        });
 
         #[extrinsic_call]
         end_agreement(RawOrigin::Signed(admin), bucket_id, provider, action);

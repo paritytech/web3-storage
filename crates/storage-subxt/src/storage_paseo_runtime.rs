@@ -1305,9 +1305,9 @@ pub mod api {
                         "provider_info",
                         (provider,),
                         [
-                            42u8, 10u8, 151u8, 198u8, 94u8, 251u8, 45u8, 161u8, 114u8, 121u8, 81u8,
-                            115u8, 61u8, 110u8, 211u8, 16u8, 156u8, 19u8, 241u8, 160u8, 74u8, 35u8,
-                            186u8, 71u8, 53u8, 170u8, 75u8, 251u8, 198u8, 243u8, 96u8, 131u8,
+                            160u8, 78u8, 8u8, 175u8, 136u8, 206u8, 189u8, 83u8, 84u8, 159u8, 71u8,
+                            110u8, 241u8, 168u8, 241u8, 211u8, 195u8, 30u8, 77u8, 177u8, 86u8,
+                            94u8, 8u8, 38u8, 225u8, 124u8, 8u8, 55u8, 47u8, 24u8, 214u8, 253u8,
                         ],
                     )
                 }
@@ -1325,9 +1325,10 @@ pub mod api {
                         "providers",
                         (offset, limit),
                         [
-                            120u8, 121u8, 239u8, 60u8, 95u8, 218u8, 166u8, 16u8, 171u8, 201u8,
-                            117u8, 220u8, 72u8, 48u8, 29u8, 35u8, 137u8, 29u8, 234u8, 228u8, 62u8,
-                            111u8, 24u8, 22u8, 27u8, 67u8, 1u8, 175u8, 25u8, 246u8, 175u8, 185u8,
+                            214u8, 13u8, 46u8, 226u8, 34u8, 216u8, 148u8, 197u8, 247u8, 72u8,
+                            229u8, 88u8, 86u8, 224u8, 205u8, 28u8, 91u8, 148u8, 122u8, 234u8, 50u8,
+                            236u8, 245u8, 68u8, 176u8, 242u8, 193u8, 212u8, 105u8, 106u8, 223u8,
+                            78u8,
                         ],
                     )
                 }
@@ -1571,10 +1572,9 @@ pub mod api {
                         "find_matching_providers",
                         (requirements, limit),
                         [
-                            157u8, 225u8, 102u8, 0u8, 206u8, 194u8, 8u8, 132u8, 146u8, 166u8,
-                            219u8, 171u8, 139u8, 81u8, 129u8, 90u8, 185u8, 215u8, 24u8, 220u8,
-                            138u8, 254u8, 206u8, 37u8, 192u8, 108u8, 111u8, 111u8, 202u8, 115u8,
-                            157u8, 55u8,
+                            139u8, 188u8, 129u8, 149u8, 63u8, 74u8, 253u8, 74u8, 208u8, 95u8, 47u8,
+                            7u8, 104u8, 189u8, 157u8, 69u8, 177u8, 182u8, 186u8, 248u8, 69u8, 37u8,
+                            147u8, 10u8, 48u8, 21u8, 62u8, 153u8, 29u8, 59u8, 150u8, 196u8,
                         ],
                     )
                 }
@@ -1597,9 +1597,9 @@ pub mod api {
                         "providers_with_capacity",
                         (bytes_needed, offset, limit),
                         [
-                            76u8, 219u8, 22u8, 191u8, 130u8, 51u8, 89u8, 202u8, 61u8, 4u8, 0u8,
-                            14u8, 108u8, 113u8, 239u8, 24u8, 163u8, 9u8, 107u8, 117u8, 11u8, 22u8,
-                            0u8, 154u8, 150u8, 110u8, 58u8, 27u8, 74u8, 38u8, 246u8, 240u8,
+                            173u8, 69u8, 64u8, 97u8, 40u8, 46u8, 86u8, 22u8, 217u8, 5u8, 253u8,
+                            183u8, 215u8, 39u8, 124u8, 83u8, 6u8, 46u8, 28u8, 194u8, 115u8, 205u8,
+                            11u8, 34u8, 199u8, 146u8, 220u8, 81u8, 108u8, 17u8, 147u8, 221u8,
                         ],
                     )
                 }
@@ -2091,10 +2091,10 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            55u8, 195u8, 218u8, 110u8, 26u8, 159u8, 53u8, 144u8, 211u8, 189u8,
-                            85u8, 154u8, 61u8, 218u8, 201u8, 85u8, 252u8, 129u8, 243u8, 56u8, 68u8,
-                            241u8, 201u8, 123u8, 237u8, 0u8, 227u8, 186u8, 6u8, 255u8, 172u8,
-                            239u8,
+                            20u8, 20u8, 87u8, 246u8, 12u8, 160u8, 186u8, 19u8, 103u8, 108u8, 66u8,
+                            153u8, 120u8, 128u8, 155u8, 61u8, 143u8, 133u8, 184u8, 108u8, 200u8,
+                            239u8, 56u8, 132u8, 254u8, 163u8, 89u8, 231u8, 143u8, 139u8, 182u8,
+                            49u8,
                         ],
                     )
                 }
@@ -4114,9 +4114,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                216u8, 213u8, 57u8, 8u8, 56u8, 244u8, 50u8, 173u8, 61u8, 251u8, 146u8, 96u8, 8u8,
-                154u8, 170u8, 62u8, 53u8, 193u8, 221u8, 107u8, 164u8, 36u8, 3u8, 238u8, 76u8, 73u8,
-                154u8, 76u8, 7u8, 120u8, 214u8, 34u8,
+                162u8, 153u8, 255u8, 163u8, 102u8, 48u8, 254u8, 187u8, 87u8, 60u8, 234u8, 44u8,
+                187u8, 15u8, 37u8, 197u8, 185u8, 108u8, 90u8, 84u8, 220u8, 153u8, 76u8, 92u8,
+                215u8, 189u8, 142u8, 8u8, 175u8, 251u8, 228u8, 51u8,
             ]
     }
     pub mod system {
@@ -9161,10 +9161,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                169u8, 102u8, 84u8, 54u8, 234u8, 76u8, 244u8, 173u8, 62u8, 56u8,
-                                142u8, 59u8, 142u8, 13u8, 252u8, 111u8, 140u8, 115u8, 248u8, 87u8,
-                                156u8, 156u8, 61u8, 184u8, 68u8, 16u8, 125u8, 193u8, 150u8, 1u8,
-                                188u8, 92u8,
+                                82u8, 249u8, 74u8, 104u8, 176u8, 116u8, 81u8, 84u8, 137u8, 184u8,
+                                64u8, 42u8, 14u8, 220u8, 155u8, 189u8, 109u8, 191u8, 202u8, 235u8,
+                                61u8, 239u8, 198u8, 106u8, 88u8, 105u8, 136u8, 192u8, 181u8, 115u8,
+                                17u8, 91u8,
                             ],
                         )
                     }
@@ -9187,10 +9187,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                161u8, 64u8, 32u8, 125u8, 176u8, 131u8, 144u8, 248u8, 91u8, 164u8,
-                                220u8, 72u8, 220u8, 130u8, 255u8, 141u8, 198u8, 221u8, 218u8,
-                                137u8, 114u8, 70u8, 139u8, 175u8, 151u8, 192u8, 125u8, 113u8, 62u8,
-                                242u8, 18u8, 246u8,
+                                175u8, 121u8, 220u8, 170u8, 212u8, 245u8, 166u8, 228u8, 126u8,
+                                51u8, 220u8, 209u8, 192u8, 184u8, 251u8, 162u8, 151u8, 53u8, 70u8,
+                                147u8, 2u8, 101u8, 212u8, 234u8, 174u8, 25u8, 61u8, 151u8, 212u8,
+                                213u8, 151u8, 164u8,
                             ],
                         )
                     }
@@ -9229,10 +9229,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                67u8, 132u8, 114u8, 115u8, 176u8, 202u8, 179u8, 193u8, 240u8,
-                                162u8, 111u8, 93u8, 247u8, 159u8, 65u8, 159u8, 104u8, 123u8, 122u8,
-                                78u8, 203u8, 83u8, 152u8, 1u8, 173u8, 235u8, 237u8, 17u8, 131u8,
-                                216u8, 195u8, 94u8,
+                                137u8, 168u8, 1u8, 68u8, 199u8, 203u8, 165u8, 143u8, 203u8, 56u8,
+                                126u8, 203u8, 129u8, 46u8, 248u8, 90u8, 76u8, 24u8, 150u8, 195u8,
+                                254u8, 167u8, 216u8, 78u8, 34u8, 5u8, 197u8, 61u8, 2u8, 195u8,
+                                170u8, 191u8,
                             ],
                         )
                     }
@@ -15429,10 +15429,10 @@ pub mod api {
                             "batch",
                             super::Batch { calls },
                             [
-                                58u8, 181u8, 39u8, 150u8, 45u8, 217u8, 153u8, 221u8, 125u8, 212u8,
-                                173u8, 84u8, 160u8, 28u8, 46u8, 39u8, 236u8, 191u8, 31u8, 27u8,
-                                86u8, 179u8, 253u8, 115u8, 253u8, 44u8, 152u8, 81u8, 138u8, 252u8,
-                                189u8, 40u8,
+                                165u8, 17u8, 102u8, 136u8, 218u8, 94u8, 18u8, 97u8, 89u8, 221u8,
+                                178u8, 8u8, 28u8, 30u8, 254u8, 37u8, 107u8, 239u8, 98u8, 90u8,
+                                110u8, 134u8, 52u8, 216u8, 42u8, 125u8, 154u8, 110u8, 148u8, 112u8,
+                                113u8, 30u8,
                             ],
                         )
                     }
@@ -15463,10 +15463,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                85u8, 70u8, 211u8, 100u8, 41u8, 66u8, 29u8, 197u8, 55u8, 168u8,
-                                202u8, 104u8, 107u8, 143u8, 242u8, 149u8, 116u8, 139u8, 156u8,
-                                230u8, 182u8, 243u8, 100u8, 121u8, 21u8, 190u8, 106u8, 11u8, 129u8,
-                                166u8, 187u8, 22u8,
+                                177u8, 200u8, 202u8, 8u8, 246u8, 220u8, 192u8, 198u8, 192u8, 26u8,
+                                206u8, 190u8, 97u8, 120u8, 47u8, 125u8, 146u8, 95u8, 202u8, 15u8,
+                                147u8, 89u8, 78u8, 57u8, 41u8, 205u8, 178u8, 206u8, 185u8, 98u8,
+                                148u8, 43u8,
                             ],
                         )
                     }
@@ -15492,10 +15492,10 @@ pub mod api {
                             "batch_all",
                             super::BatchAll { calls },
                             [
-                                105u8, 99u8, 209u8, 51u8, 34u8, 1u8, 11u8, 118u8, 143u8, 245u8,
-                                57u8, 135u8, 65u8, 11u8, 147u8, 223u8, 49u8, 47u8, 213u8, 22u8,
-                                173u8, 109u8, 34u8, 48u8, 122u8, 36u8, 20u8, 40u8, 193u8, 137u8,
-                                196u8, 119u8,
+                                160u8, 64u8, 78u8, 95u8, 251u8, 75u8, 78u8, 165u8, 167u8, 208u8,
+                                108u8, 159u8, 11u8, 160u8, 95u8, 162u8, 230u8, 21u8, 240u8, 244u8,
+                                6u8, 83u8, 220u8, 46u8, 152u8, 151u8, 119u8, 201u8, 79u8, 15u8,
+                                135u8, 253u8,
                             ],
                         )
                     }
@@ -15519,10 +15519,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                101u8, 170u8, 181u8, 210u8, 197u8, 236u8, 95u8, 213u8, 126u8, 77u8,
-                                181u8, 163u8, 235u8, 209u8, 79u8, 47u8, 69u8, 46u8, 127u8, 197u8,
-                                183u8, 50u8, 97u8, 73u8, 226u8, 210u8, 252u8, 174u8, 74u8, 143u8,
-                                207u8, 23u8,
+                                8u8, 59u8, 138u8, 165u8, 18u8, 44u8, 208u8, 144u8, 100u8, 89u8,
+                                32u8, 111u8, 19u8, 203u8, 178u8, 41u8, 100u8, 195u8, 145u8, 42u8,
+                                63u8, 182u8, 112u8, 112u8, 229u8, 82u8, 2u8, 208u8, 185u8, 223u8,
+                                242u8, 85u8,
                             ],
                         )
                     }
@@ -15549,10 +15549,10 @@ pub mod api {
                             "force_batch",
                             super::ForceBatch { calls },
                             [
-                                10u8, 142u8, 235u8, 94u8, 145u8, 96u8, 0u8, 8u8, 197u8, 200u8,
-                                246u8, 222u8, 100u8, 94u8, 183u8, 110u8, 90u8, 25u8, 148u8, 217u8,
-                                246u8, 172u8, 164u8, 4u8, 153u8, 46u8, 109u8, 204u8, 205u8, 130u8,
-                                81u8, 206u8,
+                                202u8, 54u8, 74u8, 213u8, 217u8, 44u8, 43u8, 242u8, 234u8, 87u8,
+                                140u8, 167u8, 8u8, 5u8, 146u8, 200u8, 72u8, 123u8, 177u8, 14u8,
+                                247u8, 54u8, 183u8, 223u8, 86u8, 239u8, 75u8, 144u8, 45u8, 147u8,
+                                224u8, 141u8,
                             ],
                         )
                     }
@@ -15576,10 +15576,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                225u8, 180u8, 3u8, 24u8, 99u8, 40u8, 70u8, 240u8, 189u8, 170u8,
-                                124u8, 28u8, 217u8, 16u8, 153u8, 31u8, 251u8, 110u8, 71u8, 67u8,
-                                250u8, 216u8, 180u8, 214u8, 111u8, 211u8, 31u8, 90u8, 170u8, 63u8,
-                                186u8, 188u8,
+                                235u8, 48u8, 203u8, 168u8, 39u8, 63u8, 15u8, 52u8, 55u8, 76u8,
+                                102u8, 97u8, 201u8, 179u8, 243u8, 66u8, 157u8, 239u8, 253u8, 21u8,
+                                24u8, 213u8, 7u8, 42u8, 26u8, 247u8, 177u8, 42u8, 139u8, 26u8,
+                                181u8, 46u8,
                             ],
                         )
                     }
@@ -15619,10 +15619,10 @@ pub mod api {
                                 fallback: ::subxt::alloc::boxed::Box::new(fallback),
                             },
                             [
-                                87u8, 200u8, 129u8, 204u8, 163u8, 136u8, 85u8, 87u8, 156u8, 105u8,
-                                39u8, 100u8, 41u8, 6u8, 65u8, 223u8, 6u8, 86u8, 31u8, 99u8, 254u8,
-                                166u8, 152u8, 83u8, 49u8, 107u8, 25u8, 125u8, 50u8, 229u8, 6u8,
-                                233u8,
+                                61u8, 105u8, 183u8, 42u8, 69u8, 241u8, 36u8, 82u8, 130u8, 101u8,
+                                196u8, 120u8, 202u8, 19u8, 49u8, 6u8, 232u8, 53u8, 224u8, 240u8,
+                                112u8, 213u8, 61u8, 107u8, 61u8, 30u8, 202u8, 237u8, 74u8, 110u8,
+                                172u8, 113u8,
                             ],
                         )
                     }
@@ -15645,10 +15645,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                242u8, 207u8, 65u8, 93u8, 236u8, 25u8, 124u8, 13u8, 228u8, 56u8,
-                                140u8, 123u8, 35u8, 112u8, 136u8, 206u8, 161u8, 124u8, 71u8, 50u8,
-                                171u8, 156u8, 96u8, 120u8, 220u8, 237u8, 217u8, 79u8, 37u8, 129u8,
-                                251u8, 159u8,
+                                64u8, 134u8, 118u8, 139u8, 172u8, 58u8, 214u8, 66u8, 191u8, 30u8,
+                                179u8, 91u8, 3u8, 194u8, 118u8, 63u8, 247u8, 37u8, 242u8, 217u8,
+                                170u8, 33u8, 62u8, 101u8, 165u8, 236u8, 71u8, 158u8, 213u8, 202u8,
+                                156u8, 184u8,
                             ],
                         )
                     }
@@ -16575,8 +16575,13 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-            #[doc = "provider or burn part of it."]
+            #[doc = "Settle and close an agreement: pay the locked payment to the"]
+            #[doc = "provider or burn all of it."]
+            #[doc = ""]
+            #[doc = "With `EndAction::Burn` the caller also pays `BurnPremium` of the"]
+            #[doc = "burned payment from its free balance. The call fails with"]
+            #[doc = "`Token(FundsUnavailable)` unless the free balance covers the"]
+            #[doc = "premium and the existential deposit."]
             #[doc = ""]
             #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
             #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
@@ -17073,7 +17078,7 @@ pub mod api {
             #[doc = "Slash a provider whose challenge expired without a response."]
             #[doc = ""]
             #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
-            #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
+            #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
             #[doc = "clears the pending-challenge counters that block the provider's"]
             #[doc = "exits. A provider may call it against itself to unblock"]
             #[doc = "`complete_deregister`."]
@@ -17687,8 +17692,13 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Settle and close an agreement: pay the locked payment to the"]
+                    #[doc = "provider or burn all of it."]
+                    #[doc = ""]
+                    #[doc = "With `EndAction::Burn` the caller also pays `BurnPremium` of the"]
+                    #[doc = "burned payment from its free balance. The call fails with"]
+                    #[doc = "`Token(FundsUnavailable)` unless the free balance covers the"]
+                    #[doc = "premium and the existential deposit."]
                     #[doc = ""]
                     #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
                     #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
@@ -17716,10 +17726,10 @@ pub mod api {
                                 action,
                             },
                             [
-                                24u8, 165u8, 131u8, 155u8, 228u8, 26u8, 59u8, 200u8, 55u8, 205u8,
-                                57u8, 99u8, 129u8, 5u8, 104u8, 241u8, 62u8, 107u8, 232u8, 181u8,
-                                186u8, 233u8, 209u8, 3u8, 140u8, 169u8, 252u8, 116u8, 121u8, 29u8,
-                                253u8, 244u8,
+                                122u8, 238u8, 252u8, 58u8, 33u8, 108u8, 80u8, 182u8, 72u8, 13u8,
+                                139u8, 218u8, 80u8, 230u8, 234u8, 108u8, 197u8, 69u8, 57u8, 204u8,
+                                182u8, 248u8, 143u8, 198u8, 206u8, 252u8, 84u8, 111u8, 57u8, 154u8,
+                                27u8, 27u8,
                             ],
                         )
                     }
@@ -18084,7 +18094,7 @@ pub mod api {
                     #[doc = "Slash a provider whose challenge expired without a response."]
                     #[doc = ""]
                     #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
-                    #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
+                    #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
                     #[doc = "clears the pending-challenge counters that block the provider's"]
                     #[doc = "exits. A provider may call it against itself to unblock"]
                     #[doc = "`complete_deregister`."]
@@ -19092,7 +19102,7 @@ pub mod api {
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "A provider failed to respond before the deadline. Its whole stake"]
-            #[doc = "went to the Treasury and the challenger's deposit was refunded;"]
+            #[doc = "went to `OnSlash` and the challenger's deposit was refunded;"]
             #[doc = "there is no reward."]
             pub struct ChallengeSlashed {
                 pub challenge_id: challenge_slashed::ChallengeId,
@@ -19173,10 +19183,9 @@ pub mod api {
                         "StorageProvider",
                         "Providers",
                         [
-                            186u8, 76u8, 36u8, 61u8, 182u8, 205u8, 251u8, 58u8, 229u8, 133u8, 0u8,
-                            52u8, 254u8, 108u8, 59u8, 206u8, 209u8, 216u8, 176u8, 20u8, 186u8,
-                            140u8, 127u8, 124u8, 43u8, 154u8, 114u8, 182u8, 224u8, 109u8, 88u8,
-                            212u8,
+                            84u8, 11u8, 237u8, 199u8, 216u8, 10u8, 242u8, 195u8, 36u8, 117u8, 12u8,
+                            24u8, 216u8, 79u8, 71u8, 64u8, 37u8, 7u8, 215u8, 79u8, 207u8, 208u8,
+                            98u8, 41u8, 131u8, 131u8, 204u8, 13u8, 191u8, 78u8, 80u8, 23u8,
                         ],
                     )
                 }
@@ -19474,6 +19483,24 @@ pub mod api {
             use super::runtime_types;
             pub struct ConstantsApi;
             impl ConstantsApi {
+                #[doc = " Share of the burned payment, rounded up, that the caller of"]
+                #[doc = " `end_agreement` pays from its free balance, on top of the burned"]
+                #[doc = " payment, when it burns an agreement."]
+                pub fn burn_premium(
+                    &self,
+                ) -> ::subxt::constants::StaticAddress<
+                    runtime_types::sp_arithmetic::per_things::Permill,
+                > {
+                    ::subxt::constants::StaticAddress::new_static(
+                        "StorageProvider",
+                        "BurnPremium",
+                        [
+                            65u8, 93u8, 120u8, 165u8, 204u8, 81u8, 159u8, 163u8, 93u8, 135u8,
+                            114u8, 121u8, 147u8, 35u8, 215u8, 213u8, 4u8, 223u8, 83u8, 37u8, 225u8,
+                            200u8, 189u8, 156u8, 140u8, 36u8, 58u8, 46u8, 42u8, 232u8, 155u8, 0u8,
+                        ],
+                    )
+                }
                 #[doc = " Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes)."]
                 #[doc = " Prevents providers from over-committing relative to their collateral."]
                 pub fn min_stake_per_byte(
@@ -20593,10 +20620,10 @@ pub mod api {
                                 transaction_encoded,
                             },
                             [
-                                169u8, 197u8, 1u8, 186u8, 138u8, 62u8, 251u8, 49u8, 111u8, 165u8,
-                                106u8, 192u8, 60u8, 58u8, 241u8, 3u8, 49u8, 212u8, 96u8, 4u8,
-                                185u8, 23u8, 198u8, 231u8, 146u8, 51u8, 11u8, 50u8, 255u8, 241u8,
-                                219u8, 160u8,
+                                180u8, 197u8, 241u8, 132u8, 156u8, 18u8, 193u8, 219u8, 193u8,
+                                141u8, 253u8, 162u8, 41u8, 86u8, 123u8, 234u8, 150u8, 195u8, 182u8,
+                                221u8, 237u8, 144u8, 170u8, 210u8, 21u8, 29u8, 91u8, 26u8, 136u8,
+                                67u8, 201u8, 196u8,
                             ],
                         )
                     }
@@ -20764,10 +20791,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                120u8, 65u8, 185u8, 145u8, 163u8, 248u8, 192u8, 18u8, 237u8, 22u8,
-                                21u8, 40u8, 230u8, 169u8, 21u8, 109u8, 163u8, 116u8, 208u8, 91u8,
-                                97u8, 85u8, 242u8, 212u8, 43u8, 16u8, 166u8, 186u8, 111u8, 217u8,
-                                101u8, 9u8,
+                                158u8, 177u8, 137u8, 38u8, 130u8, 109u8, 216u8, 87u8, 200u8, 33u8,
+                                57u8, 105u8, 211u8, 100u8, 89u8, 233u8, 195u8, 219u8, 3u8, 241u8,
+                                0u8, 191u8, 163u8, 14u8, 16u8, 149u8, 80u8, 143u8, 198u8, 239u8,
+                                101u8, 21u8,
                             ],
                         )
                     }
@@ -27523,8 +27550,13 @@ pub mod api {
                         sig: runtime_types::sp_runtime::MultiSignature,
                     },
                     #[codec(index = 25)]
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Settle and close an agreement: pay the locked payment to the"]
+                    #[doc = "provider or burn all of it."]
+                    #[doc = ""]
+                    #[doc = "With `EndAction::Burn` the caller also pays `BurnPremium` of the"]
+                    #[doc = "burned payment from its free balance. The call fails with"]
+                    #[doc = "`Token(FundsUnavailable)` unless the free balance covers the"]
+                    #[doc = "premium and the existential deposit."]
                     #[doc = ""]
                     #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
                     #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
@@ -27730,7 +27762,7 @@ pub mod api {
                     #[doc = "Slash a provider whose challenge expired without a response."]
                     #[doc = ""]
                     #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
-                    #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
+                    #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
                     #[doc = "clears the pending-challenge counters that block the provider's"]
                     #[doc = "exits. A provider may call it against itself to unblock"]
                     #[doc = "`complete_deregister`."]
@@ -28334,7 +28366,7 @@ pub mod api {
                     },
                     #[codec(index = 28)]
                     #[doc = "A provider failed to respond before the deadline. Its whole stake"]
-                    #[doc = "went to the Treasury and the challenger's deposit was refunded;"]
+                    #[doc = "went to `OnSlash` and the challenger's deposit was refunded;"]
                     #[doc = "there is no reward."]
                     ChallengeSlashed {
                         challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
@@ -28573,6 +28605,7 @@ pub mod api {
                     pub agreements_extended: ::core::primitive::u32,
                     pub agreements_not_extended: ::core::primitive::u32,
                     pub agreements_burned: ::core::primitive::u32,
+                    pub amount_burned: ::core::primitive::u128,
                     pub total_bytes_committed: ::core::primitive::u64,
                     pub challenges_received_authorized: ::core::primitive::u32,
                     pub challenges_received_public: ::core::primitive::u32,
@@ -28828,6 +28861,7 @@ pub mod api {
                     pub agreements_extended: ::core::primitive::u32,
                     pub agreements_not_extended: ::core::primitive::u32,
                     pub agreements_burned: ::core::primitive::u32,
+                    pub amount_burned: ::core::primitive::u128,
                     pub total_bytes_committed: ::core::primitive::u64,
                     pub challenges_received_authorized: ::core::primitive::u32,
                     pub challenges_received_public: ::core::primitive::u32,
@@ -30218,6 +30252,17 @@ pub mod api {
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct Perbill(pub ::core::primitive::u32);
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct Permill(pub ::core::primitive::u32);
             }
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -33165,7 +33210,7 @@ pub mod api {
                 #[codec(index = 0)]
                 Pay,
                 #[codec(index = 1)]
-                Burn { burn_percent: ::core::primitive::u8 },
+                Burn,
             }
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,
