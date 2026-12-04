@@ -197,13 +197,15 @@ mod tests {
     use storage_subxt::api::runtime_types::pallet_storage_provider::types::ChallengeId;
     use storage_subxt::api::runtime_types::storage_primitives::{
         agreement_term::{AgreementTerms, BucketTarget},
-        Commitment,
+        AgreementId, Commitment,
     };
 
     #[test]
     fn replica_agreement_established_maps_bucket_and_account() {
         let ev = StorageProviderEvent::ReplicaAgreementEstablished {
             bucket_id: 11,
+            agreement_id: AgreementId(0),
+            payment_locked: 0,
             provider: subxt::utils::AccountId32([4u8; 32]),
             owner: subxt::utils::AccountId32([2u8; 32]),
             terms: AgreementTerms {
@@ -346,6 +348,8 @@ mod tests {
             },
             StorageProviderEvent::StorageAgreementEstablished {
                 bucket_id: 14,
+                agreement_id: AgreementId(0),
+                payment_locked: 0,
                 provider: provider(),
                 owner: subxt::utils::AccountId32([2u8; 32]),
                 terms: AgreementTerms {
