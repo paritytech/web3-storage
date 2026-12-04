@@ -155,9 +155,8 @@ pub struct ProviderStats<T: Config> {
     pub registered_at: BlockNumberFor<T>,
     /// Total agreements ever created with this provider.
     pub agreements_total: u32,
-    /// Number of `extend_agreement` calls that agreement owners made on this
-    /// provider's agreements. A call by another account or with a duration of
-    /// zero does not count.
+    /// Number of `extend_agreement` calls on this provider's agreements, by any
+    /// caller.
     pub agreements_extended: u32,
     /// Agreements settled after expiry, claimed with
     /// `claim_expired_agreement`, or ended early with `EndAction::Pay`, with

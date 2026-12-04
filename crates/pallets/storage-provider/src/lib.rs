@@ -2094,18 +2094,11 @@ pub mod pallet {
                         .saturating_sub(elapsed_payment)
                         .saturating_add(extension_payment);
 
-                    // `agreements_extended` reports that the client chose to
-                    // extend: it counts only a call by the owner with a
-                    // duration above zero. Another account may call when the
-                    // provider did not raise its prices.
-                    let extended_by_owner =
-                        agreement.owner == who && !additional_duration.is_zero();
+                    // Update provider stats
                     Providers::<T>::mutate(&provider, |maybe_provider| {
                         if let Some(provider_info) = maybe_provider {
-                            if extended_by_owner {
-                                provider_info.stats.agreements_extended =
-                                    provider_info.stats.agreements_extended.saturating_add(1);
-                            }
+                            provider_info.stats.agreements_extended =
+                                provider_info.stats.agreements_extended.saturating_add(1);
                             provider_info.stats.lifetime_revenue = provider_info
                                 .stats
                                 .lifetime_revenue

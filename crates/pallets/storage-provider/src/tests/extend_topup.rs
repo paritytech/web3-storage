@@ -121,43 +121,6 @@ fn extend_agreement_applies_the_provider_duration_limits() {
 }
 
 #[test]
-fn extend_agreement_counts_as_extended_only_for_the_owner() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        let bucket_id = setup_agreement(2, 1, 50, 100);
-        let extended = || Providers::<Test>::get(2).unwrap().stats.agreements_extended;
-
-        assert_ok!(StorageProvider::extend_agreement(
-            RuntimeOrigin::signed(5),
-            bucket_id,
-            2,
-            50,
-            10_000
-        ));
-        assert_eq!(extended(), 0);
-
-        // A call by the owner with a duration of zero.
-        assert_ok!(StorageProvider::extend_agreement(
-            RuntimeOrigin::signed(1),
-            bucket_id,
-            2,
-            0,
-            0
-        ));
-        assert_eq!(extended(), 0);
-
-        assert_ok!(StorageProvider::extend_agreement(
-            RuntimeOrigin::signed(1),
-            bucket_id,
-            2,
-            50,
-            10_000
-        ));
-        assert_eq!(extended(), 1);
-    });
-}
-
-#[test]
 fn consecutive_extensions_pay_each_elapsed_period_once() {
     new_test_ext().execute_with(|| {
         priced_provider(2, 200);
