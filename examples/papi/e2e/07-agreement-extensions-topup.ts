@@ -72,9 +72,6 @@ async function main() {
         provider.address,
         READ_OPTS
       ))!;
-      // extend_agreement resets expires_at to current_block + additional_duration
-      // (does NOT add to the existing expires_at). Use a value larger than the
-      // original duration so the new expires_at always exceeds the old one.
       const extDuration = 200;
       const result = await extendAgreement(api, client, bucketId, provider, {
         additional_duration: extDuration,
@@ -87,7 +84,11 @@ async function main() {
         provider.address,
         READ_OPTS
       ))!;
-      assert.ok(after.expires_at > before.expires_at, "expires_at should increase");
+      assert.strictEqual(
+        after.expires_at,
+        before.expires_at + extDuration,
+        "expires_at should increase by additional_duration"
+      );
     },
   });
 
@@ -192,7 +193,11 @@ async function main() {
         provider.address,
         READ_OPTS
       ))!;
-      assert.ok(after.expires_at > before.expires_at, "expires_at should increase");
+      assert.strictEqual(
+        after.expires_at,
+        before.expires_at + extDuration,
+        "expires_at should increase by additional_duration"
+      );
     },
   });
 

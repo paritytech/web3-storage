@@ -883,9 +883,13 @@ pub mod pallet {
         NotAgreementOwner,
         /// The new owner is the current owner.
         TransferToSelf,
-        /// The duration is below the provider's `min_duration`.
+        /// The duration is below the provider's `min_duration`. For an
+        /// extension the duration is `additional_duration`: extend by more
+        /// blocks.
         DurationTooShort,
-        /// The duration is above the provider's `max_duration`.
+        /// The duration is above the provider's `max_duration`. For an
+        /// extension the duration is the term remaining after the call:
+        /// extend by fewer blocks, or later.
         DurationTooLong,
         /// `price_per_byte × bytes × duration` exceeds the caller's
         /// `max_payment`.
@@ -1929,10 +1933,15 @@ pub mod pallet {
         /// `end_agreement` / `claim_expired_agreement`.
         ///
         /// This:
-        /// 1. Settles current period: releases payment to provider for elapsed time
+        /// 1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded
+        ///    down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks
+        ///    from `started_at` to now
         /// 2. Calculates and locks new payment for extension at current provider prices
-        /// 3. Updates end date to now + additional_duration
+        /// 3. Adds `additional_duration` to the end date
         /// 4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices
+        ///
+        /// Fails with `DurationTooShort` or `DurationTooLong` if the extension is
+        /// outside the provider's duration limits.
         ///
         /// Price change rules:
         /// - If provider's current price <= agreement's locked price: anyone can extend
@@ -1977,9 +1986,6 @@ pub mod pallet {
                         Error::<T>::AgreementExtensionsBlocked
                     );
 
-                    // Validate duration
-                    Self::validate_duration(&provider_info.settings, additional_duration)?;
-
                     let anchor_block = Self::current_anchor_block();
 
                     // Check if price increased. For a replica, the extension
@@ -2006,22 +2012,24 @@ pub mod pallet {
                         Error::<T>::AgreementExpired
                     );
 
-                    // Settle the elapsed period at the old rate, capped at
-                    // this agreement's escrow: a mid-flight top-up raises
-                    // `max_bytes` without back-paying elapsed time, and the
-                    // hold aggregates per owner, so an uncapped settle could
-                    // drain other agreements' escrow.
-                    let elapsed = anchor_block.saturating_sub(agreement.started_at);
-                    let elapsed_payment = if !elapsed.is_zero() {
-                        Self::calculate_payment(
-                            agreement.price_per_byte,
-                            agreement.max_bytes,
-                            elapsed,
-                        )?
-                        .min(agreement.payment_locked)
-                    } else {
-                        Zero::zero()
-                    };
+                    ensure!(
+                        additional_duration >= provider_info.settings.min_duration,
+                        Error::<T>::DurationTooShort
+                    );
+
+                    // `max_duration` limits the term that remains after the
+                    // call, not `additional_duration`.
+                    let new_expires_at = agreement
+                        .expires_at
+                        .checked_add(&additional_duration)
+                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                    ensure!(
+                        new_expires_at.saturating_sub(anchor_block)
+                            <= provider_info.settings.max_duration,
+                        Error::<T>::DurationTooLong
+                    );
+
+                    let elapsed_payment = Self::elapsed_payment(agreement, anchor_block)?;
 
                     // Pay the provider for the elapsed period straight out of
                     // escrow — one atomic move, never briefly spendable.
@@ -2044,7 +2052,7 @@ pub mod pallet {
                     Self::hold_payment_from(&who, &agreement.owner, extension_payment)?;
 
                     // Update agreement
-                    agreement.expires_at = anchor_block.saturating_add(additional_duration);
+                    agreement.expires_at = new_expires_at;
                     agreement.started_at = anchor_block;
                     agreement.price_per_byte = provider_info.settings.price_per_byte;
 
@@ -2061,7 +2069,8 @@ pub mod pallet {
                         // Note: Caller should top up sync_balance separately if needed
                     }
 
-                    // Update payment_locked (subtract old remaining, add new)
+                    // Subtract the settled amount from `payment_locked` and
+                    // add the extension payment.
                     agreement.payment_locked = agreement
                         .payment_locked
                         .saturating_sub(elapsed_payment)
