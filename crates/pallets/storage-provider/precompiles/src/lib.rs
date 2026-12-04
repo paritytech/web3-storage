@@ -360,7 +360,6 @@ where
             IWeb3StorageCalls::endAgreementBurn(IWeb3Storage::endAgreementBurnCall {
                 bucketId,
                 provider,
-                burnPercent,
             }) => {
                 env.charge(
                     <Runtime as pallet_storage_provider::Config>::WeightInfo::end_agreement(1),
@@ -370,9 +369,7 @@ where
                     frame_origin,
                     *bucketId,
                     provider,
-                    EndAction::Burn {
-                        burn_percent: *burnPercent,
-                    },
+                    EndAction::Burn,
                 )
                 .map_err(|e| revert(&e, "endAgreementBurn failed"))?;
                 Ok(Vec::new())
