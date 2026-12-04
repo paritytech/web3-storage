@@ -172,3 +172,28 @@ fn try_state_detects_agreement_nonce_of_missing_account() {
         assert!(StorageProvider::do_try_state().is_err());
     });
 }
+
+/// Two agreements of a bucket with the same id, or an id the bucket's
+/// counter has not reached, are caught.
+#[test]
+fn try_state_detects_invalid_agreement_ids() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        register_provider(3, 200);
+        let bucket = setup_agreement(2, 1, 50, 100);
+        setup_added_primary(3, 1, bucket, 50, 100);
+        assert_ok!(StorageProvider::do_try_state());
+
+        let duplicate = agreement_id_of(2, bucket);
+        StorageAgreements::<Test>::mutate(bucket, 3, |agreement| {
+            agreement.as_mut().unwrap().agreement_id = duplicate;
+        });
+        assert!(StorageProvider::do_try_state().is_err());
+
+        let next = Buckets::<Test>::get(bucket).unwrap().next_agreement_id;
+        StorageAgreements::<Test>::mutate(bucket, 3, |agreement| {
+            agreement.as_mut().unwrap().agreement_id = next;
+        });
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}

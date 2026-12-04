@@ -194,8 +194,9 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     //   `MmrProof`;
     // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
     //   `Deleted` and `Superseded` to the next variant index;
-    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475).
-    transaction_version: 8,
+    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
+    // * 9 for the `agreement_id` argument of `challenge_offchain`.
+    transaction_version: 9,
     system_version: 1,
 };
 

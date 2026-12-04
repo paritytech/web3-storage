@@ -2,6 +2,9 @@
 
 use crate::*;
 use frame_support::pallet_prelude::*;
+use sp_core::H256;
+use sp_runtime::traits::Zero;
+use storage_primitives::{AgreementId, BucketId, Commitment, CommitmentPayload};
 
 /// Verify a signature against a bare account's own key bytes: on
 /// AccountId32 runtimes the SCALE-encoded AccountId IS the public key,
@@ -85,6 +88,27 @@ impl<T: Config> Pallet<T> {
         ensure!(is_valid, Error::<T>::InvalidSignature);
 
         Ok(())
+    }
+
+    /// Hash of this chain's block 0. The commitment and replica sync payloads
+    /// contain it, so a signature made for another chain does not verify.
+    pub(crate) fn genesis_hash() -> H256 {
+        frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::zero())
+    }
+
+    /// Verify `signer`'s signature over the [`CommitmentPayload`] for
+    /// `commitment` under agreement `agreement_id` of `bucket_id` on this
+    /// chain.
+    pub(crate) fn verify_commitment_signature(
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+        commitment: Commitment,
+        signer: &T::AccountId,
+        signature: &sp_runtime::MultiSignature,
+    ) -> DispatchResult {
+        let payload =
+            CommitmentPayload::new(Self::genesis_hash(), bucket_id, agreement_id, commitment);
+        Self::verify_signature(signature, &payload.encode(), signer)
     }
 
     /// Verify a provider signature over a SCALE-encoded
