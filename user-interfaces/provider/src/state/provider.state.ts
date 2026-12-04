@@ -25,9 +25,9 @@ import {
   OnChainBucketDetails,
 } from '@/lib/chain-client'
 import { fetchChallengeProof, isSameAddress } from '@web3-storage/sdk'
-import { getProviderHttp } from '@/state/network.state'
+import { getProviderHttp, getSelectedNetwork } from '@/state/network.state'
 import { challengeKey } from '@/state/challengeKey'
-import { PROVIDER_METRICS_URL, fetchStoredBytes } from '@/lib/provider-metrics'
+import { LOCAL_METRICS_URL, fetchStoredBytes } from '@/lib/provider-metrics'
 
 // Types (matching chain types with some UI additions)
 export interface ProviderInfo {
@@ -257,11 +257,13 @@ export async function loadProviderData(
       clearStaleCache(await getGenesisHash())
     } catch { /* ignore */ }
 
-    // Query provider info and settings in a single RPC call, and the stored
-    // bytes from the node's metrics alongside.
+    // Query provider info and settings in a single RPC call, and in dev the
+    // stored bytes from the local node's metrics
     const [providerData, storedBytes] = await Promise.all([
       getProviderData(address),
-      PROVIDER_METRICS_URL ? fetchStoredBytes(PROVIDER_METRICS_URL) : undefined,
+      import.meta.env.DEV && getSelectedNetwork().id === 'local'
+        ? fetchStoredBytes(LOCAL_METRICS_URL)
+        : undefined,
     ])
 
     if (providerData) {

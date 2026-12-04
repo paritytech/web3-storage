@@ -20,7 +20,6 @@ describe('readGauge', () => {
 
   it('accepts any whitespace between name and value', () => {
     expect(readGauge('provider_storage_bytes \t 42', 'provider_storage_bytes')).toBe(42n)
-    expect(readGauge('provider_storage_bytes ', 'provider_storage_bytes')).toBeUndefined()
   })
 
   it('returns undefined for a missing metric', () => {
@@ -28,15 +27,17 @@ describe('readGauge', () => {
     expect(readGauge('', 'provider_storage_bytes')).toBeUndefined()
   })
 
-  it('returns undefined for a value that is not an integer', () => {
+  it('returns undefined for a missing or non-integer value', () => {
     expect(readGauge(SCRAPE, 'provider_process_start_time_seconds')).toBeUndefined()
     expect(readGauge('provider_storage_bytes NaN', 'provider_storage_bytes')).toBeUndefined()
+    expect(readGauge('provider_storage_bytes ', 'provider_storage_bytes')).toBeUndefined()
   })
 })
 
 describe('fetchStoredBytes', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it('reads provider_storage_bytes from the response', async () => {
@@ -68,6 +69,5 @@ describe('fetchStoredBytes', () => {
     const stored = fetchStoredBytes('/provider-metrics')
     await vi.advanceTimersByTimeAsync(3000)
     expect(await stored).toBeUndefined()
-    vi.useRealTimers()
   })
 })

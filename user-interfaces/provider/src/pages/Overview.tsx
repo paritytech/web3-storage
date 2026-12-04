@@ -528,13 +528,8 @@ function OverviewContent() {
   )
 }
 
-/** Committed bytes from the chain, and stored bytes when the node's metrics are available. */
 function capacityText(info: ProviderInfo): string {
-  const committed =
-    info.capacity > 0
-      ? `${formatBytes(info.committedBytes)} committed of ${formatBytes(info.capacity)}`
-      : `${formatBytes(info.committedBytes)} committed (no capacity limit set)`
-  return info.storedBytes !== undefined
-    ? `${committed}, ${formatBytes(info.storedBytes)} stored`
-    : committed
+  const limit = info.capacity > 0 ? ` of ${formatBytes(info.capacity)}` : ' (no capacity limit set)'
+  const stored = info.storedBytes !== undefined ? `, ${formatBytes(info.storedBytes)} stored` : ''
+  return `${formatBytes(info.committedBytes)} committed${limit}${stored}`
 }

@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 /**
- * Storage totals from the provider node's Prometheus metrics.
- *
- * `VITE_PROVIDER_METRICS_URL` sets the metrics URL; unset or empty turns the
- * metrics off. It must point at the node of the selected provider. The node
- * serves `/metrics` without CORS headers, so the URL is a proxy: in dev,
- * `/provider-metrics` on the Vite server, which forwards to the local node's
- * `PROMETHEUS_PORT` (default 9620).
+ * The node serves `/metrics` without CORS headers, so the dashboard reads it
+ * through this Vite dev server proxy. The proxy targets the local node, so the
+ * dashboard uses it only in dev with the `local` network selected.
  */
-export const PROVIDER_METRICS_URL: string = import.meta.env.VITE_PROVIDER_METRICS_URL ?? ''
+export const LOCAL_METRICS_URL = '/provider-metrics'
 
 /** The dashboard polls the chain together with the metrics; a slow node must not hold back the chain data. */
 const FETCH_TIMEOUT_MS = 3000
