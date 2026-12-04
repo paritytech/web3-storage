@@ -87,6 +87,12 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         // Health and info
         .route("/health", get(health))
         .route("/info", get(info))
+        // TODO: keep or remove `/stats`? The Prometheus exporter serves the
+        // same totals. The provider dashboard UI reads `total_bytes` from it
+        // as the used capacity. The chain has the contracted bytes
+        // (`ProviderInfo::committed_bytes`) and the agreements, but not the
+        // bytes or nodes actually stored, so removing it leaves the UI no
+        // source for used capacity.
         .route("/stats", get(stats))
         // Node operations
         .route("/node", get(get_node).put(upload_node))
