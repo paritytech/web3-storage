@@ -261,7 +261,13 @@ export async function loadProviderData(
     const providerData = await getProviderData(address)
 
     if (providerData) {
-      providerInfo$.next(convertProviderInfo(address, providerData.info))
+      // Keep the last stored bytes until the metrics fetch below replaces them,
+      // so that the value does not disappear on each poll.
+      const prev = providerInfo$.getValue()
+      providerInfo$.next({
+        ...convertProviderInfo(address, providerData.info),
+        storedBytes: prev?.account === address ? prev.storedBytes : undefined,
+      })
       providerSettings$.next(convertProviderSettings(providerData.settings))
     } else {
       providerInfo$.next(null)
@@ -316,9 +322,7 @@ export async function loadProviderData(
 
     if (providerData && PROVIDER_METRICS_URL) {
       const storedBytes = await fetchStoredBytes(PROVIDER_METRICS_URL)
-      if (storedBytes !== undefined) {
-        providerInfo$.next({ ...convertProviderInfo(address, providerData.info), storedBytes })
-      }
+      providerInfo$.next({ ...convertProviderInfo(address, providerData.info), storedBytes })
     }
 
     // Calculate earnings from agreements

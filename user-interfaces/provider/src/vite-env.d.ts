@@ -3,6 +3,6 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** URL of the provider node's metrics; empty turns them off. */
+  /** URL of the selected provider node's metrics; unset or empty turns them off. */
   readonly VITE_PROVIDER_METRICS_URL?: string
 }

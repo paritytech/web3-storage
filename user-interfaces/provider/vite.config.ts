@@ -18,9 +18,10 @@ export default defineConfig({
   server: {
     port: 5175,
     proxy: {
-      // The node's metrics port serves no CORS headers.
+      // The local node's metrics port, which serves no CORS headers. Used when
+      // VITE_PROVIDER_METRICS_URL=/provider-metrics.
       '/provider-metrics': {
-        target: 'http://127.0.0.1:9620',
+        target: `http://127.0.0.1:${process.env.PROMETHEUS_PORT ?? '9620'}`,
         rewrite: () => '/metrics',
       },
     },

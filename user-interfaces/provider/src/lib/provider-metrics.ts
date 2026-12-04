@@ -3,19 +3,28 @@
 /**
  * Storage totals from the provider node's Prometheus metrics.
  *
- * The node serves `/metrics` on its own port without CORS headers, so a
- * browser reaches it only through a proxy: `/provider-metrics` on the Vite dev
- * server, or a proxy the operator runs, set in `VITE_PROVIDER_METRICS_URL`.
- * An empty URL turns the metrics off.
+ * `VITE_PROVIDER_METRICS_URL` sets the metrics URL; unset or empty turns the
+ * metrics off. It must point at the node of the selected provider. The node
+ * serves `/metrics` without CORS headers, so the URL is a proxy: in dev,
+ * `/provider-metrics` on the Vite server, which forwards to the local node's
+ * `PROMETHEUS_PORT` (default 9620).
  */
-export const PROVIDER_METRICS_URL: string =
-  import.meta.env.VITE_PROVIDER_METRICS_URL ?? (import.meta.env.DEV ? '/provider-metrics' : '')
+export const PROVIDER_METRICS_URL: string = import.meta.env.VITE_PROVIDER_METRICS_URL ?? ''
 
-/** The value of an unlabelled sample in a Prometheus text exposition. */
+/**
+ * The integer value of an unlabelled sample in a Prometheus text exposition,
+ * or `undefined` if the sample is missing or not an integer.
+ */
 export function readGauge(text: string, name: string): bigint | undefined {
   for (const line of text.split('\n')) {
     const [metric, value] = line.split(' ')
-    if (metric === name && value !== undefined) return BigInt(value)
+    if (metric === name && value !== undefined) {
+      try {
+        return BigInt(value)
+      } catch {
+        return undefined
+      }
+    }
   }
   return undefined
 }
