@@ -457,9 +457,12 @@ function OverviewContent() {
               <CardTitle>Storage Capacity</CardTitle>
               <CardDescription>
                 {providerInfo
-                  ? providerInfo.capacity > 0
-                    ? `${formatBytes(providerInfo.usedCapacity)} used of ${formatBytes(providerInfo.capacity)}`
-                    : `${formatBytes(providerInfo.usedCapacity)} committed (no capacity limit set)`
+                  ? (providerInfo.capacity > 0
+                      ? `${formatBytes(providerInfo.usedCapacity)} committed of ${formatBytes(providerInfo.capacity)}`
+                      : `${formatBytes(providerInfo.usedCapacity)} committed (no capacity limit set)`) +
+                    (providerInfo.storedBytes !== undefined
+                      ? `, ${formatBytes(providerInfo.storedBytes)} stored`
+                      : '')
                   : 'No capacity data'}
               </CardDescription>
             </div>

@@ -17,5 +17,12 @@ export default defineConfig({
   },
   server: {
     port: 5175,
+    proxy: {
+      // The node's metrics port serves no CORS headers.
+      '/provider-metrics': {
+        target: 'http://127.0.0.1:9620',
+        rewrite: () => '/metrics',
+      },
+    },
   },
 })

@@ -27,6 +27,7 @@ import {
 import { fetchChallengeProof, isSameAddress } from '@web3-storage/sdk'
 import { getProviderHttp } from '@/state/network.state'
 import { challengeKey } from '@/state/challengeKey'
+import { PROVIDER_METRICS_URL, fetchStoredBytes } from '@/lib/provider-metrics'
 
 // Types (matching chain types with some UI additions)
 export interface ProviderInfo {
@@ -34,6 +35,8 @@ export interface ProviderInfo {
   stake: bigint
   capacity: bigint
   usedCapacity: bigint
+  /** Bytes the node stores, from its metrics; `undefined` when they are unavailable. */
+  storedBytes?: bigint
   bucketCount: number
   registeredAt: number
   multiaddr?: string
@@ -311,20 +314,11 @@ export async function loadProviderData(
       }
     }
 
-    // Fetch real storage usage from provider node /stats endpoint
-    try {
-      const providerHttp = getProviderHttp()
-      const statsRes = await fetch(`${providerHttp}/stats`)
-      if (statsRes.ok) {
-        const stats = await statsRes.json()
-        if (providerData) {
-          const info = convertProviderInfo(address, providerData.info)
-          info.usedCapacity = BigInt(stats.total_bytes || 0)
-          providerInfo$.next(info)
-        }
+    if (providerData && PROVIDER_METRICS_URL) {
+      const storedBytes = await fetchStoredBytes(PROVIDER_METRICS_URL)
+      if (storedBytes !== undefined) {
+        providerInfo$.next({ ...convertProviderInfo(address, providerData.info), storedBytes })
       }
-    } catch {
-      // Provider node may not be reachable — ignore
     }
 
     // Calculate earnings from agreements
