@@ -260,9 +260,9 @@ register-provider KEYFILE=PROVIDER_KEYFILE KEY_SCHEME=PROVIDER_KEY_SCHEME:
 health:
     curl -s {{ PROVIDER_URL }}/health | jq .
 
-# Storage stats for provider node
+# Storage totals of the provider node, from its Prometheus metrics
 stats:
-    curl -s {{ PROVIDER_URL }}/stats | jq .
+    curl -s "http://127.0.0.1:${PROMETHEUS_PORT:-9620}/metrics" | grep '^provider_storage_'
 
 # Generate chain spec
 generate-chain-spec: build-runtime

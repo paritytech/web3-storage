@@ -283,17 +283,6 @@ pub struct HealthResponse {
     pub version: String,
 }
 
-/// Provider statistics: node-wide totals only. `GET /stats` is
-/// unauthenticated, so a per-bucket breakdown would list the bucket ids that
-/// the per-bucket read gates hide.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StatsResponse {
-    pub provider_id: String,
-    pub total_buckets: usize,
-    pub total_nodes: u64,
-    pub total_bytes: u64,
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Replica Sync Types
 // ─────────────────────────────────────────────────────────────────────────────
