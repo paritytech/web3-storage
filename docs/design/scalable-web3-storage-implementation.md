@@ -967,7 +967,8 @@ pub struct ChallengeId<BlockNumber> {
 // `PendingChallengesByBucket`, which block `end_agreement`,
 // `claim_expired_agreement` and `delete_bucket`. A challenge on a deleted
 // bucket has no resolution branch. `NextChallengeIndex` is removed only in
-// `resolve_expired_challenge`, and unconditionally. Proposal: change the code.
+// `resolve_expired_challenge`, and unconditionally. Proposal: change the code
+// (#656, open, covers `agreement_id`).
 pub struct Challenge<T: Config> {
     /// Bucket containing the challenged data
     pub bucket_id: BucketId,
@@ -1431,7 +1432,9 @@ commitment }` with `CURRENT_VERSION = 1`. `ReplicaSyncPayload` does not exist:
 names no bucket, agreement or chain, and takes no `provider` or
 `activate_replacement` argument. `StorageAgreementEstablished` /
 `ReplicaAgreementEstablished` lack `agreement_id` and `payment_locked`.
-`BucketId` is a `u64` alias. Proposal: change the code. -->
+`BucketId` is a `u64` alias. Proposal: change the code (#656, open, covers
+all but the `provider` / `activate_replacement` arguments and the `BucketId`
+newtype). -->
 
 - `CommitmentPayload { version, genesis_hash, bucket_id, agreement_id, commitment }` —
   what providers sign for `/commit`, `/delete`, `checkpoint`,
@@ -2930,7 +2933,8 @@ impl<T: Config> Pallet<T> {
     // DRIFT-036: the code takes no `agreement_id` (a signature from an ended
     // agreement of the same provider is accepted), takes one signature, and
     // does not reject a target inside or before the snapshot's range
-    // (`LeafInSnapshot`, `ChallengedLeafDeleted`). Proposal: change the code.
+    // (`LeafInSnapshot`, `ChallengedLeafDeleted`). Proposal: change the code
+    // (#656, open, covers `agreement_id`).
     pub fn challenge_offchain(
         origin: OriginFor<T>,
         bucket_id: BucketId,

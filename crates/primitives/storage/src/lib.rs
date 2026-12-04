@@ -224,7 +224,7 @@ pub struct ChunkLocation {
 )]
 // DRIFT-030: the design signs `CommitmentPayload { version, genesis_hash, bucket_id, agreement_id,
 // commitment }` and `ReplicaSyncPayload { version, genesis_hash, bucket_id, agreement_id, roots
-// }`; each agreement has a per-bucket `AgreementId`. Proposal: change the code.
+// }`; each agreement has a per-bucket `AgreementId`. Proposal: change the code (#656, open).
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CommitmentPayload {
     /// Protocol version for future compatibility

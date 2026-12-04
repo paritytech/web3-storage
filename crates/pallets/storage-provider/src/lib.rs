@@ -2326,7 +2326,8 @@ pub mod pallet {
         ///
         /// Preferred for hot buckets where snapshots change frequently.
         // DRIFT-036: the design adds `agreement_id` and rejects a target below the snapshot's end
-        // (`ChallengedLeafDeleted`, `LeafInSnapshot`). Proposal: change the code.
+        // (`ChallengedLeafDeleted`, `LeafInSnapshot`). Proposal: change the code (#656, open,
+        // covers `agreement_id`).
         #[pallet::call_index(42)]
         #[pallet::weight(T::WeightInfo::challenge_off_chain())]
         pub fn challenge_offchain(
@@ -2736,7 +2737,7 @@ pub mod pallet {
         // DRIFT-030: the design signs `CommitmentPayload { version, genesis_hash, bucket_id,
         // agreement_id, commitment }` and `ReplicaSyncPayload { version, genesis_hash, bucket_id,
         // agreement_id, roots }`; each agreement has a per-bucket `AgreementId`. Proposal: change
-        // the code.
+        // the code (#656, open).
         #[pallet::call_index(50)]
         #[pallet::weight(T::WeightInfo::confirm_replica_sync())]
         pub fn confirm_replica_sync(

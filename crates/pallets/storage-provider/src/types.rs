@@ -464,7 +464,7 @@ impl<T: Config> StorageAgreement<T> {
 // DRIFT-034: the design stores `agreement_id`, `kind: ChallengeKind` and `virtual_liability` in
 // the challenge and names the leaf by `seq`, so settlement, extension and bucket deletion proceed
 // while a challenge is open; a challenge on a deleted bucket resolves as `ChallengeCancelled`.
-// Proposal: change the code.
+// Proposal: change the code (#656, open, covers `agreement_id`).
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Challenge<T: Config> {
