@@ -2,7 +2,7 @@
 
 //! Integration tests for the replica sync coordinator.
 
-mod common;
+use crate::common;
 
 use common::{hex_hash, peaks_body, spawn_primary};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};

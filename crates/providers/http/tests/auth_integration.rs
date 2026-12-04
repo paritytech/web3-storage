@@ -89,7 +89,7 @@ impl AuthTestServer {
         common::publish_anchor_block(&state);
         let chain_state = state.chain_state().clone();
 
-        let (addr, _) = common::serve(state).await;
+        let addr = common::serve(state).await;
 
         Self {
             addr,

@@ -3951,9 +3951,10 @@ Response:
   "total_bytes": 42949672960
 }
 
-Note: Public observability endpoint (operators, the Prometheus/Grafana setup
-in `docs/`). Aggregate totals only — a per-bucket breakdown would let anyone
-enumerate the node's buckets, sidestepping the per-bucket read gates.
+Note: Public observability endpoint. The node also exports these totals as
+Prometheus metrics on its metrics port, localhost-only by default. Aggregate
+totals only — a per-bucket breakdown would let anyone enumerate the node's
+buckets, sidestepping the per-bucket read gates.
 ```
 
 ### Replica Sync Status

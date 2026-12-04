@@ -185,24 +185,20 @@ impl ReplicaSync {
     }
 }
 
-// Helper types matching the API responses
+// The fields this crate reads from the API responses
 
 // The endpoints serve hashes as `0x`-prefixed hex, which is what `H256`'s
 // serde impl reads, so deserialization rejects a malformed or wrong-length
 // hash instead of leaving it to a later `H256::from_slice` panic.
 
 #[derive(serde::Deserialize)]
-#[allow(dead_code)]
 struct MmrPeaksResponse {
-    bucket_id: u64,
     mmr_root: H256,
     peaks: Vec<H256>,
 }
 
 #[derive(serde::Deserialize)]
-#[allow(dead_code)]
 struct DownloadNodeResponse {
-    hash: H256,
     data: Option<String>,
     children: Option<Vec<H256>>,
 }
