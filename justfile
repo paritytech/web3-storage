@@ -195,7 +195,7 @@ start-e2e-chain RUNTIME="web3-storage-paseo": check
 # Examples:
 #   just start-provider                                                   # rocksdb in ./provider-data, //Alice key, port 3333
 #   just PROVIDER_STORAGE_PATH=/tmp/rocks start-provider                  # pick where it stores
-#   just PROVIDER_PORT=3334 PROVIDER_STORAGE_PATH=/tmp/p2 start-provider  # second provider, separate data dir
+#   PROMETHEUS_PORT=9621 just PROVIDER_PORT=3334 PROVIDER_STORAGE_PATH=/tmp/p2 start-provider  # second provider, separate data dir and metrics port
 #   just PROVIDER_KEYFILE=/path/to/seed start-provider                    # custom key from file
 #   just PROVIDER_KEY_SCHEME=ed25519 start-provider                       # non-sr25519 signing key
 start-provider BACKEND=PROVIDER_BACKEND PORT=PROVIDER_PORT STORAGE_PATH=PROVIDER_STORAGE_PATH KEYFILE=PROVIDER_KEYFILE KEY_SCHEME=PROVIDER_KEY_SCHEME: build-provider
@@ -236,7 +236,8 @@ start-second-provider BACKEND="rocksdb" PORT=SECOND_PROVIDER_PORT STORAGE_PATH="
     CHARLIE_KEY=$(mktemp)
     echo "//Charlie" > "$CHARLIE_KEY" && chmod 600 "$CHARLIE_KEY"
     trap "rm -f $CHARLIE_KEY" EXIT
-    just start-provider "{{BACKEND}}" "{{PORT}}" "{{STORAGE_PATH}}" "$CHARLIE_KEY"
+    # The first provider's exporter uses the default port 9620.
+    PROMETHEUS_PORT=9621 just start-provider "{{BACKEND}}" "{{PORT}}" "{{STORAGE_PATH}}" "$CHARLIE_KEY"
 
 # Register provider on-chain (idempotent). Requires a running chain.
 # KEY_SCHEME registers a non-sr25519 signing key (the node's --key-scheme
