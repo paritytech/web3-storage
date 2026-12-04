@@ -681,6 +681,47 @@ export async function readBlob(
   return concatBytes(...chunks);
 }
 
+/**
+ * {@link readBlob} from the first of `providerUrls` that serves the blob. The
+ * function skips a provider that fails (no connection, an error status, data
+ * that fails verification) and moves the provider that served the blob to the
+ * front of `providerUrls`, so that the next read with the same array queries
+ * it first. Throws the last provider's error when every provider fails. An
+ * aborted read and a {@link BlobTooLargeError} stop the read without querying
+ * the next provider. Every provider but the last gets one attempt per request;
+ * `opts.retries` applies to the last provider only. When a provider fails, the
+ * read aborts that provider's remaining requests.
+ */
+export async function readBlobFromProviders(
+  providerUrls: string[],
+  bucketId: bigint,
+  dataRoot: string | Uint8Array,
+  opts: ReadBlobOpts = {},
+): Promise<Uint8Array> {
+  let lastError: unknown = new Error(`no provider URL to read bucket ${bucketId} from`);
+  // A copy: another read can reorder `providerUrls` while this one waits.
+  const urls = [...providerUrls];
+  for (const [index, providerUrl] of urls.entries()) {
+    const attempt = new AbortController();
+    const signal = opts.signal ? AbortSignal.any([opts.signal, attempt.signal]) : attempt.signal;
+    const retries = index < urls.length - 1 ? 1 : opts.retries;
+    try {
+      const blob = await readBlob(providerUrl, bucketId, dataRoot, { ...opts, signal, retries });
+      const at = providerUrls.indexOf(providerUrl);
+      if (at > 0) {
+        providerUrls.splice(at, 1);
+        providerUrls.unshift(providerUrl);
+      }
+      return blob;
+    } catch (err) {
+      if (opts.signal?.aborted || err instanceof BlobTooLargeError) throw err;
+      attempt.abort();
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
 /** `GET /read` until all chunks arrive; each chunk is checked against its Merkle proof. */
 async function readBlobWithProofs(
   providerUrl: string,

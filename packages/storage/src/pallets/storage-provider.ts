@@ -398,12 +398,7 @@ export function checkpointTx(api: ParachainApi, bucketId: bigint, signers: Check
   if (signers.length === 0) throw new Error("checkpointTx: at least one signer is required");
   const commitment = commitmentOf(signers[0].commit);
   signers.forEach(({ provider, commit }, i) => {
-    const other = commitmentOf(commit);
-    if (
-      other.mmr_root.toLowerCase() !== commitment.mmr_root.toLowerCase() ||
-      other.start_seq !== commitment.start_seq ||
-      other.leaf_count !== commitment.leaf_count
-    ) {
+    if (!sameCommitment(commitmentOf(commit), commitment)) {
       throw new Error(
         `checkpointTx: ${provider.address} signed a different commitment than ` +
           signers[0].provider.address,
@@ -421,6 +416,18 @@ export function checkpointTx(api: ParachainApi, bucketId: bigint, signers: Check
       decodeMultiSignature(commit.provider_signature),
     ]),
   });
+}
+
+/** Whether two commitments are equal; `mmr_root` is compared without regard to hex case. */
+export function sameCommitment(
+  a: { mmr_root: string; start_seq: bigint; leaf_count: bigint },
+  b: { mmr_root: string; start_seq: bigint; leaf_count: bigint },
+): boolean {
+  return (
+    a.mmr_root.toLowerCase() === b.mmr_root.toLowerCase() &&
+    a.start_seq === b.start_seq &&
+    a.leaf_count === b.leaf_count
+  );
 }
 
 function commitmentOf({ mmr_root, start_seq, leaf_count }: ProviderCommit) {

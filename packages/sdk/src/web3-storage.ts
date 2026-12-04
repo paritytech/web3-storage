@@ -179,16 +179,32 @@ export class Web3Storage {
   // ── Data (provider) ─────────────────────────────────────────────────────
 
   /**
-   * The bucket's file-system tree on its primary provider. The tree uses the
-   * signer set when it was opened: writes need one with Writer or Admin, and
-   * reads of a private bucket need Reader. Writes through every tree and
-   * object view of one bucket from this instance run one at a time. Rejects
-   * if the bucket is not on chain or has no primary provider.
+   * The bucket's file-system tree. Writes and the root lookup use the
+   * bucket's primary provider. Blob reads query the bucket's providers in
+   * order, those that acknowledged the current snapshot first, until one
+   * serves the blob. The tree uses the signer set when it was opened: writes
+   * need one with Writer or Admin, and reads of a private bucket need Reader.
+   * Writes through every tree and object view of one bucket from this
+   * instance run one at a time. Rejects if the bucket is not on chain or has
+   * no primary provider.
    */
   async drive(bucketId: bigint, opts: { signal?: AbortSignal } = {}): Promise<FsTree> {
     const providerUrl = await this.providers.get(bucketId);
+    // The store keeps only the resolver, not this instance.
+    const providers = this.providers;
+    // Start the read-provider lookup now; the first blob read uses the cached
+    // promise, and runs the lookup again if this one fails.
+    providers.getReadUrls(bucketId).catch(() => {});
     return new FsTree(
-      providerBlobStore(providerUrl, bucketId, this.currentSigner, { fetch: this.fetchImpl, signal: opts.signal }),
+      providerBlobStore(
+        providerUrl,
+        bucketId,
+        this.currentSigner,
+        { fetch: this.fetchImpl, signal: opts.signal },
+        // Resolved on every blob read: after `invalidateProviderUrl`, an open
+        // tree reads from the bucket's current providers.
+        () => providers.getReadUrls(bucketId),
+      ),
       { writes: this.writeQueue(bucketId) },
     );
   }

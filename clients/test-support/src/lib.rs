@@ -365,10 +365,16 @@ pub async fn start_providers(n: usize) -> Vec<String> {
 /// Signs provider requests as `//Alice`, matching the `Admin` member granted by
 /// [`start_test_provider`], so uploads/commits are authorized.
 pub fn make_client(provider_url: String) -> StorageUserClient {
+    make_client_with_providers(vec![provider_url])
+}
+
+/// Like [`make_client`], with several provider URLs: writes use the first
+/// one, reads query them in order.
+pub fn make_client_with_providers(provider_urls: Vec<String>) -> StorageUserClient {
     StorageUserClient::new(
         ClientConfig {
             chain_ws_url: CHAIN_WS.to_string(),
-            provider_urls: vec![provider_url],
+            provider_urls,
             timeout_secs: 10,
             enable_retries: false,
         },
