@@ -34,7 +34,7 @@ export interface ProviderInfo {
   account: string
   stake: bigint
   capacity: bigint
-  usedCapacity: bigint
+  committedBytes: bigint
   /** Bytes the node stores, from its metrics; `undefined` when they are unavailable. */
   storedBytes?: bigint
   bucketCount: number
@@ -210,7 +210,7 @@ const pendingChallenges$ = challenges$.pipe(
 const capacityUsage$ = providerInfo$.pipe(
   map((info) => {
     if (!info || info.capacity === 0n) return 0
-    return Number((info.usedCapacity * 100n) / info.capacity)
+    return Number((info.committedBytes * 100n) / info.capacity)
   })
 )
 
@@ -257,17 +257,15 @@ export async function loadProviderData(
       clearStaleCache(await getGenesisHash())
     } catch { /* ignore */ }
 
-    // Query provider info and settings in a single RPC call
-    const providerData = await getProviderData(address)
+    // Query provider info and settings in a single RPC call, and the stored
+    // bytes from the node's metrics alongside.
+    const [providerData, storedBytes] = await Promise.all([
+      getProviderData(address),
+      PROVIDER_METRICS_URL ? fetchStoredBytes(PROVIDER_METRICS_URL) : undefined,
+    ])
 
     if (providerData) {
-      // Keep the last stored bytes until the metrics fetch below replaces them,
-      // so that the value does not disappear on each poll.
-      const prev = providerInfo$.getValue()
-      providerInfo$.next({
-        ...convertProviderInfo(address, providerData.info),
-        storedBytes: prev?.account === address ? prev.storedBytes : undefined,
-      })
+      providerInfo$.next({ ...convertProviderInfo(address, providerData.info), storedBytes })
       providerSettings$.next(convertProviderSettings(providerData.settings))
     } else {
       providerInfo$.next(null)
@@ -318,11 +316,6 @@ export async function loadProviderData(
       } catch (e) {
         console.warn('Failed to load bucket details:', e)
       }
-    }
-
-    if (providerData && PROVIDER_METRICS_URL) {
-      const storedBytes = await fetchStoredBytes(PROVIDER_METRICS_URL)
-      providerInfo$.next({ ...convertProviderInfo(address, providerData.info), storedBytes })
     }
 
     // Calculate earnings from agreements
@@ -615,7 +608,7 @@ function convertProviderInfo(address: string, chain: OnChainProviderInfo): Provi
     account: address,
     stake: chain.stake,
     capacity: chain.capacity ?? 0n,
-    usedCapacity: chain.usedCapacity ?? 0n,
+    committedBytes: chain.committedBytes ?? 0n,
     bucketCount: chain.activeBuckets,
     registeredAt: chain.registeredAt,
     multiaddr: chain.multiaddr,

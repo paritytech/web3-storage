@@ -18,13 +18,7 @@ export const PROVIDER_METRICS_URL: string = import.meta.env.VITE_PROVIDER_METRIC
 export function readGauge(text: string, name: string): bigint | undefined {
   for (const line of text.split('\n')) {
     const [metric, value] = line.trim().split(/\s+/)
-    if (metric === name && value) {
-      try {
-        return BigInt(value)
-      } catch {
-        return undefined
-      }
-    }
+    if (metric === name) return /^\d+$/.test(value ?? '') ? BigInt(value) : undefined
   }
   return undefined
 }

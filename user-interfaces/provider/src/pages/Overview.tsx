@@ -532,8 +532,8 @@ function OverviewContent() {
 function capacityText(info: ProviderInfo): string {
   const committed =
     info.capacity > 0
-      ? `${formatBytes(info.usedCapacity)} committed of ${formatBytes(info.capacity)}`
-      : `${formatBytes(info.usedCapacity)} committed (no capacity limit set)`
+      ? `${formatBytes(info.committedBytes)} committed of ${formatBytes(info.capacity)}`
+      : `${formatBytes(info.committedBytes)} committed (no capacity limit set)`
   return info.storedBytes !== undefined
     ? `${committed}, ${formatBytes(info.storedBytes)} stored`
     : committed
