@@ -2409,10 +2409,8 @@ impl<T: Config> Pallet<T> {
 
     // DRIFT-040: in the code anyone can extend when the provider's price
     // and, for a replica, its sync price are not above the stored values;
-    // the elapsed payment is `price_per_byte * max_bytes * elapsed` capped
-    // at the escrow; `expires_at = now + additional_duration`; the stake is
-    // not snapshotted again. Proposal: change the code (#639, open, covers
-    // owner-only, the settlement formula and the expiry).
+    // the design re-snapshots the stake, the code has no stake snapshot
+    // (DRIFT-025). Proposal: change the code (#505).
     /// Extend agreement duration (**owner only**).
     /// Only while the agreement is live — an expired one settles via
     /// `end_agreement` / `claim_expired_agreement`, never here.

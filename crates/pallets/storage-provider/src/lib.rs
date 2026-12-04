@@ -1968,9 +1968,8 @@ pub mod pallet {
         ///
         /// This enables permissionless persistence for frozen buckets while protecting
         /// owners from unwanted price increases.
-        // DRIFT-040: the design makes this call owner-only, settles `payment_locked * elapsed /
-        // term`, adds `additional_duration` to `expires_at` and snapshots the stake again.
-        // Proposal: change the code (#639, open).
+        // DRIFT-040: the design makes this call owner-only and re-snapshots the stake; the code
+        // has no stake snapshot (DRIFT-025). Proposal: change the code (#505).
         #[pallet::call_index(27)]
         #[pallet::weight(T::WeightInfo::extend_agreement())]
         pub fn extend_agreement(
