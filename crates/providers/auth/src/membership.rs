@@ -8,8 +8,9 @@ use crate::error::MembershipError;
 use moka::future::{Cache, CacheBuilder};
 use moka::Expiry;
 use sp_core::crypto::AccountId32;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use storage_primitives::{BucketId, Role, Visibility};
 
@@ -334,11 +335,12 @@ pub(crate) struct MembershipCache {
     /// It is cache-wide, so invalidating one bucket also discards in-flight
     /// fetches for others - an extra re-resolve, never a wrong answer.
     epoch: AtomicU64,
-    /// A lookup that misses fetches under the lock of its bucket's stripe, so
-    /// concurrent misses on one bucket make one chain read. The lock holds the
-    /// bucket and time of the stripe's last failed fetch, so a lookup that
-    /// waited during that fetch reuses the failure.
-    fetch_locks: [tokio::sync::Mutex<Option<(BucketId, Instant)>>; FETCH_LOCK_STRIPES],
+    /// A lookup that misses fetches under its bucket's lock, so concurrent
+    /// misses on one bucket make one chain read and other buckets do not wait.
+    /// The lock holds the time of the bucket's last failed fetch, so a lookup
+    /// that waited during that fetch reuses the failure. An entry exists only
+    /// while a lookup holds or waits for it.
+    fetch_locks: Mutex<HashMap<BucketId, Arc<FetchLock>>>,
     /// How long an entry is served before the chain is rechecked. Also bounds
     /// an empty entry's residency - see [`MembershipExpiry`].
     ttl: Duration,
@@ -353,10 +355,53 @@ pub(crate) struct MembershipCache {
     invalidations: Box<dyn MembershipInvalidations>,
 }
 
-/// Number of [`MembershipCache::fetch_locks`].
-const FETCH_LOCK_STRIPES: usize = 64;
+/// One bucket's entry in [`MembershipCache::fetch_locks`].
+type FetchLock = tokio::sync::Mutex<Option<Instant>>;
 
-/// Time one resolver call may take. It runs under a stripe lock.
+/// A lookup's reference to its bucket's [`FetchLock`]. Dropping the last one
+/// removes the bucket's entry from the map.
+struct FetchSlot<'a> {
+    locks: &'a Mutex<HashMap<BucketId, Arc<FetchLock>>>,
+    bucket_id: BucketId,
+    lock: Option<Arc<FetchLock>>,
+}
+
+impl<'a> FetchSlot<'a> {
+    fn new(locks: &'a Mutex<HashMap<BucketId, Arc<FetchLock>>>, bucket_id: BucketId) -> Self {
+        let lock = locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(bucket_id)
+            .or_default()
+            .clone();
+        Self {
+            locks,
+            bucket_id,
+            lock: Some(lock),
+        }
+    }
+
+    fn lock(&self) -> &FetchLock {
+        self.lock.as_ref().expect("set until drop")
+    }
+}
+
+impl Drop for FetchSlot<'_> {
+    fn drop(&mut self) {
+        // Release this reference under the map lock, so a concurrent
+        // `FetchSlot::new` either sees the entry removed or keeps it alive.
+        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        self.lock = None;
+        if locks
+            .get(&self.bucket_id)
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
+            locks.remove(&self.bucket_id);
+        }
+    }
+}
+
+/// Time one resolver call may take. It runs under the bucket's fetch lock.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// TTL for callers that don't set one. Matches `--auth-cache-ttl`'s default.
@@ -388,7 +433,7 @@ impl MembershipCache {
         Self {
             cache: build_cache(DEFAULT_MAX_ENTRIES, DEFAULT_TTL, DEFAULT_MAX_STALE),
             epoch: AtomicU64::new(0),
-            fetch_locks: std::array::from_fn(|_| tokio::sync::Mutex::new(None)),
+            fetch_locks: Mutex::default(),
             ttl: DEFAULT_TTL,
             max_stale: DEFAULT_MAX_STALE,
             max_entries: DEFAULT_MAX_ENTRIES,
@@ -471,9 +516,9 @@ impl MembershipCache {
         if let Some(entry) = self.fresh_entry(bucket_id).await {
             return Ok(entry);
         }
-        let stripe = &self.fetch_locks[(bucket_id % FETCH_LOCK_STRIPES as u64) as usize];
+        let slot = FetchSlot::new(&self.fetch_locks, bucket_id);
         let waiting_since = Instant::now();
-        let mut failed_fetch = stripe.lock().await;
+        let mut failed_at = slot.lock().lock().await;
         // A lookup that held the lock may have resolved the bucket.
         self.drain_invalidations().await;
         if let Some(entry) = self.fresh_entry(bucket_id).await {
@@ -485,9 +530,7 @@ impl MembershipCache {
         let epoch_before = self.epoch.load(Ordering::SeqCst);
 
         // Cache miss or stale — fetch from chain.
-        let fetched = if failed_fetch
-            .is_some_and(|(bucket, failed_at)| bucket == bucket_id && failed_at > waiting_since)
-        {
+        let fetched = if failed_at.is_some_and(|failed_at| failed_at > waiting_since) {
             Err(MembershipError::Unavailable(
                 "a concurrent fetch for this bucket failed".to_string(),
             ))
@@ -500,7 +543,7 @@ impl MembershipCache {
                     )))
                 })
         };
-        *failed_fetch = fetched.is_err().then(|| (bucket_id, Instant::now()));
+        *failed_at = fetched.is_err().then(Instant::now);
         match fetched {
             Ok(access) => {
                 let entry = Arc::new(CachedMembership::new(access));
@@ -651,6 +694,24 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
+    /// Two concurrent lookups of bucket 1, with the resolver held until both
+    /// have started.
+    async fn two_gated_lookups(
+        cache: &MembershipCache,
+        proceed: &AtomicBool,
+    ) -> (
+        Result<Arc<CachedMembership>, MembershipError>,
+        Result<Arc<CachedMembership>, MembershipError>,
+    ) {
+        let (first, second, ()) = tokio::join!(cache.lookup(1), cache.lookup(1), async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            proceed.store(true, Ordering::SeqCst);
+        });
+        (first, second)
+    }
+
     #[tokio::test]
     async fn concurrent_misses_on_one_bucket_make_one_resolver_call() {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -663,16 +724,13 @@ mod tests {
             proceed: proceed.clone(),
         });
 
-        let (first, second, ()) = tokio::join!(cache.lookup(1), cache.lookup(1), async {
-            for _ in 0..10 {
-                tokio::task::yield_now().await;
-            }
-            proceed.store(true, Ordering::SeqCst);
-        });
+        let (first, second) = two_gated_lookups(&cache, &proceed).await;
 
         first.unwrap();
         second.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The bucket's fetch lock is gone once no lookup uses it.
+        assert!(cache.fetch_locks.lock().unwrap().is_empty());
     }
 
     struct DownResolver(Arc<AtomicUsize>);
@@ -694,12 +752,7 @@ mod tests {
             proceed: proceed.clone(),
         });
 
-        let (first, second, ()) = tokio::join!(cache.lookup(1), cache.lookup(1), async {
-            for _ in 0..10 {
-                tokio::task::yield_now().await;
-            }
-            proceed.store(true, Ordering::SeqCst);
-        });
+        let (first, second) = two_gated_lookups(&cache, &proceed).await;
 
         assert!(first.is_err() && second.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
