@@ -267,7 +267,6 @@ pub fn sign_sync_roots(
 }
 
 /// Helper: `provider`'s signature over `commitment` for `bucket_id`.
-#[allow(dead_code)]
 pub fn sign_commitment_by(
     provider: u64,
     bucket_id: u64,
@@ -485,7 +484,6 @@ pub fn setup_added_primary(
 /// Helper: register providers 2 and 3, open a primary agreement for 2 with
 /// admin 1 and checkpoint the bucket with 2's signature. Provider 3 is free
 /// for `setup_added_primary`.
-#[allow(dead_code)]
 pub fn setup_signed_checkpoint() -> (u64, storage_primitives::Commitment) {
     use frame_support::assert_ok;
     run_to_block(1);

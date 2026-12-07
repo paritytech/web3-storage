@@ -15,6 +15,7 @@ pub mod cli;
 pub mod command;
 pub(crate) mod event_decoding;
 pub mod membership;
+pub(crate) mod metrics;
 pub(crate) mod runtime_conversions;
 pub(crate) mod storage;
 pub(crate) mod subxt_client;
@@ -29,8 +30,8 @@ pub use provider_challenge::{
 /// the old module path working for existing consumers.
 pub use provider_coordinator as chain_state_coordinator;
 pub use provider_coordinator::{
-    refresh_if_relevant_event, refresh_provider_state, sync_constants, ChainState,
-    ChainStateChainClient, ChainStateCoordinator, ChainStateCoordinatorHandle, PalletConstants,
+    refresh_provider_state, sync_constants, ChainState, ChainStateChainClient,
+    ChainStateCoordinator, ChainStateCoordinatorHandle, PalletConstants,
 };
 pub use provider_replica::{
     ReplicaSync, ReplicaSyncChainClient, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,
