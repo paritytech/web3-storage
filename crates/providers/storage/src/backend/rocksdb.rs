@@ -594,22 +594,18 @@ impl DiskStorage {
         // Reject a missing node or a non-canonical tree before the MMR
         // changes, measure the data size, and gather the refcount increments
         // this commit adds.
-        let max_nodes = self.max_tree_walk_visits();
+        // One visit budget for all roots of the commit.
         let mut visited = 0u64;
         let mut increments: HashMap<H256, u64> = HashMap::new();
         let mut sizes: BTreeMap<H256, u64> = BTreeMap::new();
         for (root, occurrences) in &root_counts {
             let mut leaves = Vec::new();
-            self.walk_tree(*root, &mut |hash, shape| {
-                visited += 1;
+            self.walk_tree(*root, &mut visited, &mut |hash, shape| {
                 *increments.entry(hash).or_default() += occurrences;
                 if let NodeShape::Chunk { size } = shape {
                     leaves.push((hash, *size as usize));
                 }
             })?;
-            if visited > max_nodes {
-                return Err(Error::TreeTooLarge { max_nodes });
-            }
             sizes.insert(*root, canonical_size(*root, &leaves)?);
         }
         let data_sizes = data_roots.iter().map(|root| sizes[root]).collect();
