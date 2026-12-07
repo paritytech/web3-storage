@@ -8,7 +8,7 @@ use crate::negotiate::{self, AgreementTermsOf, NegotiateRequest, SignedTerms};
 use crate::types::*;
 use crate::ProviderState;
 use axum::{
-    body::Body,
+    body::{Body, HttpBody},
     extract::{ConnectInfo, MatchedPath, Query, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{from_fn, from_fn_with_state, Next},
@@ -55,6 +55,9 @@ const HEALTHY: &str = "healthy";
 /// [`MAX_REQUEST_BODY`] bytes within [`BODY_READ_TIMEOUT`], so a slow client
 /// cannot hold its connection.
 async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode> {
+    if request.body().is_end_stream() {
+        return Ok(next.run(request).await);
+    }
     let (parts, body) = request.into_parts();
     let bytes = tokio::time::timeout(
         BODY_READ_TIMEOUT,
@@ -813,7 +816,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_body_rejects_an_oversized_body_with_413_and_a_failed_one_with_400() {
+    async fn read_body_maps_body_errors_to_status() {
         assert_eq!(
             read_body_status(Body::from(vec![0u8; MAX_REQUEST_BODY + 1])).await,
             StatusCode::PAYLOAD_TOO_LARGE
