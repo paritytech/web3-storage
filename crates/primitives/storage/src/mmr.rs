@@ -40,7 +40,9 @@ pub struct MmrLeaf {
     pub data_root: H256,
     /// Size of content under this data_root
     pub data_size: u64,
-    /// Cumulative unique bytes in MMR at this point
+    /// Sum of `data_size` over the bucket's leaves up to this one, including
+    /// pruned leaves. Shared data counts once per leaf. When all leaves are
+    /// pruned, the sum starts again from the next leaf.
     pub total_size: u64,
 }
 
