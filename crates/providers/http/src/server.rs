@@ -3,16 +3,15 @@
 //! Accept loop for the API router: `axum::serve` with a connection cap and a
 //! header-read timeout, which `axum::serve` 0.7 does not offer.
 
-use axum::{body::Body, extract::ConnectInfo, http::Request, Router};
-use hyper::body::Incoming;
+use axum::{extract::ConnectInfo, Router};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
     service::TowerToHyperService,
 };
-use std::{sync::Arc, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Semaphore};
-use tower::ServiceExt;
+use tower_http::add_extension::AddExtension;
 
 /// Connections served at once. Each holds a socket and a task.
 const MAX_CONNECTIONS: usize = 512;
@@ -23,7 +22,7 @@ const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Serve `app` on `listener` until the task is dropped. Handlers can extract
 /// `ConnectInfo<SocketAddr>`.
-pub async fn serve(listener: TcpListener, app: Router) {
+pub async fn serve(listener: TcpListener, app: Router) -> ! {
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut builder = Builder::new(TokioExecutor::new());
     builder
@@ -31,24 +30,22 @@ pub async fn serve(listener: TcpListener, app: Router) {
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT);
     loop {
-        let Ok(permit) = Arc::clone(&connections).acquire_owned().await else {
-            return;
-        };
+        let permit = Arc::clone(&connections)
+            .acquire_owned()
+            .await
+            .expect("the semaphore is never closed");
         let (stream, peer) = match listener.accept().await {
             Ok(connection) => connection,
+            Err(error) if is_connection_error(&error) => continue,
             Err(error) => {
-                // As `axum::serve`: out of file descriptors, wait for some to
-                // close.
+                // As `axum::serve`: likely out of file descriptors, so wait
+                // for some to close.
                 tracing::error!("accept error: {error}");
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
         };
-        let service = app.clone().map_request(move |request: Request<Incoming>| {
-            let mut request = request.map(Body::new);
-            request.extensions_mut().insert(ConnectInfo(peer));
-            request
-        });
+        let service = AddExtension::new(app.clone(), ConnectInfo(peer));
         let builder = builder.clone();
         tokio::spawn(async move {
             let _permit = permit;
@@ -61,6 +58,16 @@ pub async fn serve(listener: TcpListener, app: Router) {
                 .await;
         });
     }
+}
+
+/// A failure of one client's connection, not of the listener.
+fn is_connection_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+    )
 }
 
 #[cfg(test)]
