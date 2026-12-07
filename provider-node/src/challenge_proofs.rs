@@ -31,7 +31,9 @@ impl ChallengeProofSource for StorageProofSource {
         self.0
             .get_mmr_proof_for_commitment(bucket_id, commitment, leaf_index)
             .map_err(|e| match e {
-                Error::BucketNotFound(_) | Error::LeavesNotHeld { .. } => {
+                Error::BucketNotFound(_)
+                | Error::LeavesNotHeld { .. }
+                | Error::CommitmentNotReproducible(_) => {
                     ChallengeError::ProofDataMissing { target }
                 }
                 e => ChallengeError::Storage {
@@ -52,9 +54,9 @@ impl ChallengeProofSource for StorageProofSource {
         self.0
             .get_chunk_at_index(data_root, chunk_index)
             .map_err(|e| match e {
-                Error::NodeNotFound(_) | Error::ChunkIndexOutOfRange { .. } => {
-                    ChallengeError::ProofDataMissing { target }
-                }
+                Error::NodeNotFound(_)
+                | Error::ChunkIndexOutOfRange { .. }
+                | Error::NonCanonicalTree(_) => ChallengeError::ProofDataMissing { target },
                 e => ChallengeError::Storage {
                     reason: e.to_string(),
                 },
@@ -207,22 +209,26 @@ mod tests {
         );
     }
 
-    /// A failure that is not absence - here, a leaf index outside the cited
-    /// commitment - is a storage failure, not missing proof data.
+    /// Local leaves that do not rebuild the cited root can never answer the
+    /// challenge, so retrying will not help.
     #[test]
-    fn other_storage_errors_are_not_reported_as_missing_data() {
+    fn unreproducible_commitment_is_reported_as_provably_missing() {
         let (storage, _dir) = temp_rocksdb();
         storage.init_bucket(1, 1024 * 1024).unwrap();
+        let chunk_hash = hash_leaf(b"chunk");
+        storage
+            .store_node(1, chunk_hash, ChunkTreeNode::Chunk(b"chunk".to_vec()))
+            .unwrap();
+        storage.commit(1, vec![chunk_hash]).unwrap();
         let source = StorageProofSource::new(storage);
 
         let err = source
-            .get_mmr_proof_for_commitment(1, &any_commitment(), 5)
+            .get_mmr_proof_for_commitment(1, &any_commitment(), 0)
             .unwrap_err();
 
-        assert!(!err.risks_slashing());
         assert!(
-            matches!(err, ChallengeError::Storage { .. }),
-            "expected Storage, got {err:?}"
+            matches!(err, ChallengeError::ProofDataMissing { .. }),
+            "expected ProofDataMissing, got {err:?}"
         );
     }
 }
