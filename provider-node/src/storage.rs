@@ -51,6 +51,7 @@ mod tests {
         let params = StorageParams {
             storage_backend: StorageBackendKind::RocksDb,
             storage_path: dir.path().to_path_buf(),
+            allow_empty_store: false,
         };
         let expected = H256::repeat_byte(0xaa);
         let connected = H256::repeat_byte(0xbb);

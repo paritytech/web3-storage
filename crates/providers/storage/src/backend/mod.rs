@@ -75,6 +75,15 @@ impl StorageBackendSpec {
             Self::RocksDb { path } => Ok(Arc::new(DiskStorage::open(path, genesis_hash)?)),
         }
     }
+
+    /// Whether a store already exists here, so [`Self::build`] opens it
+    /// rather than creating an empty one.
+    pub fn exists(&self) -> bool {
+        match self {
+            // RocksDB creates `CURRENT` with every database.
+            Self::RocksDb { path } => path.join("CURRENT").is_file(),
+        }
+    }
 }
 
 impl fmt::Display for StorageBackendSpec {
@@ -708,6 +717,18 @@ mod tests {
     use super::*;
     use storage_primitives::{build_merkle_proofs, hash_leaf, verify_merkle_proof};
     use tempfile::TempDir;
+
+    #[test]
+    fn exists_only_after_a_store_is_built() {
+        let dir = TempDir::new().unwrap();
+        let spec = StorageBackendSpec::RocksDb {
+            path: dir.path().to_path_buf(),
+        };
+
+        assert!(!spec.exists(), "an empty directory holds no store");
+        drop(spec.build(None).unwrap());
+        assert!(spec.exists());
+    }
 
     #[test]
     fn totals_do_not_depend_on_the_order_changes_arrive_in() {

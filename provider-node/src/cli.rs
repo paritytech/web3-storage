@@ -72,6 +72,11 @@ pub struct StorageParams {
     /// Directory holding the chunks and the MMR state.
     #[arg(long, default_value = "./provider-data", env = "STORAGE_PATH")]
     pub storage_path: PathBuf,
+
+    /// Start with an empty store at --storage-path even though the chain lists
+    /// committed bytes for this provider.
+    #[arg(long)]
+    pub allow_empty_store: bool,
 }
 
 impl StorageParams {

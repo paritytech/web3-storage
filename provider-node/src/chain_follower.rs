@@ -64,6 +64,14 @@ fn provider_info_from_runtime(info: RuntimeProviderInfo) -> ProviderInfo {
 
 // ── chain reads ───────────────────────────────────────────────────────────────
 
+/// The on-chain registration of `who`, read once over `api`.
+pub(crate) async fn read_provider_info(
+    api: OnlineClient<PolkadotConfig>,
+    who: &AccountId32,
+) -> Result<Option<ProviderInfo>, ChainClientError> {
+    SubxtChainStateClient { api }.get_provider_info(who).await
+}
+
 /// Production [`ChainStateChainClient`] running typed storage queries —
 /// through the generated `storage-subxt` bindings — on the coordinator's own
 /// subxt connection (shared with the block subscription).
