@@ -117,7 +117,7 @@ pub struct ChallengeResponderConfig {
     /// Safety-net interval between full `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven; zero disables the scan.
     pub poll_interval: Duration,
-    /// Maximum time to spend gathering proof data.
+    /// Maximum time for one chain read or for gathering one proof.
     pub proof_timeout: Duration,
     /// Whether to automatically respond to challenges.
     pub auto_respond: bool,
@@ -421,7 +421,7 @@ impl ChallengeResponder {
                             if self.config.provider_account != provider {
                                 continue;
                             }
-                            match self.chain_client.fetch_challenge(deadline, index).await {
+                            match self.bounded(self.chain_client.fetch_challenge(deadline, index)).await {
                                 Ok(Some(challenge)) => {
                                     tracing::info!(
                                         "Challenge event for bucket {} (deadline: {}, index: {})",
@@ -459,12 +459,27 @@ impl ChallengeResponder {
         }
     }
 
+    /// `chain_read`, failing with [`ChallengeError::Chain`] after
+    /// `proof_timeout`.
+    async fn bounded<T>(
+        &self,
+        chain_read: impl std::future::Future<Output = Result<T, ChallengeError>>,
+    ) -> Result<T, ChallengeError> {
+        tokio::time::timeout(self.config.proof_timeout, chain_read)
+            .await
+            .unwrap_or_else(|_| {
+                Err(ChallengeError::Chain {
+                    reason: format!("no answer within {:?}", self.config.proof_timeout),
+                })
+            })
+    }
+
     /// Full `Challenges` scan; respond to everything targeting this provider.
     async fn scan_and_respond(
         &self,
         callback: &Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
     ) {
-        match self.chain_client.poll_challenges().await {
+        match self.bounded(self.chain_client.poll_challenges()).await {
             Ok(challenges) => {
                 for challenge in challenges {
                     tracing::info!(
@@ -496,44 +511,34 @@ impl ChallengeResponder {
             challenge.bucket_id
         );
 
-        // Step 1: Generate MMR proof (includes the leaf with data_root).
-        // The challenged leaf_index is relative to the cited commitment's
-        // start_seq, and the cited root may predate later commits or prunes,
-        // so the proof is rebuilt for that exact commitment state.
-        let mmr_proof = match self.proof_source.get_mmr_proof_for_commitment(
-            challenge.bucket_id,
-            &challenge.commitment,
-            challenge.target.leaf_index,
-        ) {
-            Ok(proof) => proof,
-            Err(e) => return proof_failure(challenge, "Failed to generate MMR proof", &e),
-        };
-
-        // Step 2: a chunk index at or past the leaf's chunk count has no chunk
-        // to prove, so the leaf's MMR proof alone answers it. Otherwise fetch
-        // the chunk and its Merkle proof under the leaf's data_root.
-        let Some(chunk_count) = mmr_proof.leaf.chunk_count() else {
-            let error = format!("unknown leaf version {}", mmr_proof.leaf.leaf_version);
-            tracing::error!("Failed to answer challenge: {}", error);
-            return ChallengeResponseResult::ProofGenerationFailed {
-                challenge_id,
-                error,
-            };
-        };
-        let response = if challenge.target.chunk_index >= chunk_count {
-            ChallengeResponse::ChunkOutOfRange { mmr_proof }
-        } else {
-            let (chunk_data, chunk_proof) = match self
-                .proof_source
-                .get_chunk_at_index(mmr_proof.leaf.data_root, challenge.target.chunk_index)
-            {
-                Ok(data) => data,
-                Err(e) => return proof_failure(challenge, "Failed to get chunk data", &e),
-            };
-            ChallengeResponse::Proof {
-                chunk_data,
-                mmr_proof,
-                chunk_proof,
+        // Storage reads block, so they run on the blocking pool.
+        let proof_source = Arc::clone(&self.proof_source);
+        let detected = challenge.clone();
+        let gathered = tokio::time::timeout(
+            self.config.proof_timeout,
+            tokio::task::spawn_blocking(move || build_response(&*proof_source, &detected)),
+        )
+        .await;
+        let response = match gathered {
+            Ok(Ok(Ok(response))) => response,
+            Ok(Ok(Err(failure))) => return failure,
+            Ok(Err(join_error)) => {
+                tracing::error!("Proof task failed: {join_error}");
+                return ChallengeResponseResult::ProofGenerationFailed {
+                    challenge_id,
+                    error: join_error.to_string(),
+                };
+            }
+            Err(_) => {
+                let error = format!(
+                    "gathering the proof took longer than {:?}",
+                    self.config.proof_timeout
+                );
+                tracing::warn!("Failed to answer challenge {challenge_id:?}: {error}");
+                return ChallengeResponseResult::ProofGenerationFailed {
+                    challenge_id,
+                    error,
+                };
             }
         };
 
@@ -560,8 +565,10 @@ impl ChallengeResponder {
                 // does not name the cause. Re-read the challenge to detect a
                 // missing one.
                 if let Ok(None) = self
-                    .chain_client
-                    .fetch_challenge(challenge.deadline, challenge.index)
+                    .bounded(
+                        self.chain_client
+                            .fetch_challenge(challenge.deadline, challenge.index),
+                    )
                     .await
                 {
                     tracing::info!(
@@ -578,6 +585,48 @@ impl ChallengeResponder {
             }
         }
     }
+}
+
+/// Build the response to `challenge` from local storage, or the result to
+/// report when that fails.
+fn build_response(
+    proof_source: &dyn ChallengeProofSource,
+    challenge: &DetectedChallenge,
+) -> Result<ChallengeResponse, ChallengeResponseResult> {
+    // Step 1: Generate MMR proof (includes the leaf with data_root).
+    // The challenged leaf_index is relative to the cited commitment's
+    // start_seq, and the cited root may predate later commits or prunes,
+    // so the proof is rebuilt for that exact commitment state.
+    let mmr_proof = proof_source
+        .get_mmr_proof_for_commitment(
+            challenge.bucket_id,
+            &challenge.commitment,
+            challenge.target.leaf_index,
+        )
+        .map_err(|e| proof_failure(challenge, "Failed to generate MMR proof", &e))?;
+
+    // Step 2: a chunk index at or past the leaf's chunk count has no chunk
+    // to prove, so the leaf's MMR proof alone answers it. Otherwise fetch
+    // the chunk and its Merkle proof under the leaf's data_root.
+    let Some(chunk_count) = mmr_proof.leaf.chunk_count() else {
+        let error = format!("unknown leaf version {}", mmr_proof.leaf.leaf_version);
+        tracing::error!("Failed to answer challenge: {}", error);
+        return Err(ChallengeResponseResult::ProofGenerationFailed {
+            challenge_id: (challenge.deadline, challenge.index),
+            error,
+        });
+    };
+    if challenge.target.chunk_index >= chunk_count {
+        return Ok(ChallengeResponse::ChunkOutOfRange { mmr_proof });
+    }
+    let (chunk_data, chunk_proof) = proof_source
+        .get_chunk_at_index(mmr_proof.leaf.data_root, challenge.target.chunk_index)
+        .map_err(|e| proof_failure(challenge, "Failed to get chunk data", &e))?;
+    Ok(ChallengeResponse::Proof {
+        chunk_data,
+        mmr_proof,
+        chunk_proof,
+    })
 }
 
 /// Log a proof-gathering failure and map it to the result to report, at a
@@ -775,6 +824,55 @@ mod tests {
             "unexpected result: {result:?}"
         );
         assert!(submitted.is_empty());
+    }
+
+    /// Blocks on every read for longer than the test's `proof_timeout`.
+    struct SlowProofSource;
+
+    impl ChallengeProofSource for SlowProofSource {
+        fn get_mmr_proof_for_commitment(
+            &self,
+            _bucket_id: BucketId,
+            _commitment: &Commitment,
+            _leaf_index: u64,
+        ) -> Result<MmrProof, ChallengeError> {
+            std::thread::sleep(Duration::from_millis(200));
+            Err(ChallengeError::Storage {
+                reason: "slow".to_string(),
+            })
+        }
+
+        fn get_chunk_at_index(
+            &self,
+            _data_root: H256,
+            _chunk_index: u64,
+        ) -> Result<(Vec<u8>, Vec<H256>), ChallengeError> {
+            unreachable!("the MMR proof read never returns in time")
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_proof_gathering_fails_after_proof_timeout() {
+        let chain = Arc::new(MockChainClient::default());
+        let responder = ChallengeResponder::new(
+            ChallengeResponderConfig {
+                proof_timeout: Duration::from_millis(10),
+                ..ChallengeResponderConfig::new(AccountId32::new([1u8; 32]))
+            },
+            Arc::new(SlowProofSource),
+            Box::new(chain.clone()),
+        );
+
+        let result = responder.respond_to_challenge(&challenge(1)).await;
+
+        assert!(
+            matches!(
+                result,
+                ChallengeResponseResult::ProofGenerationFailed { .. }
+            ),
+            "unexpected result: {result:?}"
+        );
+        assert!(chain.submitted.lock().expect("lock").is_empty());
     }
 
     #[tokio::test]
