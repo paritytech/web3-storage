@@ -144,14 +144,6 @@ impl Contains<Location> for ParentOrParentsExecutivePlurality {
     }
 }
 
-/// Filter that matches any sibling parachain origin.
-pub struct IsSiblingParachain;
-impl Contains<Location> for IsSiblingParachain {
-    fn contains(location: &Location) -> bool {
-        matches!(location.unpack(), (1, [Parachain(_)]))
-    }
-}
-
 pub struct FellowsPlurality;
 impl Contains<Location> for FellowsPlurality {
     fn contains(location: &Location) -> bool {
@@ -184,7 +176,7 @@ pub type Barrier = TrailingSetTopicAsId<
                         ParentOrParentsExecutivePlurality,
                         FellowsPlurality,
                         Equals<GovernanceLocation>,
-                        IsSiblingParachain,
+                        AllSiblingSystemParachains,
                     )>,
                     AllowSubscriptionsFrom<ParentRelayOrSiblingParachains>,
                     AllowHrmpNotificationsFromRelayChain,
