@@ -91,17 +91,11 @@ impl StorageStats {
 /// opens the transaction.
 #[derive(Default)]
 struct EraseWalk {
-    /// Number of times each node occurs in the walked trees.
-    decrements: HashMap<H256, u64>,
+    /// Number of times each node occurs in the walked trees, in the hash
+    /// order every transaction locks refcount rows in.
+    decrements: BTreeMap<H256, u64>,
     /// One error per leaf tree the walk could not finish.
     failures: Vec<Error>,
-}
-
-/// `counts` in hash order: the order every transaction locks refcount rows in.
-fn sorted_by_hash(counts: HashMap<H256, u64>) -> Vec<(H256, u64)> {
-    let mut counts: Vec<_> = counts.into_iter().collect();
-    counts.sort_unstable_by_key(|(hash, _)| *hash);
-    counts
 }
 
 /// What `commit` learns from walking its roots before it opens the
@@ -109,8 +103,8 @@ fn sorted_by_hash(counts: HashMap<H256, u64>) -> Vec<(H256, u64)> {
 struct CommitWalk {
     data_roots: Vec<H256>,
     data_sizes: Vec<u64>,
-    /// Number of times each node occurs in the walked trees.
-    increments: HashMap<H256, u64>,
+    /// Number of times each node occurs in the walked trees, in lock order.
+    increments: BTreeMap<H256, u64>,
 }
 
 /// The commitment the provider signs for the bucket in this state.
@@ -594,9 +588,8 @@ impl DiskStorage {
         // Reject a missing node or a non-canonical tree before the MMR
         // changes, measure the data size, and gather the refcount increments
         // this commit adds.
-        // One visit budget for all roots of the commit.
         let mut visited = 0u64;
-        let mut increments: HashMap<H256, u64> = HashMap::new();
+        let mut increments: BTreeMap<H256, u64> = BTreeMap::new();
         let mut sizes: BTreeMap<H256, u64> = BTreeMap::new();
         for (root, occurrences) in &root_counts {
             let mut leaves = Vec::new();
@@ -661,7 +654,7 @@ impl DiskStorage {
             .db
             .cf_handle(CF_NODE_REFS)
             .ok_or(Error::ColumnFamilyMissing(CF_NODE_REFS))?;
-        for (hash, n) in sorted_by_hash(increments) {
+        for (hash, n) in increments {
             // The row exists while the node does, so a missing row means an
             // erase deleted the node after the walk. Enforcing user to re-upload
             // rather than use fallback calculation for better accuracy.
@@ -974,7 +967,7 @@ impl DiskStorage {
         let mut nodes_deleted = 0u64;
         // Per charged bucket: (nodes deleted, bytes freed).
         let mut credits_by_bucket: BTreeMap<BucketId, (u64, u64)> = BTreeMap::new();
-        for (hash, n) in sorted_by_hash(walk.decrements) {
+        for (hash, n) in walk.decrements {
             let Some(entry) = self.refcount_for_update(&txn, bucket_id, &hash)? else {
                 tracing::warn!(
                     bucket_id,
