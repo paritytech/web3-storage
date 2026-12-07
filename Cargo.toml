@@ -178,6 +178,7 @@ tracing-subscriber = { version = "0.3.23" }
 
 # Async/HTTP (for provider node)
 axum = "0.7"
+http-body-util = "0.1"
 hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 moka = { version = "0.12", features = ["future"] }
 parking_lot = "0.12"

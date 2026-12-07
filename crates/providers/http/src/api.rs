@@ -62,7 +62,13 @@ async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode>
     )
     .await
     .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
-    .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    .map_err(|error| {
+        if error.into_inner().is::<http_body_util::LengthLimitError>() {
+            StatusCode::PAYLOAD_TOO_LARGE
+        } else {
+            StatusCode::BAD_REQUEST
+        }
+    })?;
     Ok(next
         .run(Request::from_parts(parts, Body::from(bytes)))
         .await)
@@ -142,20 +148,23 @@ pub fn create_router(
         // Replica sync
         .route("/mmr_peaks", get(get_mmr_peaks))
         .route("/fetch_nodes", post(fetch_nodes))
-        // Off-chain term negotiation: signed AgreementTerms the caller redeems
-        // on-chain (create_bucket_with_primary / add_primary_provider /
-        // add_replica_provider).
-        .route(
-            "/negotiate",
-            post(negotiate_terms).layer(from_fn_with_state(
-                negotiate_limiter,
-                rate_limit_by_ip_middleware,
-            )),
-        )
         // Replica sync status
         .route("/replica/historical_roots", get(get_historical_roots))
         .route("/replica/sync_status", get(get_replica_sync_status))
         .layer(from_fn(read_body))
+        // Off-chain term negotiation: signed AgreementTerms the caller redeems
+        // on-chain (create_bucket_with_primary / add_primary_provider /
+        // add_replica_provider). Added after `read_body` so the rate limit
+        // applies before the body is read.
+        .route(
+            "/negotiate",
+            post(negotiate_terms)
+                .layer(from_fn(read_body))
+                .layer(from_fn_with_state(
+                    negotiate_limiter,
+                    rate_limit_by_ip_middleware,
+                )),
+        )
         // Log the route template, not the URI: query strings carry content
         // hashes that act as read capabilities.
         .layer(
@@ -783,6 +792,20 @@ async fn get_replica_sync_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_not_sent_in_time_gets_408() {
+        let app = Router::new()
+            .route("/", post(|| async { "handled" }))
+            .layer(from_fn(read_body));
+        let stalled = futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        let request = Request::post("/").body(Body::from_stream(stalled)).unwrap();
+
+        let response = app.oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    }
 
     #[test]
     fn client_ip_trusts_forwarded_for_only_from_trusted_proxies() {
