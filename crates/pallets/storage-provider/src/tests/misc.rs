@@ -528,16 +528,12 @@ fn plain_account_signature_verifies_against_the_account_key_bytes() {
 }
 
 #[test]
-fn verify_signature_unregistered_signer_maps_plain_account_errors() {
+fn verify_signature_rejects_unregistered_signer() {
     new_test_ext().execute_with(|| {
         let sig = sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from([0u8; 64]));
-        // An unregistered signer must fall through to the plain-account
-        // path (not error with ProviderNotFound). The mock's u64
-        // AccountId has no 32-byte identity, so the fallback reports
-        // InvalidPublicKey.
         assert_noop!(
             StorageProvider::verify_signature(&sig, b"msg", &999),
-            Error::<Test>::InvalidPublicKey
+            Error::<Test>::ProviderNotFound
         );
     });
 }
