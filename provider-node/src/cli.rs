@@ -251,12 +251,12 @@ impl RpcParams {
                 )?;
                 // Fetching from --chain-rpc trusts that node, so it is the
                 // default only when the relay spec is fetched as well.
-                let para_spec = match (self.para_chain_spec.as_deref(), &relay_spec) {
-                    (Some(value), _) => spec_source(value),
-                    (None, SpecSource::FetchFromRpc(_)) => {
+                let para_spec = match self.para_chain_spec.as_deref() {
+                    Some(value) => spec_source(value),
+                    None if matches!(relay_spec, SpecSource::FetchFromRpc(_)) => {
                         SpecSource::FetchFromRpc(self.chain_rpc.clone())
                     }
-                    (None, SpecSource::File(_)) => {
+                    None => {
                         return Err(
                             "a --relay-chain-spec file needs --para-chain-spec too".to_string()
                         )

@@ -169,7 +169,8 @@ fn block_event(event: StorageProviderEvent) -> Option<BlockEvent> {
         }
         // A new arm above also needs a check in `is_membership_event` or
         // `is_other_relevant_event`; without it, `decode_block_events`
-        // skips that event.
+        // skips that event. An event that changes the provider's stake or
+        // `committed_bytes` also needs an arm in `provider_record_changed`.
         _ => None,
     }
 }
@@ -258,7 +259,7 @@ mod tests {
         let provider = subxt::utils::AccountId32([4u8; 32]);
         let events = [
             StorageProviderEvent::ProviderStakeAdded {
-                provider: provider.clone(),
+                provider,
                 amount: 1,
                 total_stake: 2,
             },
