@@ -335,8 +335,9 @@ pub(crate) struct MembershipCache {
     /// fetches for others - an extra re-resolve, never a wrong answer.
     epoch: AtomicU64,
     /// A lookup that misses fetches under the lock of its bucket's stripe, so
-    /// concurrent misses on one bucket make one chain read.
-    fetch_locks: [tokio::sync::Mutex<()>; FETCH_LOCK_STRIPES],
+    /// concurrent misses on one bucket make one chain read. The lock holds the
+    /// bucket whose last fetch failed, so waiting lookups reuse the failure.
+    fetch_locks: [tokio::sync::Mutex<Option<BucketId>>; FETCH_LOCK_STRIPES],
     /// How long an entry is served before the chain is rechecked. Also bounds
     /// an empty entry's residency - see [`MembershipExpiry`].
     ttl: Duration,
@@ -383,7 +384,7 @@ impl MembershipCache {
         Self {
             cache: build_cache(DEFAULT_MAX_ENTRIES, DEFAULT_TTL, DEFAULT_MAX_STALE),
             epoch: AtomicU64::new(0),
-            fetch_locks: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
+            fetch_locks: std::array::from_fn(|_| tokio::sync::Mutex::new(None)),
             ttl: DEFAULT_TTL,
             max_stale: DEFAULT_MAX_STALE,
             max_entries: DEFAULT_MAX_ENTRIES,
@@ -466,9 +467,11 @@ impl MembershipCache {
         if let Some(entry) = self.fresh_entry(bucket_id).await {
             return Ok(entry);
         }
-        let _fetch_lock = self.fetch_locks[(bucket_id % FETCH_LOCK_STRIPES as u64) as usize]
-            .lock()
-            .await;
+        let stripe = &self.fetch_locks[(bucket_id % FETCH_LOCK_STRIPES as u64) as usize];
+        let (mut failed_fetch, waited) = match stripe.try_lock() {
+            Ok(guard) => (guard, false),
+            Err(_) => (stripe.lock().await, true),
+        };
         // A lookup that held the lock may have resolved the bucket.
         self.drain_invalidations().await;
         if let Some(entry) = self.fresh_entry(bucket_id).await {
@@ -480,7 +483,14 @@ impl MembershipCache {
         let epoch_before = self.epoch.load(Ordering::SeqCst);
 
         // Cache miss or stale — fetch from chain.
-        let fetched = self.resolver.fetch_access(bucket_id).await;
+        let fetched = if waited && *failed_fetch == Some(bucket_id) {
+            Err(MembershipError::Unavailable(
+                "a concurrent fetch for this bucket failed".to_string(),
+            ))
+        } else {
+            self.resolver.fetch_access(bucket_id).await
+        };
+        *failed_fetch = fetched.is_err().then_some(bucket_id);
         match fetched {
             Ok(access) => {
                 let entry = Arc::new(CachedMembership::new(access));
@@ -653,6 +663,39 @@ mod tests {
         first.unwrap();
         second.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    struct DownResolver(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl MembershipResolver for DownResolver {
+        async fn fetch_access(&self, _: BucketId) -> Result<BucketAccess, MembershipError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(MembershipError::Unavailable("chain down".to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_misses_on_one_bucket_share_a_failed_fetch() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let proceed = Arc::new(AtomicBool::new(false));
+        let cache = MembershipCache::new(Gated {
+            inner: DownResolver(calls.clone()),
+            proceed: proceed.clone(),
+        });
+
+        let (first, second, ()) = tokio::join!(cache.lookup(1), cache.lookup(1), async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            proceed.store(true, Ordering::SeqCst);
+        });
+
+        assert!(first.is_err() && second.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // A later lookup, with no fetch in flight, tries the chain again.
+        assert!(cache.lookup(1).await.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
