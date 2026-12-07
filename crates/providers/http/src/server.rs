@@ -24,7 +24,8 @@ const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// `ConnectInfo<SocketAddr>`.
 pub async fn serve(listener: TcpListener, app: Router) -> ! {
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    let mut builder = Builder::new(TokioExecutor::new());
+    // HTTP/1 only: the header-read timeout does not apply to HTTP/2.
+    let mut builder = Builder::new(TokioExecutor::new()).http1_only();
     builder
         .http1()
         .timer(TokioTimer::new())

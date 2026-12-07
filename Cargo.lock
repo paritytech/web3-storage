@@ -7108,6 +7108,8 @@ dependencies = [
  "axum",
  "base64",
  "clap",
+ "futures",
+ "http-body-util",
  "hyper-util",
  "parity-scale-codec",
  "provider-auth",
@@ -7126,6 +7128,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-rate-limit",
+ "tower",
  "tower-http",
  "tracing",
 ]

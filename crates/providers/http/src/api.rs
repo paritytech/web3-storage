@@ -8,9 +8,10 @@ use crate::negotiate::{self, AgreementTermsOf, NegotiateRequest, SignedTerms};
 use crate::types::*;
 use crate::ProviderState;
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, MatchedPath, Query, Request, State},
-    http::HeaderMap,
-    middleware::{from_fn_with_state, Next},
+    body::{Body, HttpBody},
+    extract::{ConnectInfo, MatchedPath, Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{from_fn, from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
     Json, Router,
@@ -44,8 +45,37 @@ const NEGOTIATE_RATE_LIMIT_IDLE_TTL: Duration = Duration::from_secs(60);
 /// `/fetch_nodes`.
 const MAX_REQUEST_BODY: usize = 4 * storage_primitives::DEFAULT_CHUNK_SIZE as usize;
 
+/// Time a client has to send a whole request body.
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// `status` value of `GET /health` and `GET /info`.
 const HEALTHY: &str = "healthy";
+
+/// Read the request body before the handler runs: at most
+/// [`MAX_REQUEST_BODY`] bytes within [`BODY_READ_TIMEOUT`], so a slow client
+/// cannot hold its connection.
+async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode> {
+    if request.body().is_end_stream() {
+        return Ok(next.run(request).await);
+    }
+    let (parts, body) = request.into_parts();
+    let bytes = tokio::time::timeout(
+        BODY_READ_TIMEOUT,
+        axum::body::to_bytes(body, MAX_REQUEST_BODY),
+    )
+    .await
+    .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    .map_err(|error| {
+        if error.into_inner().is::<http_body_util::LengthLimitError>() {
+            StatusCode::PAYLOAD_TOO_LARGE
+        } else {
+            StatusCode::BAD_REQUEST
+        }
+    })?;
+    Ok(next
+        .run(Request::from_parts(parts, Body::from(bytes)))
+        .await)
+}
 
 /// Create the API router with all endpoints.
 ///
@@ -114,20 +144,23 @@ pub fn create_router(
         // Replica sync
         .route("/mmr_peaks", get(get_mmr_peaks))
         .route("/fetch_nodes", post(fetch_nodes))
-        // Off-chain term negotiation: signed AgreementTerms the caller redeems
-        // on-chain (create_bucket_with_primary / add_primary_provider /
-        // add_replica_provider).
-        .route(
-            "/negotiate",
-            post(negotiate_terms).layer(from_fn_with_state(
-                negotiate_limiter,
-                rate_limit_by_ip_middleware,
-            )),
-        )
         // Replica sync status
         .route("/replica/historical_roots", get(get_historical_roots))
         .route("/replica/sync_status", get(get_replica_sync_status))
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
+        .layer(from_fn(read_body))
+        // Off-chain term negotiation: signed AgreementTerms the caller redeems
+        // on-chain (create_bucket_with_primary / add_primary_provider /
+        // add_replica_provider). Added after `read_body` so the rate limit
+        // applies before the body is read.
+        .route(
+            "/negotiate",
+            post(negotiate_terms)
+                .layer(from_fn(read_body))
+                .layer(from_fn_with_state(
+                    negotiate_limiter,
+                    rate_limit_by_ip_middleware,
+                )),
+        )
         // Log the route template, not the URI: query strings carry content
         // hashes that act as read capabilities.
         .layer(
@@ -745,6 +778,41 @@ async fn get_replica_sync_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
+
+    /// Status of a `POST` with `body` through [`read_body`].
+    async fn read_body_status(body: Body) -> StatusCode {
+        let app = Router::new()
+            .route("/", post(|| async { "handled" }))
+            .layer(from_fn(read_body));
+        let request = Request::post("/").body(body).unwrap();
+        app.oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_not_sent_in_time_gets_408() {
+        let stalled = futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        assert_eq!(
+            read_body_status(Body::from_stream(stalled)).await,
+            StatusCode::REQUEST_TIMEOUT
+        );
+    }
+
+    #[tokio::test]
+    async fn read_body_maps_body_errors_to_status() {
+        assert_eq!(
+            read_body_status(Body::from(vec![0u8; MAX_REQUEST_BODY + 1])).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let failing = futures::stream::once(async {
+            Err::<axum::body::Bytes, _>(std::io::Error::other("connection reset"))
+        });
+        assert_eq!(
+            read_body_status(Body::from_stream(failing)).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(read_body_status(Body::from("{}")).await, StatusCode::OK);
+    }
 
     #[test]
     fn client_ip_trusts_forwarded_for_only_from_trusted_proxies() {
