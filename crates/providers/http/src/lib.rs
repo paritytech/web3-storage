@@ -12,6 +12,7 @@ mod auth;
 pub mod error;
 pub mod metrics;
 pub mod negotiate;
+pub mod server;
 pub mod types;
 
 pub use api::create_router;
