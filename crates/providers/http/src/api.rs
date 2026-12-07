@@ -8,9 +8,10 @@ use crate::negotiate::{self, AgreementTermsOf, NegotiateRequest, SignedTerms};
 use crate::types::*;
 use crate::ProviderState;
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, MatchedPath, Query, Request, State},
-    http::HeaderMap,
-    middleware::{from_fn_with_state, Next},
+    body::Body,
+    extract::{ConnectInfo, MatchedPath, Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{from_fn, from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
     Json, Router,
@@ -44,8 +45,28 @@ const NEGOTIATE_RATE_LIMIT_IDLE_TTL: Duration = Duration::from_secs(60);
 /// `/fetch_nodes`.
 const MAX_REQUEST_BODY: usize = 4 * storage_primitives::DEFAULT_CHUNK_SIZE as usize;
 
+/// Time a client has to send a whole request body.
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// `status` value of `GET /health` and `GET /info`.
 const HEALTHY: &str = "healthy";
+
+/// Read the request body before the handler runs: at most
+/// [`MAX_REQUEST_BODY`] bytes within [`BODY_READ_TIMEOUT`], so a slow client
+/// cannot hold its connection.
+async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode> {
+    let (parts, body) = request.into_parts();
+    let bytes = tokio::time::timeout(
+        BODY_READ_TIMEOUT,
+        axum::body::to_bytes(body, MAX_REQUEST_BODY),
+    )
+    .await
+    .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    Ok(next
+        .run(Request::from_parts(parts, Body::from(bytes)))
+        .await)
+}
 
 /// Create the API router with all endpoints.
 ///
@@ -134,7 +155,7 @@ pub fn create_router(
         // Replica sync status
         .route("/replica/historical_roots", get(get_historical_roots))
         .route("/replica/sync_status", get(get_replica_sync_status))
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
+        .layer(from_fn(read_body))
         // Log the route template, not the URI: query strings carry content
         // hashes that act as read capabilities.
         .layer(
