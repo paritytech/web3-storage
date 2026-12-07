@@ -34,7 +34,9 @@ the scheme tag travels with them (`0x01<64-byte sr25519>`,
 `--storage-backend` picks the storage engine (default `rocksdb`). Chunks and
 MMR state go under `--storage-path` (`./provider-data`, or `$STORAGE_PATH`)
 and survive a restart — a provider that forgot its data could not answer
-challenges for buckets it still has agreements for.
+challenges for buckets it still has agreements for. The node does not start
+on a path with no store while the chain lists committed bytes for its
+provider, unless `--allow-empty-store` is set.
 
 ## Authentication
 

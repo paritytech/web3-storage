@@ -46,7 +46,7 @@ trap cleanup EXIT
 echo "Starting provider with the embedded light client (log: $LOG)..."
 echo "Specs fetched from: relay $RELAY_RPC, para $PARA_RPC"
 RUST_LOG=info "$BIN" \
-    --keyfile "$KEYFILE" --storage-path "$STORAGE_DIR" \
+    --keyfile "$KEYFILE" --storage-path "$STORAGE_DIR" --allow-empty-store \
     --bind-addr "0.0.0.0:$PROVIDER_PORT" \
     --prometheus-port "$PROMETHEUS_PORT" \
     --chain-rpc "$PARA_RPC" \

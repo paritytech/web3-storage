@@ -4,9 +4,9 @@
 
 use crate::{
     chain_connection::{self, ChainHandle},
-    chain_follower::SubxtChainFollower,
+    chain_follower::{read_provider_info, SubxtChainFollower},
     chain_state_coordinator::ChainStateCoordinator,
-    cli::{Cli, DEFAULT_PROVIDER_ID},
+    cli::{Cli, StorageParams, DEFAULT_PROVIDER_ID},
     membership::{BlockEventInvalidations, ChainMembershipResolver},
     metrics,
     storage::{chain_mismatch_message, open_storage},
@@ -57,9 +57,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let connect_timeout = Duration::from_secs(cli.rpc.chain_connect_timeout);
     let handle = chain_connection::connect(&transport, connect_timeout).await?;
     let genesis_hash = H256(handle.api.genesis_hash().0);
-    let storage = open_storage(&cli.storage, genesis_hash)?;
-    chain_tx.send_replace(Some(handle));
-
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed (whatever the signing scheme), else --provider-id.
     let seed = cli.key.load_seed()?;
@@ -80,6 +77,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // authenticator's operator self-auth. Both stay off when the provider id
     // is not an SS58 account (the placeholder default).
     let provider_account = AccountId32::from_ss58check(&provider_id).ok();
+    if let Some(account) = &provider_account {
+        refuse_empty_store_for_committed_provider(&cli.storage, &handle, account).await?;
+    }
+    let storage = open_storage(&cli.storage, genesis_hash)?;
+    chain_tx.send_replace(Some(handle));
     let resolver = ChainMembershipResolver::new(chain_rx.clone(), provider_account.clone());
     // Incoherent, not unsafe - warn rather than clamp an explicit choice.
     if cli.auth.auth_max_stale <= cli.auth.auth_cache_ttl {
@@ -231,6 +233,32 @@ async fn chain_state_fatal_error(
         },
         None => std::future::pending().await,
     }
+}
+
+/// Fails when --storage-path holds no store but the chain lists committed
+/// bytes for `account`, unless --allow-empty-store is set: a new store there
+/// cannot answer challenges on the provider's data.
+async fn refuse_empty_store_for_committed_provider(
+    params: &StorageParams,
+    handle: &ChainHandle,
+    account: &AccountId32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if params.allow_empty_store || params.spec().exists() {
+        return Ok(());
+    }
+    let committed_bytes = read_provider_info(handle.api.clone(), account)
+        .await?
+        .map_or(0, |info| info.committed_bytes);
+    if committed_bytes > 0 {
+        return Err(format!(
+            "{} holds no store, but the chain lists {committed_bytes} committed bytes for \
+             {account}. Point --storage-path at the provider's data, or pass \
+             --allow-empty-store to start with an empty store.",
+            params.storage_path.display()
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Resolves when the challenge responder ends; never without a responder.
