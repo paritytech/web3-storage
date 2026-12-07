@@ -712,22 +712,20 @@ mod tests {
         );
     }
 
+    /// Read through `read_provider_info`, the startup read of the empty-store
+    /// check, which uses `total_bytes_committed`.
     #[tokio::test]
     async fn provider_info_round_trips_through_runtime_types() {
         let md = metadata();
         let ty = storage_value_type(&md, PALLET_NAME, "Providers");
         let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7), Some(42)));
+        let api = mock_api(vec![(
+            key_prefix(PALLET_NAME, "Providers"),
+            array_bytes::bytes2hex("0x", &encoded),
+        )])
+        .await;
 
-        let client = SubxtChainStateClient {
-            api: mock_api(vec![(
-                key_prefix(PALLET_NAME, "Providers"),
-                array_bytes::bytes2hex("0x", &encoded),
-            )])
-            .await,
-        };
-
-        let info = client
-            .get_provider_info(&provider_account())
+        let info = read_provider_info(api, &provider_account())
             .await
             .expect("storage fetch succeeds")
             .expect("provider info decodes");
