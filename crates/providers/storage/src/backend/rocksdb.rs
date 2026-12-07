@@ -586,7 +586,6 @@ impl DiskStorage {
         // Reject a missing node or a non-canonical tree before the MMR
         // changes, measure the data size, and gather the refcount increments
         // this commit adds.
-        // One visit budget for all roots of the commit.
         let mut visited = 0u64;
         let mut increments: HashMap<H256, u64> = HashMap::new();
         let mut sizes: BTreeMap<H256, u64> = BTreeMap::new();
