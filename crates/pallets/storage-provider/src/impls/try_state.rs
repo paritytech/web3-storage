@@ -25,6 +25,28 @@ impl<T: Config> Pallet<T> {
         Self::check_storage_deposits()?;
         Self::check_no_empty_index_entries()?;
         Self::check_agreement_nonce_owners_exist()?;
+        Self::check_agreement_owners()?;
+        Ok(())
+    }
+
+    /// `AgreementOwners` equals the number of agreements each account owns
+    /// on each bucket, with no entry at zero.
+    fn check_agreement_owners() -> Result<(), TryRuntimeError> {
+        let mut expected: BTreeMap<(BucketId, T::AccountId), u32> = BTreeMap::new();
+        for (bucket_id, _provider, agreement) in StorageAgreements::<T>::iter() {
+            let count = expected.entry((bucket_id, agreement.owner)).or_default();
+            *count = count.saturating_add(1);
+        }
+        for (bucket_id, owner, count) in AgreementOwners::<T>::iter() {
+            ensure!(
+                expected.remove(&(bucket_id, owner)) == Some(count),
+                "AgreementOwners count does not match the owner's agreements"
+            );
+        }
+        ensure!(
+            expected.is_empty(),
+            "AgreementOwners is missing an agreement owner"
+        );
         Ok(())
     }
 

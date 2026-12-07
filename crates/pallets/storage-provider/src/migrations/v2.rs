@@ -8,6 +8,7 @@
 //!   is, so the hold of the depositor does not change.
 //! - `member_count` and `admin_count` of the bucket are set from the members.
 //! - `MemberBuckets` has the same layout in both versions and stays as it is.
+//! - `AgreementOwners` is built from `StorageAgreements`.
 //!
 //! [`BucketMembers`]: crate::BucketMembers
 //! [`Bucket`]: crate::Bucket
@@ -16,7 +17,7 @@
 use crate::BalanceOf;
 use crate::{
     BlockNumberFor, Bucket, BucketMembers, BucketSnapshot, Buckets, Config, Member, Pallet,
-    TicketOf,
+    StorageAgreements, TicketOf,
 };
 #[cfg(feature = "try-runtime")]
 use alloc::vec::Vec;
@@ -101,6 +102,12 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 deposit: old.deposit,
             })
         });
+
+        for (bucket_id, _provider, agreement) in StorageAgreements::<T>::iter() {
+            reads = reads.saturating_add(1);
+            writes = writes.saturating_add(1);
+            Pallet::<T>::add_agreement_owner(bucket_id, &agreement.owner);
+        }
 
         T::DbWeight::get().reads_writes(reads, writes)
     }

@@ -57,7 +57,6 @@ impl<T: Config> Pallet<T> {
         let bucket_id = NextBucketId::<T>::get();
         NextBucketId::<T>::put(bucket_id.saturating_add(1));
 
-        ensure!(T::MaxMembers::get() >= 1, Error::<T>::TooManyMembers);
         let admin_member = Member {
             role: Role::Admin,
             depositor: admin.clone(),

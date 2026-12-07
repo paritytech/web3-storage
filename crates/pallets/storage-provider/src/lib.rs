@@ -315,6 +315,20 @@ pub mod pallet {
         StorageAgreement<T>,
     >;
 
+    /// Number of agreements an account owns on a bucket. An entry exists only
+    /// while the count is above zero. It makes the challenger tier a point
+    /// read.
+    #[pallet::storage]
+    pub type AgreementOwners<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        BucketId,
+        Blake2_128Concat,
+        T::AccountId,
+        u32,
+        ValueQuery,
+    >;
+
     /// Pending challenges indexed by `(deadline block, stable per-deadline
     /// index)`. The index is allocated by [`NextChallengeIndex`] and never
     /// reused for a given deadline, so a `ChallengeId { deadline, index }`
@@ -1936,6 +1950,8 @@ pub mod pallet {
             Self::transfer_payment_on_hold(&who, &new_owner, escrow)?;
             agreement.owner = new_owner.clone();
             StorageAgreements::<T>::insert(bucket_id, &provider, agreement);
+            Self::remove_agreement_owner(bucket_id, &who);
+            Self::add_agreement_owner(bucket_id, &new_owner);
 
             Self::deposit_event(Event::AgreementOwnershipTransferred {
                 bucket_id,

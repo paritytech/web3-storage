@@ -140,3 +140,39 @@ fn does_nothing_on_a_version_2_chain() {
         assert_eq!(BucketMembers::<Test>::iter().count(), 1);
     });
 }
+
+#[test]
+fn backfills_the_agreement_owner_index() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        replica_provider(3, 200);
+        let bucket_id = setup_agreement(2, 1, 20, 100);
+        setup_replica_agreement(
+            3,
+            1,
+            bucket_id,
+            20,
+            100,
+            storage_primitives::ReplicaTerms {
+                sync_balance: 100,
+                min_sync_interval: 10,
+                sync_price: 10,
+            },
+        );
+        let other = setup_agreement(2, 5, 10, 100);
+        let _ = AgreementOwners::<Test>::clear(u32::MAX, None);
+        let _ = BucketMembers::<Test>::clear(u32::MAX, None);
+        for (id, creator) in [(bucket_id, 1), (other, 5)] {
+            let mut bucket = v1_bucket(creator, vec![v1_member(creator, Role::Admin, creator)]);
+            bucket.primary_providers = BoundedVec::truncate_from(vec![2]);
+            v1::Buckets::<Test>::insert(id, bucket);
+        }
+        StorageVersion::new(1).put::<StorageProvider>();
+
+        Migration::on_runtime_upgrade();
+
+        assert_eq!(AgreementOwners::<Test>::get(bucket_id, 1), 2);
+        assert_eq!(AgreementOwners::<Test>::get(other, 5), 1);
+        assert_eq!(AgreementOwners::<Test>::iter().count(), 2);
+    });
+}

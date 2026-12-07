@@ -21,13 +21,7 @@ impl<T: Config> Pallet<T> {
     /// The challenger-tier predicate: bucket member (any role) or owner of
     /// any storage agreement on the bucket (replica funders count).
     pub(crate) fn is_authorized(who: &T::AccountId, bucket_id: BucketId) -> bool {
-        Self::is_member(who, bucket_id)
-            // TODO(https://github.com/paritytech/web3-storage/issues/299):
-            // unbounded — replica agreements per bucket are uncapped, and this runs on
-            // every challenge. The benchmark challenges as a member, so `||`
-            // short-circuits and the weights charge nothing for the scan. Replace with
-            // an agreement-owner reverse index (point read) and re-bench as a non-member.
-            || StorageAgreements::<T>::iter_prefix(bucket_id).any(|(_, a)| &a.owner == who)
+        Self::is_member(who, bucket_id) || AgreementOwners::<T>::contains_key(bucket_id, who)
     }
 
     /// The private-bucket challenge gate: bucket member or owner of a
