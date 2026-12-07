@@ -60,8 +60,9 @@ const BUCKET_LOCK_TIMEOUT_MS: i64 = 30_000;
 ///
 /// The read-modify-write paths (`init_bucket`, `store_node`, `commit`,
 /// `delete_before`) each run in one pessimistic transaction that locks the
-/// bucket row exclusively, so writers to one bucket serialize and writers to
-/// different buckets do not. Every transaction runs with deadlock detection,
+/// bucket row exclusively, so writers to one bucket serialize. Writers to
+/// different buckets also serialize on the refcount rows of nodes they share,
+/// which they lock in hash order. Every transaction runs with deadlock detection,
 /// so a lock cycle fails one side immediately with [`Error::BucketBusy`]
 /// instead of waiting out the lock timeout. Reads run outside transactions.
 pub struct DiskStorage {
@@ -86,7 +87,7 @@ impl StorageStats {
 #[derive(Default)]
 struct EraseWalk {
     /// Number of times each node occurs in the walked trees.
-    decrements: HashMap<H256, u64>,
+    decrements: BTreeMap<H256, u64>,
     /// One error per leaf tree the walk could not finish.
     failures: Vec<Error>,
 }
@@ -97,7 +98,7 @@ struct CommitWalk {
     data_roots: Vec<H256>,
     data_sizes: Vec<u64>,
     /// Number of times each node occurs in the walked trees.
-    increments: HashMap<H256, u64>,
+    increments: BTreeMap<H256, u64>,
 }
 
 /// The commitment the provider signs for the bucket in this state.
@@ -576,7 +577,7 @@ impl DiskStorage {
         // Walk each root once: reject a missing node or a non-canonical tree
         // before the MMR changes, measure the data size, and gather the
         // refcount increments this commit adds.
-        let mut increments: HashMap<H256, u64> = HashMap::new();
+        let mut increments: BTreeMap<H256, u64> = BTreeMap::new();
         let mut data_sizes = Vec::with_capacity(data_roots.len());
         for root in &data_roots {
             let mut leaves = Vec::new();
@@ -952,7 +953,7 @@ impl DiskStorage {
 
         let mut nodes_deleted = 0u64;
         // Per charged bucket: (nodes deleted, bytes freed).
-        let mut credits_by_bucket: HashMap<BucketId, (u64, u64)> = HashMap::new();
+        let mut credits_by_bucket: BTreeMap<BucketId, (u64, u64)> = BTreeMap::new();
         for (hash, n) in walk.decrements {
             let Some(entry) = self.refcount_for_update(&txn, bucket_id, &hash)? else {
                 tracing::warn!(
