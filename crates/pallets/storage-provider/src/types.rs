@@ -97,10 +97,11 @@ pub struct ProviderInfo<T: Config> {
 )]
 pub struct ProviderSettings<T: Config> {
     /// Minimum duration, in anchor blocks, that the provider accepts for a new
-    /// agreement or an `extend_agreement` call.
+    /// agreement and for the `additional_duration` of `extend_agreement`.
     pub min_duration: BlockNumberFor<T>,
     /// Maximum duration, in anchor blocks, that the provider accepts for a new
-    /// agreement or an `extend_agreement` call.
+    /// agreement. For `extend_agreement`, the maximum number of blocks from
+    /// the current block to the new expiry.
     pub max_duration: BlockNumberFor<T>,
     /// Price per byte per block for storage.
     pub price_per_byte: BalanceOf<T>,

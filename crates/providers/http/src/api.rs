@@ -25,7 +25,7 @@ use std::sync::Arc;
 use storage_primitives::{AgreementTerms, BucketId, Role};
 use storage_primitives::{Commitment, CommitmentPayload};
 use tokio_rate_limit::RateLimiter;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 /// Sustained `/negotiate` requests allowed per-IP / second (token refill rate).
@@ -60,10 +60,15 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match cors_allowed_origins {
         Some(origins) if !origins.is_empty() => {
-            let allowed: Vec<axum::http::HeaderValue> =
-                origins.iter().filter_map(|o| o.parse().ok()).collect();
+            let allow_origin = if origins.iter().any(|o| o == "*") {
+                AllowOrigin::any()
+            } else {
+                let allowed: Vec<axum::http::HeaderValue> =
+                    origins.iter().filter_map(|o| o.parse().ok()).collect();
+                AllowOrigin::list(allowed)
+            };
             CorsLayer::new()
-                .allow_origin(allowed)
+                .allow_origin(allow_origin)
                 // Only the verbs and request headers the API actually serves.
                 .allow_methods([
                     axum::http::Method::GET,
@@ -82,6 +87,12 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         // Health and info
         .route("/health", get(health))
         .route("/info", get(info))
+        // TODO: keep or remove `/stats`? The Prometheus exporter serves the
+        // same totals. The provider dashboard UI reads `total_bytes` from it
+        // as the used capacity. The chain has the contracted bytes
+        // (`ProviderInfo::committed_bytes`) and the agreements, but not the
+        // bytes or nodes actually stored, so removing it leaves the UI no
+        // source for used capacity.
         .route("/stats", get(stats))
         // Node operations
         .route("/node", get(get_node).put(upload_node))
@@ -115,6 +126,11 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
         .layer(TraceLayer::new_for_http())
         .layer(cors)
+        // Last layer, so latency includes the body limit, tracing and CORS.
+        .layer(from_fn_with_state(
+            state.clone(),
+            crate::metrics::track_http_metrics,
+        ))
         .with_state(state)
 }
 
@@ -149,12 +165,14 @@ async fn store_uploaded_node(
 ) -> Result<(), Error> {
     // Applied on every upload, so a top-up takes effect.
     let max_bytes = agreement.max_bytes;
+    let size = node.size();
     state
         .blocking_storage(move |storage| {
             storage.init_bucket_or_set_quota(bucket_id, max_bytes)?;
             storage.store_node(bucket_id, hash, node)
         })
         .await??;
+    state.count_upload_bytes(size);
     Ok(())
 }
 
@@ -219,6 +237,7 @@ async fn get_node(
         .blocking_storage(move |storage| storage.get_node(&hash))
         .await??
         .ok_or(provider_storage::Error::NodeNotFound(hash))?;
+    state.count_download_bytes(node.size());
 
     Ok(Json(DownloadNodeResponse::new(hash, &node)))
 }
@@ -338,6 +357,12 @@ async fn read_chunks(
             )
         })
         .await??;
+    state.count_download_bytes(
+        read.chunks
+            .iter()
+            .map(|(_, data, _)| data.len() as u64)
+            .sum(),
+    );
     let chunks = read
         .chunks
         .into_iter()

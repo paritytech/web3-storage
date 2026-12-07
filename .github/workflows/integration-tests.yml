@@ -361,6 +361,7 @@ jobs:
         with:
           seed: "//Charlie"
           port: "3334"
+          prometheus-port: "9621"
           label: second
 
       # The tracked metadata snapshot in packages/papi is the single descriptor

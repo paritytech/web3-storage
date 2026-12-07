@@ -9,7 +9,7 @@
 //! returns - see the two defect tests below. These cover the client's
 //! handling, not the protocol working end to end.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use codec::Encode;

@@ -10,11 +10,13 @@
 pub mod api;
 mod auth;
 pub mod error;
+pub mod metrics;
 pub mod negotiate;
 pub mod types;
 
 pub use api::create_router;
 pub use error::Error;
+pub use metrics::HttpMetrics;
 pub use negotiate::{AgreementTermsOf, NegotiateRequest, SignedTerms};
 pub use provider_types::ChainState;
 pub use types::*;
@@ -94,6 +96,8 @@ pub struct ProviderState {
     chain_state: Arc<ChainState>,
     /// Release version of the node binary, reported by `GET /health`.
     version: &'static str,
+    /// Prometheus metrics; `None` disables recording.
+    metrics: Option<HttpMetrics>,
 }
 
 impl ProviderState {
@@ -119,6 +123,7 @@ impl ProviderState {
             read_limits: ReadLimits::default(),
             chain_state,
             version,
+            metrics: None,
         }
     }
 
@@ -189,6 +194,12 @@ impl ProviderState {
             max_bytes: limits.max_bytes.max(1),
             max_chunks: limits.max_chunks.max(1),
         };
+        self
+    }
+
+    /// Record HTTP metrics. Without them (the default) nothing is recorded.
+    pub fn with_metrics(mut self, metrics: Option<HttpMetrics>) -> Self {
+        self.metrics = metrics;
         self
     }
 

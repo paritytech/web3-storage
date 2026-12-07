@@ -8,6 +8,7 @@ use crate::{
     chain_state_coordinator::ChainStateCoordinator,
     cli::{Cli, DEFAULT_PROVIDER_ID},
     membership::{BlockEventInvalidations, ChainMembershipResolver},
+    metrics,
     storage::{chain_mismatch_message, open_storage},
     subxt_client::SubxtChainClient,
     ChainStateCoordinatorHandle, ChallengeResponder, ChallengeResponderConfig,
@@ -108,6 +109,12 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
+    // With the exporter off, nothing is recorded.
+    let http_metrics = cli
+        .prometheus
+        .listen_addr()
+        .and_then(|addr| metrics::serve(addr, storage.clone()));
+
     let deps = ProviderDeps {
         storage,
         auth,
@@ -133,7 +140,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             ProviderState::with_provider_id(deps, provider_id)
         }
     }
-    .with_read_limits(cli.read_limits);
+    .with_read_limits(cli.read_limits)
+    .with_metrics(http_metrics);
 
     let state = Arc::new(state);
 
