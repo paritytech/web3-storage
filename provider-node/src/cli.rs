@@ -149,6 +149,17 @@ pub struct RpcParams {
     #[arg(long, value_name = "MULTIADDR", env = "PUBLIC_MULTIADDR")]
     pub public_multiaddr: Option<String>,
 
+    /// Comma-separated reverse-proxy IPs. On requests from these, the
+    /// `/negotiate` rate limit keys on the last `X-Forwarded-For` entry
+    /// instead of the proxy's IP.
+    #[arg(
+        long,
+        value_name = "IP",
+        env = "TRUSTED_PROXIES",
+        value_delimiter = ','
+    )]
+    pub trusted_proxies: Vec<std::net::IpAddr>,
+
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
     /// A `*` entry allows any origin. When unset, all origins are allowed
