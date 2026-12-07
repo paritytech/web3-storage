@@ -105,8 +105,6 @@ pub struct ProviderState {
     version: &'static str,
     /// Prometheus metrics; `None` disables recording.
     metrics: Option<HttpMetrics>,
-    /// Reverse proxies whose `X-Forwarded-For` names the client.
-    trusted_proxies: Vec<std::net::IpAddr>,
 }
 
 impl ProviderState {
@@ -134,7 +132,6 @@ impl ProviderState {
             chain_state,
             version,
             metrics: None,
-            trusted_proxies: Vec::new(),
         }
     }
 
@@ -206,18 +203,6 @@ impl ProviderState {
             max_chunks: limits.max_chunks.max(1),
         };
         self
-    }
-
-    /// Take the client IP from `X-Forwarded-For` on requests from these
-    /// reverse proxies. Without them (the default) the peer address is the
-    /// client.
-    pub fn with_trusted_proxies(mut self, proxies: Vec<std::net::IpAddr>) -> Self {
-        self.trusted_proxies = proxies;
-        self
-    }
-
-    pub(crate) fn trusted_proxies(&self) -> &[std::net::IpAddr] {
-        &self.trusted_proxies
     }
 
     /// Record HTTP metrics. Without them (the default) nothing is recorded.

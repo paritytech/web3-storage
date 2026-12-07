@@ -50,8 +50,14 @@ const HEALTHY: &str = "healthy";
 /// Create the API router with all endpoints.
 ///
 /// `cors_allowed_origins` lists the browser origins allowed via CORS. `None`
-/// or an empty list keeps the permissive policy.
-pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
+/// or an empty list keeps the permissive policy. On requests from
+/// `trusted_proxies`, the `/negotiate` rate limit keys on the client named in
+/// `X-Forwarded-For`.
+pub fn create_router(
+    state: Arc<ProviderState>,
+    cors_allowed_origins: Option<&[String]>,
+    trusted_proxies: &[IpAddr],
+) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
     let negotiate_limiter = Arc::new(NegotiateLimiter {
         limiter: RateLimiter::from_algorithm(TokenBucket::with_ttl(
@@ -59,7 +65,7 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
             NEGOTIATE_RATE_LIMIT_PER_SEC,
             NEGOTIATE_RATE_LIMIT_IDLE_TTL,
         )),
-        trusted_proxies: state.trusted_proxies().to_vec(),
+        trusted_proxies: trusted_proxies.to_vec(),
     });
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
@@ -165,7 +171,7 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpAddr]) -> I
     headers
         .get_all("x-forwarded-for")
         .iter()
-        .last()
+        .next_back()
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.rsplit(',').next())
         .and_then(|ip| ip.trim().parse().ok())

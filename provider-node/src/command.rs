@@ -141,7 +141,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     .with_read_limits(cli.read_limits)
-    .with_trusted_proxies(cli.rpc.trusted_proxies.clone())
     .with_metrics(http_metrics);
 
     let state = Arc::new(state);
@@ -198,7 +197,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
-    let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
+    let app = create_router(
+        state,
+        cli.rpc.cors_allowed_origins.as_deref(),
+        &cli.rpc.trusted_proxies,
+    );
     let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
