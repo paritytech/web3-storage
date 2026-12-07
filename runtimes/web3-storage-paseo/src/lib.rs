@@ -408,6 +408,8 @@ impl cumulus_pallet_xcmp_queue::migration::v5::V5Config for Runtime {
 }
 
 parameter_types! {
+    /// In parachain blocks: 6 hours only while the chain authors at the
+    /// target block rate that `HOURS` assumes.
     pub const Period: u32 = 6 * HOURS;
     pub const Offset: u32 = 0;
 }
@@ -437,7 +439,6 @@ impl pallet_aura::Config for Runtime {
 
 parameter_types! {
     pub const PotId: PalletId = PalletId(*b"PotStake");
-    pub const SessionLength: BlockNumber = 6 * HOURS;
     /// StakingAdmin pluralistic body.
     pub const StakingAdminBodyId: xcm::v5::BodyId = xcm::v5::BodyId::Defense;
     /// Fellows pluralistic body.
