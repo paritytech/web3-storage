@@ -155,13 +155,11 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Config invariants. `integrity_test` asserts them at build time;
-    /// `try_state` checks them against live storage, so a `setStorage` or
-    /// migration that breaks one is caught.
+    /// Config invariants, checked by `integrity_test` and `try_state`.
     pub(crate) fn check_config() -> Result<(), TryRuntimeError> {
         ensure!(
             T::DeregisterAnnouncementPeriod::get() > T::ChallengeTimeout::get(),
-            "DeregisterAnnouncementPeriod must be > ChallengeTimeout, so a challenge created at the announcement block matures while the provider is still slashable"
+            "DeregisterAnnouncementPeriod must be > ChallengeTimeout"
         );
         ensure!(
             !T::SettlementTimeout::get().is_zero(),
@@ -169,11 +167,11 @@ impl<T: Config> Pallet<T> {
         );
         ensure!(
             T::MaxChunkSize::get() >= storage_primitives::DEFAULT_CHUNK_SIZE,
-            "MaxChunkSize must be at least DEFAULT_CHUNK_SIZE, so every chunk of an accepted leaf fits a response"
+            "MaxChunkSize must be >= DEFAULT_CHUNK_SIZE"
         );
         ensure!(
             T::AnchorBlockTimeMillis::get() > 0,
-            "AnchorBlockTimeMillis must be non-zero; off-chain consumers convert anchor-denominated durations with it"
+            "AnchorBlockTimeMillis must be non-zero"
         );
         Ok(())
     }
