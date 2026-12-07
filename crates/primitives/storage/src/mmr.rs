@@ -24,6 +24,9 @@ pub use mmr_lib::Error;
 /// MMR and each verifies under its own version.
 pub const LEAF_VERSION: u8 = 1;
 
+/// `MmrLeaf::leaf_version` values this build supports.
+pub const SUPPORTED_LEAF_VERSIONS: &[u8] = &[LEAF_VERSION];
+
 /// MMR leaf containing data root and size information.
 #[derive(
     Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
@@ -288,6 +291,22 @@ mod tests {
         };
         assert_eq!(unknown.chunk_size(), None);
         assert_eq!(unknown.chunk_count(), None);
+    }
+
+    #[test]
+    fn supported_leaf_versions_are_the_versions_with_a_chunk_size() {
+        assert!(SUPPORTED_LEAF_VERSIONS.contains(&LEAF_VERSION));
+        for leaf_version in 0..=u8::MAX {
+            let versioned = MmrLeaf {
+                leaf_version,
+                ..leaf(0)
+            };
+            assert_eq!(
+                versioned.chunk_size().is_some(),
+                SUPPORTED_LEAF_VERSIONS.contains(&leaf_version),
+                "version {leaf_version}"
+            );
+        }
     }
 
     /// Roots of the same leaves computed independently of both the library
