@@ -336,8 +336,9 @@ pub(crate) struct MembershipCache {
     epoch: AtomicU64,
     /// A lookup that misses fetches under the lock of its bucket's stripe, so
     /// concurrent misses on one bucket make one chain read. The lock holds the
-    /// bucket whose last fetch failed, so waiting lookups reuse the failure.
-    fetch_locks: [tokio::sync::Mutex<Option<BucketId>>; FETCH_LOCK_STRIPES],
+    /// bucket and time of the stripe's last failed fetch, so a lookup that
+    /// waited during that fetch reuses the failure.
+    fetch_locks: [tokio::sync::Mutex<Option<(BucketId, Instant)>>; FETCH_LOCK_STRIPES],
     /// How long an entry is served before the chain is rechecked. Also bounds
     /// an empty entry's residency - see [`MembershipExpiry`].
     ttl: Duration,
@@ -354,6 +355,9 @@ pub(crate) struct MembershipCache {
 
 /// Number of [`MembershipCache::fetch_locks`].
 const FETCH_LOCK_STRIPES: usize = 64;
+
+/// Time one resolver call may take. It runs under a stripe lock.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// TTL for callers that don't set one. Matches `--auth-cache-ttl`'s default.
 const DEFAULT_TTL: Duration = Duration::from_secs(30);
@@ -468,10 +472,8 @@ impl MembershipCache {
             return Ok(entry);
         }
         let stripe = &self.fetch_locks[(bucket_id % FETCH_LOCK_STRIPES as u64) as usize];
-        let (mut failed_fetch, waited) = match stripe.try_lock() {
-            Ok(guard) => (guard, false),
-            Err(_) => (stripe.lock().await, true),
-        };
+        let waiting_since = Instant::now();
+        let mut failed_fetch = stripe.lock().await;
         // A lookup that held the lock may have resolved the bucket.
         self.drain_invalidations().await;
         if let Some(entry) = self.fresh_entry(bucket_id).await {
@@ -483,14 +485,22 @@ impl MembershipCache {
         let epoch_before = self.epoch.load(Ordering::SeqCst);
 
         // Cache miss or stale — fetch from chain.
-        let fetched = if waited && *failed_fetch == Some(bucket_id) {
+        let fetched = if failed_fetch
+            .is_some_and(|(bucket, failed_at)| bucket == bucket_id && failed_at >= waiting_since)
+        {
             Err(MembershipError::Unavailable(
                 "a concurrent fetch for this bucket failed".to_string(),
             ))
         } else {
-            self.resolver.fetch_access(bucket_id).await
+            tokio::time::timeout(FETCH_TIMEOUT, self.resolver.fetch_access(bucket_id))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(MembershipError::Unavailable(format!(
+                        "no answer within {FETCH_TIMEOUT:?}"
+                    )))
+                })
         };
-        *failed_fetch = fetched.is_err().then_some(bucket_id);
+        *failed_fetch = fetched.is_err().then(|| (bucket_id, Instant::now()));
         match fetched {
             Ok(access) => {
                 let entry = Arc::new(CachedMembership::new(access));
