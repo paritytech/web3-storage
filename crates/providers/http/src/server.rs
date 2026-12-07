@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Accept loop for the API router: `axum::serve` with a connection cap and a
-//! header-read timeout, which `axum::serve` 0.7 does not offer.
+//! Accept loop for the API router: `axum::serve` with a connection cap and
+//! header and body read timeouts, which `axum::serve` 0.7 does not offer.
 
 use axum::{extract::ConnectInfo, Router};
 use hyper_util::{
@@ -11,7 +11,7 @@ use hyper_util::{
 };
 use std::{io, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Semaphore};
-use tower_http::add_extension::AddExtension;
+use tower_http::{add_extension::AddExtension, timeout::RequestBodyTimeout};
 
 /// Connections served at once. Each holds a socket and a task.
 const MAX_CONNECTIONS: usize = 512;
@@ -20,11 +20,16 @@ const MAX_CONNECTIONS: usize = 512;
 /// Also closes an idle keep-alive connection.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Time a client has to send a request body, which `DefaultBodyLimit` caps.
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Serve `app` on `listener` until the task is dropped. Handlers can extract
 /// `ConnectInfo<SocketAddr>`.
 pub async fn serve(listener: TcpListener, app: Router) -> ! {
+    let app = RequestBodyTimeout::new(app, BODY_READ_TIMEOUT);
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    let mut builder = Builder::new(TokioExecutor::new());
+    // HTTP/1 only: the header-read timeout does not apply to HTTP/2.
+    let mut builder = Builder::new(TokioExecutor::new()).http1_only();
     builder
         .http1()
         .timer(TokioTimer::new())
