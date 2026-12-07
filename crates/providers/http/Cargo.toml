@@ -13,6 +13,7 @@ axum = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true, optional = true, features = ["derive", "env"] }
 codec = { workspace = true, features = ["std"] }
+hyper-util = { workspace = true }
 provider-auth = { workspace = true }
 provider-negotiation = { workspace = true }
 provider-storage = { workspace = true }

@@ -22,7 +22,6 @@ use provider_http::{create_router, ProviderDeps, ProviderState};
 use provider_types::ChainClientError;
 use sp_core::crypto::{AccountId32, Ss58Codec};
 use sp_core::H256;
-use std::net::SocketAddr;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -202,16 +201,12 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.rpc.cors_allowed_origins.as_deref(),
         &cli.rpc.trusted_proxies,
     );
-    let serve = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    );
     // The chain-state coordinator stops only on a chain mismatch or a panic,
     // the challenge responder only on a panic; each ends the node. A node that
     // keeps signing without answering challenges risks its stake.
     let storage_path = &cli.storage.storage_path;
     tokio::select! {
-        result = serve => result?,
+        never = provider_http::server::serve(listener, app) => never,
         error = chain_state_fatal_error(chain_state_handle, storage_path) => return Err(error),
         error = challenge_responder_stopped(challenge_responder_handle) => return Err(error),
     }
