@@ -509,27 +509,23 @@ impl ChallengeResponder {
         // Storage reads block, so they run on the blocking pool.
         let proof_source = Arc::clone(&self.proof_source);
         let detected = challenge.clone();
-        let gathered = tokio::time::timeout(
+        let response = match tokio::time::timeout(
             self.config.proof_timeout,
             tokio::task::spawn_blocking(move || build_response(&*proof_source, &detected)),
         )
         .await
-        .map_err(|_| {
-            format!(
-                "gathering the proof took longer than {:?}",
-                self.config.proof_timeout
-            )
-        })
-        .and_then(|joined| joined.map_err(|join_error| join_error.to_string()));
-        let response = match gathered {
-            Ok(Ok(response)) => response,
-            Ok(Err(failure)) => return failure,
-            Err(error) => {
-                tracing::error!("Failed to answer challenge {challenge_id:?}: {error}");
-                return ChallengeResponseResult::ProofGenerationFailed {
+        {
+            Ok(Ok(Ok(response))) => response,
+            Ok(Ok(Err(failure))) => return failure,
+            Ok(Err(join_error)) => return generation_failed(challenge_id, join_error.to_string()),
+            Err(_) => {
+                return generation_failed(
                     challenge_id,
-                    error,
-                };
+                    format!(
+                        "gathering the proof took longer than {:?}",
+                        self.config.proof_timeout
+                    ),
+                )
             }
         };
 
@@ -600,12 +596,10 @@ fn build_response(
     // to prove, so the leaf's MMR proof alone answers it. Otherwise fetch
     // the chunk and its Merkle proof under the leaf's data_root.
     let Some(chunk_count) = mmr_proof.leaf.chunk_count() else {
-        let error = format!("unknown leaf version {}", mmr_proof.leaf.leaf_version);
-        tracing::error!("Failed to answer challenge: {}", error);
-        return Err(ChallengeResponseResult::ProofGenerationFailed {
-            challenge_id: (challenge.deadline, challenge.index),
-            error,
-        });
+        return Err(generation_failed(
+            (challenge.deadline, challenge.index),
+            format!("unknown leaf version {}", mmr_proof.leaf.leaf_version),
+        ));
     };
     if challenge.target.chunk_index >= chunk_count {
         return Ok(ChallengeResponse::ChunkOutOfRange { mmr_proof });
@@ -618,6 +612,15 @@ fn build_response(
         mmr_proof,
         chunk_proof,
     })
+}
+
+/// Log `error` and report it as [`ChallengeResponseResult::ProofGenerationFailed`].
+fn generation_failed(challenge_id: (u32, u16), error: String) -> ChallengeResponseResult {
+    tracing::error!("Failed to answer challenge {challenge_id:?}: {error}");
+    ChallengeResponseResult::ProofGenerationFailed {
+        challenge_id,
+        error,
+    }
 }
 
 /// Log a proof-gathering failure and map it to the result to report, at a
@@ -708,6 +711,8 @@ mod tests {
         Missing,
         /// The backend itself failed; the data may well still be there.
         BackendFailed,
+        /// The read blocks for longer than the test's `proof_timeout`.
+        Stalls,
     }
 
     struct MockProofSource {
@@ -741,6 +746,7 @@ mod tests {
                 Lookup::BackendFailed => Err(ChallengeError::Storage {
                     reason: "rocksdb read failed".to_string(),
                 }),
+                Lookup::Stalls => stall(),
             }
         }
 
@@ -759,6 +765,7 @@ mod tests {
                 Lookup::BackendFailed => Err(ChallengeError::Storage {
                     reason: "chunk file unreadable".to_string(),
                 }),
+                Lookup::Stalls => stall(),
             }
         }
     }
@@ -831,29 +838,11 @@ mod tests {
         assert!(submitted.is_empty());
     }
 
-    /// Blocks on every read for longer than the test's `proof_timeout`.
-    struct SlowProofSource;
-
-    impl ChallengeProofSource for SlowProofSource {
-        fn get_mmr_proof_for_commitment(
-            &self,
-            _bucket_id: BucketId,
-            _commitment: &Commitment,
-            _leaf_index: u64,
-        ) -> Result<MmrProof, ChallengeError> {
-            std::thread::sleep(Duration::from_millis(200));
-            Err(ChallengeError::Storage {
-                reason: "slow".to_string(),
-            })
-        }
-
-        fn get_chunk_at_index(
-            &self,
-            _data_root: H256,
-            _chunk_index: u64,
-        ) -> Result<(Vec<u8>, Vec<H256>), ChallengeError> {
-            unreachable!("the MMR proof read never returns in time")
-        }
+    fn stall<T>() -> Result<T, ChallengeError> {
+        std::thread::sleep(Duration::from_millis(200));
+        Err(ChallengeError::Storage {
+            reason: "slow".to_string(),
+        })
     }
 
     #[tokio::test]
@@ -864,7 +853,10 @@ mod tests {
                 proof_timeout: Duration::from_millis(10),
                 ..ChallengeResponderConfig::new(AccountId32::new([1u8; 32]))
             },
-            Arc::new(SlowProofSource),
+            Arc::new(MockProofSource {
+                mmr: Lookup::Stalls,
+                chunk: Lookup::Found,
+            }),
             Box::new(chain.clone()),
         );
 
