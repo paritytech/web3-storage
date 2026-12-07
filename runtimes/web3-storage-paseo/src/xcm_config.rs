@@ -33,9 +33,10 @@ use xcm_builder::{
     AccountId32Aliases, AliasChildLocation, AliasOriginRootUsingFilter,
     AllowExplicitUnpaidExecutionFrom, AllowHrmpNotificationsFromRelayChain,
     AllowKnownQueryResponses, AllowSubscriptionsFrom, AllowTopLevelPaidExecutionFrom,
-    DescribeAllTerminal, DescribeFamily, EnsureXcmOrigin, FrameTransactionalProcessor,
-    FungibleAdapter, HashedDescription, IsConcrete, LocationAsSuperuser, ParentIsPreset,
-    RelayChainAsNative, SendXcmFeeToAccount, SiblingParachainAsNative, SiblingParachainConvertsVia,
+    DenyRecursively, DenyReserveTransferToRelayChain, DenyThenTry, DescribeAllTerminal,
+    DescribeFamily, EnsureXcmOrigin, FrameTransactionalProcessor, FungibleAdapter,
+    HashedDescription, IsConcrete, LocationAsSuperuser, ParentIsPreset, RelayChainAsNative,
+    SendXcmFeeToAccount, SiblingParachainAsNative, SiblingParachainConvertsVia,
     SignedAccountId32AsNative, SignedToAccountId32, SovereignSignedViaLocation, TakeWeightCredit,
     TrailingSetTopicAsId, UsingComponents, WeightInfoBounds, WithComputedOrigin, WithUniqueTopic,
     XcmFeeManagerFromComponents,
@@ -170,25 +171,30 @@ impl Contains<Location> for FellowsPlurality {
     }
 }
 
-pub type Barrier = TrailingSetTopicAsId<(
-    TakeWeightCredit,
-    AllowKnownQueryResponses<PolkadotXcm>,
-    WithComputedOrigin<
+pub type Barrier = TrailingSetTopicAsId<
+    DenyThenTry<
+        DenyRecursively<DenyReserveTransferToRelayChain>,
         (
-            AllowTopLevelPaidExecutionFrom<Everything>,
-            AllowExplicitUnpaidExecutionFrom<(
-                ParentOrParentsExecutivePlurality,
-                FellowsPlurality,
-                Equals<GovernanceLocation>,
-                IsSiblingParachain,
-            )>,
-            AllowSubscriptionsFrom<ParentRelayOrSiblingParachains>,
-            AllowHrmpNotificationsFromRelayChain,
+            TakeWeightCredit,
+            AllowKnownQueryResponses<PolkadotXcm>,
+            WithComputedOrigin<
+                (
+                    AllowTopLevelPaidExecutionFrom<Everything>,
+                    AllowExplicitUnpaidExecutionFrom<(
+                        ParentOrParentsExecutivePlurality,
+                        FellowsPlurality,
+                        Equals<GovernanceLocation>,
+                        IsSiblingParachain,
+                    )>,
+                    AllowSubscriptionsFrom<ParentRelayOrSiblingParachains>,
+                    AllowHrmpNotificationsFromRelayChain,
+                ),
+                UniversalLocation,
+                ConstU32<8>,
+            >,
         ),
-        UniversalLocation,
-        ConstU32<8>,
     >,
-)>;
+>;
 
 /// Locations that will not be charged fees in the executor, neither for execution nor delivery.
 /// We only waive fees for system functions, which these locations represent.

@@ -15,10 +15,11 @@ use sp_core::{crypto::Ss58Codec, Encode, Pair};
 use sp_keyring::Sr25519Keyring;
 use sp_runtime::{transaction_validity, ApplyExtrinsicResult, BuildStorage};
 use storage_paseo_runtime::{
-    paseo_constants::currency::UNIT, xcm_config::LocationToAccountId, AllPalletsWithoutSystem,
-    Balance, Balances, Block, BlockNumber, Runtime, RuntimeCall, RuntimeEvent,
-    RuntimeGenesisConfig, RuntimeHoldReason, RuntimeOrigin, SessionKeys, StorageProvider, System,
-    TxExtension, UncheckedExtrinsic, WeightToFee,
+    paseo_constants::currency::UNIT,
+    xcm_config::{Barrier, LocationToAccountId},
+    AllPalletsWithoutSystem, Balance, Balances, Block, BlockNumber, Runtime, RuntimeCall,
+    RuntimeEvent, RuntimeGenesisConfig, RuntimeHoldReason, RuntimeOrigin, SessionKeys,
+    StorageProvider, System, TxExtension, UncheckedExtrinsic, WeightToFee,
 };
 use storage_primitives::AgreementTerms;
 use xcm::latest::prelude::*;
@@ -806,6 +807,31 @@ fn should_register_provider_via_xcm_from_sibling_parachain() {
         let provider = StorageProvider::providers(&derived).expect("provider must be stored");
         assert_eq!(provider.stake, stake);
     });
+}
+
+#[test]
+fn barrier_denies_reserve_transfer_to_relay_chain() {
+    use frame_support::traits::ProcessMessageError;
+    use xcm_executor::traits::{Properties, ShouldExecute};
+
+    let mut instructions = vec![InitiateReserveWithdraw::<RuntimeCall> {
+        assets: Wild(All),
+        reserve: Location::parent(),
+        xcm: Xcm(vec![]),
+    }];
+    let mut properties = Properties {
+        weight_credit: Weight::MAX,
+        message_id: None,
+    };
+    assert_eq!(
+        Barrier::should_execute(
+            &Location::here(),
+            &mut instructions,
+            Weight::MAX,
+            &mut properties
+        ),
+        Err(ProcessMessageError::Unsupported)
+    );
 }
 
 #[test]
