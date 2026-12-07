@@ -47,10 +47,9 @@ pub enum ProofTarget {
 #[non_exhaustive]
 pub enum ChallengeError {
     /// The requested proof data is absent from local storage, or does not
-    /// match the challenged commitment. The challenge cannot be answered;
-    /// unless the data is restored before the
-    /// deadline, the provider's entire stake is slashed. Retrying will not
-    /// help.
+    /// match the challenged commitment. Unless the data is restored before
+    /// the deadline, the provider's entire stake is slashed. Retrying will
+    /// not help.
     #[error("proof data is missing: {target:?}")]
     ProofDataMissing {
         /// What could not be found.

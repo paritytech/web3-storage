@@ -25,7 +25,7 @@ fn try_state_holds_on_real_state() {
     });
 }
 
-/// P0: config that breaks a timing rule is caught.
+/// P0: an invalid config is caught.
 #[test]
 fn try_state_detects_config_violation() {
     new_test_ext().execute_with(|| {
