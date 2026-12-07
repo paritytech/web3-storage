@@ -45,6 +45,9 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
         || event.is::<pallet_events::DeregisterAnnounced>()
         || event.is::<pallet_events::DeregisterCancelled>()
         || event.is::<pallet_events::ProviderDeregistered>()
+        || event.is::<pallet_events::ProviderStakeAdded>()
+        || event.is::<pallet_events::PrimaryProviderRemoved>()
+        || event.is::<pallet_events::ChallengeSlashed>()
 }
 
 /// Decode the relevant events of one block into [`BlockEvent`]s, each once;
@@ -96,6 +99,7 @@ pub fn decode_block_events(
         }
         match event.decode_as::<Event>() {
             Ok(Event::StorageProvider(decoded)) => {
+                block_events.extend(provider_record_changed(&decoded));
                 block_events.extend(block_event(decoded));
             }
             Ok(_) => {}
@@ -165,7 +169,28 @@ fn block_event(event: StorageProviderEvent) -> Option<BlockEvent> {
         }
         // A new arm above also needs a check in `is_membership_event` or
         // `is_other_relevant_event`; without it, `decode_block_events`
-        // skips that event.
+        // skips that event. An event that changes the provider's stake or
+        // `committed_bytes` also needs an arm in `provider_record_changed`.
+        _ => None,
+    }
+}
+
+/// [`BlockEvent::ProviderChanged`] for an event that changes the provider's
+/// stake or `committed_bytes`, in addition to what [`block_event`] returns.
+fn provider_record_changed(event: &StorageProviderEvent) -> Option<BlockEvent> {
+    match event {
+        StorageProviderEvent::ProviderStakeAdded { provider, .. }
+        | StorageProviderEvent::ChallengeSlashed { provider, .. }
+        | StorageProviderEvent::StorageAgreementEstablished { provider, .. }
+        | StorageProviderEvent::ReplicaAgreementEstablished { provider, .. }
+        | StorageProviderEvent::AgreementToppedUp { provider, .. }
+        | StorageProviderEvent::AgreementEnded { provider, .. }
+        | StorageProviderEvent::PrimaryProviderRemoved { provider, .. }
+        | StorageProviderEvent::SlashedProviderRemoved { provider, .. } => {
+            Some(BlockEvent::ProviderChanged {
+                provider: AccountId32::new(provider.0),
+            })
+        }
         _ => None,
     }
 }
@@ -227,6 +252,32 @@ mod tests {
         };
         assert_eq!(bucket_id, 11);
         assert_eq!(provider, AccountId32::new([4u8; 32]));
+    }
+
+    #[test]
+    fn stake_and_slash_events_refresh_the_provider() {
+        let provider = subxt::utils::AccountId32([4u8; 32]);
+        let events = [
+            StorageProviderEvent::ProviderStakeAdded {
+                provider,
+                amount: 1,
+                total_stake: 2,
+            },
+            StorageProviderEvent::ChallengeSlashed {
+                challenge_id: ChallengeId {
+                    deadline: 1,
+                    index: 0,
+                },
+                provider,
+                slashed_amount: 2,
+            },
+        ];
+        for event in events {
+            assert!(matches!(
+                provider_record_changed(&event),
+                Some(BlockEvent::ProviderChanged { provider }) if provider == AccountId32::new([4u8; 32])
+            ));
+        }
     }
 
     #[test]
