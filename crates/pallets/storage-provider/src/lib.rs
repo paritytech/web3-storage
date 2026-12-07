@@ -2511,12 +2511,11 @@ pub mod pallet {
                         },
                     );
                     ensure!(
-                        Self::verify_signature(
+                        Self::verify_account_signature(
                             &admin_signature,
                             &deletion_payload.encode(),
                             &admin
-                        )
-                        .is_ok(),
+                        ),
                         Error::<T>::InvalidDeletionClaim
                     );
                 }
