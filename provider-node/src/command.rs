@@ -141,6 +141,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     .with_read_limits(cli.read_limits)
+    .with_trusted_proxies(cli.rpc.trusted_proxies.clone())
     .with_metrics(http_metrics);
 
     let state = Arc::new(state);

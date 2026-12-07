@@ -9,6 +9,7 @@ use crate::types::*;
 use crate::ProviderState;
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, MatchedPath, Query, Request, State},
+    http::HeaderMap,
     middleware::{from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
@@ -20,7 +21,7 @@ use provider_auth::LocalBucketAgreement;
 use provider_storage::ChunkTreeNode;
 use provider_types::SigningRefused;
 use sp_core::H256;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::{AgreementTerms, BucketId, Role};
@@ -52,11 +53,14 @@ const HEALTHY: &str = "healthy";
 /// or an empty list keeps the permissive policy.
 pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
-    let negotiate_limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
-        NEGOTIATE_RATE_LIMIT_BURST,
-        NEGOTIATE_RATE_LIMIT_PER_SEC,
-        NEGOTIATE_RATE_LIMIT_IDLE_TTL,
-    )));
+    let negotiate_limiter = Arc::new(NegotiateLimiter {
+        limiter: RateLimiter::from_algorithm(TokenBucket::with_ttl(
+            NEGOTIATE_RATE_LIMIT_BURST,
+            NEGOTIATE_RATE_LIMIT_PER_SEC,
+            NEGOTIATE_RATE_LIMIT_IDLE_TTL,
+        )),
+        trusted_proxies: state.trusted_proxies().to_vec(),
+    });
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match cors_allowed_origins {
@@ -145,14 +149,37 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         .with_state(state)
 }
 
+/// The `/negotiate` rate limiter and the proxies whose client IP it trusts.
+struct NegotiateLimiter {
+    limiter: RateLimiter,
+    trusted_proxies: Vec<IpAddr>,
+}
+
+/// The client's IP: the last `X-Forwarded-For` entry when `peer` is a trusted
+/// proxy, otherwise `peer`. Only the last entry comes from the proxy; the
+/// client writes the others.
+fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpAddr]) -> IpAddr {
+    if !trusted_proxies.contains(&peer) {
+        return peer;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .last()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.rsplit(',').next())
+        .and_then(|ip| ip.trim().parse().ok())
+        .unwrap_or(peer)
+}
+
 async fn rate_limit_by_ip_middleware(
-    State(limiter): State<Arc<RateLimiter>>,
+    State(negotiate): State<Arc<NegotiateLimiter>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     request: Request,
     next: Next,
 ) -> Result<Response, Error> {
-    let ip = addr.ip().to_string();
-    match limiter.check(&ip).await {
+    let ip = client_ip(addr.ip(), request.headers(), &negotiate.trusted_proxies).to_string();
+    match negotiate.limiter.check(&ip).await {
         Ok(decision) if decision.permitted => Ok(next.run(request).await),
         Ok(_) => Err(Error::RateLimited),
         // Fail closed: a limiter-internal error rejects the request rather than
@@ -724,4 +751,24 @@ async fn get_replica_sync_status(
         last_sync_block: None, // Would be tracked by coordinator
         syncing: false,        // Would check coordinator state
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_ip_trusts_forwarded_for_only_from_trusted_proxies() {
+        let proxy: IpAddr = "10.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "1.1.1.1, 2.2.2.2".parse().unwrap());
+
+        // The proxy appends the address it saw; earlier entries are the client's.
+        assert_eq!(
+            client_ip(proxy, &headers, &[proxy]),
+            "2.2.2.2".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(client_ip(proxy, &headers, &[]), proxy);
+        assert_eq!(client_ip(proxy, &HeaderMap::new(), &[proxy]), proxy);
+    }
 }
