@@ -779,6 +779,7 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Storage: `System::Account` (r:2 w:1)
 	/// Proof: `System::Account` (`max_values`: None, `max_size`: Some(128), added: 2603, mode: `MaxEncodedLen`)
 	fn respond_to_challenge_deleted() -> Weight {
+		// TODO: needs re-benchmarking
 		// Proof Size summary in bytes:
 		//  Measured:  `2038`
 		//  Estimated: `6748`
