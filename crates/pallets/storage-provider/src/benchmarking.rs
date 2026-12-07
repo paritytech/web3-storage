@@ -582,7 +582,7 @@ mod benchmarks {
         let other_buckets: BoundedVec<BucketId, T::MaxBucketsPerMember> = (0
             ..T::MaxBucketsPerMember::get().saturating_sub(1))
             .map(|i| BucketId::MAX - BucketId::from(i))
-            .collect::<Vec<_>>()
+            .collect::<alloc::vec::Vec<_>>()
             .try_into()
             .expect("fewer than MaxBucketsPerMember ids");
         MemberBuckets::<T>::insert(&caller, other_buckets);
