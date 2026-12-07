@@ -429,7 +429,7 @@ impl ChallengeResponder {
                             if self.config.provider_account != provider {
                                 continue;
                             }
-                            match self.bounded(self.chain_client.fetch_challenge(deadline, index)).await {
+                            match bounded(self.config.proof_timeout, self.chain_client.fetch_challenge(deadline, index)).await {
                                 Ok(Some(challenge)) => {
                                     tracing::info!(
                                         "Challenge event for bucket {} (deadline: {}, index: {})",
@@ -467,21 +467,6 @@ impl ChallengeResponder {
         }
     }
 
-    /// `chain_read`, failing with [`ChallengeError::Chain`] after
-    /// `proof_timeout`.
-    async fn bounded<T>(
-        &self,
-        chain_read: impl std::future::Future<Output = Result<T, ChallengeError>>,
-    ) -> Result<T, ChallengeError> {
-        tokio::time::timeout(self.config.proof_timeout, chain_read)
-            .await
-            .unwrap_or_else(|_| {
-                Err(ChallengeError::Chain {
-                    reason: format!("no answer within {:?}", self.config.proof_timeout),
-                })
-            })
-    }
-
     /// Full `Challenges` scan; respond to everything targeting this provider.
     async fn scan_and_respond(
         &self,
@@ -489,14 +474,7 @@ impl ChallengeResponder {
     ) {
         // Longer than `proof_timeout`: a full scan on the light client is slow.
         const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
-        let scanned = tokio::time::timeout(SCAN_TIMEOUT, self.chain_client.poll_challenges())
-            .await
-            .unwrap_or_else(|_| {
-                Err(ChallengeError::Chain {
-                    reason: format!("full scan took longer than {SCAN_TIMEOUT:?}"),
-                })
-            });
-        match scanned {
+        match bounded(SCAN_TIMEOUT, self.chain_client.poll_challenges()).await {
             Ok(challenges) => {
                 for challenge in challenges {
                     tracing::info!(
@@ -577,12 +555,12 @@ impl ChallengeResponder {
                 // challenge at transaction validation, with an error that
                 // does not name the cause. Re-read the challenge to detect a
                 // missing one.
-                if let Ok(None) = self
-                    .bounded(
-                        self.chain_client
-                            .fetch_challenge(challenge.deadline, challenge.index),
-                    )
-                    .await
+                if let Ok(None) = bounded(
+                    self.config.proof_timeout,
+                    self.chain_client
+                        .fetch_challenge(challenge.deadline, challenge.index),
+                )
+                .await
                 {
                     tracing::info!(
                         "Challenge {:?} closed before the response landed",
@@ -678,6 +656,20 @@ fn proof_failure(
             error: e.to_string(),
         }
     }
+}
+
+/// `chain_read`, failing with [`ChallengeError::Chain`] after `budget`.
+async fn bounded<T>(
+    budget: Duration,
+    chain_read: impl std::future::Future<Output = Result<T, ChallengeError>>,
+) -> Result<T, ChallengeError> {
+    tokio::time::timeout(budget, chain_read)
+        .await
+        .unwrap_or_else(|_| {
+            Err(ChallengeError::Chain {
+                reason: format!("no answer within {budget:?}"),
+            })
+        })
 }
 
 #[cfg(test)]
