@@ -234,7 +234,7 @@ jobs:
   # of pinning each job (fmt/check/clippy/test/benchmarks) individually.
   basic-checks:
     name: Basic checks
-    needs: [changes, check-fmt, check-workspace-inheritance, check, clippy, test, benchmarks, link-check]
+    needs: [set-image, changes, check-fmt, check-workspace-inheritance, check, clippy, test, benchmarks, link-check]
     if: always()
     runs-on: ubuntu-latest
     steps:
