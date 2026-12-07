@@ -794,17 +794,38 @@ mod tests {
     use super::*;
     use tower::ServiceExt;
 
-    #[tokio::test(start_paused = true)]
-    async fn a_body_not_sent_in_time_gets_408() {
+    /// Status of a `POST` with `body` through [`read_body`].
+    async fn read_body_status(body: Body) -> StatusCode {
         let app = Router::new()
             .route("/", post(|| async { "handled" }))
             .layer(from_fn(read_body));
+        let request = Request::post("/").body(body).unwrap();
+        app.oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_not_sent_in_time_gets_408() {
         let stalled = futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
-        let request = Request::post("/").body(Body::from_stream(stalled)).unwrap();
+        assert_eq!(
+            read_body_status(Body::from_stream(stalled)).await,
+            StatusCode::REQUEST_TIMEOUT
+        );
+    }
 
-        let response = app.oneshot(request).await.unwrap();
-
-        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    #[tokio::test]
+    async fn read_body_rejects_an_oversized_body_with_413_and_a_failed_one_with_400() {
+        assert_eq!(
+            read_body_status(Body::from(vec![0u8; MAX_REQUEST_BODY + 1])).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let failing = futures::stream::once(async {
+            Err::<axum::body::Bytes, _>(std::io::Error::other("connection reset"))
+        });
+        assert_eq!(
+            read_body_status(Body::from_stream(failing)).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(read_body_status(Body::from("{}")).await, StatusCode::OK);
     }
 
     #[test]
