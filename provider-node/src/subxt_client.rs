@@ -17,7 +17,7 @@ use crate::challenge_responder::{
 use crate::runtime_conversions::{
     bind_addr_to_multiaddr, bucket_snapshot, claimable_buckets, detected_challenge,
     detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
-    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, AgreementFromRuntimeApi,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
@@ -39,6 +39,10 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 /// but it keeps [`SubxtChainClient::submit_lock`] — held until finalization —
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Claims one [`SubxtChainClient::claim_expired_agreements`] call submits.
+/// Each holds the submit lock, which challenge responses also need.
+const MAX_CLAIMS_PER_CALL: usize = 4;
 
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
@@ -284,10 +288,12 @@ impl SubxtChainClient {
         }
     }
 
-    /// Claim each agreement of this provider whose settlement window has
-    /// passed, so its payment does not stay locked. A failed claim is logged
-    /// and tried again on the next call.
+    /// Claim up to [`MAX_CLAIMS_PER_CALL`] agreements of this provider past
+    /// the settlement window. Skips a bucket with an open challenge, which
+    /// the pallet rejects with a fee. A failed claim is logged.
     pub async fn claim_expired_agreements(&self) -> Result<(), ChainClientError> {
+        let account = subxt::utils::AccountId32(self.signer.public_key().0);
+        let agreements = self.provider_agreements(account).await?;
         let at = self.at_current_block().await?;
         let now = fetch_current_anchor_block(&at).await?;
         let settlement_timeout = at
@@ -299,19 +305,26 @@ impl SubxtChainClient {
                     .unvalidated(),
             )
             .map_err(|e| ChainClientError::decode("SettlementTimeout", e))?;
-        let account = sp_core::crypto::AccountId32::from(self.signer.public_key().0);
-        let agreements = at
-            .runtime_apis()
-            .call(
-                storage_subxt::api::runtime_apis()
-                    .storage_provider_api()
-                    .provider_agreements(subxt_account(&account))
-                    .unvalidated(),
-            )
-            .await
-            .map_err(|e| ChainClientError::query("provider agreements", e))?;
+        let pending_challenges = storage_subxt::api::storage()
+            .storage_provider()
+            .pending_challenges_by_bucket()
+            .unvalidated();
 
+        let mut claimed = 0;
         for bucket_id in claimable_buckets(agreements, now, settlement_timeout) {
+            if claimed == MAX_CLAIMS_PER_CALL {
+                break;
+            }
+            let challenged = at
+                .storage()
+                .try_fetch(pending_challenges.clone(), (bucket_id, account))
+                .await
+                .map_err(|e| ChainClientError::query("PendingChallengesByBucket", e))?
+                .is_some();
+            if challenged {
+                continue;
+            }
+            claimed += 1;
             let tx = storage_subxt::api::tx()
                 .storage_provider()
                 .claim_expired_agreement(bucket_id);
@@ -324,6 +337,25 @@ impl SubxtChainClient {
             }
         }
         Ok(())
+    }
+
+    /// The agreements of `provider`, through the `provider_agreements`
+    /// runtime API.
+    async fn provider_agreements(
+        &self,
+        provider: subxt::utils::AccountId32,
+    ) -> Result<Vec<AgreementFromRuntimeApi>, ChainClientError> {
+        self.at_current_block()
+            .await?
+            .runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .provider_agreements(provider)
+                    .unvalidated(),
+            )
+            .await
+            .map_err(|e| ChainClientError::query("provider agreements", e))
     }
 
     /// Ensure the provider's on-chain multiaddr matches the address it
@@ -504,19 +536,7 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         let account = sp_core::crypto::AccountId32::from_str(provider_account)
             .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
 
-        let payload = storage_subxt::api::runtime_apis()
-            .storage_provider_api()
-            .provider_agreements(subxt_account(&account))
-            .unvalidated();
-
-        let agreements = self
-            .at_current_block()
-            .await?
-            .runtime_apis()
-            .call(payload)
-            .await
-            .map_err(|e| ChainClientError::query("provider agreements", e))?;
-
+        let agreements = self.provider_agreements(subxt_account(&account)).await?;
         Ok(replica_agreements_for_local_buckets(
             agreements,
             local_buckets,

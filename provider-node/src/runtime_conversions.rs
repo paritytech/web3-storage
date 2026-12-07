@@ -178,7 +178,7 @@ pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Option<String> {
 }
 
 /// One agreement as returned by the `provider_agreements` runtime API.
-type AgreementFromRuntimeApi =
+pub(crate) type AgreementFromRuntimeApi =
     storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse;
 
 /// Narrow a `provider_agreements` entry to the replica-sync view of it, or

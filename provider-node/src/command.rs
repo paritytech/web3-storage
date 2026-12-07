@@ -180,9 +180,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let challenge_responder_handle =
         start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone())
             .await;
-    if let Some(chain_client) = chain_client.clone() {
-        tokio::spawn(claim_expired_agreements(chain_client));
-    }
 
     // Sync the on-chain multiaddr. Reuses the chain client connected above, so
     // this only runs when that connection succeeded (which also implies a
@@ -196,6 +193,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.rpc.public_multiaddr.as_deref(),
             )
             .await;
+        tokio::spawn(claim_expired_agreements(chain_client.clone()));
     }
 
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
@@ -268,7 +266,7 @@ async fn refuse_empty_store_for_committed_provider(
 const CLAIM_INTERVAL: Duration = Duration::from_secs(600);
 
 /// Claim this provider's agreements past the settlement window every
-/// [`CLAIM_INTERVAL`], so their payments do not stay locked.
+/// [`CLAIM_INTERVAL`].
 async fn claim_expired_agreements(chain_client: SubxtChainClient) {
     let mut interval = tokio::time::interval(CLAIM_INTERVAL);
     loop {
