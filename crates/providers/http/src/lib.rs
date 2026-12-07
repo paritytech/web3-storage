@@ -27,6 +27,11 @@ use provider_types::{KeyScheme, ProviderKeypair, ProviderSigner, SigningRefused}
 use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair};
 use std::sync::Arc;
+use tokio::sync::Semaphore;
+
+/// Storage calls allowed on the blocking pool at once: half of tokio's default
+/// blocking-thread limit, so requests cannot take every blocking thread.
+const MAX_BLOCKING_STORAGE_CALLS: usize = 256;
 
 /// Everything a servable [`ProviderState`] requires.
 pub struct ProviderDeps {
@@ -87,6 +92,8 @@ impl Default for ReadLimits {
 /// Provider node state shared across handlers.
 pub struct ProviderState {
     storage: Arc<dyn StorageBackend>,
+    /// Permits for [`Self::blocking_storage`].
+    blocking_permits: Arc<Semaphore>,
     provider_id: String,
     signer: Option<Arc<ProviderSigner>>,
     /// Verifies signed requests and enforces bucket roles.
@@ -116,6 +123,7 @@ impl ProviderState {
         let chain_state = Arc::new(ChainState::default());
         Self {
             storage,
+            blocking_permits: Arc::new(Semaphore::new(MAX_BLOCKING_STORAGE_CALLS)),
             provider_id,
             signer: keypair
                 .map(|keypair| Arc::new(ProviderSigner::new(keypair, Arc::clone(&chain_state)))),
@@ -218,18 +226,25 @@ impl ProviderState {
 
     /// Run `work` against the storage backend on the blocking thread pool.
     /// Storage calls do RocksDB I/O, walk content trees and wait for other
-    /// writers; none of that may stall an async worker thread.
+    /// writers; none of that may stall an async worker thread. Fails with
+    /// [`Error::StorageBusy`] while [`MAX_BLOCKING_STORAGE_CALLS`] calls run.
     pub async fn blocking_storage<T: Send + 'static>(
         &self,
         work: impl FnOnce(&dyn StorageBackend) -> T + Send + 'static,
     ) -> Result<T, Error> {
+        let permit = Arc::clone(&self.blocking_permits)
+            .try_acquire_owned()
+            .map_err(|_| Error::StorageBusy)?;
         let storage = Arc::clone(&self.storage);
-        tokio::task::spawn_blocking(move || work(&*storage))
-            .await
-            .map_err(|join_error| {
-                tracing::error!(error = %join_error, "storage task failed");
-                Error::StorageTaskFailed(join_error.to_string())
-            })
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work(&*storage)
+        })
+        .await
+        .map_err(|join_error| {
+            tracing::error!(error = %join_error, "storage task failed");
+            Error::StorageTaskFailed(join_error.to_string())
+        })
     }
 }
 
@@ -305,6 +320,21 @@ mod tests {
             result,
             Err(crate::error::Error::StorageTaskFailed(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn blocking_storage_fails_fast_when_every_permit_is_taken() {
+        let (deps, _dir) = test_deps();
+        let state = ProviderState::with_provider_id(deps, "provider".to_string());
+        let _taken = state
+            .blocking_permits
+            .acquire_many(MAX_BLOCKING_STORAGE_CALLS as u32)
+            .await
+            .unwrap();
+
+        let result = state.blocking_storage(|_| ()).await;
+
+        assert!(matches!(result, Err(crate::error::Error::StorageBusy)));
     }
 
     /// The getters return what the constructor stored.
