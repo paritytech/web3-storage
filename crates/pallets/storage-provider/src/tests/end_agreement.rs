@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use frame_support::traits::{LockableCurrency, WithdrawReasons};
 use storage_primitives::EndAction;
 
 fn setup_active_agreement(provider: u64, client: u64, max_bytes: u64, duration: u64) -> u64 {
@@ -242,6 +243,28 @@ fn claim_expired_agreement_works() {
         assert_eq!(
             held(HoldReason::StorageDeposit, 1),
             owner_deposits_before - 10
+        );
+    });
+}
+
+/// A lock on the owner's whole balance does not block payment of the escrow.
+#[test]
+fn claim_expired_agreement_pays_despite_owner_lock() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        Balances::set_lock(*b"testlock", &1, u64::MAX, WithdrawReasons::all());
+        let provider_balance_before = Balances::free_balance(2);
+
+        run_to_block(agreement.expires_at + 51);
+        assert_ok!(StorageProvider::claim_expired_agreement(
+            RuntimeOrigin::signed(2),
+            bucket_id
+        ));
+        assert_eq!(
+            Balances::free_balance(2),
+            provider_balance_before + agreement.payment_locked
         );
     });
 }

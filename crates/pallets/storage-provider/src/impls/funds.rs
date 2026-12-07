@@ -76,6 +76,7 @@ impl<T: Config> Pallet<T> {
 
     /// Pay escrowed fee out to `dest` (provider, or treasury for the burned
     /// share). Atomic, so the funds are never briefly spendable mid-settlement.
+    /// `Force`: the funds are owed, so a freeze on `owner` must not block it.
     pub(crate) fn settle_payment(
         owner: &T::AccountId,
         dest: &T::AccountId,
@@ -91,7 +92,7 @@ impl<T: Config> Pallet<T> {
             amount,
             Precision::Exact,
             Restriction::Free,
-            Fortitude::Polite,
+            Fortitude::Force,
         )
         .map(|_| ())
     }
@@ -140,7 +141,8 @@ impl<T: Config> Pallet<T> {
     /// provider its share from the held deposit and give the rest back to
     /// the challenger. If some part could not be moved (should not happen),
     /// it also goes back to the challenger, so nothing stays on hold.
-    /// Returns what actually reached the provider.
+    /// Returns what actually reached the provider. `Force` as in
+    /// `settle_payment`.
     pub(crate) fn settle_challenge_deposit(
         challenger: &T::AccountId,
         provider: &T::AccountId,
@@ -157,7 +159,7 @@ impl<T: Config> Pallet<T> {
                 provider_share,
                 Precision::BestEffort,
                 Restriction::Free,
-                Fortitude::Polite,
+                Fortitude::Force,
             )
             .unwrap_or_else(|_| Zero::zero())
         };
