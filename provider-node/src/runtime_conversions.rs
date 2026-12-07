@@ -253,10 +253,8 @@ pub(crate) fn claimable_buckets(
         .filter(|agreement| now > agreement.expires_at.saturating_add(settlement_timeout))
         .map(|agreement| agreement.bucket_id)
         .collect();
-    if !buckets.is_empty() {
-        let len = buckets.len();
-        buckets.rotate_left(skip % len);
-    }
+    let start = skip.checked_rem(buckets.len()).unwrap_or(0);
+    buckets.rotate_left(start);
     buckets
 }
 

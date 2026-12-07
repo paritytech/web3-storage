@@ -32,6 +32,10 @@ use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
     Bucket as OnChainBucket, ChallengeId as RuntimeChallengeId,
     ChallengeResponse as RuntimeChallengeResponse, ProviderRole,
 };
+use storage_subxt::api::runtime_types::{
+    pallet_storage_provider::pallet::Call as StorageProviderCall,
+    storage_paseo_runtime::RuntimeCall,
+};
 use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSuccessError};
 
 /// Upper bound on one submit-and-watch pass. Generous next to normal
@@ -41,7 +45,7 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Claims one [`SubxtChainClient::claim_expired_agreements`] batch contains.
-const MAX_CLAIMS_PER_CALL: usize = 16;
+const MAX_CLAIMS_PER_BATCH: usize = 16;
 
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
@@ -287,7 +291,7 @@ impl SubxtChainClient {
         }
     }
 
-    /// Claim up to [`MAX_CLAIMS_PER_CALL`] agreements of this provider past
+    /// Claim up to [`MAX_CLAIMS_PER_BATCH`] agreements of this provider past
     /// the settlement window in one `Utility::force_batch`, so the submit
     /// lock is held for one transaction. Skips a bucket with an open
     /// challenge, which the pallet rejects.
@@ -313,10 +317,10 @@ impl SubxtChainClient {
             .pending_challenges_by_bucket()
             .unvalidated();
 
-        let skip = round.wrapping_mul(MAX_CLAIMS_PER_CALL);
+        let skip = round.wrapping_mul(MAX_CLAIMS_PER_BATCH);
         let mut claims = Vec::new();
         for bucket_id in claimable_buckets(agreements, now, settlement_timeout, skip) {
-            if claims.len() == MAX_CLAIMS_PER_CALL {
+            if claims.len() == MAX_CLAIMS_PER_BATCH {
                 break;
             }
             let challenged = at
@@ -333,23 +337,22 @@ impl SubxtChainClient {
             return Ok(());
         }
 
-        use storage_subxt::api::runtime_types::{
-            pallet_storage_provider::pallet::Call, storage_paseo_runtime::RuntimeCall,
-        };
         let calls = claims
             .iter()
             .map(|&bucket_id| {
-                RuntimeCall::StorageProvider(Call::claim_expired_agreement { bucket_id })
+                RuntimeCall::StorageProvider(StorageProviderCall::claim_expired_agreement {
+                    bucket_id,
+                })
             })
             .collect();
         let tx = storage_subxt::api::tx().utility().force_batch(calls);
         match self
-            .submit_and_finalize(&tx, "claim_expired_agreement")
+            .submit_and_finalize(&tx, "claim_expired_agreement batch")
             .await
         {
             // `force_batch` lands even when items fail.
             Ok(_) => tracing::info!(?claims, "submitted expired agreement claims"),
-            Err(e) => tracing::warn!(?claims, "claim_expired_agreement failed: {e}"),
+            Err(e) => tracing::warn!(?claims, "claim batch failed: {e}"),
         }
         Ok(())
     }
