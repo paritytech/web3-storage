@@ -17,12 +17,5 @@ export default defineConfig({
   },
   server: {
     port: 5175,
-    proxy: {
-      // The local node's metrics port (LOCAL_METRICS_URL in src/lib/provider-metrics.ts).
-      '/provider-metrics': {
-        target: `http://127.0.0.1:${process.env.PROMETHEUS_PORT ?? '9620'}`,
-        rewrite: () => '/metrics',
-      },
-    },
   },
 })

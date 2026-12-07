@@ -25,9 +25,8 @@ import {
   OnChainBucketDetails,
 } from '@/lib/chain-client'
 import { fetchChallengeProof, isSameAddress } from '@web3-storage/sdk'
-import { getProviderHttp, getSelectedNetwork } from '@/state/network.state'
+import { getProviderHttp } from '@/state/network.state'
 import { challengeKey } from '@/state/challengeKey'
-import { LOCAL_METRICS_URL, fetchStoredBytes } from '@/lib/provider-metrics'
 
 // Types (matching chain types with some UI additions)
 export interface ProviderInfo {
@@ -35,8 +34,6 @@ export interface ProviderInfo {
   stake: bigint
   capacity: bigint
   committedBytes: bigint
-  /** Bytes the node stores, from its metrics; `undefined` when they are unavailable. */
-  storedBytes?: bigint
   bucketCount: number
   registeredAt: number
   multiaddr?: string
@@ -257,17 +254,11 @@ export async function loadProviderData(
       clearStaleCache(await getGenesisHash())
     } catch { /* ignore */ }
 
-    // Query provider info and settings in a single RPC call, and in dev the
-    // stored bytes from the local node's metrics
-    const [providerData, storedBytes] = await Promise.all([
-      getProviderData(address),
-      import.meta.env.DEV && getSelectedNetwork().id === 'local'
-        ? fetchStoredBytes(LOCAL_METRICS_URL)
-        : undefined,
-    ])
+    // Query provider info and settings in a single RPC call
+    const providerData = await getProviderData(address)
 
     if (providerData) {
-      providerInfo$.next({ ...convertProviderInfo(address, providerData.info), storedBytes })
+      providerInfo$.next(convertProviderInfo(address, providerData.info))
       providerSettings$.next(convertProviderSettings(providerData.settings))
     } else {
       providerInfo$.next(null)
