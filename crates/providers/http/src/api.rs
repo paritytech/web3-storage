@@ -8,7 +8,7 @@ use crate::negotiate::{self, AgreementTermsOf, NegotiateRequest, SignedTerms};
 use crate::types::*;
 use crate::ProviderState;
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, MatchedPath, Query, Request, State},
     middleware::{from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
@@ -118,7 +118,17 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         .route("/replica/historical_roots", get(get_historical_roots))
         .route("/replica/sync_status", get(get_replica_sync_status))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
-        .layer(TraceLayer::new_for_http())
+        // Log the route template, not the URI: query strings carry content
+        // hashes that act as read capabilities.
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &Request| {
+                let route = request
+                    .extensions()
+                    .get::<MatchedPath>()
+                    .map_or("unmatched", MatchedPath::as_str);
+                tracing::debug_span!("request", method = %request.method(), route)
+            }),
+        )
         .layer(cors)
         // Last layer, so latency includes the body limit, tracing and CORS.
         .layer(from_fn_with_state(
