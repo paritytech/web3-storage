@@ -38,8 +38,8 @@ pub struct ChunkRead {
 ///
 /// Deduplication lets many parents reference one stored subtree, so the
 /// logical node count of a tree is not bounded by the bytes stored under it.
-/// This bound caps the work of `commit`. At the default
-/// chunk size it admits roughly 512 GiB under one data root.
+/// This bound caps the work of one `commit`, across all its roots. At the
+/// default chunk size it admits roughly 512 GiB per commit.
 pub const MAX_TREE_WALK_VISITS: u64 = 1 << 22;
 
 /// Deepest chunk tree a read follows. A tree of depth `d` spans up to `2^d`

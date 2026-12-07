@@ -565,30 +565,41 @@ impl DiskStorage {
         self.apply_commit(bucket_id, walk)
     }
 
-    /// Check the trees under `data_roots` outside any transaction.
+    /// Check the trees under `data_roots` outside any transaction. Walks each
+    /// distinct root once, and all walks share one visit budget.
     fn walk_commit_roots(&self, data_roots: Vec<H256>) -> Result<CommitWalk, Error> {
-        // Verify all roots exist
+        let mut occurrences: BTreeMap<H256, u64> = BTreeMap::new();
         for root in &data_roots {
+            *occurrences.entry(*root).or_default() += 1;
+        }
+        for root in occurrences.keys() {
             if !self.has_node(root)? {
                 return Err(Error::RootNotFound(*root));
             }
         }
 
-        // Walk each root once: reject a missing node or a non-canonical tree
-        // before the MMR changes, measure the data size, and gather the
-        // refcount increments this commit adds.
+        // Reject a missing node or a non-canonical tree before the MMR
+        // changes, measure the data size, and gather the refcount increments
+        // this commit adds.
+        let max_nodes = self.max_tree_walk_visits();
+        let mut visited = 0u64;
         let mut increments: BTreeMap<H256, u64> = BTreeMap::new();
-        let mut data_sizes = Vec::with_capacity(data_roots.len());
-        for root in &data_roots {
+        let mut sizes: BTreeMap<H256, u64> = BTreeMap::new();
+        for (root, occurrences) in &occurrences {
             let mut leaves = Vec::new();
             self.walk_tree(*root, &mut |hash, shape| {
-                *increments.entry(hash).or_default() += 1;
+                visited += 1;
+                *increments.entry(hash).or_default() += occurrences;
                 if let NodeShape::Chunk { size } = shape {
                     leaves.push((hash, *size as usize));
                 }
             })?;
-            data_sizes.push(canonical_size(*root, &leaves)?);
+            if visited > max_nodes {
+                return Err(Error::TreeTooLarge { max_nodes });
+            }
+            sizes.insert(*root, canonical_size(*root, &leaves)?);
         }
+        let data_sizes = data_roots.iter().map(|root| sizes[root]).collect();
 
         Ok(CommitWalk {
             data_roots,
@@ -3071,6 +3082,29 @@ mod tests {
             hash = parent;
         }
         hash
+    }
+
+    /// A commit walks a repeated root once, and its roots share one budget.
+    #[test]
+    fn commit_shares_one_visit_budget_across_distinct_roots() {
+        let (storage, _dir) = storage_with_bucket(u64::MAX);
+        // 31 and 15 visits: each fits the budget of 40, both together do not.
+        let large = diamond_tree(&storage, BUCKET, 4);
+        let small = diamond_tree(&storage, BUCKET, 3);
+        let storage = storage.with_max_tree_walk_visits(40);
+
+        assert!(matches!(
+            storage.commit(BUCKET, vec![large, small]),
+            Err(Error::TreeTooLarge { max_nodes: 40 })
+        ));
+        assert_eq!(
+            storage
+                .commit(BUCKET, vec![large, large])
+                .unwrap()
+                .leaf_count,
+            2
+        );
+        assert_eq!(storage.refcount_entry(&large).unwrap().unwrap().0, 2);
     }
 
     /// `data_size` is the logical size: reads and challenge chunk indices
