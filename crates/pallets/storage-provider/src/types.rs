@@ -237,8 +237,10 @@ pub struct Member<T: Config> {
     /// The admin that added the member and paid `deposit`. Fixed for the
     /// lifetime of the entry.
     pub depositor: T::AccountId,
-    /// Storage deposit for this entry and its `MemberBuckets` entry, held
-    /// on `depositor` until the member or the bucket is removed.
+    /// Storage deposit, released to `depositor` when the member or the bucket
+    /// is removed. Footprint: one item, the maximum encoded length of an
+    /// account, a `Member` and a bucket id. It covers the `BucketMembers`
+    /// entry and the `MemberBuckets` entry.
     pub deposit: TicketOf<T>,
 }
 
