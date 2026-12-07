@@ -111,27 +111,7 @@ pub mod pallet {
     #[pallet::hooks]
     impl<T: Config> Hooks<SystemBlockNumberFor<T>> for Pallet<T> {
         fn integrity_test() {
-            // The deregistration announcement window must be strictly longer
-            // than the challenge response timeout, so any challenge created up
-            // to the announcement block matures (and the provider stays
-            // slashable) strictly before the provider can complete
-            // deregistration.
-            assert!(
-                T::DeregisterAnnouncementPeriod::get() > T::ChallengeTimeout::get(),
-                "DeregisterAnnouncementPeriod must be > ChallengeTimeout so a \
-                challenge created at the announcement block matures while the \
-                provider is still slashable"
-            );
-            assert!(
-                T::MaxChunkSize::get() >= storage_primitives::DEFAULT_CHUNK_SIZE,
-                "MaxChunkSize must be at least DEFAULT_CHUNK_SIZE, the chunk size \
-                of leaf version 1, so every chunk of an accepted leaf fits a response"
-            );
-            assert!(
-                T::AnchorBlockTimeMillis::get() > 0,
-                "AnchorBlockTimeMillis must be non-zero; off-chain consumers \
-                convert anchor-denominated durations to wall-clock time with it"
-            );
+            frame_support::assert_ok!(Self::check_config());
         }
 
         #[cfg(feature = "try-runtime")]
