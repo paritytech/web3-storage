@@ -38,8 +38,8 @@ pub struct ChunkRead {
 ///
 /// Deduplication lets many parents reference one stored subtree, so the
 /// logical node count of a tree is not bounded by the bytes stored under it.
-/// This bound caps the work of `commit`. At the default
-/// chunk size it admits roughly 512 GiB under one data root.
+/// This bound caps the work of one `commit`, across all its roots. At the
+/// default chunk size it admits roughly 512 GiB per commit.
 pub const MAX_TREE_WALK_VISITS: u64 = 1 << 22;
 
 /// Deepest chunk tree a read follows. A tree of depth `d` spans up to `2^d`
@@ -248,16 +248,20 @@ pub trait StorageBackend: Send + Sync {
 
     /// Visit every node under `root` in DFS order, once per path that reaches
     /// it. Fails with [`Error::NodeNotFound`] on a missing node and with
-    /// [`Error::TreeTooLarge`] once the visit count passes
+    /// [`Error::TreeTooLarge`] once `visited` passes
     /// [`Self::max_tree_walk_visits`]. A chunk is visited by its size and is
     /// not read.
-    fn walk_tree(&self, root: H256, visit: &mut dyn FnMut(H256, &NodeShape)) -> Result<(), Error> {
+    fn walk_tree(
+        &self,
+        root: H256,
+        visited: &mut u64,
+        visit: &mut dyn FnMut(H256, &NodeShape),
+    ) -> Result<(), Error> {
         let max_nodes = self.max_tree_walk_visits();
-        let mut visited = 0u64;
         let mut stack = vec![root];
         while let Some(hash) = stack.pop() {
-            visited += 1;
-            if visited > max_nodes {
+            *visited += 1;
+            if *visited > max_nodes {
                 return Err(Error::TreeTooLarge { max_nodes });
             }
             let shape = self.node_shape(&hash)?.ok_or(Error::NodeNotFound(hash))?;
@@ -315,7 +319,7 @@ pub trait StorageBackend: Send + Sync {
     /// indistinguishable from the chunk actually being missing.
     fn collect_leaves(&self, root: H256) -> Result<Vec<(H256, usize)>, Error> {
         let mut leaves = Vec::new();
-        self.walk_tree(root, &mut |hash, shape| {
+        self.walk_tree(root, &mut 0, &mut |hash, shape| {
             if let NodeShape::Chunk { size } = shape {
                 leaves.push((hash, *size as usize));
             }
