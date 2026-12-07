@@ -487,7 +487,16 @@ impl ChallengeResponder {
         &self,
         callback: &Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
     ) {
-        match self.chain_client.poll_challenges().await {
+        // Longer than `proof_timeout`: a full scan on the light client is slow.
+        const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
+        let scanned = tokio::time::timeout(SCAN_TIMEOUT, self.chain_client.poll_challenges())
+            .await
+            .unwrap_or_else(|_| {
+                Err(ChallengeError::Chain {
+                    reason: format!("full scan took longer than {SCAN_TIMEOUT:?}"),
+                })
+            });
+        match scanned {
             Ok(challenges) => {
                 for challenge in challenges {
                     tracing::info!(
