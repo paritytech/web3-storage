@@ -87,9 +87,16 @@ impl StorageStats {
 #[derive(Default)]
 struct EraseWalk {
     /// Number of times each node occurs in the walked trees.
-    decrements: BTreeMap<H256, u64>,
+    decrements: HashMap<H256, u64>,
     /// One error per leaf tree the walk could not finish.
     failures: Vec<Error>,
+}
+
+/// `counts` in hash order: the order every transaction locks refcount rows in.
+fn sorted_by_hash(counts: HashMap<H256, u64>) -> Vec<(H256, u64)> {
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_unstable_by_key(|(hash, _)| *hash);
+    counts
 }
 
 /// What `commit` learns from walking its roots before it opens the
@@ -98,7 +105,7 @@ struct CommitWalk {
     data_roots: Vec<H256>,
     data_sizes: Vec<u64>,
     /// Number of times each node occurs in the walked trees.
-    increments: BTreeMap<H256, u64>,
+    increments: HashMap<H256, u64>,
 }
 
 /// The commitment the provider signs for the bucket in this state.
@@ -568,11 +575,11 @@ impl DiskStorage {
     /// Check the trees under `data_roots` outside any transaction. Walks each
     /// distinct root once, and all walks share one visit budget.
     fn walk_commit_roots(&self, data_roots: Vec<H256>) -> Result<CommitWalk, Error> {
-        let mut occurrences: BTreeMap<H256, u64> = BTreeMap::new();
+        let mut root_counts: BTreeMap<H256, u64> = BTreeMap::new();
         for root in &data_roots {
-            *occurrences.entry(*root).or_default() += 1;
+            *root_counts.entry(*root).or_default() += 1;
         }
-        for root in occurrences.keys() {
+        for root in root_counts.keys() {
             if !self.has_node(root)? {
                 return Err(Error::RootNotFound(*root));
             }
@@ -583,9 +590,9 @@ impl DiskStorage {
         // this commit adds.
         let max_nodes = self.max_tree_walk_visits();
         let mut visited = 0u64;
-        let mut increments: BTreeMap<H256, u64> = BTreeMap::new();
+        let mut increments: HashMap<H256, u64> = HashMap::new();
         let mut sizes: BTreeMap<H256, u64> = BTreeMap::new();
-        for (root, occurrences) in &occurrences {
+        for (root, occurrences) in &root_counts {
             let mut leaves = Vec::new();
             self.walk_tree(*root, &mut |hash, shape| {
                 visited += 1;
@@ -652,7 +659,7 @@ impl DiskStorage {
             .db
             .cf_handle(CF_NODE_REFS)
             .ok_or(Error::ColumnFamilyMissing(CF_NODE_REFS))?;
-        for (hash, n) in increments {
+        for (hash, n) in sorted_by_hash(increments) {
             // The row exists while the node does, so a missing row means an
             // erase deleted the node after the walk. Enforcing user to re-upload
             // rather than use fallback calculation for better accuracy.
@@ -965,7 +972,7 @@ impl DiskStorage {
         let mut nodes_deleted = 0u64;
         // Per charged bucket: (nodes deleted, bytes freed).
         let mut credits_by_bucket: BTreeMap<BucketId, (u64, u64)> = BTreeMap::new();
-        for (hash, n) in walk.decrements {
+        for (hash, n) in sorted_by_hash(walk.decrements) {
             let Some(entry) = self.refcount_for_update(&txn, bucket_id, &hash)? else {
                 tracing::warn!(
                     bucket_id,
