@@ -82,6 +82,8 @@ impl<T: Config> Pallet<T> {
             })
     }
 
+    /// Whether `signature` over `message` verifies against `public_key`.
+    /// `InvalidPublicKey` if the key does not fit the signature scheme.
     fn verifies_with_key(
         signature: &sp_runtime::MultiSignature,
         message: &[u8],
@@ -106,15 +108,11 @@ impl<T: Config> Pallet<T> {
         sig: &sp_runtime::MultiSignature,
         context: &[u8],
     ) -> DispatchResult {
-        use sp_runtime::traits::Verify;
-
-        let account_id = Self::expected_signer_account(provider_info.public_key.as_slice(), sig)?;
-
         let mut payload = context.to_vec();
         terms.encode_to(&mut payload);
         let hash = sp_io::hashing::blake2_256(&payload);
         ensure!(
-            sig.verify(&hash[..], &account_id),
+            Self::verifies_with_key(sig, &hash, &provider_info.public_key)?,
             Error::<T>::InvalidProviderSignature
         );
         Ok(())
