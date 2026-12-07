@@ -835,11 +835,34 @@ fn barrier_denies_reserve_transfer_to_relay_chain() {
 }
 
 #[test]
+fn barrier_allows_unpaid_execution_only_from_system_siblings() {
+    use xcm_executor::traits::{Properties, ShouldExecute};
+
+    let should_execute = |para_id: u32| {
+        let mut instructions = vec![UnpaidExecution::<RuntimeCall> {
+            weight_limit: Unlimited,
+            check_origin: None,
+        }];
+        Barrier::should_execute(
+            &Location::new(1, [Parachain(para_id)]),
+            &mut instructions,
+            Weight::from_parts(1_000, 1_000),
+            &mut Properties {
+                weight_credit: Weight::zero(),
+                message_id: None,
+            },
+        )
+    };
+    // System para IDs are below 2000.
+    assert_ok!(should_execute(1000));
+    assert!(should_execute(3000).is_err());
+}
+
+#[test]
 fn should_fail_xcm_unpaid_execution_from_unauthorized_origin() {
     // Alice's account on the relay chain: `(1, [AccountId32 { Alice }])`.
-    // This matches none of the unpaid-execution allowlists
-    // (`ParentOrParentsExecutivePlurality`, `FellowsPlurality`, `Equals<GovernanceLocation>`,
-    // `IsSiblingParachain`), so the barrier must reject an unpaid message from here.
+    // This matches no unpaid-execution allowlist entry, so the barrier must reject an unpaid
+    // message from here.
     let alice_on_relay = Location::new(
         1,
         [Junction::AccountId32 {
