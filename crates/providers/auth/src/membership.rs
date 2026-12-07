@@ -486,7 +486,7 @@ impl MembershipCache {
 
         // Cache miss or stale — fetch from chain.
         let fetched = if failed_fetch
-            .is_some_and(|(bucket, failed_at)| bucket == bucket_id && failed_at >= waiting_since)
+            .is_some_and(|(bucket, failed_at)| bucket == bucket_id && failed_at > waiting_since)
         {
             Err(MembershipError::Unavailable(
                 "a concurrent fetch for this bucket failed".to_string(),
