@@ -14,7 +14,8 @@ use sp_core::H256;
 use sp_runtime::traits::{Bounded, SaturatedConversion};
 use sp_runtime::Saturating;
 use storage_primitives::{
-    AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms, Visibility,
+    AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms, Role,
+    Visibility,
 };
 
 const SEED: u32 = 0;
@@ -563,17 +564,54 @@ mod benchmarks {
         create_bucket(RawOrigin::Signed(admin), 1, Visibility::Private);
     }
 
-    /// Worst case: the admin is the only member, with a member deposit to
-    /// release and a reverse-index entry to clear.
+    /// Worst case: the caller, the depositor of the caller's member deposit
+    /// and the bucket creator are three different accounts, so the call
+    /// releases holds on two accounts. The caller's reverse index is full, so
+    /// the call scans `MaxBucketsPerMember` entries and rewrites the index
+    /// instead of deleting it.
     #[benchmark]
     fn delete_bucket() {
-        let admin = funded_account::<T>("admin", 0);
-        let bucket_id = setup_bucket::<T>(&admin);
+        let creator = funded_account::<T>("creator", 0);
+        let depositor = funded_account::<T>("depositor", 1);
+        let caller = funded_account::<T>("caller", 2);
+        let bucket_id = setup_bucket::<T>(&creator);
+
+        // Fill the caller's reverse index with other bucket ids, leaving one
+        // slot for `bucket_id`. Ids count down from `BucketId::MAX` so they do
+        // not match `bucket_id`.
+        let other_buckets: BoundedVec<BucketId, T::MaxBucketsPerMember> = (0
+            ..T::MaxBucketsPerMember::get().saturating_sub(1))
+            .map(|i| BucketId::MAX - BucketId::from(i))
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("fewer than MaxBucketsPerMember ids");
+        MemberBuckets::<T>::insert(&caller, other_buckets);
+
+        // The creator adds `depositor` as admin, `depositor` adds the caller
+        // as admin, then the creator and `depositor` remove themselves. The
+        // caller remains as the only member, with a member deposit held on
+        // `depositor`.
+        Pallet::<T>::set_member_internal(&creator, bucket_id, depositor.clone(), Role::Admin)
+            .expect("creator adds depositor");
+        Pallet::<T>::set_member_internal(&depositor, bucket_id, caller.clone(), Role::Admin)
+            .expect("depositor adds caller");
+        Pallet::<T>::remove_member_internal(&creator, bucket_id, creator.clone())
+            .expect("creator removes itself");
+        Pallet::<T>::remove_member_internal(&depositor, bucket_id, depositor.clone())
+            .expect("depositor removes itself");
+        assert_eq!(
+            BucketMembers::<T>::get(bucket_id, &caller).map(|m| m.depositor),
+            Some(depositor)
+        );
 
         #[extrinsic_call]
-        delete_bucket(RawOrigin::Signed(admin), bucket_id);
+        delete_bucket(RawOrigin::Signed(caller.clone()), bucket_id);
 
         assert!(Buckets::<T>::get(bucket_id).is_none());
+        assert_eq!(
+            MemberBuckets::<T>::get(&caller).len() as u32,
+            T::MaxBucketsPerMember::get().saturating_sub(1)
+        );
     }
 
     /// Worst case: full signature verification + owner-nonce check and
