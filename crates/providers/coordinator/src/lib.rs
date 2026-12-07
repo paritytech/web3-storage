@@ -168,10 +168,9 @@ impl ChainStateCoordinator {
         /// block gets the same budget as every other.
         const STALL_TIMEOUT: Duration = Duration::from_secs(60);
         /// Budget for one read of the chain state, on connect or after a
-        /// runtime upgrade: ordinary RPC round-trips on
-        /// an already-synced connection, but on the light client they have no
-        /// timeout of their own and a wedged backend would otherwise hang the
-        /// reconnect loop forever.
+        /// runtime upgrade, and for one provider record refresh. On the light
+        /// client these reads have no timeout of their own, and a wedged
+        /// backend would otherwise hang the reconnect loop forever.
         const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(60);
 
         let ChainConnection { mut blocks, client } = connection;
@@ -267,7 +266,11 @@ impl ChainStateCoordinator {
                      {}, refreshing state",
                     block.number
                 );
-                refresh_provider_state(chain, &self.chain_state, &self.provider_account).await;
+                with_timeout("Provider refresh", BOOTSTRAP_TIMEOUT, async {
+                    refresh_provider_state(chain, &self.chain_state, &self.provider_account).await;
+                    Ok(())
+                })
+                .await?;
             }
             read_again = runtime_upgraded;
         }
