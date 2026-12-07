@@ -47,7 +47,8 @@ pub enum ProofTarget {
 #[non_exhaustive]
 pub enum ChallengeError {
     /// The requested proof data is absent from local storage, or does not
-    /// match the challenged commitment. The challenge cannot be answered; unless the data is restored before the
+    /// match the challenged commitment. The challenge cannot be answered;
+    /// unless the data is restored before the
     /// deadline, the provider's entire stake is slashed. Retrying will not
     /// help.
     #[error("proof data is provably missing: {target:?}")]
@@ -526,22 +527,18 @@ impl ChallengeResponder {
             self.config.proof_timeout,
             tokio::task::spawn_blocking(move || build_response(&*proof_source, &detected)),
         )
-        .await;
+        .await
+        .map_err(|_| {
+            format!(
+                "gathering the proof took longer than {:?}",
+                self.config.proof_timeout
+            )
+        })
+        .and_then(|joined| joined.map_err(|join_error| join_error.to_string()));
         let response = match gathered {
-            Ok(Ok(Ok(response))) => response,
-            Ok(Ok(Err(failure))) => return failure,
-            Ok(Err(join_error)) => {
-                tracing::error!("Proof task failed: {join_error}");
-                return ChallengeResponseResult::ProofGenerationFailed {
-                    challenge_id,
-                    error: join_error.to_string(),
-                };
-            }
-            Err(_) => {
-                let error = format!(
-                    "gathering the proof took longer than {:?}",
-                    self.config.proof_timeout
-                );
+            Ok(Ok(response)) => response,
+            Ok(Err(failure)) => return failure,
+            Err(error) => {
                 tracing::warn!("Failed to answer challenge {challenge_id:?}: {error}");
                 return ChallengeResponseResult::ProofGenerationFailed {
                     challenge_id,
