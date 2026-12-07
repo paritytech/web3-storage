@@ -15,9 +15,9 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
-    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, to_runtime_hash,
-    to_runtime_mmr_proof, to_runtime_signature,
+    bind_addr_to_multiaddr, bucket_snapshot, claimable_buckets, detected_challenge,
+    detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, AgreementFromRuntimeApi,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
@@ -32,6 +32,10 @@ use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
     Bucket as OnChainBucket, ChallengeId as RuntimeChallengeId,
     ChallengeResponse as RuntimeChallengeResponse, ProviderRole,
 };
+use storage_subxt::api::runtime_types::{
+    pallet_storage_provider::pallet::Call as StorageProviderCall,
+    storage_paseo_runtime::RuntimeCall,
+};
 use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSuccessError};
 
 /// Upper bound on one submit-and-watch pass. Generous next to normal
@@ -39,6 +43,9 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 /// but it keeps [`SubxtChainClient::submit_lock`] — held until finalization —
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Claims one [`SubxtChainClient::claim_expired_agreements`] batch contains.
+const MAX_CLAIMS_PER_BATCH: usize = 16;
 
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
@@ -284,6 +291,64 @@ impl SubxtChainClient {
         }
     }
 
+    /// Claim up to [`MAX_CLAIMS_PER_BATCH`] claimable agreements without an
+    /// open challenge in one `force_batch`. `round` moves the start of the
+    /// claimable list, so claims that keep failing do not block the others.
+    pub async fn claim_expired_agreements(&self, round: usize) -> Result<(), ChainClientError> {
+        let account = subxt::utils::AccountId32(self.signer.public_key().0);
+        let at = self.at_current_block().await?;
+        let agreements = provider_agreements(&at, account).await?;
+        let now = fetch_current_anchor_block(&at).await?;
+        let settlement_timeout = at
+            .constants()
+            .entry(
+                storage_subxt::api::constants()
+                    .storage_provider()
+                    .settlement_timeout()
+                    .unvalidated(),
+            )
+            .map_err(|e| ChainClientError::decode("SettlementTimeout", e))?;
+        let pending_challenges = storage_subxt::api::storage()
+            .storage_provider()
+            .pending_challenges_by_bucket()
+            .unvalidated();
+
+        let skip = round.wrapping_mul(MAX_CLAIMS_PER_BATCH);
+        let mut claims = Vec::new();
+        for bucket_id in claimable_buckets(agreements, now, settlement_timeout, skip) {
+            if claims.len() == MAX_CLAIMS_PER_BATCH {
+                break;
+            }
+            let challenged = at
+                .storage()
+                .try_fetch(pending_challenges.clone(), (bucket_id, account))
+                .await
+                .map_err(|e| ChainClientError::query("PendingChallengesByBucket", e))?
+                .is_some();
+            if !challenged {
+                claims.push(bucket_id);
+            }
+        }
+        if claims.is_empty() {
+            return Ok(());
+        }
+
+        let calls = claims
+            .iter()
+            .map(|&bucket_id| {
+                RuntimeCall::StorageProvider(StorageProviderCall::claim_expired_agreement {
+                    bucket_id,
+                })
+            })
+            .collect();
+        let tx = storage_subxt::api::tx().utility().force_batch(calls);
+        self.submit_and_finalize(&tx, "claim_expired_agreement batch")
+            .await?;
+        // `force_batch` lands even when items fail.
+        tracing::info!(?claims, "submitted expired agreement claims");
+        Ok(())
+    }
+
     /// Ensure the provider's on-chain multiaddr matches the address it
     /// advertises.
     ///
@@ -462,19 +527,8 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         let account = sp_core::crypto::AccountId32::from_str(provider_account)
             .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
 
-        let payload = storage_subxt::api::runtime_apis()
-            .storage_provider_api()
-            .provider_agreements(subxt_account(&account))
-            .unvalidated();
-
-        let agreements = self
-            .at_current_block()
-            .await?
-            .runtime_apis()
-            .call(payload)
-            .await
-            .map_err(|e| ChainClientError::query("provider agreements", e))?;
-
+        let at = self.at_current_block().await?;
+        let agreements = provider_agreements(&at, subxt_account(&account)).await?;
         Ok(replica_agreements_for_local_buckets(
             agreements,
             local_buckets,
@@ -565,6 +619,26 @@ impl ReplicaSyncChainClient for SubxtChainClient {
 
         Ok((0, 0)) // Position 0, payment extracted from events in production
     }
+}
+
+/// The agreements of `provider`, through the `provider_agreements` runtime
+/// API.
+async fn provider_agreements<C>(
+    at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
+    provider: subxt::utils::AccountId32,
+) -> Result<Vec<AgreementFromRuntimeApi>, ChainClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
+{
+    at.runtime_apis()
+        .call(
+            storage_subxt::api::runtime_apis()
+                .storage_provider_api()
+                .provider_agreements(provider)
+                .unvalidated(),
+        )
+        .await
+        .map_err(|e| ChainClientError::query("provider agreements", e))
 }
 
 /// Query the pallet's `StorageProviderApi::current_anchor_block` runtime API —

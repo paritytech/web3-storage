@@ -178,7 +178,7 @@ pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Option<String> {
 }
 
 /// One agreement as returned by the `provider_agreements` runtime API.
-type AgreementFromRuntimeApi =
+pub(crate) type AgreementFromRuntimeApi =
     storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse;
 
 /// Narrow a `provider_agreements` entry to the replica-sync view of it, or
@@ -237,6 +237,25 @@ pub(crate) fn replica_agreements_for_local_buckets(
         .filter(|agreement| local_buckets.contains(&agreement.bucket_id))
         .filter_map(replica_agreement_info)
         .collect()
+}
+
+/// Buckets of `agreements` that `claim_expired_agreement` accepts at anchor
+/// block `now`: past `expires_at + settlement_timeout`. The list starts
+/// `skip` entries in and wraps around.
+pub(crate) fn claimable_buckets(
+    agreements: Vec<AgreementFromRuntimeApi>,
+    now: u32,
+    settlement_timeout: u32,
+    skip: usize,
+) -> Vec<BucketId> {
+    let mut buckets: Vec<BucketId> = agreements
+        .into_iter()
+        .filter(|agreement| now > agreement.expires_at.saturating_add(settlement_timeout))
+        .map(|agreement| agreement.bucket_id)
+        .collect();
+    let start = skip.checked_rem(buckets.len()).unwrap_or(0);
+    buckets.rotate_left(start);
+    buckets
 }
 
 #[cfg(test)]
@@ -348,6 +367,39 @@ mod tests {
             role,
             started_at: 100,
         }
+    }
+
+    #[test]
+    fn agreements_are_claimable_only_after_the_settlement_window() {
+        let expires_at = runtime_api_agreement(ProviderRole::Primary).expires_at;
+        let claimable = |now| {
+            claimable_buckets(
+                vec![runtime_api_agreement(ProviderRole::Primary)],
+                now,
+                50,
+                0,
+            )
+        };
+
+        assert!(claimable(expires_at + 50).is_empty());
+        assert_eq!(claimable(expires_at + 51), vec![42]);
+    }
+
+    #[test]
+    fn claimable_buckets_start_skip_entries_in() {
+        let agreements = || {
+            (1..=3)
+                .map(|bucket_id| AgreementFromRuntimeApi {
+                    bucket_id,
+                    ..runtime_api_agreement(ProviderRole::Primary)
+                })
+                .collect()
+        };
+        let now = runtime_api_agreement(ProviderRole::Primary).expires_at + 1;
+
+        assert_eq!(claimable_buckets(agreements(), now, 0, 0), vec![1, 2, 3]);
+        assert_eq!(claimable_buckets(agreements(), now, 0, 2), vec![3, 1, 2]);
+        assert_eq!(claimable_buckets(agreements(), now, 0, 4), vec![2, 3, 1]);
     }
 
     #[test]
