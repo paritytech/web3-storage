@@ -12,7 +12,6 @@
  */
 
 import { BlockNotPinnedError } from 'polkadot-api'
-import { getBucketMembers } from '@web3-storage/sdk'
 import { requireApi, requireClient } from '@/lib/chain-client'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -289,12 +288,17 @@ async function loadNetworkSnapshotAt(at: string): Promise<NetworkSnapshot> {
 
       safe('buckets', [] as BucketRow[], async () => {
         const entries = await api.query.StorageProvider.Buckets.getEntries(opts)
-        const members = await Promise.all(
-          entries.map(({ keyArgs }) => getBucketMembers(api, keyArgs[0], opts)),
-        )
-        return entries.map(({ keyArgs, value }, i) => ({
+        const memberEntries = await api.query.StorageProvider.BucketMembers.getEntries(opts)
+        const membersByBucket = new Map<bigint, { account: string; role: string }[]>()
+        for (const { keyArgs, value } of memberEntries) {
+          const [bucketId, account] = keyArgs
+          const list = membersByBucket.get(bucketId) ?? []
+          list.push({ account, role: value.role.type })
+          membersByBucket.set(bucketId, list)
+        }
+        return entries.map(({ keyArgs, value }) => ({
           id: Number(keyArgs[0]),
-          members: members[i]!,
+          members: membersByBucket.get(keyArgs[0]) ?? [],
           minProviders: value.min_providers,
           primaryProviders: value.primary_providers,
           hasSnapshot: value.snapshot !== undefined,
