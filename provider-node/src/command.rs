@@ -236,9 +236,8 @@ async fn chain_state_fatal_error(
     }
 }
 
-/// Fails when --storage-path holds no store but the chain lists committed
-/// bytes for `account`, unless --allow-empty-store is set: a new store there
-/// cannot answer challenges on the provider's data.
+/// Fails when --storage-path has no store but the chain lists committed bytes
+/// for `account`, unless --allow-empty-store is set.
 async fn refuse_empty_store_for_committed_provider(
     params: &StorageParams,
     handle: &ChainHandle,
