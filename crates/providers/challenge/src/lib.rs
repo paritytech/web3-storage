@@ -51,7 +51,7 @@ pub enum ChallengeError {
     /// unless the data is restored before the
     /// deadline, the provider's entire stake is slashed. Retrying will not
     /// help.
-    #[error("proof data is provably missing: {target:?}")]
+    #[error("proof data is missing: {target:?}")]
     ProofDataMissing {
         /// What could not be found.
         target: ProofTarget,
@@ -118,7 +118,7 @@ pub struct ChallengeResponderConfig {
     /// Safety-net interval between full `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven; zero disables the scan.
     pub poll_interval: Duration,
-    /// Maximum time for one chain read or for gathering one proof.
+    /// Maximum time for one challenge read or for gathering one proof.
     pub proof_timeout: Duration,
     /// Whether to automatically respond to challenges.
     pub auto_respond: bool,
@@ -488,7 +488,7 @@ impl ChallengeResponder {
         &self,
         callback: &Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
     ) {
-        match self.bounded(self.chain_client.poll_challenges()).await {
+        match self.chain_client.poll_challenges().await {
             Ok(challenges) => {
                 for challenge in challenges {
                     tracing::info!(
@@ -539,7 +539,7 @@ impl ChallengeResponder {
             Ok(Ok(response)) => response,
             Ok(Err(failure)) => return failure,
             Err(error) => {
-                tracing::warn!("Failed to answer challenge {challenge_id:?}: {error}");
+                tracing::error!("Failed to answer challenge {challenge_id:?}: {error}");
                 return ChallengeResponseResult::ProofGenerationFailed {
                     challenge_id,
                     error,
