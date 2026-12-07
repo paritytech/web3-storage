@@ -2,9 +2,8 @@
 
 //! Integration tests for the off-chain term negotiation endpoint.
 //!
-//! These spin up a real HTTP server (served *with* `ConnectInfo`, matching
-//! production in `command.rs`, since the `/negotiate` rate-limit middleware
-//! extracts the peer `SocketAddr`) and drive `POST /negotiate` through its
+//! These spin up the production HTTP server (`provider_http::server::serve`)
+//! and drive `POST /negotiate` through its
 //! happy path, validation failures, the signing/info prerequisites, and the
 //! per-IP rate limiter.
 
@@ -24,8 +23,7 @@ use tokio::net::TcpListener;
 
 const PROVIDER_SEED: &str = "//Alice";
 
-/// Test server for the negotiate endpoint. Serves with `ConnectInfo` so the
-/// per-IP rate-limit middleware's `SocketAddr` extractor resolves.
+/// Test server for the negotiate endpoint.
 struct TestServer {
     addr: SocketAddr,
     client: Client,
@@ -69,14 +67,7 @@ impl TestServer {
         let app = create_router(state, None, &[]);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-            .unwrap();
-        });
+        tokio::spawn(provider_http::server::serve(listener, app));
         tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
         Self {
             addr,
