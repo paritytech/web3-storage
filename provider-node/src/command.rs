@@ -8,6 +8,7 @@ use crate::{
     chain_state_coordinator::ChainStateCoordinator,
     cli::{Cli, DEFAULT_PROVIDER_ID},
     membership::{BlockEventInvalidations, ChainMembershipResolver},
+    metrics,
     storage::{chain_mismatch_message, open_storage},
     subxt_client::SubxtChainClient,
     ChainStateCoordinatorHandle, ChallengeResponder, ChallengeResponderConfig,
@@ -108,7 +109,17 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
-    let deps = ProviderDeps { storage, auth };
+    // With the exporter off, nothing is recorded.
+    let http_metrics = cli
+        .prometheus
+        .listen_addr()
+        .and_then(|addr| metrics::serve(addr, storage.clone()));
+
+    let deps = ProviderDeps {
+        storage,
+        auth,
+        version: env!("CARGO_PKG_VERSION"),
+    };
 
     // Resolve provider identity
     let state = match &seed {
@@ -129,8 +140,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             ProviderState::with_provider_id(deps, provider_id)
         }
     }
-    .with_cors_origins(cli.rpc.cors_allowed_origins.clone())
-    .with_read_limits(cli.read_limits);
+    .with_read_limits(cli.read_limits)
+    .with_metrics(http_metrics);
 
     let state = Arc::new(state);
 
@@ -186,7 +197,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
-    let app = create_router(state);
+    let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
     let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

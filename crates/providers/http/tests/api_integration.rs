@@ -5,6 +5,7 @@
 //! These tests spin up a real HTTP server and test the full request/response cycle.
 
 mod common;
+mod server;
 
 use axum::http::StatusCode;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -17,7 +18,7 @@ use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair, H256};
 use storage_primitives::{Commitment, CommitmentPayload};
 
-use common::TestServer;
+use server::TestServer;
 
 impl TestServer {
     /// Signing provider (`//Alice`): endpoints that sign commitments work.
@@ -28,7 +29,7 @@ impl TestServer {
     /// Signing provider (`//Alice`) under the given scheme.
     async fn new_with_scheme(scheme: KeyScheme) -> Self {
         Self::start(move |deps| {
-            ProviderState::with_seed_scheme(deps, common::PROVIDER_SEED, scheme)
+            ProviderState::with_seed_scheme(deps, server::PROVIDER_SEED, scheme)
                 .expect("//Alice is a valid SURI")
         })
         .await
@@ -46,12 +47,14 @@ impl TestServer {
     /// the chain does not (yet) know about.
     async fn new_unregistered() -> Self {
         Self::start_unregistered(|deps| {
-            ProviderState::with_seed(deps, common::PROVIDER_SEED).expect("//Alice is a valid SURI")
+            ProviderState::with_seed(deps, server::PROVIDER_SEED).expect("//Alice is a valid SURI")
         })
         .await
     }
 }
 
+/// Operators read `/health` to tell which provider release a server runs; it
+/// reports the node binary's version.
 #[tokio::test]
 async fn test_health_endpoint() {
     let server = TestServer::new().await;
@@ -67,7 +70,7 @@ async fn test_health_endpoint() {
 
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["status"], "healthy");
-    assert!(body["version"].is_string());
+    assert_eq!(body["version"], server::NODE_VERSION);
 }
 
 #[tokio::test]
@@ -78,12 +81,18 @@ async fn test_info_endpoint() {
 
     assert_eq!(response.status(), StatusCode::OK);
 
-    let expect_provider_id = sr25519::Pair::from_string(common::PROVIDER_SEED, None)
+    let expect_provider_id = sr25519::Pair::from_string(server::PROVIDER_SEED, None)
         .expect("Invalid provider seed")
         .public()
         .to_ss58check();
 
     let body: Value = response.json().await.unwrap();
+    assert_eq!(body["status"], "healthy");
+    assert_eq!(body["version"], server::NODE_VERSION);
+    assert_eq!(
+        body["leaf_versions"],
+        json!(storage_primitives::SUPPORTED_LEAF_VERSIONS)
+    );
     assert_eq!(body["provider_id"], expect_provider_id);
 
     // `TestServer::new` seeds a signing key and a matching on-chain
@@ -792,7 +801,7 @@ async fn commit_signs_with_configured_ed25519_scheme() {
             leaf_count,
         },
     );
-    let alice_ed = ed25519::Pair::from_string(common::PROVIDER_SEED, None)
+    let alice_ed = ed25519::Pair::from_string(server::PROVIDER_SEED, None)
         .unwrap()
         .public();
     assert!(
@@ -1795,7 +1804,7 @@ async fn test_read_chunks_maps_bytes_to_chunks() {
 async fn test_read_chunks_respects_configured_limits() {
     for (limits, expected) in [((u64::MAX, 2), 2), ((12, u64::MAX), 1)] {
         let server = TestServer::start(|deps| {
-            ProviderState::with_seed(deps, common::PROVIDER_SEED)
+            ProviderState::with_seed(deps, server::PROVIDER_SEED)
                 .unwrap()
                 .with_read_limits(provider_http::ReadLimits {
                     max_bytes: limits.0,
@@ -1905,4 +1914,77 @@ async fn test_chunk_proof_invalid_hex() {
 
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "invalid_hash");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Metrics
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn metrics_record_requests_and_client_traffic() {
+    use substrate_prometheus_endpoint::prometheus::{Registry, TextEncoder};
+
+    // Prefixed as the node's registry is.
+    let registry = Registry::new_custom(Some("provider".into()), None).unwrap();
+    let server = TestServer::start(|deps| {
+        ProviderState::with_seed(deps, server::PROVIDER_SEED)
+            .expect("//Alice is a valid SURI")
+            .with_metrics(Some(
+                provider_http::HttpMetrics::register(&registry).expect("fresh registry"),
+            ))
+    })
+    .await;
+
+    // Upload one chunk, commit it, then read it back through `/node` and `/read`.
+    let (hash_hex, _) = upload_and_commit(&server, 1).await;
+    let chunk_len = b"chunk-for-signature-tests".len();
+    let absent = format!("{:#x}", H256::repeat_byte(0x99));
+    for (path, status) in [
+        (format!("/node?bucket_id=1&hash={hash_hex}"), StatusCode::OK),
+        (
+            format!("/read?bucket_id=1&data_root={hash_hex}&offset=0&length=100"),
+            StatusCode::OK,
+        ),
+        // A failed request, and a path no route matches.
+        (
+            format!("/node?bucket_id=1&hash={absent}"),
+            StatusCode::NOT_FOUND,
+        ),
+        ("/not-a-route".to_string(), StatusCode::NOT_FOUND),
+    ] {
+        let resp = server.client.get(server.url(&path)).send().await.unwrap();
+        assert_eq!(resp.status(), status, "{path}");
+    }
+    // A method name outside the fixed label set.
+    let resp = server
+        .client
+        .request_bucket(Method::from_bytes(b"FOO").unwrap(), server.url("/node"), 1)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+    // What a scrape returns: labelled by route template, method and status,
+    // never by the raw URI. `GET /node` and `GET /read` each serve the chunk.
+    let scrape = TextEncoder::new()
+        .encode_to_string(&registry.gather())
+        .unwrap();
+    for line in [
+        r#"provider_http_requests_total{method="PUT",route="/node",status="200"} 1"#,
+        r#"provider_http_requests_total{method="POST",route="/commit",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/node",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/read",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/node",status="404"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="unmatched",status="404"} 1"#,
+        r#"provider_http_requests_total{method="other",route="/node",status="405"} 1"#,
+        r#"provider_http_request_duration_seconds_count{method="GET",route="/node"} 2"#,
+        r#"provider_http_request_duration_seconds_count{method="PUT",route="/node"} 1"#,
+        &format!("provider_http_upload_bytes_total {chunk_len}"),
+        &format!("provider_http_download_bytes_total {}", 2 * chunk_len),
+    ] {
+        assert!(
+            scrape.lines().any(|l| l == line),
+            "missing {line}\n{scrape}"
+        );
+    }
 }

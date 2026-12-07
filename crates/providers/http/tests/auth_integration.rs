@@ -82,13 +82,14 @@ impl AuthTestServer {
         let deps = ProviderDeps {
             storage: storage.clone(),
             auth: Arc::new(authenticator),
+            version: "test",
         };
         let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is valid");
         common::publish_matching_registration(&state);
         common::publish_anchor_block(&state);
         let chain_state = state.chain_state().clone();
 
-        let (addr, _) = common::serve(state).await;
+        let addr = common::serve(state).await;
 
         Self {
             addr,
