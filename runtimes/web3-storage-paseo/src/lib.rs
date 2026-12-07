@@ -422,7 +422,7 @@ impl pallet_session::Config for Runtime {
     type SessionHandler = <SessionKeys as sp_runtime::traits::OpaqueKeys>::KeyTypeIdProviders;
     type Keys = SessionKeys;
     type WeightInfo = weights::pallet_session::WeightInfo<Runtime>;
-    type DisablingStrategy = pallet_session::disabling::UpToLimitDisablingStrategy;
+    type DisablingStrategy = ();
     type Currency = Balances;
     type KeyDeposit = ConstU128<0>;
 }
