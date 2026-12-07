@@ -334,6 +334,9 @@ pub(crate) struct MembershipCache {
     /// It is cache-wide, so invalidating one bucket also discards in-flight
     /// fetches for others - an extra re-resolve, never a wrong answer.
     epoch: AtomicU64,
+    /// A lookup that misses fetches under the lock of its bucket's stripe, so
+    /// concurrent misses on one bucket make one chain read.
+    fetch_locks: [tokio::sync::Mutex<()>; FETCH_LOCK_STRIPES],
     /// How long an entry is served before the chain is rechecked. Also bounds
     /// an empty entry's residency - see [`MembershipExpiry`].
     ttl: Duration,
@@ -347,6 +350,9 @@ pub(crate) struct MembershipCache {
     resolver: Box<dyn MembershipResolver>,
     invalidations: Box<dyn MembershipInvalidations>,
 }
+
+/// Number of [`MembershipCache::fetch_locks`].
+const FETCH_LOCK_STRIPES: usize = 64;
 
 /// TTL for callers that don't set one. Matches `--auth-cache-ttl`'s default.
 const DEFAULT_TTL: Duration = Duration::from_secs(30);
@@ -377,6 +383,7 @@ impl MembershipCache {
         Self {
             cache: build_cache(DEFAULT_MAX_ENTRIES, DEFAULT_TTL, DEFAULT_MAX_STALE),
             epoch: AtomicU64::new(0),
+            fetch_locks: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
             ttl: DEFAULT_TTL,
             max_stale: DEFAULT_MAX_STALE,
             max_entries: DEFAULT_MAX_ENTRIES,
@@ -442,6 +449,13 @@ impl MembershipCache {
         Ok(self.lookup(bucket_id).await?.role_of(account))
     }
 
+    async fn fresh_entry(&self, bucket_id: BucketId) -> Option<Arc<CachedMembership>> {
+        self.cache
+            .get(&bucket_id)
+            .await
+            .filter(|entry| entry.is_fresh(self.ttl))
+    }
+
     /// The bucket's cached access entry, resolved on a miss or once stale.
     pub(crate) async fn lookup(
         &self,
@@ -449,10 +463,16 @@ impl MembershipCache {
     ) -> Result<Arc<CachedMembership>, MembershipError> {
         self.drain_invalidations().await;
 
-        if let Some(entry) = self.cache.get(&bucket_id).await {
-            if entry.is_fresh(self.ttl) {
-                return Ok(entry);
-            }
+        if let Some(entry) = self.fresh_entry(bucket_id).await {
+            return Ok(entry);
+        }
+        let _fetch_lock = self.fetch_locks[(bucket_id % FETCH_LOCK_STRIPES as u64) as usize]
+            .lock()
+            .await;
+        // A lookup that held the lock may have resolved the bucket.
+        self.drain_invalidations().await;
+        if let Some(entry) = self.fresh_entry(bucket_id).await {
+            return Ok(entry);
         }
 
         // Recorded before the await, so the persist below can tell whether an
@@ -608,6 +628,30 @@ mod tests {
             entry.access.local_agreement.as_ref().map(|a| a.max_bytes),
             Some(7)
         );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_misses_on_one_bucket_make_one_resolver_call() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let proceed = Arc::new(AtomicBool::new(false));
+        let cache = MembershipCache::new(Gated {
+            inner: AgreementResolver {
+                max_bytes: 7,
+                calls: calls.clone(),
+            },
+            proceed: proceed.clone(),
+        });
+
+        let (first, second, ()) = tokio::join!(cache.lookup(1), cache.lookup(1), async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            proceed.store(true, Ordering::SeqCst);
+        });
+
+        first.unwrap();
+        second.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
