@@ -512,3 +512,82 @@ fn checkpoint_on_frozen_bucket_accepts_append_only() {
         );
     });
 }
+
+/// A provider's signature counts only for its own agreement on this chain.
+#[test]
+fn checkpoint_rejects_a_signature_for_another_agreement_or_chain() {
+    use codec::Encode;
+    use sp_core::Pair as _;
+    use storage_primitives::{AgreementId, CommitmentPayload};
+
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xAB),
+            start_seq: 0,
+            leaf_count: 10,
+        };
+        let submit = |signature| {
+            StorageProvider::checkpoint(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                commitment,
+                vec![(2, signature)].try_into().unwrap(),
+            )
+        };
+
+        assert_noop!(
+            submit(sign_commitment_under(
+                2,
+                bucket_id,
+                AgreementId(1),
+                commitment
+            )),
+            Error::<Test>::InvalidSignature
+        );
+
+        let other_chain = CommitmentPayload::new(
+            H256::repeat_byte(0x01),
+            bucket_id,
+            agreement_id_of(2, bucket_id),
+            commitment,
+        );
+        assert_noop!(
+            submit(sp_runtime::MultiSignature::Sr25519(
+                provider_signer(2).sign(&other_chain.encode())
+            )),
+            Error::<Test>::InvalidSignature
+        );
+
+        assert_ok!(submit(sign_commitment_by(2, bucket_id, commitment)));
+    });
+}
+
+/// A late signer signs under its own agreement id, not under the id of a
+/// provider that already signed.
+#[test]
+fn extend_checkpoint_rejects_a_signature_under_another_agreement_id() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, commitment) = setup_signed_checkpoint();
+        setup_added_primary(3, 1, bucket_id, 50, 100);
+        let extend = |signature| {
+            StorageProvider::extend_checkpoint(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                vec![(3, signature)].try_into().unwrap(),
+            )
+        };
+
+        assert_noop!(
+            extend(sign_commitment_under(
+                3,
+                bucket_id,
+                agreement_id_of(2, bucket_id),
+                commitment
+            )),
+            Error::<Test>::InvalidSignature
+        );
+        assert_ok!(extend(sign_commitment_by(3, bucket_id, commitment)));
+    });
+}

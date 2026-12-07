@@ -24,7 +24,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use storage_primitives::BucketId;
+use storage_primitives::{AgreementId, BucketId};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 /// Configuration for the replica sync coordinator.
@@ -57,6 +57,9 @@ impl Default for ReplicaSyncCoordinatorConfig {
 pub struct SyncDuty {
     /// Bucket needing sync.
     pub bucket_id: BucketId,
+    /// Id of this provider's replica agreement on the bucket, which the
+    /// sync confirmation names.
+    pub agreement_id: AgreementId,
     /// Target MMR root from the latest checkpoint.
     pub target_mmr_root: H256,
     /// Target leaf count.
@@ -148,6 +151,7 @@ pub struct SyncCoordinatorStatus {
 #[derive(Clone, Debug)]
 pub struct ReplicaAgreementInfo {
     pub bucket_id: BucketId,
+    pub agreement_id: AgreementId,
     pub sync_balance: u128,
     pub sync_price: u128,
     pub min_sync_interval: u64,
@@ -322,6 +326,8 @@ pub struct ReplicaSyncCoordinator {
     /// Signs sync-roots attestations. `None` in provider-id-only setups, where
     /// the coordinator syncs data but cannot confirm on-chain.
     signer: Option<Arc<dyn SyncRootsSigner>>,
+    /// Genesis hash of the chain, signed into every sync confirmation.
+    genesis_hash: H256,
     /// Track active sync operations by bucket.
     active_syncs: HashMap<BucketId, tokio::task::JoinHandle<SyncResult>>,
 }
@@ -338,6 +344,7 @@ impl ReplicaSyncCoordinator {
         provider_id: String,
         chain_client: Box<dyn ReplicaSyncChainClient>,
         signer: Option<Arc<dyn SyncRootsSigner>>,
+        genesis_hash: H256,
     ) -> Self {
         let replica_sync = ReplicaSync::new(storage.clone());
 
@@ -348,6 +355,7 @@ impl ReplicaSyncCoordinator {
             chain_client,
             replica_sync,
             signer,
+            genesis_hash,
             active_syncs: HashMap::new(),
         }
     }
@@ -623,6 +631,7 @@ impl ReplicaSyncCoordinator {
 
         Ok(Some(SyncDuty {
             bucket_id: agreement.bucket_id,
+            agreement_id: agreement.agreement_id,
             target_mmr_root: snapshot.mmr_root,
             target_leaf_count: snapshot.leaf_count,
             source_endpoints,
@@ -653,14 +662,28 @@ impl ReplicaSyncCoordinator {
         Ok(sources)
     }
 
-    /// Get sync duty for a specific bucket.
+    /// Sync duty for a requested sync of `bucket_id`, without the balance
+    /// and interval checks of [`Self::duty_for`]. `None` if this provider has
+    /// no replica agreement on the bucket: the chain accepts a sync
+    /// confirmation only for one.
     async fn get_sync_duty(&self, bucket_id: BucketId) -> Result<Option<SyncDuty>, Error> {
+        let Some(agreement) = self
+            .chain_client
+            .fetch_replica_agreements(&self.provider_id, vec![bucket_id])
+            .await?
+            .into_iter()
+            .find(|agreement| agreement.bucket_id == bucket_id)
+        else {
+            return Ok(None);
+        };
+
         let snapshot = self.chain_client.fetch_bucket_snapshot(bucket_id).await?;
 
         let source_endpoints = self.fetch_source_endpoints(bucket_id).await?;
 
         Ok(Some(SyncDuty {
             bucket_id,
+            agreement_id: agreement.agreement_id,
             target_mmr_root: snapshot.mmr_root,
             target_leaf_count: snapshot.leaf_count,
             source_endpoints,
@@ -790,8 +813,8 @@ impl ReplicaSyncCoordinator {
     }
 
     /// Attest the synced roots and submit `confirm_replica_sync`. The pallet
-    /// verifies the signature over the SCALE-encoded `roots` array against
-    /// our registered public key, so a node without a signing key must not
+    /// verifies the signature over the `ReplicaSyncPayload` against our
+    /// registered public key, so a node without a signing key must not
     /// submit at all.
     pub async fn confirm_on_chain(&self, duty: &SyncDuty) -> SyncResult {
         let Some(signer) = self.signer.as_deref() else {
@@ -800,7 +823,13 @@ impl ReplicaSyncCoordinator {
                 error: "no signing key configured; cannot attest sync roots".to_string(),
             };
         };
-        let attestation = match SignedSyncRoots::sign(signer, duty.target_mmr_root) {
+        let attestation = match SignedSyncRoots::sign(
+            signer,
+            self.genesis_hash,
+            duty.bucket_id,
+            duty.agreement_id,
+            duty.target_mmr_root,
+        ) {
             Ok(attestation) => attestation,
             Err(e) => {
                 return SyncResult::SubmissionFailed {

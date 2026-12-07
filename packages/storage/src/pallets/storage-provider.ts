@@ -447,6 +447,8 @@ export async function challengeOffchain(
   provider: ChainSigner | { address: string },
   bucketId: bigint,
   upload: {
+    /** The provider's agreement that `providerSignature` is under. */
+    agreementId: number;
     mmrRoot: string;
     startSeq: number | string;
     leafCount: number | string;
@@ -463,9 +465,11 @@ export async function challengeOffchain(
     api.tx.StorageProvider.challenge_offchain({
       bucket_id: bucketId,
       provider: provider.address,
-      // `commitment` is the (mmr_root, start_seq, leaf_count) the provider
-      // signed over in /commit; passed through verbatim so the pallet's
-      // CommitmentPayload reconstruction matches the signature.
+      // `agreement_id` and `commitment` (mmr_root, start_seq, leaf_count)
+      // are what the provider signed over in /commit; passed through
+      // verbatim so the pallet's CommitmentPayload reconstruction matches
+      // the signature.
+      agreement_id: upload.agreementId,
       commitment: {
         mmr_root: asHex(upload.mmrRoot),
         start_seq: BigInt(upload.startSeq),

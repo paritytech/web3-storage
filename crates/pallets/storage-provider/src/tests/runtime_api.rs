@@ -82,6 +82,7 @@ fn query_agreement_info_returns_data() {
         let response = StorageProvider::query_agreement_info(bucket_id, &2);
         assert!(response.is_some());
         let response = response.unwrap();
+        assert_eq!(response.agreement_id, agreement_id_of(2, bucket_id));
         assert_eq!(response.max_bytes, 50);
         assert_eq!(response.owner, 1u64.encode());
         assert_eq!(response.provider, 2u64.encode());

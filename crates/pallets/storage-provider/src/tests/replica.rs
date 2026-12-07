@@ -256,7 +256,7 @@ fn confirm_replica_sync_fails_not_replica() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::NotReplica
         );
@@ -514,7 +514,7 @@ fn confirm_replica_sync_happy_path() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         // Provider should receive sync_price (10)
@@ -572,11 +572,40 @@ fn confirm_replica_sync_rejects_bad_roots_signature() {
         );
 
         // Valid signature, but over a different roots array.
-        let sig = sign_sync_roots(2, &[None; 7]);
+        let sig = sign_sync_roots(2, bucket_id, &[None; 7]);
         assert_noop!(
             StorageProvider::confirm_replica_sync(RuntimeOrigin::signed(2), bucket_id, roots, sig),
             Error::<Test>::InvalidSignature
         );
+
+        // Valid signatures over the same roots, but for another bucket,
+        // another agreement and another chain.
+        use codec::Encode;
+        use sp_core::Pair as _;
+        use storage_primitives::{AgreementId, ReplicaSyncPayload};
+        let agreement_id = agreement_id_of(2, bucket_id);
+        let genesis_hash = StorageProvider::genesis_hash();
+        for payload in [
+            ReplicaSyncPayload::new(genesis_hash, bucket_id + 1, agreement_id, roots),
+            ReplicaSyncPayload::new(
+                genesis_hash,
+                bucket_id,
+                AgreementId(agreement_id.0 + 1),
+                roots,
+            ),
+            ReplicaSyncPayload::new(H256::repeat_byte(0x01), bucket_id, agreement_id, roots),
+        ] {
+            let sig = provider_signer(2).sign(&payload.encode()).into();
+            assert_noop!(
+                StorageProvider::confirm_replica_sync(
+                    RuntimeOrigin::signed(2),
+                    bucket_id,
+                    roots,
+                    sig
+                ),
+                Error::<Test>::InvalidSignature
+            );
+        }
     });
 }
 
@@ -594,7 +623,7 @@ fn challenge_replica_binds_to_synced_range() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         // Anyone can challenge the replica; the challenge is bound to the synced range.
@@ -645,7 +674,7 @@ fn challenge_replica_binds_to_historical_sync_range() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         let ProviderRole::Replica { last_sync, .. } = &agreement.role else {
@@ -699,7 +728,7 @@ fn confirm_replica_sync_rejects_an_unwritten_historical_entry() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::InvalidSyncRoot
         );
@@ -719,7 +748,7 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         // Move the snapshot forward so the sync is not rejected as a repeat.
@@ -742,7 +771,7 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots2,
-                sign_sync_roots(2, &roots2),
+                sign_sync_roots(2, bucket_id, &roots2),
             ),
             Error::<Test>::SyncTooFrequent
         );
@@ -769,7 +798,7 @@ fn confirm_replica_sync_fails_after_expiry() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::AgreementExpired
         );
@@ -781,7 +810,7 @@ fn confirm_replica_sync_fails_after_expiry() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(Balances::free_balance(2), balance_before + 10);
     });
@@ -833,7 +862,7 @@ fn confirm_replica_sync_fails_insufficient_balance() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::InsufficientSyncBalance
         );
@@ -855,7 +884,7 @@ fn confirm_replica_sync_fails_invalid_root() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::InvalidSyncRoot
         );
@@ -875,7 +904,7 @@ fn confirm_replica_sync_fails_same_root() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         // Advance past min_sync_interval
@@ -887,7 +916,7 @@ fn confirm_replica_sync_fails_same_root() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::InvalidSyncRoot
         );
@@ -907,7 +936,7 @@ fn confirm_replica_sync_emits_event() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         let expected = RuntimeEvent::StorageProvider(crate::Event::ReplicaSynced {
@@ -936,7 +965,7 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         // Update snapshot root
@@ -959,7 +988,7 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots2,
-            sign_sync_roots(2, &roots2),
+            sign_sync_roots(2, bucket_id, &roots2),
         ));
 
         // Verify last_sync updated
@@ -998,7 +1027,7 @@ fn replica_cannot_answer_with_superseded() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         let target = ChunkLocation {
@@ -1052,9 +1081,8 @@ fn replica_cannot_answer_with_superseded() {
 /// defends the primary is rejected from a replica.
 #[test]
 fn replica_cannot_answer_with_deleted() {
-    use codec::Encode;
-    use sp_core::{Pair, H256};
-    use storage_primitives::{ChunkLocation, Commitment, CommitmentPayload};
+    use sp_core::H256;
+    use storage_primitives::{ChunkLocation, Commitment};
     new_test_ext().execute_with(|| {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_replica_with_snapshot();
@@ -1068,7 +1096,7 @@ fn replica_cannot_answer_with_deleted() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         let target = ChunkLocation {
@@ -1095,16 +1123,28 @@ fn replica_cannot_answer_with_deleted() {
             start_seq: 4,
             leaf_count: 0,
         };
-        let payload = CommitmentPayload::new(bucket_id, deletion);
-        let deleted = || ChallengeResponse::<Test>::Deleted {
+        let deleted_under = |agreement_id| ChallengeResponse::<Test>::Deleted {
             new_mmr_root: deletion.mmr_root,
             new_start_seq: deletion.start_seq,
             admin: 1,
-            admin_signature: sp_runtime::MultiSignature::Sr25519(
-                provider_signer(1).sign(&payload.encode()),
-            ),
+            admin_signature: sign_commitment_under(1, bucket_id, agreement_id, deletion),
         };
+        let deleted = || deleted_under(agreement_id_of(3, bucket_id));
 
+        // A deletion the admin signed for another agreement of the bucket
+        // does not answer a challenge of the primary's agreement.
+        let for_other_agreement = deleted_under(agreement_id_of(2, bucket_id));
+        assert_noop!(
+            StorageProvider::respond_to_challenge(
+                RuntimeOrigin::signed(3),
+                ChallengeId {
+                    deadline: 101,
+                    index: 1,
+                },
+                for_other_agreement,
+            ),
+            Error::<Test>::InvalidDeletionClaim
+        );
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(3),
             ChallengeId {
@@ -1249,7 +1289,7 @@ fn confirm_replica_sync_rejects_an_older_root_after_a_newer_one() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 490);
 
@@ -1263,7 +1303,7 @@ fn confirm_replica_sync_rejects_an_older_root_after_a_newer_one() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::InvalidSyncRoot
         );
@@ -1283,7 +1323,7 @@ fn confirm_replica_sync_pays_a_lagging_replica_for_each_step_forward() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 490);
 
@@ -1295,7 +1335,7 @@ fn confirm_replica_sync_pays_a_lagging_replica_for_each_step_forward() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 480);
     });
@@ -1312,7 +1352,7 @@ fn confirm_replica_sync_pays_for_a_deletion_that_keeps_the_end() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 490);
 
@@ -1336,7 +1376,7 @@ fn confirm_replica_sync_pays_for_a_deletion_that_keeps_the_end() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 480);
     });
@@ -1360,7 +1400,7 @@ fn confirm_replica_sync_skips_an_older_match_for_a_newer_one() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 490);
 
@@ -1372,7 +1412,7 @@ fn confirm_replica_sync_skips_an_older_match_for_a_newer_one() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 480);
         System::assert_has_event(RuntimeEvent::StorageProvider(crate::Event::ReplicaSynced {
@@ -1403,7 +1443,7 @@ fn confirm_replica_sync_rejects_when_no_root_is_newer() {
             RuntimeOrigin::signed(2),
             bucket_id,
             roots,
-            sign_sync_roots(2, &roots),
+            sign_sync_roots(2, bucket_id, &roots),
         ));
 
         run_to_block(14);
@@ -1415,7 +1455,7 @@ fn confirm_replica_sync_rejects_when_no_root_is_newer() {
                 RuntimeOrigin::signed(2),
                 bucket_id,
                 roots,
-                sign_sync_roots(2, &roots),
+                sign_sync_roots(2, bucket_id, &roots),
             ),
             Error::<Test>::InvalidSyncRoot
         );

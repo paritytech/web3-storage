@@ -14,7 +14,8 @@ use sp_core::H256;
 use sp_runtime::traits::{Bounded, SaturatedConversion};
 use sp_runtime::Saturating;
 use storage_primitives::{
-    AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms, Visibility,
+    AgreementId, AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms,
+    Visibility,
 };
 
 const SEED: u32 = 0;
@@ -182,13 +183,44 @@ fn setup_replica_agreement<T: Config>(
     key
 }
 
+/// The id of `provider`'s agreement on `bucket_id`.
+fn agreement_id_of<T: Config>(bucket_id: BucketId, provider: &T::AccountId) -> AgreementId {
+    StorageAgreements::<T>::get(bucket_id, provider)
+        .expect("the benchmark opened this agreement")
+        .agreement_id
+}
+
+/// The SCALE-encoded `CommitmentPayload` for `commitment` under `provider`'s
+/// agreement on `bucket_id`.
+fn commitment_payload<T: Config>(
+    bucket_id: BucketId,
+    provider: &T::AccountId,
+    commitment: Commitment,
+) -> alloc::vec::Vec<u8> {
+    codec::Encode::encode(&storage_primitives::CommitmentPayload::new(
+        Pallet::<T>::genesis_hash(),
+        bucket_id,
+        agreement_id_of::<T>(bucket_id, provider),
+        commitment,
+    ))
+}
+
 /// Attest sync roots for `confirm_replica_sync` with the replica's keystore
-/// key — the pallet verifies this over the SCALE-encoded array.
-fn sign_sync_roots(
+/// key: a signature over the `ReplicaSyncPayload` for `replica`'s agreement
+/// on `bucket_id`.
+fn sign_sync_roots<T: Config>(
     key: &sp_core::sr25519::Public,
+    bucket_id: BucketId,
+    replica: &T::AccountId,
     roots: &[Option<H256>; 7],
 ) -> sp_runtime::MultiSignature {
-    let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, key, &codec::Encode::encode(roots))
+    let payload = storage_primitives::ReplicaSyncPayload::new(
+        Pallet::<T>::genesis_hash(),
+        bucket_id,
+        agreement_id_of::<T>(bucket_id, replica),
+        *roots,
+    );
+    let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, key, &codec::Encode::encode(&payload))
         .expect("benchmarking keystore signs with a key it generated");
     sp_runtime::MultiSignature::Sr25519(sig)
 }
@@ -210,6 +242,7 @@ fn add_primary_to_bucket<T: Config>(
     let duration: BlockNumberFor<T> = 100u32.into();
     let expires_at = anchor_block.saturating_add(duration);
 
+    let mut agreement_id = AgreementId::default();
     Buckets::<T>::mutate(bucket_id, |maybe| {
         if let Some(b) = maybe {
             b.primary_providers
@@ -218,10 +251,13 @@ fn add_primary_to_bucket<T: Config>(
             if let Some(snapshot) = b.snapshot.as_mut() {
                 snapshot.primary_signers.push(false);
             }
+            agreement_id = b.next_agreement_id;
+            b.next_agreement_id = AgreementId(agreement_id.0 + 1);
         }
     });
 
     let agreement = StorageAgreement::<T> {
+        agreement_id,
         owner: admin.clone(),
         max_bytes,
         payment_locked: 0u32.into(),
@@ -257,6 +293,7 @@ fn insert_challenge<T: Config>(
         bucket_id,
         provider: provider.clone(),
         challenger: challenger.clone(),
+        agreement_id: agreement_id_of::<T>(bucket_id, provider),
         commitment,
         target,
         deposit: 100u32.into(),
@@ -320,9 +357,8 @@ fn checkpoint_signed_by<T: Config>(
     commitment: Commitment,
 ) {
     let key = register_sr25519_key::<T>(provider, KEY_TYPE, provider_index);
-    let payload = storage_primitives::CommitmentPayload::new(bucket_id, commitment);
-    let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, &key, &codec::Encode::encode(&payload))
-        .expect("signing should work");
+    let payload = commitment_payload::<T>(bucket_id, provider, commitment);
+    let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, &key, &payload).expect("signing should work");
     let signatures: BoundedVec<(T::AccountId, sp_runtime::MultiSignature), T::MaxPrimaryProviders> =
         alloc::vec![(provider.clone(), sp_runtime::MultiSignature::Sr25519(sig))]
             .try_into()
@@ -807,16 +843,14 @@ mod benchmarks {
             start_seq: 0,
             leaf_count: 10,
         };
-        let payload = storage_primitives::CommitmentPayload::new(bucket_id, commitment);
-        let encoded_payload = codec::Encode::encode(&payload);
-
         let mut signatures: BoundedVec<
             (T::AccountId, sp_runtime::MultiSignature),
             T::MaxPrimaryProviders,
         > = BoundedVec::new();
         for (provider, key) in provider_keys {
-            let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, &key, &encoded_payload)
-                .expect("signing should work");
+            let payload = commitment_payload::<T>(bucket_id, &provider, commitment);
+            let sig =
+                sp_io::crypto::sr25519_sign(KEY_TYPE, &key, &payload).expect("signing should work");
             let _ = signatures.try_push((provider, sp_runtime::MultiSignature::Sr25519(sig)));
         }
 
@@ -860,16 +894,14 @@ mod benchmarks {
             snapshot.primary_signers.fill(false);
         });
 
-        let payload = storage_primitives::CommitmentPayload::new(bucket_id, commitment);
-        let encoded_payload = codec::Encode::encode(&payload);
-
         let mut additional_signatures: BoundedVec<
             (T::AccountId, sp_runtime::MultiSignature),
             T::MaxPrimaryProviders,
         > = BoundedVec::new();
         for (provider, key) in provider_keys {
-            let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, &key, &encoded_payload)
-                .expect("signing should work");
+            let payload = commitment_payload::<T>(bucket_id, &provider, commitment);
+            let sig =
+                sp_io::crypto::sr25519_sign(KEY_TYPE, &key, &payload).expect("signing should work");
             let _ = additional_signatures
                 .try_push((provider, sp_runtime::MultiSignature::Sr25519(sig)));
         }
@@ -947,8 +979,8 @@ mod benchmarks {
             start_seq: 0,
             leaf_count: 1,
         };
-        let payload = storage_primitives::CommitmentPayload::new(bucket_id, commitment);
-        let encoded = codec::Encode::encode(&payload);
+        let agreement_id = agreement_id_of::<T>(bucket_id, &provider);
+        let encoded = commitment_payload::<T>(bucket_id, &provider, commitment);
         let sig = sp_io::crypto::sr25519_sign(key_type, &public_key, &encoded)
             .expect("signing should work");
         let signature = sp_runtime::MultiSignature::Sr25519(sig);
@@ -958,6 +990,7 @@ mod benchmarks {
             RawOrigin::Signed(admin),
             bucket_id,
             provider,
+            agreement_id,
             commitment,
             ChunkLocation {
                 leaf_index: 0,
@@ -993,7 +1026,7 @@ mod benchmarks {
 
         // Confirm replica sync so replica has a last_sync root
         let roots: [Option<H256>; 7] = [Some(mmr_root), None, None, None, None, None, None];
-        let sig = sign_sync_roots(&replica_key, &roots);
+        let sig = sign_sync_roots::<T>(&replica_key, bucket_id, &replica_provider, &roots);
         Pallet::<T>::confirm_replica_sync(
             RawOrigin::Signed(replica_provider.clone()).into(),
             bucket_id,
@@ -1144,15 +1177,15 @@ mod benchmarks {
 
         let new_mmr_root = H256::repeat_byte(0xEF);
         let new_start_seq: u64 = 1; // must be > challenge.commitment.start_seq (0) + leaf_index (0)
-        let payload = storage_primitives::CommitmentPayload::new(
+        let encoded = commitment_payload::<T>(
             bucket_id,
+            &provider,
             Commitment {
                 mmr_root: new_mmr_root,
                 start_seq: new_start_seq,
                 leaf_count: 0,
             },
         );
-        let encoded = codec::Encode::encode(&payload);
         let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, &admin_key, &encoded)
             .expect("signing should work");
         let admin_signature = sp_runtime::MultiSignature::Sr25519(sig);
@@ -1286,7 +1319,7 @@ mod benchmarks {
 
         // roots[0] matches current snapshot mmr_root
         let roots: [Option<H256>; 7] = [Some(mmr_root), None, None, None, None, None, None];
-        let signature = sign_sync_roots(&replica_key, &roots);
+        let signature = sign_sync_roots::<T>(&replica_key, bucket_id, &replica_provider, &roots);
 
         #[extrinsic_call]
         confirm_replica_sync(
@@ -1332,6 +1365,7 @@ mod benchmarks {
             bucket_id,
             provider: provider.clone(),
             challenger,
+            agreement_id: AgreementId::default(),
             commitment: Commitment {
                 mmr_root: H256::zero(),
                 start_seq: 0,

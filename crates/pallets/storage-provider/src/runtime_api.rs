@@ -11,7 +11,7 @@ use crate::{BucketSnapshot, ProviderRole};
 use alloc::vec::Vec;
 use codec::{Decode, Encode};
 use scale_info::TypeInfo;
-use storage_primitives::{BucketId, ChunkLocation, Commitment, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment, Role, Visibility};
 
 /// Provider information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
@@ -171,6 +171,9 @@ pub struct BucketResponse {
 pub struct AgreementResponse {
     /// The bucket.
     pub bucket_id: BucketId,
+    /// Id of the agreement, unique within the bucket. Commitments and
+    /// `challenge_offchain` name it.
+    pub agreement_id: AgreementId,
     /// SCALE-encoded owner account id.
     pub owner: Vec<u8>,
     /// SCALE-encoded provider account id.
@@ -246,7 +249,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(2)]
+    #[api_version(3)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,

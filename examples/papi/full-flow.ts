@@ -118,6 +118,7 @@ async function uploadAndVerify(bucketId: bigint, signer: ChainSigner) {
     mmrRoot: commit.mmr_root,
     startSeq: commit.start_seq,
     leafCount: commit.leaf_count,
+    agreementId: commit.agreement_id,
     providerSignature: commit.provider_signature,
   };
 }

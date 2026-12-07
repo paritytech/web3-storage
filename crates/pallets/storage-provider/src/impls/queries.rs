@@ -31,6 +31,7 @@ fn agreement_to_response<T: Config>(
 ) -> crate::runtime_api::AgreementResponse {
     crate::runtime_api::AgreementResponse {
         bucket_id,
+        agreement_id: agreement.agreement_id,
         owner: agreement.owner.encode(),
         provider: provider.encode(),
         max_bytes: agreement.max_bytes,

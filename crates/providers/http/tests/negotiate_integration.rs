@@ -41,6 +41,7 @@ fn test_deps() -> (ProviderDeps, tempfile::TempDir) {
             vec![],
         ))),
         version: "test",
+        genesis_hash: Default::default(),
     };
     (deps, dir)
 }
