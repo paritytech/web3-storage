@@ -322,6 +322,7 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `StorageProvider::MemberBuckets` (`max_values`: None, `max_size`: Some(8050), added: 10525, mode: `MaxEncodedLen`)
 	/// The range of component `m` is `[1, 100]`.
 	fn delete_bucket(m: u32, ) -> Weight {
+		// TODO: needs re-benchmarking
 		// Proof Size summary in bytes:
 		//  Measured:  `790 + m * (146 ±0)`
 		//  Estimated: `4258 + m * (10525 ±0)`
