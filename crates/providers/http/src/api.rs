@@ -22,9 +22,10 @@ use provider_types::SigningRefused;
 use sp_core::H256;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use storage_primitives::{AgreementTerms, BucketId, Role};
 use storage_primitives::{Commitment, CommitmentPayload};
-use tokio_rate_limit::RateLimiter;
+use tokio_rate_limit::{algorithm::TokenBucket, RateLimiter};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
@@ -33,6 +34,8 @@ const NEGOTIATE_RATE_LIMIT_PER_SEC: u64 = 5;
 /// Per-IP token-bucket capacity: a single client may burst up to this many
 /// `/negotiate` requests before being throttled to the refill rate.
 const NEGOTIATE_RATE_LIMIT_BURST: u64 = 16;
+/// Drop a per-IP bucket idle this long (longer than a full refill).
+const NEGOTIATE_RATE_LIMIT_IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// Largest request body the node reads. The largest valid body is one
 /// `PUT /node` with a `DEFAULT_CHUNK_SIZE` chunk in base64 (4/3 of the chunk
@@ -49,13 +52,11 @@ const HEALTHY: &str = "healthy";
 /// or an empty list keeps the permissive policy.
 pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
-    let negotiate_limiter = Arc::new(
-        RateLimiter::builder()
-            .requests_per_second(NEGOTIATE_RATE_LIMIT_PER_SEC)
-            .burst(NEGOTIATE_RATE_LIMIT_BURST)
-            .build()
-            .expect("static `/negotiate` rate-limit config is valid"),
-    );
+    let negotiate_limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
+        NEGOTIATE_RATE_LIMIT_BURST,
+        NEGOTIATE_RATE_LIMIT_PER_SEC,
+        NEGOTIATE_RATE_LIMIT_IDLE_TTL,
+    )));
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match cors_allowed_origins {
