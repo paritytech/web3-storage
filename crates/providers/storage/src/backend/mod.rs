@@ -241,6 +241,12 @@ pub trait StorageBackend: Send + Sync {
     /// Commit data roots to the bucket's MMR.
     fn commit(&self, bucket_id: BucketId, data_roots: Vec<H256>) -> Result<CommitOutcome, Error>;
 
+    /// Number of chunks under `root`. A backend may cache it: the count of a
+    /// content-addressed root never changes.
+    fn chunk_count(&self, root: H256) -> Result<u64, Error> {
+        walk_chunk_count(self, root)
+    }
+
     /// Node budget for one content-tree traversal; see [`MAX_TREE_WALK_VISITS`].
     fn max_tree_walk_visits(&self) -> u64 {
         MAX_TREE_WALK_VISITS
@@ -339,7 +345,7 @@ pub trait StorageBackend: Send + Sync {
         data_root: H256,
         chunk_index: u64,
     ) -> Result<(Vec<u8>, Vec<H256>), Error> {
-        let chunk_count = chunk_count(self, data_root)?;
+        let chunk_count = self.chunk_count(data_root)?;
         if chunk_index >= chunk_count {
             return Err(Error::ChunkIndexOutOfRange {
                 chunk_index,
@@ -360,7 +366,7 @@ pub trait StorageBackend: Send + Sync {
         max_chunks: u64,
         max_bytes: u64,
     ) -> Result<ChunkRead, Error> {
-        let chunk_count = chunk_count(self, data_root)?;
+        let chunk_count = self.chunk_count(data_root)?;
         read_chunks_of(self, data_root, chunk_count, start, max_chunks, max_bytes)
     }
 
@@ -375,7 +381,7 @@ pub trait StorageBackend: Send + Sync {
         max_chunks: u64,
         max_bytes: u64,
     ) -> Result<ChunkRead, Error> {
-        let chunk_count = chunk_count(self, data_root)?;
+        let chunk_count = self.chunk_count(data_root)?;
         let chunk_size = first_chunk_size(self, data_root)?;
         if chunk_size == 0 && chunk_count > 1 {
             return Err(Error::NonCanonicalTree(format!("{:#x}", data_root)));
@@ -505,7 +511,10 @@ fn shape_at<B: StorageBackend + ?Sized>(backend: &B, hash: &H256) -> Result<Node
 /// so each node on the right edge adds the size of its left child, and the
 /// last chunk adds one. An edge deeper than [`MAX_TREE_DEPTH`] is not a chunk
 /// tree. Reads no chunk data.
-fn chunk_count<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u64, Error> {
+pub(crate) fn walk_chunk_count<B: StorageBackend + ?Sized>(
+    backend: &B,
+    root: H256,
+) -> Result<u64, Error> {
     let mut count = 0u64;
     let mut hash = root;
     for _ in 0..=MAX_TREE_DEPTH {

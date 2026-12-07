@@ -7173,6 +7173,7 @@ name = "provider-storage"
 version = "0.1.0"
 dependencies = [
  "array-bytes 6.2.3",
+ "moka",
  "parity-scale-codec",
  "rocksdb",
  "sp-core",
