@@ -334,6 +334,11 @@ pub(crate) struct MembershipCache {
     /// It is cache-wide, so invalidating one bucket also discards in-flight
     /// fetches for others - an extra re-resolve, never a wrong answer.
     epoch: AtomicU64,
+    /// A lookup that misses fetches under the lock of its bucket's stripe, so
+    /// concurrent misses on one bucket make one chain read. The lock holds the
+    /// bucket and time of the stripe's last failed fetch, so a lookup that
+    /// waited during that fetch reuses the failure.
+    fetch_locks: [tokio::sync::Mutex<Option<(BucketId, Instant)>>; FETCH_LOCK_STRIPES],
     /// How long an entry is served before the chain is rechecked. Also bounds
     /// an empty entry's residency - see [`MembershipExpiry`].
     ttl: Duration,
@@ -347,6 +352,12 @@ pub(crate) struct MembershipCache {
     resolver: Box<dyn MembershipResolver>,
     invalidations: Box<dyn MembershipInvalidations>,
 }
+
+/// Number of [`MembershipCache::fetch_locks`].
+const FETCH_LOCK_STRIPES: usize = 64;
+
+/// Time one resolver call may take. It runs under a stripe lock.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// TTL for callers that don't set one. Matches `--auth-cache-ttl`'s default.
 const DEFAULT_TTL: Duration = Duration::from_secs(30);
@@ -377,6 +388,7 @@ impl MembershipCache {
         Self {
             cache: build_cache(DEFAULT_MAX_ENTRIES, DEFAULT_TTL, DEFAULT_MAX_STALE),
             epoch: AtomicU64::new(0),
+            fetch_locks: std::array::from_fn(|_| tokio::sync::Mutex::new(None)),
             ttl: DEFAULT_TTL,
             max_stale: DEFAULT_MAX_STALE,
             max_entries: DEFAULT_MAX_ENTRIES,
@@ -442,6 +454,13 @@ impl MembershipCache {
         Ok(self.lookup(bucket_id).await?.role_of(account))
     }
 
+    async fn fresh_entry(&self, bucket_id: BucketId) -> Option<Arc<CachedMembership>> {
+        self.cache
+            .get(&bucket_id)
+            .await
+            .filter(|entry| entry.is_fresh(self.ttl))
+    }
+
     /// The bucket's cached access entry, resolved on a miss or once stale.
     pub(crate) async fn lookup(
         &self,
@@ -449,10 +468,16 @@ impl MembershipCache {
     ) -> Result<Arc<CachedMembership>, MembershipError> {
         self.drain_invalidations().await;
 
-        if let Some(entry) = self.cache.get(&bucket_id).await {
-            if entry.is_fresh(self.ttl) {
-                return Ok(entry);
-            }
+        if let Some(entry) = self.fresh_entry(bucket_id).await {
+            return Ok(entry);
+        }
+        let stripe = &self.fetch_locks[(bucket_id % FETCH_LOCK_STRIPES as u64) as usize];
+        let waiting_since = Instant::now();
+        let mut failed_fetch = stripe.lock().await;
+        // A lookup that held the lock may have resolved the bucket.
+        self.drain_invalidations().await;
+        if let Some(entry) = self.fresh_entry(bucket_id).await {
+            return Ok(entry);
         }
 
         // Recorded before the await, so the persist below can tell whether an
@@ -460,7 +485,22 @@ impl MembershipCache {
         let epoch_before = self.epoch.load(Ordering::SeqCst);
 
         // Cache miss or stale — fetch from chain.
-        let fetched = self.resolver.fetch_access(bucket_id).await;
+        let fetched = if failed_fetch
+            .is_some_and(|(bucket, failed_at)| bucket == bucket_id && failed_at > waiting_since)
+        {
+            Err(MembershipError::Unavailable(
+                "a concurrent fetch for this bucket failed".to_string(),
+            ))
+        } else {
+            tokio::time::timeout(FETCH_TIMEOUT, self.resolver.fetch_access(bucket_id))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(MembershipError::Unavailable(format!(
+                        "no answer within {FETCH_TIMEOUT:?}"
+                    )))
+                })
+        };
+        *failed_fetch = fetched.is_err().then(|| (bucket_id, Instant::now()));
         match fetched {
             Ok(access) => {
                 let entry = Arc::new(CachedMembership::new(access));
@@ -609,6 +649,63 @@ mod tests {
             Some(7)
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_misses_on_one_bucket_make_one_resolver_call() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let proceed = Arc::new(AtomicBool::new(false));
+        let cache = MembershipCache::new(Gated {
+            inner: AgreementResolver {
+                max_bytes: 7,
+                calls: calls.clone(),
+            },
+            proceed: proceed.clone(),
+        });
+
+        let (first, second, ()) = tokio::join!(cache.lookup(1), cache.lookup(1), async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            proceed.store(true, Ordering::SeqCst);
+        });
+
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    struct DownResolver(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl MembershipResolver for DownResolver {
+        async fn fetch_access(&self, _: BucketId) -> Result<BucketAccess, MembershipError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(MembershipError::Unavailable("chain down".to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_misses_on_one_bucket_share_a_failed_fetch() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let proceed = Arc::new(AtomicBool::new(false));
+        let cache = MembershipCache::new(Gated {
+            inner: DownResolver(calls.clone()),
+            proceed: proceed.clone(),
+        });
+
+        let (first, second, ()) = tokio::join!(cache.lookup(1), cache.lookup(1), async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            proceed.store(true, Ordering::SeqCst);
+        });
+
+        assert!(first.is_err() && second.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // A later lookup, with no fetch in flight, tries the chain again.
+        assert!(cache.lookup(1).await.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
