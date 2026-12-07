@@ -15,9 +15,9 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
-    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, to_runtime_hash,
-    to_runtime_mmr_proof, to_runtime_signature,
+    bind_addr_to_multiaddr, bucket_snapshot, claimable_buckets, detected_challenge,
+    detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
@@ -282,6 +282,48 @@ impl SubxtChainClient {
             ),
             Err(e) => Attempt::Rejected(ChainClientError::tx_rejected(what, e)),
         }
+    }
+
+    /// Claim each agreement of this provider whose settlement window has
+    /// passed, so its payment does not stay locked. A failed claim is logged
+    /// and tried again on the next call.
+    pub async fn claim_expired_agreements(&self) -> Result<(), ChainClientError> {
+        let at = self.at_current_block().await?;
+        let now = fetch_current_anchor_block(&at).await?;
+        let settlement_timeout = at
+            .constants()
+            .entry(
+                storage_subxt::api::constants()
+                    .storage_provider()
+                    .settlement_timeout()
+                    .unvalidated(),
+            )
+            .map_err(|e| ChainClientError::decode("SettlementTimeout", e))?;
+        let account = sp_core::crypto::AccountId32::from(self.signer.public_key().0);
+        let agreements = at
+            .runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .provider_agreements(subxt_account(&account))
+                    .unvalidated(),
+            )
+            .await
+            .map_err(|e| ChainClientError::query("provider agreements", e))?;
+
+        for bucket_id in claimable_buckets(agreements, now, settlement_timeout) {
+            let tx = storage_subxt::api::tx()
+                .storage_provider()
+                .claim_expired_agreement(bucket_id);
+            match self
+                .submit_and_finalize(&tx, "claim_expired_agreement")
+                .await
+            {
+                Ok(_) => tracing::info!(bucket_id, "claimed expired agreement"),
+                Err(e) => tracing::warn!(bucket_id, "claim_expired_agreement failed: {e}"),
+            }
+        }
+        Ok(())
     }
 
     /// Ensure the provider's on-chain multiaddr matches the address it
