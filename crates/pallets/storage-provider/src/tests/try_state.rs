@@ -25,6 +25,19 @@ fn try_state_holds_on_real_state() {
     });
 }
 
+/// P0: config that breaks a timing rule is caught.
+#[test]
+fn try_state_detects_config_violation() {
+    new_test_ext().execute_with(|| {
+        assert_ok!(StorageProvider::do_try_state());
+        SettlementTimeout::set(0);
+        assert!(StorageProvider::do_try_state().is_err());
+        SettlementTimeout::set(50);
+        ChallengeTimeout::set(150);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
 /// P1.1: a `committed_bytes` that no longer matches the sum of agreement
 /// `max_bytes` is caught.
 #[test]

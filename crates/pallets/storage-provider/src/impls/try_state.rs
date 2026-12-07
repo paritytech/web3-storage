@@ -12,13 +12,16 @@
 use crate::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use frame_support::{pallet_prelude::*, traits::fungible::InspectHold};
-use sp_runtime::{traits::Saturating, TryRuntimeError};
+use sp_runtime::{
+    traits::{Saturating, Zero},
+    TryRuntimeError,
+};
 use storage_primitives::BucketId;
 
 impl<T: Config> Pallet<T> {
     /// Checks the pallet's storage invariants; run by `try-runtime`.
     pub fn do_try_state() -> Result<(), TryRuntimeError> {
-        Self::check_timing_config()?;
+        Self::check_config()?;
         Self::check_committed_bytes()?;
         Self::check_buckets_and_membership()?;
         Self::check_holds_back_bookkeeping()?;
@@ -152,12 +155,25 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Config timing invariants. Mirror of `integrity_test`, but run
-    /// against live storage so a `setStorage`/migration mutation is caught.
-    fn check_timing_config() -> Result<(), TryRuntimeError> {
+    /// Config invariants. `integrity_test` asserts them at build time;
+    /// `try_state` checks them against live storage, so a `setStorage` or
+    /// migration that breaks one is caught.
+    pub(crate) fn check_config() -> Result<(), TryRuntimeError> {
         ensure!(
             T::DeregisterAnnouncementPeriod::get() > T::ChallengeTimeout::get(),
-            "DeregisterAnnouncementPeriod must be > ChallengeTimeout (challenge maturity)"
+            "DeregisterAnnouncementPeriod must be > ChallengeTimeout, so a challenge created at the announcement block matures while the provider is still slashable"
+        );
+        ensure!(
+            !T::SettlementTimeout::get().is_zero(),
+            "SettlementTimeout must be non-zero"
+        );
+        ensure!(
+            T::MaxChunkSize::get() >= storage_primitives::DEFAULT_CHUNK_SIZE,
+            "MaxChunkSize must be at least DEFAULT_CHUNK_SIZE, so every chunk of an accepted leaf fits a response"
+        );
+        ensure!(
+            T::AnchorBlockTimeMillis::get() > 0,
+            "AnchorBlockTimeMillis must be non-zero; off-chain consumers convert anchor-denominated durations with it"
         );
         Ok(())
     }
