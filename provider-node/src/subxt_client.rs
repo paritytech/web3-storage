@@ -290,7 +290,7 @@ impl SubxtChainClient {
     /// Claim up to [`MAX_CLAIMS_PER_CALL`] agreements of this provider past
     /// the settlement window in one `Utility::force_batch`, so the submit
     /// lock is held for one transaction. Skips a bucket with an open
-    /// challenge, which the pallet rejects. A failed batch is logged.
+    /// challenge, which the pallet rejects.
     ///
     /// Each `round` starts further into the claimable list, so claims that
     /// keep failing do not block the others.
@@ -313,13 +313,9 @@ impl SubxtChainClient {
             .pending_challenges_by_bucket()
             .unvalidated();
 
-        let mut claimable = claimable_buckets(agreements, now, settlement_timeout);
-        if !claimable.is_empty() {
-            let start = round.wrapping_mul(MAX_CLAIMS_PER_CALL) % claimable.len();
-            claimable.rotate_left(start);
-        }
+        let skip = round.wrapping_mul(MAX_CLAIMS_PER_CALL);
         let mut claims = Vec::new();
-        for bucket_id in claimable {
+        for bucket_id in claimable_buckets(agreements, now, settlement_timeout, skip) {
             if claims.len() == MAX_CLAIMS_PER_CALL {
                 break;
             }
@@ -351,7 +347,8 @@ impl SubxtChainClient {
             .submit_and_finalize(&tx, "claim_expired_agreement")
             .await
         {
-            Ok(_) => tracing::info!(?claims, "claimed expired agreements"),
+            // `force_batch` lands even when items fail.
+            Ok(_) => tracing::info!(?claims, "submitted expired agreement claims"),
             Err(e) => tracing::warn!(?claims, "claim_expired_agreement failed: {e}"),
         }
         Ok(())
