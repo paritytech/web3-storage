@@ -50,6 +50,10 @@ pub enum Error {
     #[error("Storage task failed: {0}")]
     StorageTaskFailed(String),
 
+    /// Too many storage calls are running; retry later.
+    #[error("Storage is busy")]
+    StorageBusy,
+
     #[error(transparent)]
     Auth(#[from] AuthError),
 
@@ -515,6 +519,13 @@ impl IntoResponse for Error {
                 StatusCode::TOO_MANY_REQUESTS,
                 ErrorResponse {
                     error: "rate_limited".to_string(),
+                    details: None,
+                },
+            ),
+            Error::StorageBusy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorResponse {
+                    error: "storage_busy".to_string(),
                     details: None,
                 },
             ),
