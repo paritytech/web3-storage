@@ -10075,6 +10075,7 @@ dependencies = [
  "async-trait",
  "axum",
  "clap",
+ "futures",
  "parity-scale-codec",
  "parking_lot",
  "provider-auth",

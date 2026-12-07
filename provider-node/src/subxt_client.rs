@@ -19,6 +19,7 @@ use crate::runtime_conversions::{
     detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
     to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, AgreementFromRuntimeApi,
 };
+use futures::StreamExt;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
 use sp_core::crypto::Ss58Codec;
@@ -297,8 +298,10 @@ impl SubxtChainClient {
     pub async fn claim_expired_agreements(&self, round: usize) -> Result<(), ChainClientError> {
         let account = subxt::utils::AccountId32(self.signer.public_key().0);
         let at = self.at_current_block().await?;
-        let agreements = provider_agreements(&at, account).await?;
-        let now = fetch_current_anchor_block(&at).await?;
+        let (agreements, now) = tokio::try_join!(
+            provider_agreements(&at, account),
+            fetch_current_anchor_block(&at)
+        )?;
         let settlement_timeout = at
             .constants()
             .entry(
@@ -313,18 +316,29 @@ impl SubxtChainClient {
             .pending_challenges_by_bucket()
             .unvalidated();
 
+        let storage = at.storage();
+
+        // The challenge reads run concurrently and in list order.
         let skip = round.wrapping_mul(MAX_CLAIMS_PER_BATCH);
+        let mut checks =
+            futures::stream::iter(claimable_buckets(agreements, now, settlement_timeout, skip))
+                .map(|bucket_id| {
+                    let read = storage.try_fetch(pending_challenges.clone(), (bucket_id, account));
+                    async move {
+                        let challenged = read
+                            .await
+                            .map_err(|e| ChainClientError::query("PendingChallengesByBucket", e))?
+                            .is_some();
+                        Ok::<_, ChainClientError>((bucket_id, challenged))
+                    }
+                })
+                .buffered(MAX_CLAIMS_PER_BATCH);
         let mut claims = Vec::new();
-        for bucket_id in claimable_buckets(agreements, now, settlement_timeout, skip) {
-            if claims.len() == MAX_CLAIMS_PER_BATCH {
+        while claims.len() < MAX_CLAIMS_PER_BATCH {
+            let Some(check) = checks.next().await else {
                 break;
-            }
-            let challenged = at
-                .storage()
-                .try_fetch(pending_challenges.clone(), (bucket_id, account))
-                .await
-                .map_err(|e| ChainClientError::query("PendingChallengesByBucket", e))?
-                .is_some();
+            };
+            let (bucket_id, challenged) = check?;
             if !challenged {
                 claims.push(bucket_id);
             }
