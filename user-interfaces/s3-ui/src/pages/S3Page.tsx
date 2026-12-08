@@ -16,7 +16,7 @@ import ObjectBrowser from "@/components/ObjectBrowser";
 import EmptyState from "@/components/EmptyState";
 import NewBucketDialog from "@/components/NewBucketDialog";
 import ConnectDialog from "@/components/ConnectDialog";
-import AccountDialog from "@/components/AccountDialog";
+import { useWalletMenu } from "@web3-storage/wallet";
 
 export default function S3Page() {
   const connected = useIsConnected();
@@ -25,7 +25,7 @@ export default function S3Page() {
   const selectedBucket = useSelectedBucket();
   const creations = useCreations();
   const [showConnect, setShowConnect] = useState(false);
-  const [showAccount, setShowAccount] = useState(false);
+  const walletMenu = useWalletMenu();
   const [showNewBucket, setShowNewBucket] = useState(false);
 
   if (!connected) {
@@ -53,15 +53,14 @@ export default function S3Page() {
         <EmptyState
           icon={<User className="h-12 w-12" />}
           title="Select an Account"
-          description="Choose a development account to access your buckets."
+          description="Connect a browser wallet or choose a dev account to access your buckets."
           action={
-            <Button data-testid="select-account-empty" onClick={() => setShowAccount(true)}>
+            <Button data-testid="select-account-empty" onClick={walletMenu.open}>
               <User className="mr-2 h-4 w-4" />
               Select Account
             </Button>
           }
         />
-        <AccountDialog open={showAccount} onOpenChange={setShowAccount} />
       </>
     );
   }
