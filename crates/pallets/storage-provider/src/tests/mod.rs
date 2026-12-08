@@ -103,6 +103,7 @@ fn replica_provider(who: u64, stake: u64) {
 }
 
 mod agreement;
+mod agreement_owners;
 mod auto_matching;
 mod bucket;
 mod challenge;
@@ -115,6 +116,7 @@ mod genesis;
 mod holds;
 mod member_buckets;
 mod migration_v1;
+mod migration_v2;
 mod misc;
 mod primary_provider;
 mod provider;

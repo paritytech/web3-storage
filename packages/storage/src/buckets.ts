@@ -35,8 +35,32 @@ function toRole(role: { type?: string } | string | undefined): MemberRole {
   return type === "Admin" || type === "Writer" ? type : "Reader";
 }
 
+/** Largest page the `bucket_members` runtime API returns. */
+const MEMBERS_PAGE_LIMIT = 256;
+
+/** Members of `bucketId` and their roles, paged through `bucket_members`. */
+export async function getBucketMembers(
+  api: ParachainApi,
+  bucketId: bigint,
+  readOpts: { at: string; signal?: AbortSignal } = { at: "finalized" },
+): Promise<BucketMember[]> {
+  const members: BucketMember[] = [];
+  let startAfter: string | undefined;
+  for (;;) {
+    const page = await api.apis.StorageProviderApi.bucket_members(
+      bucketId,
+      startAfter,
+      MEMBERS_PAGE_LIMIT,
+      readOpts,
+    );
+    for (const [account, role] of page) members.push({ account, role: toRole(role) });
+    if (page.length < MEMBERS_PAGE_LIMIT) return members;
+    startAfter = page[page.length - 1]![0];
+  }
+}
+
 /**
- * Read the given buckets in one batched query per storage map. Returns an
+ * Read the given buckets in one batched query per storage map, plus the paged `bucket_members` runtime API per bucket. Returns an
  * array aligned with `bucketIds`; an entry is null when the bucket does not
  * exist.
  */
@@ -72,13 +96,19 @@ export async function getBucketInfos(
     });
   });
 
+  const members = await Promise.all(
+    buckets.map((bucket, i) =>
+      bucket ? getBucketMembers(api, bucketIds[i]!, readOpts) : Promise.resolve([]),
+    ),
+  );
+
   return buckets.map((bucket, i) => {
     if (!bucket) return null;
     const bucketId = bucketIds[i]!;
     const bucketTerms = terms.get(bucketId);
     return {
       bucketId,
-      members: bucket.members.map((m) => ({ account: m.account, role: toRole(m.role) })),
+      members: members[i]!,
       visibility: bucket.visibility.type as Visibility,
       frozen: bucket.frozen_start_seq !== undefined,
       providerInfo: providersByBucket[i] ?? [],

@@ -207,6 +207,7 @@ fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
             started_at: System::block_number(),
         },
     );
+    StorageProvider::add_agreement_owner(bucket_id, &owner);
 }
 
 #[test]

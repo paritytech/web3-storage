@@ -13,7 +13,8 @@ use crate::agreement::SignedTerms;
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
 use crate::convert;
 use crate::substrate::{
-    created_bucket_id, extrinsics, fetch_bucket, fetch_member_bucket_ids, SubstrateClient,
+    created_bucket_id, extrinsics, fetch_bucket, fetch_bucket_members, fetch_member_bucket_ids,
+    SubstrateClient,
 };
 use crate::Signer;
 use sp_core::H256;
@@ -475,13 +476,12 @@ impl AdminClient {
             .await?
             .ok_or_else(|| ClientError::Chain(format!("Bucket {bucket_id} not found")))?;
 
-        let members = bucket
-            .members
-            .0
-            .iter()
-            .map(|m| MemberInfo {
-                account: convert::account_hex(&m.account),
-                role: convert::to_sp_role(&m.role),
+        let members = fetch_bucket_members(&at, bucket_id)
+            .await?
+            .into_iter()
+            .map(|(account, role)| MemberInfo {
+                account: convert::account_hex(&convert::to_subxt_account(&account)),
+                role,
             })
             .collect();
 

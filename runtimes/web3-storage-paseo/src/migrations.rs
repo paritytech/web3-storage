@@ -17,4 +17,5 @@ pub type Migrations = (
     cumulus_pallet_xcmp_queue::migration::v7::MigrateV6ToV7<Runtime>,
     cumulus_pallet_parachain_system::migration::MigrateV3ToV4<Runtime>,
     pallet_storage_provider::migrations::v1::MigrateV0ToV1<Runtime, crate::Balances>,
+    pallet_storage_provider::migrations::v2::MigrateV1ToV2<Runtime>,
 );

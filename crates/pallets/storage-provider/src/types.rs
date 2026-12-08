@@ -228,28 +228,32 @@ impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInf
     }
 }
 
-/// Bucket member with role.
+/// Bucket member with role. The member's account is the `BucketMembers` key.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Member<T: Config> {
-    /// The member's account.
-    pub account: T::AccountId,
     /// Role of the member in the bucket.
     pub role: Role,
     /// The admin that added the member and paid `deposit`. Fixed for the
     /// lifetime of the entry.
     pub depositor: T::AccountId,
-    /// Storage deposit for this entry and its `MemberBuckets` entry, held
-    /// on `depositor` until the member or the bucket is removed.
+    /// Storage deposit, released to `depositor` when the member or the bucket
+    /// is removed. Footprint: one item, the maximum encoded length of an
+    /// account, a `Member` and a bucket id. It covers the `BucketMembers`
+    /// entry and the `MemberBuckets` entry.
     pub deposit: TicketOf<T>,
 }
 
-/// A bucket: its members, primary providers, visibility and checkpoint state.
+/// A bucket: its member counts, primary providers, visibility and checkpoint
+/// state. The members are in `BucketMembers`.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Bucket<T: Config> {
-    /// Members who can interact with this bucket.
-    pub members: BoundedVec<Member<T>, T::MaxMembers>,
+    /// Number of `BucketMembers` entries for this bucket, at most
+    /// `T::MaxMembers`.
+    pub member_count: u32,
+    /// Number of members with role `Admin`, at least 1.
+    pub admin_count: u32,
     /// Read visibility (see [`Visibility`]). On-chain, only challenge
     /// creation reads it: `Private` allows only bucket members and owners of
     /// primary agreements to challenge a primary provider.

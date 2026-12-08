@@ -83,9 +83,19 @@ fn member_buckets_index_on_bucket_delete() {
             Role::Reader
         ));
 
+        assert_ok!(StorageProvider::remove_member(
+            RuntimeOrigin::signed(1),
+            0,
+            2
+        ));
+        assert_ok!(StorageProvider::remove_member(
+            RuntimeOrigin::signed(1),
+            0,
+            3
+        ));
         assert_ok!(StorageProvider::delete_bucket(RuntimeOrigin::signed(1), 0));
 
-        // All members should have the bucket removed from their index, and
+        // The deleting member should have the bucket removed from its index, and
         // nobody pays for an empty entry, so the keys must be gone.
         assert!(!pallet::MemberBuckets::<Test>::contains_key(1));
         assert!(!pallet::MemberBuckets::<Test>::contains_key(2));

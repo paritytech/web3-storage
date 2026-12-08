@@ -2860,6 +2860,7 @@ mod challenge_tests {
                 deposit: agreement_deposit(1),
             };
             StorageAgreements::<Test>::insert(0u64, 4u64, replica_agreement);
+            StorageProvider::add_agreement_owner(0u64, &1);
             // Provider 4 stats need challenges_received bump infra — bump
             // committed_bytes so the slash path doesn't underflow:
             Providers::<Test>::mutate(4u64, |p| {
@@ -2940,6 +2941,7 @@ mod challenge_tests {
                 deposit: agreement_deposit(1),
             };
             StorageAgreements::<Test>::insert(bucket_id, 4u64, replica_agreement);
+            StorageProvider::add_agreement_owner(bucket_id, &1);
 
             assert_noop!(
                 StorageProvider::challenge_replica(
@@ -3202,6 +3204,7 @@ mod challenge_tests {
                 deposit: agreement_deposit(1),
             };
             StorageAgreements::<Test>::insert(bucket_id, 4u64, replica_agreement);
+            StorageProvider::add_agreement_owner(bucket_id, &1);
 
             // Active (block 10 < expires_at 50): challenge opens.
             System::set_block_number(10);

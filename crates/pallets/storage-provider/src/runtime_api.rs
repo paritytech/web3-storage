@@ -133,24 +133,16 @@ pub struct MatchedProvider {
     pub partial_reason: Option<PartialMatchReason>,
 }
 
-/// Bucket member information.
-#[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
-#[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct BucketMemberResponse {
-    /// SCALE-encoded account id.
-    pub account: Vec<u8>,
-    /// Role held in the bucket.
-    pub role: Role,
-}
-
 /// Bucket information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub struct BucketResponse {
     /// The bucket.
     pub bucket_id: BucketId,
-    /// Members and their roles.
-    pub members: Vec<BucketMemberResponse>,
+    /// Number of members.
+    pub member_count: u32,
+    /// Number of members with role `Admin`.
+    pub admin_count: u32,
     /// Set once the bucket is frozen: the sequence it is append-only from.
     pub frozen_start_seq: Option<u64>,
     /// Primary-provider signatures a checkpoint needs.
@@ -194,6 +186,10 @@ pub struct AgreementResponse {
 /// Upper bound on the number of candidates `challenge_candidates` returns, so
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
+
+/// Upper bound on the number of members `bucket_members` returns per call, so
+/// a caller-supplied `limit` cannot ask for an unbounded response.
+pub const MAX_BUCKET_MEMBERS_PAGE: u32 = 256;
 
 /// A provider worth challenging: it holds at least one storage agreement and
 /// its reputation is below the caller's threshold.
@@ -246,7 +242,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(2)]
+    #[api_version(3)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -261,6 +257,15 @@ sp_api::decl_runtime_apis! {
 
         /// Get bucket information.
         fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse>;
+
+        /// A bucket's members and roles, at most `limit` (clamped to
+        /// [`MAX_BUCKET_MEMBERS_PAGE`]), in `BucketMembers` key order, starting
+        /// after `start_after`.
+        fn bucket_members(
+            bucket_id: BucketId,
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<(AccountId, Role)>;
 
         /// Get all bucket IDs (paginated).
         fn bucket_ids(offset: u32, limit: u32) -> Vec<BucketId>;

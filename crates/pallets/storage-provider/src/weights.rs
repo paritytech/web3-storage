@@ -71,7 +71,7 @@ pub trait WeightInfo {
 	fn remove_bucket_member() -> Weight;
 	fn remove_slashed() -> Weight;
 	fn create_bucket() -> Weight;
-	fn delete_bucket(m: u32, ) -> Weight;
+	fn delete_bucket() -> Weight;
 	fn create_bucket_with_primary() -> Weight;
 	fn add_primary_provider() -> Weight;
 	fn add_replica_provider() -> Weight;
@@ -322,18 +322,15 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	}
 	// TODO: needs re-benchmarking
 	/// Storage: `StorageProvider::Buckets` (r:1 w:1)
+	/// Storage: `StorageProvider::BucketMembers` (r:1 w:1)
 	/// Storage: `StorageProvider::StorageAgreements` (r:1 w:0)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:0)
-	/// Storage: `StorageProvider::MemberBuckets` (r:1 w:1) per member
-	/// Storage: `Balances::Holds` (r:1 w:1) per member and for the creator
-	/// The range of component `m` is `[1, 100]`.
-	fn delete_bucket(m: u32, ) -> Weight {
-		Weight::from_parts(30_000_000, 11515)
-			.saturating_add(Weight::from_parts(10_000_000, 0).saturating_mul(m.into()))
-			.saturating_add(T::DbWeight::get().reads(4_u64))
-			.saturating_add(T::DbWeight::get().reads((2_u64).saturating_mul(m.into())))
-			.saturating_add(T::DbWeight::get().writes(2_u64))
-			.saturating_add(T::DbWeight::get().writes((2_u64).saturating_mul(m.into())))
+	/// Storage: `StorageProvider::MemberBuckets` (r:1 w:1)
+	/// Storage: `Balances::Holds` (r:2 w:2) for the member deposit and the bucket deposit
+	fn delete_bucket() -> Weight {
+		Weight::from_parts(100_000_000, 15000)
+			.saturating_add(T::DbWeight::get().reads(7_u64))
+			.saturating_add(T::DbWeight::get().writes(5_u64))
 	}
 	/// Storage: `ParachainSystem::ValidationData` (r:1 w:0)
 	/// Proof: `ParachainSystem::ValidationData` (`max_values`: Some(1), `max_size`: None, mode: `Measured`)
@@ -1070,18 +1067,15 @@ impl WeightInfo for () {
 	}
 	// TODO: needs re-benchmarking
 	/// Storage: `StorageProvider::Buckets` (r:1 w:1)
+	/// Storage: `StorageProvider::BucketMembers` (r:1 w:1)
 	/// Storage: `StorageProvider::StorageAgreements` (r:1 w:0)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:0)
-	/// Storage: `StorageProvider::MemberBuckets` (r:1 w:1) per member
-	/// Storage: `Balances::Holds` (r:1 w:1) per member and for the creator
-	/// The range of component `m` is `[1, 100]`.
-	fn delete_bucket(m: u32, ) -> Weight {
-		Weight::from_parts(30_000_000, 11515)
-			.saturating_add(Weight::from_parts(10_000_000, 0).saturating_mul(m.into()))
-			.saturating_add(RocksDbWeight::get().reads(4_u64))
-			.saturating_add(RocksDbWeight::get().reads((2_u64).saturating_mul(m.into())))
-			.saturating_add(RocksDbWeight::get().writes(2_u64))
-			.saturating_add(RocksDbWeight::get().writes((2_u64).saturating_mul(m.into())))
+	/// Storage: `StorageProvider::MemberBuckets` (r:1 w:1)
+	/// Storage: `Balances::Holds` (r:2 w:2) for the member deposit and the bucket deposit
+	fn delete_bucket() -> Weight {
+		Weight::from_parts(100_000_000, 15000)
+			.saturating_add(RocksDbWeight::get().reads(7_u64))
+			.saturating_add(RocksDbWeight::get().writes(5_u64))
 	}
 	/// Storage: `ParachainSystem::ValidationData` (r:1 w:0)
 	/// Proof: `ParachainSystem::ValidationData` (`max_values`: Some(1), `max_size`: None, mode: `Measured`)
