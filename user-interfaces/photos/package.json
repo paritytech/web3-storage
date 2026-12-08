@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "lint": "eslint .",
     "test:unit": "vitest run",
     "build:contract": "bash scripts/build.sh",
     "deploy-contract": "tsx --tsconfig tsconfig.scripts.json scripts/deploy-contract.ts",
@@ -48,6 +49,8 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "eslint": "^10.15.0",
+    "@web3-storage/eslint-config": "workspace:*"
   }
 }
