@@ -500,18 +500,23 @@ fn should_deregister_provider() {
     });
 }
 
+/// The key removal runs in the upgrade that migrates `StorageProvider` from
+/// version 1 and does nothing on later upgrades, so it can stay in
+/// `Migrations` across releases.
 #[test]
-fn should_remove_orphaned_deregister_announcement_period_key() {
-    use frame_support::traits::OnRuntimeUpgrade;
+fn should_remove_orphaned_deregister_announcement_period_key_once() {
+    use frame_support::traits::{OnRuntimeUpgrade, StorageVersion};
     use storage_paseo_runtime::migrations::RemoveDeregisterAnnouncementPeriodKey;
 
     new_test_ext().execute_with(|| {
         let key = RemoveDeregisterAnnouncementPeriodKey::key();
         sp_io::storage::set(&key, &1u32.encode());
-        assert!(sp_io::storage::exists(&key));
 
         RemoveDeregisterAnnouncementPeriodKey::on_runtime_upgrade();
+        assert!(sp_io::storage::exists(&key));
 
+        StorageVersion::new(1).put::<StorageProvider>();
+        RemoveDeregisterAnnouncementPeriodKey::on_runtime_upgrade();
         assert!(!sp_io::storage::exists(&key));
     });
 }
