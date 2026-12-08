@@ -158,12 +158,15 @@ pub struct ProviderStats<T: Config> {
     /// Number of `extend_agreement` calls on this provider's agreements, by any
     /// caller.
     pub agreements_extended: u32,
-    /// Agreements settled after expiry, claimed with
-    /// `claim_expired_agreement`, or ended early with `EndAction::Pay`, with
-    /// nothing burned.
+    /// Agreements that ended with nothing burned: ended with
+    /// `EndAction::Pay`, claimed with `claim_expired_agreement`, or ended
+    /// with `EndAction::Burn` while nothing was locked.
     pub agreements_not_extended: u32,
-    /// Agreements that ended with part of the payment burned.
+    /// Agreements that ended with the payment burned.
     pub agreements_burned: u32,
+    /// Total payment burned on this provider's agreements, without the burn
+    /// premiums.
+    pub amount_burned: BalanceOf<T>,
     /// Sum of `max_bytes` at creation over all agreements ever created with
     /// this provider.
     pub total_bytes_committed: u64,
@@ -218,6 +221,7 @@ impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInf
             agreements_extended: stats.agreements_extended,
             agreements_not_extended: stats.agreements_not_extended,
             agreements_burned: stats.agreements_burned,
+            amount_burned: stats.amount_burned.saturated_into::<u128>(),
             total_bytes_committed: stats.total_bytes_committed,
             challenges_received_authorized: stats.challenges_received_authorized,
             challenges_received_public: stats.challenges_received_public,

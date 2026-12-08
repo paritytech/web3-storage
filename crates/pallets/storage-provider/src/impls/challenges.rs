@@ -189,7 +189,7 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Slash a provider for a challenge that expired unanswered: the whole
-    /// stake goes to the Treasury, the challenger's deposit is released in
+    /// stake goes to `T::OnSlash`, the challenger's deposit is released in
     /// full (no reward), `challenges_failed` is bumped and `ChallengeSlashed`
     /// is emitted. If the provider has no record, the deposit is still
     /// released and the event reports a slashed amount of 0. Does not touch
@@ -206,10 +206,7 @@ impl<T: Config> Pallet<T> {
                 return Zero::zero();
             };
 
-            // Slash the provider's entire held stake into the Treasury rather
-            // than burning it, keeping total issuance whole.
-            let actually_slashed =
-                Self::slash_stake_to_treasury(&challenge.provider, provider_info.stake);
+            let actually_slashed = Self::slash_stake(&challenge.provider, provider_info.stake);
 
             provider_info.stats.challenges_failed =
                 provider_info.stats.challenges_failed.saturating_add(1);

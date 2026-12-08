@@ -63,8 +63,8 @@ pub mod pallet {
     use frame_support::{
         pallet_prelude::*,
         traits::{
-            fungible::{BalancedHold, Mutate, MutateHold},
-            Consideration, Footprint,
+            fungible::{BalancedHold, Credit, Mutate, MutateHold},
+            Consideration, Footprint, OnUnbalanced,
         },
         CloneNoBound, DebugNoBound, DefaultNoBound, EqNoBound, PartialEqNoBound,
     };
@@ -74,14 +74,14 @@ pub mod pallet {
     use frame_system::pallet_prelude::*;
     use sp_core::H256;
     use sp_runtime::traits::{CheckedAdd, Saturating, Zero};
-    use sp_runtime::Percent;
     #[cfg(feature = "try-runtime")]
     use sp_runtime::TryRuntimeError;
+    use sp_runtime::{Percent, Permill};
     use storage_primitives::{
         BucketId, ChunkLocation, Commitment, CommitmentPayload, EndAction, Role, Visibility,
     };
 
-    const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
+    const STORAGE_VERSION: StorageVersion = StorageVersion::new(2);
 
     #[pallet::pallet]
     #[pallet::storage_version(STORAGE_VERSION)]
@@ -95,10 +95,10 @@ pub mod pallet {
     /// against the balances pallet.
     #[pallet::composite_enum]
     pub enum HoldReason {
-        /// Provider collateral. The only hold that is ever slashed.
+        /// Provider collateral. A failed challenge slashes it.
         ProviderStake,
         /// An agreement's prepaid fee, held on its owner (plus, for replicas,
-        /// the sync balance) until settlement.
+        /// the sync balance) until settlement pays or burns it.
         AgreementPayment,
         /// A challenger's anti-spam deposit, refunded on resolution minus the
         /// provider's response-cost share.
@@ -166,8 +166,18 @@ pub mod pallet {
         /// The runtime's overarching hold reason.
         type RuntimeHoldReason: From<HoldReason>;
 
-        /// Treasury account to receive burned payments.
-        type Treasury: Get<Self::AccountId>;
+        /// Receives slashed stake. The runtime decides the destination.
+        type OnSlash: OnUnbalanced<Credit<Self::AccountId, Self::Currency>>;
+
+        /// Receives burned payments and the burn premium. The runtime decides
+        /// the destination.
+        type OnBurn: OnUnbalanced<Credit<Self::AccountId, Self::Currency>>;
+
+        /// Share of the burned payment, rounded up, that the caller of
+        /// `end_agreement` pays from its free balance, on top of the burned
+        /// payment, when it burns an agreement.
+        #[pallet::constant]
+        type BurnPremium: Get<Permill>;
 
         /// Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes).
         /// Prevents providers from over-committing relative to their collateral.
@@ -686,7 +696,8 @@ pub mod pallet {
             provider: T::AccountId,
             /// Escrow released to the provider.
             payment_to_provider: BalanceOf<T>,
-            /// Escrow burned because the owner chose `EndAction::Burn`.
+            /// Payment burned because the caller chose `EndAction::Burn`,
+            /// without the premium.
             burned: BalanceOf<T>,
         },
         /// A primary agreement was opened by `create_bucket_with_primary`,
@@ -752,7 +763,7 @@ pub mod pallet {
             provider_cost: BalanceOf<T>,
         },
         /// A provider failed to respond before the deadline. Its whole stake
-        /// went to the Treasury and the challenger's deposit was refunded;
+        /// went to `OnSlash` and the challenger's deposit was refunded;
         /// there is no reward.
         ChallengeSlashed {
             /// The challenge.
@@ -1685,8 +1696,13 @@ pub mod pallet {
             Self::add_replica_provider_internal(&who, bucket_id, &provider, terms, &sig)
         }
 
-        /// Settle and close an agreement: pay the remaining escrow to the
-        /// provider or burn part of it.
+        /// Settle and close an agreement: pay the locked payment to the
+        /// provider or burn all of it.
+        ///
+        /// With `EndAction::Burn` the caller also pays `BurnPremium` of the
+        /// burned payment from its free balance. The call fails with
+        /// `Token(FundsUnavailable)` unless the free balance covers the
+        /// premium and the existential deposit.
         ///
         /// - Before expiry: any bucket admin (`NotBucketAdmin`), primary
         ///   agreements only (`CannotTerminateReplica`). The admin does not
@@ -1701,7 +1717,7 @@ pub mod pallet {
         #[pallet::call_index(25)]
         #[pallet::weight(match action {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
-            EndAction::Burn { .. } => T::WeightInfo::end_agreement(1),
+            EndAction::Burn => T::WeightInfo::end_agreement(1),
         })]
         pub fn end_agreement(
             origin: OriginFor<T>,
@@ -1746,6 +1762,10 @@ pub mod pallet {
                     anchor_block <= settlement_deadline,
                     Error::<T>::SettlementWindowPassed
                 );
+            }
+
+            if action == EndAction::Burn {
+                Self::burn_premium(&who, agreement.payment_locked)?;
             }
 
             Self::finalize_agreement(
@@ -2663,7 +2683,7 @@ pub mod pallet {
         /// Slash a provider whose challenge expired without a response.
         ///
         /// Anyone may call this; it is free on success. Slashes the provider's
-        /// whole stake to the Treasury, refunds the challenger's deposit and
+        /// whole stake to `OnSlash`, refunds the challenger's deposit and
         /// clears the pending-challenge counters that block the provider's
         /// exits. A provider may call it against itself to unblock
         /// `complete_deregister`.
