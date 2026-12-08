@@ -46,7 +46,6 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
         || event.is::<pallet_events::DeregisterCancelled>()
         || event.is::<pallet_events::ProviderDeregistered>()
         || event.is::<pallet_events::ProviderStakeAdded>()
-        || event.is::<pallet_events::PrimaryProviderRemoved>()
         || event.is::<pallet_events::ChallengeSlashed>()
 }
 
@@ -194,8 +193,7 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
         | StorageProviderEvent::DeregisterAnnounced { provider, .. }
         | StorageProviderEvent::DeregisterCancelled { provider }
         | StorageProviderEvent::ProviderStakeAdded { provider, .. }
-        | StorageProviderEvent::ChallengeSlashed { provider, .. }
-        | StorageProviderEvent::PrimaryProviderRemoved { provider, .. } => {
+        | StorageProviderEvent::ChallengeSlashed { provider, .. } => {
             (Some(provider_changed(provider)), None)
         }
         // A new arm above also needs a check in `is_membership_event` or
@@ -254,15 +252,22 @@ mod tests {
             },
             expires_at: 150,
         };
+        let mut events = to_block_events(ev);
         let Some(BlockEvent::ReplicaAgreementEstablished {
             bucket_id,
             provider,
-        }) = to_block_events(ev).next()
+        }) = events.next()
         else {
             panic!("expected ReplicaAgreementEstablished");
         };
         assert_eq!(bucket_id, 11);
         assert_eq!(provider, AccountId32::new([4u8; 32]));
+        // The replica agreement adds to the provider's `committed_bytes`.
+        assert!(matches!(
+            events.next(),
+            Some(BlockEvent::ProviderChanged { provider }) if provider == AccountId32::new([4u8; 32])
+        ));
+        assert!(events.next().is_none());
     }
 
     #[test]
