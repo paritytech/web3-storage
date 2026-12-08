@@ -40,10 +40,6 @@ pub struct MmrLeaf {
     pub data_root: H256,
     /// Size of content under this data_root
     pub data_size: u64,
-    /// Sum of `data_size` over the bucket's leaves up to this one, including
-    /// pruned leaves. Shared data counts once per leaf. When all leaves are
-    /// pruned, the sum starts again from the next leaf.
-    pub total_size: u64,
 }
 
 impl MmrLeaf {
@@ -238,7 +234,6 @@ mod tests {
             leaf_version: LEAF_VERSION,
             data_root: H256::repeat_byte(i as u8 + 1),
             data_size: i,
-            total_size: 2 * i,
         }
     }
 
@@ -256,7 +251,6 @@ mod tests {
             .map(|i| MmrLeaf {
                 data_root: H256::from_low_u64_be(i + 1),
                 data_size: i,
-                total_size: 2 * i,
                 ..leaf(0)
             })
             .collect();
@@ -650,7 +644,7 @@ mod tests {
             return;
         };
         let json = format!(
-            "{{\n  \"about\": \"Written by crates/primitives/storage/src/mmr.rs; read by packages/core/src/merkle.test.ts. Leaf i: leaf_version = LEAF_VERSION, data_root = 32 bytes of i + 1, data_size = i, total_size = 2 * i.\",\n  \"vectors\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"about\": \"Written by crates/primitives/storage/src/mmr.rs; read by packages/core/src/merkle.test.ts. Leaf i: leaf_version = LEAF_VERSION, data_root = 32 bytes of i + 1, data_size = i.\",\n  \"vectors\": [\n{}\n  ]\n}}\n",
             vectors.join(",\n")
         );
         let path = std::path::Path::new(&path);

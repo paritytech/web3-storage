@@ -617,18 +617,10 @@ impl DiskStorage {
         for (i, (data_root, data_size)) in data_roots.iter().zip(data_sizes).enumerate() {
             leaf_indices.push(start_index + i as u64);
 
-            let total_size = bucket
-                .leaves
-                .last()
-                .map(|l| l.total_size)
-                .unwrap_or(0)
-                .saturating_add(data_size);
-
             let leaf = MmrLeaf {
                 leaf_version: storage_primitives::LEAF_VERSION,
                 data_root: *data_root,
                 data_size,
-                total_size,
             };
             mmr::append(&mut bucket.peaks, bucket.leaves.len() as u64, &leaf)?;
             bucket.leaves.push(leaf);
@@ -2080,7 +2072,7 @@ mod tests {
         assert_eq!(outcome.leaf_indices, vec![0]);
         assert_eq!(
             outcome.mmr_root,
-            "1ea55ee1bc91a98868211d99dbe4ddf1e42b21655f5d76360cd09f0bfc53535a"
+            "0dcbee62aebae35b1006ba2bf2a436c05cc84ed0b93a6e0fcf38d1b0ef4fb0b2"
                 .parse::<H256>()
                 .unwrap()
         );

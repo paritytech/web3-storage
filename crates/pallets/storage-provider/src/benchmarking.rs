@@ -1055,7 +1055,6 @@ mod benchmarks {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: H256::zero(),
             data_size,
-            total_size: data_size,
         };
         let depth = size_only.chunk_count().unwrap().ilog2();
         let siblings: alloc::vec::Vec<H256> = (0..depth)
@@ -1108,7 +1107,6 @@ mod benchmarks {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: H256::repeat_byte(0xAA),
             data_size: 1,
-            total_size: 1,
         };
         let chunk_index = leaf.chunk_count().unwrap();
         let (commitment, mmr_proof) = worst_case_mmr_proof(leaf);
