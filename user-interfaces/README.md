@@ -12,7 +12,7 @@ State management:
 - All apps use RxJS `BehaviorSubject` + `@react-rxjs/core` `bind()`. State files live in `src/state/*.state.ts`.
 
 All apps share `@web3-storage/network-config` (in `shared/network-config`) for endpoint selection and persistence.
-drive-ui, s3-ui and provider share `@web3-storage/wallet` (in `shared/wallet`), a connect button built on luno-kit that offers browser extensions and dev accounts and returns a PAPI signer.
+drive-ui, s3-ui, provider and photos share `@web3-storage/wallet` (in `shared/wallet`), a connect button built on luno-kit that offers browser extensions and dev accounts and returns a PAPI signer.
 
 ## Local development
 
