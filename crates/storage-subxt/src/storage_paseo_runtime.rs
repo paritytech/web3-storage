@@ -36,7 +36,7 @@ pub mod api {
         "StorageProvider",
         "Revive",
     ];
-    pub static RUNTIME_APIS: [&str; 22usize] = [
+    pub static RUNTIME_APIS: [&str; 23usize] = [
         "Core",
         "Metadata",
         "BlockBuilder",
@@ -49,6 +49,7 @@ pub mod api {
         "CollectCollationInfo",
         "AuraUnincludedSegmentApi",
         "RelayParentOffsetApi",
+        "TargetBlockRate",
         "SchedulingV3EnabledApi",
         "GetParachainInfo",
         "GenesisBuilder",
@@ -131,6 +132,9 @@ pub mod api {
             }
             pub fn relay_parent_offset_api(&self) -> relay_parent_offset_api::RelayParentOffsetApi {
                 relay_parent_offset_api::RelayParentOffsetApi
+            }
+            pub fn target_block_rate(&self) -> target_block_rate::TargetBlockRate {
+                target_block_rate::TargetBlockRate
             }
             pub fn scheduling_v3_enabled_api(
                 &self,
@@ -1089,6 +1093,47 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::core::primitive::u8;
+                }
+            }
+        }
+        pub mod target_block_rate {
+            use super::root_mod;
+            use super::runtime_types;
+            #[doc = " API for parachain target block rate."]
+            #[doc = ""]
+            #[doc = " This runtime API allows the parachain runtime to communicate the target block rate"]
+            #[doc = " to the node side. The target block rate is always valid for the next relay chain slot."]
+            #[doc = ""]
+            #[doc = " The runtime can not enforce this target block rate. It only acts as a maximum, but not more."]
+            #[doc = " In the end it depends on the collator how many blocks will be produced. If there are no cores"]
+            #[doc = " available or the collator is offline, no blocks at all will be produced."]
+            pub struct TargetBlockRate;
+            impl TargetBlockRate {
+                #[doc = " Get the target block rate for this parachain."]
+                #[doc = ""]
+                #[doc = " Returns the target number of blocks per relay chain slot."]
+                pub fn target_block_rate(
+                    &self,
+                ) -> ::subxt::runtime_apis::StaticPayload<(), target_block_rate::output::Output>
+                {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "TargetBlockRate",
+                        "target_block_rate",
+                        (),
+                        [
+                            99u8, 233u8, 190u8, 0u8, 224u8, 85u8, 68u8, 63u8, 205u8, 90u8, 74u8,
+                            206u8, 52u8, 67u8, 144u8, 6u8, 84u8, 62u8, 37u8, 143u8, 233u8, 222u8,
+                            247u8, 117u8, 181u8, 201u8, 76u8, 242u8, 225u8, 124u8, 105u8, 229u8,
+                        ],
+                    )
+                }
+            }
+            pub mod target_block_rate {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = ::core::primitive::u32;
                 }
             }
         }
@@ -4112,9 +4157,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                161u8, 241u8, 68u8, 25u8, 254u8, 164u8, 253u8, 157u8, 221u8, 219u8, 23u8, 12u8,
-                221u8, 242u8, 128u8, 187u8, 183u8, 119u8, 237u8, 106u8, 116u8, 43u8, 83u8, 57u8,
-                81u8, 49u8, 148u8, 67u8, 172u8, 112u8, 39u8, 217u8,
+                133u8, 226u8, 21u8, 253u8, 226u8, 107u8, 237u8, 33u8, 184u8, 245u8, 84u8, 238u8,
+                35u8, 252u8, 211u8, 201u8, 133u8, 189u8, 1u8, 114u8, 205u8, 177u8, 49u8, 130u8,
+                4u8, 146u8, 158u8, 166u8, 91u8, 252u8, 64u8, 136u8,
             ]
     }
     pub mod system {
