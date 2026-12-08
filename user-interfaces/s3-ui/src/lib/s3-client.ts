@@ -26,7 +26,6 @@ import {
   getBucketVisibility as getBucketVisibilityQuery,
   setBucketVisibility as setBucketVisibilityTx,
   submitTx,
-  toSs58,
   type ChainSigner,
   type NegotiateRequest,
   type SignedTerms,

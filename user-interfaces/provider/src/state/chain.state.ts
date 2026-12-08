@@ -97,7 +97,7 @@ export async function connect(wsEndpoint?: string): Promise<void> {
     ss58Prefix$.next(chainProps.ss58Prefix)
 
     // Store minProviderStake for the Registration page
-    ;(globalThis as any).__minProviderStake = chainProps.minProviderStake
+    ;(globalThis as { __minProviderStake?: bigint }).__minProviderStake = chainProps.minProviderStake
 
     chainInfo$.next({
       name: chainProps.specName,

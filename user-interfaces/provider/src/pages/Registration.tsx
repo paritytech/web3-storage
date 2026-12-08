@@ -54,7 +54,7 @@ import { formatTokens, parseTokens, formatBytes } from '@web3-storage/format'
 // Min stake is fetched from chain constants at connection time.
 // Falls back to 1000 tokens if not yet loaded.
 function getMinStake(): bigint {
-  return (globalThis as any).__minProviderStake ?? 1_000_000_000_000_000n
+  return (globalThis as { __minProviderStake?: bigint }).__minProviderStake ?? 1_000_000_000_000_000n
 }
 
 // Mirror of the runtime's `MinStakePerByte` constant (raw units / byte).
