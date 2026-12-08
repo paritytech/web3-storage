@@ -844,6 +844,11 @@ jobs:
           CI: "true"
         run: pnpm run test:e2e:drive-ui
 
+      - name: s3-ui e2e
+        env:
+          CI: "true"
+        run: pnpm run test:e2e:s3-ui
+
       - name: provider e2e
         env:
           CI: "true"
@@ -869,6 +874,8 @@ jobs:
           path: |
             user-interfaces/drive-ui/playwright-report
             user-interfaces/drive-ui/test-results
+            user-interfaces/s3-ui/playwright-report
+            user-interfaces/s3-ui/test-results
             user-interfaces/provider/playwright-report
             user-interfaces/provider/test-results
             user-interfaces/explorer/playwright-report

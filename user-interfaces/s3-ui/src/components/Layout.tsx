@@ -114,7 +114,7 @@ export default function Layout() {
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 Connected
               </span>
-              {blockNumber !== null && <span>#{blockNumber}</span>}
+              {blockNumber !== null && <span data-testid="block-number">#{blockNumber}</span>}
             </div>
           )}
         </div>
