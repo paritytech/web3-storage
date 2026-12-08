@@ -126,7 +126,7 @@ export async function deregisterProviderViaApi(account: DevSigner): Promise<void
  * to target with the agreement request. Across test runs, suites accumulate
  * provider registrations from prior runs (e.g. provider-e2e's wizard
  * registers Ferdie, drive-ui keeps Alice, etc.), and the runtime may pick a
- * provider that has no node behind it - the agreement request then sits
+ * provider that has no node behind it — the agreement request then sits
  * unaccepted and `createDriveViaApi` times out. Calling this in each
  * suite's globalSetup ensures only the providers a suite actually needs
  * survive on chain when its tests run.
@@ -153,6 +153,9 @@ export async function cleanProviderRegistry(
       settings: { accepting_primary: boolean } & Record<string, unknown>;
     };
     if (info.committed_bytes !== 0n || info.pending_challenges !== 0) {
+      // The runtime rejects deregistration here, but auto-matching can still
+      // pick this provider and stall every drive and bucket creation, because
+      // no node runs behind it. Stop it from accepting primary agreements.
       if (info.settings.accepting_primary) {
         await submitExtrinsic(
           api.tx.StorageProvider.update_provider_settings({
