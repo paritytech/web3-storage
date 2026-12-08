@@ -216,7 +216,7 @@ async function submit(
 export interface OnChainProviderInfo {
   stake: bigint
   capacity?: bigint
-  usedCapacity?: bigint
+  committedBytes?: bigint
   activeBuckets: number
   registeredAt: number
   multiaddr?: string
@@ -328,7 +328,7 @@ export async function getProviderData(
   const info: OnChainProviderInfo = {
     stake: provider.stake,
     capacity: provider.settings.max_capacity,
-    usedCapacity: provider.committed_bytes,
+    committedBytes: provider.committed_bytes,
     activeBuckets: provider.stats.agreements_total,
     registeredAt: provider.stats.registered_at,
     multiaddr: new TextDecoder().decode(provider.multiaddr),

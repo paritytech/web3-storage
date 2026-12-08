@@ -3787,22 +3787,12 @@ GET /health
 Response (200 OK):
 { "status": "healthy", "version": "0.1.0" }
 
-Stats
-─────
-GET /stats
-
-Response:
-{
-  "provider_id": "5G...",            // SS58 address
-  "total_buckets": 3,
-  "total_nodes": 1234,
-  "total_bytes": 42949672960
-}
-
-Note: Public observability endpoint. The node also exports these totals as
+Storage totals
+──────────────
+No HTTP endpoint. The node exports its buckets, nodes and stored bytes as
 Prometheus metrics on its metrics port, localhost-only by default. Aggregate
-totals only — a per-bucket breakdown would let anyone enumerate the node's
-buckets, sidestepping the per-bucket read gates.
+totals only — a per-bucket breakdown would let anyone who reads the metrics
+enumerate the node's buckets, sidestepping the per-bucket read gates.
 ```
 
 ### Replica Sync Status
