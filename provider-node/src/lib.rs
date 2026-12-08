@@ -20,6 +20,12 @@ pub(crate) mod runtime_conversions;
 pub(crate) mod storage;
 pub(crate) mod subxt_client;
 
+/// Version that `--version`, `GET /health` and `GET /info` report: the crate
+/// version and the HEAD commit of the checkout that the build used, for
+/// example `0.5.2-26d15f5f0ab`. The commit is `unknown` when the build could
+/// not read it from git.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-", env!("PROVIDER_NODE_COMMIT"));
+
 pub use challenge_proofs::StorageProofSource;
 pub use provider_challenge::{
     self as challenge_responder, ChallengeChainClient, ChallengeError, ChallengeProofSource,

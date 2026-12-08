@@ -35,7 +35,7 @@ impl StorageBackendKind {
 
 /// Storage Provider Node - Off-chain storage server for Web3 Storage.
 #[derive(Debug, Parser)]
-#[command(name = "storage-provider-node", version, about)]
+#[command(name = "storage-provider-node", version = crate::VERSION, about)]
 pub struct Cli {
     #[clap(flatten)]
     pub storage: StorageParams,
@@ -453,6 +453,24 @@ mod tests {
         assert!(!cli.challenge_responder.enable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
+    }
+
+    /// Every build between two releases has the same crate version, so an
+    /// operator can only identify a binary if the version also contains the
+    /// commit.
+    #[test]
+    fn version_contains_the_crate_version_and_the_commit() {
+        use clap::CommandFactory;
+        let rendered = Cli::command().render_version();
+        let commit = rendered
+            .trim()
+            .strip_prefix(concat!(
+                "storage-provider-node ",
+                env!("CARGO_PKG_VERSION"),
+                "-"
+            ))
+            .unwrap_or_else(|| panic!("no crate version followed by a commit in '{rendered}'"));
+        assert!(!commit.is_empty(), "empty commit in '{rendered}'");
     }
 
     #[test]
