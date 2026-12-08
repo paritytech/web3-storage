@@ -5,21 +5,35 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { Subscribe } from "@react-rxjs/core";
 import App from "./App";
-import { connect } from "@/state/chain.state";
+import { WalletProvider } from "@web3-storage/wallet";
+import { connect, useSs58Prefix } from "@/state/chain.state";
 import { getParachainWs } from "@/state/network.state";
-import { restoreSigner } from "@/state/wallet.state";
+import { refreshBalance, setActiveAccount } from "@/state/wallet.state";
 import "./styles/index.css";
 
 const basename = import.meta.env.BASE_URL.replace(/\/$/, "") || "/";
 
 function AppWithInit() {
+  const ss58Prefix = useSs58Prefix();
+
   useEffect(() => {
     connect(getParachainWs())
-      .then(() => restoreSigner())
+      .then(() => refreshBalance())
       .catch(() => { /* surfaced via useConnectionError */ });
   }, []);
 
-  return <App />;
+  return (
+    <WalletProvider
+      appName="Web3 Drive"
+      storageKeyPrefix="drive-ui.wallet."
+      devAccounts={["Alice", "Bob", "Charlie", "Dave"]}
+      allowCustomSeed
+      ss58Prefix={ss58Prefix}
+      onAccountChange={setActiveAccount}
+    >
+      <App />
+    </WalletProvider>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(

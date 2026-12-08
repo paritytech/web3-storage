@@ -23,7 +23,7 @@ async function openTabB(browser: import("@playwright/test").Browser) {
   const ctx = await browser.newContext();
   await ctx.addInitScript(() => {
     localStorage.setItem("web3-storage-selected-network", "local");
-    localStorage.setItem("drive-ui-account-name", "Bob");
+    localStorage.setItem("drive-ui.wallet.dev-account", "Bob");
   });
   const tabB = await ctx.newPage();
   await tabB.goto("http://localhost:5174/");

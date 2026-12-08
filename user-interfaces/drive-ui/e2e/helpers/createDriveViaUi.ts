@@ -44,7 +44,7 @@ export async function createDriveInFreshContext(browser: Browser): Promise<bigin
   const page = await context.newPage();
   await page.addInitScript(() => {
     localStorage.setItem("web3-storage-selected-network", "local");
-    localStorage.setItem("drive-ui-account-name", "Bob");
+    localStorage.setItem("drive-ui.wallet.dev-account", "Bob");
   });
   try {
     await page.goto("/");
