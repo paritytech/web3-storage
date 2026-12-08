@@ -14,7 +14,7 @@ export default defineConfig({
     baseURL: "http://localhost:5177",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
-    video: "on-first-retry",
+    video: process.env.CI ? "on-first-retry" : "on",
     ...devices["Desktop Chrome"],
   },
   webServer: {
