@@ -361,6 +361,7 @@ jobs:
         with:
           seed: "//Charlie"
           port: "3334"
+          prometheus-port: "9621"
           label: second
 
       # The tracked metadata snapshot in packages/papi is the single descriptor
@@ -932,7 +933,7 @@ jobs:
 
   integration-tests-complete:
     name: Integration Tests
-    needs: [changes, build, integration-tests, e2e-integration-tests, sc-integration-tests, ui-integration-tests, utils-integration-tests, coverage-gate]
+    needs: [set-image, changes, build, integration-tests, e2e-integration-tests, sc-integration-tests, ui-integration-tests, utils-integration-tests, coverage-gate]
     if: always()
     runs-on: ubuntu-latest
     steps:

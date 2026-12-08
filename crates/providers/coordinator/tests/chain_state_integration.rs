@@ -4,7 +4,7 @@
 //!
 //! The chain reads the coordinator performs sit behind the
 //! [`ChainStateChainClient`] trait (like the other coordinators' `*ChainClient`
-//! traits), so its synchronisation logic is driven here against a mock. Three
+//! traits), so its synchronisation logic is driven here against a mock. Two
 //! things are covered without ever touching a chain:
 //!
 //! 1. **State synchronisation.** [`sync_constants`] and [`refresh_provider_state`]
@@ -12,10 +12,7 @@
 //!    not-registered, and each chain-error path — and we assert the resulting
 //!    [`ChainState`].
 //!
-//! 2. **Event relevance.** [`refresh_if_relevant_event`] refreshes only when a
-//!    block's lifecycle events name the provider's own account.
-//!
-//! 3. **Resilience.** [`ChainStateCoordinator::start`] drives a reconnect loop.
+//! 2. **Resilience.** [`ChainStateCoordinator::start`] drives a reconnect loop.
 //!    With a [`ChainFollower`] whose `connect()` always fails, it must stay
 //!    up, never panic, leave [`ChainState`] at its defaults (so `/negotiate`
 //!    keeps returning 503), and shut down cleanly when stopped.
@@ -27,8 +24,8 @@
 
 use async_trait::async_trait;
 use provider_coordinator::{
-    refresh_if_relevant_event, refresh_provider_state, sync_constants, ChainConnection,
-    ChainFollower, ChainState, ChainStateChainClient, ChainStateCoordinator, PalletConstants,
+    refresh_provider_state, sync_constants, ChainConnection, ChainFollower, ChainState,
+    ChainStateChainClient, ChainStateCoordinator, PalletConstants,
 };
 use provider_types::{ChainClientError, ProviderInfo, ProviderSettings, ProviderStats};
 use sp_runtime::AccountId32;
@@ -211,10 +208,6 @@ impl ChainStateChainClient for MockChainClient {
     }
 }
 
-fn provider_account_2() -> AccountId32 {
-    AccountId32::new([2u8; 32])
-}
-
 // ── sync_constants ────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -299,53 +292,4 @@ async fn refresh_leaves_existing_state_untouched_on_get_info_error() {
     refresh_provider_state(&chain, &cs, &provider_account()).await;
 
     assert!(cs.provider_info.read().is_some());
-}
-
-// ── refresh_if_relevant_event (block-event dispatch) ──────────────────────────
-
-#[tokio::test]
-async fn relevant_block_event_triggers_a_refresh() {
-    // A block carrying a lifecycle event for our account refreshes state from chain.
-    let cs = ChainState::default();
-    let chain = MockChainClient {
-        info: Some(sample_provider_info()),
-        ..Default::default()
-    };
-    let events = [
-        provider_account_2(), // someone else — ignored
-        provider_account(),   // us — triggers the refresh
-    ];
-
-    refresh_if_relevant_event(&chain, &cs, &provider_account(), &events, 1).await;
-
-    assert!(cs.provider_info.read().is_some());
-}
-
-#[tokio::test]
-async fn irrelevant_block_events_do_not_refresh() {
-    // Only other-provider / non-lifecycle events → no refresh, so a chain that
-    // *would* return info is never consulted and state stays at defaults.
-    let cs = ChainState::default();
-    let chain = MockChainClient {
-        info: Some(sample_provider_info()),
-        ..Default::default()
-    };
-    let events = [provider_account_2()];
-
-    refresh_if_relevant_event(&chain, &cs, &provider_account(), &events, 1).await;
-
-    assert!(cs.provider_info.read().is_none());
-}
-
-#[tokio::test]
-async fn empty_block_does_not_refresh() {
-    let cs = ChainState::default();
-    let chain = MockChainClient {
-        info: Some(sample_provider_info()),
-        ..Default::default()
-    };
-
-    refresh_if_relevant_event(&chain, &cs, &provider_account(), &[], 1).await;
-
-    assert!(cs.provider_info.read().is_none());
 }

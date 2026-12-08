@@ -8,6 +8,7 @@ use crate::{
     chain_state_coordinator::ChainStateCoordinator,
     cli::{Cli, DEFAULT_PROVIDER_ID},
     membership::{BlockEventInvalidations, ChainMembershipResolver},
+    metrics,
     storage::{chain_mismatch_message, open_storage},
     subxt_client::SubxtChainClient,
     ChainStateCoordinatorHandle, ChallengeResponder, ChallengeResponderConfig,
@@ -108,7 +109,17 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
-    let deps = ProviderDeps { storage, auth };
+    // With the exporter off, nothing is recorded.
+    let http_metrics = cli
+        .prometheus
+        .listen_addr()
+        .and_then(|addr| metrics::serve(addr, storage.clone()));
+
+    let deps = ProviderDeps {
+        storage,
+        auth,
+        version: env!("CARGO_PKG_VERSION"),
+    };
 
     // Resolve provider identity
     let state = match &seed {
@@ -129,8 +140,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             ProviderState::with_provider_id(deps, provider_id)
         }
     }
-    .with_cors_origins(cli.rpc.cors_allowed_origins.clone())
-    .with_read_limits(cli.read_limits);
+    .with_read_limits(cli.read_limits)
+    .with_metrics(http_metrics);
 
     let state = Arc::new(state);
 
@@ -165,7 +176,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _replica_sync_handle =
         start_replica_sync_coordinator(&cli, chain_client.as_ref(), replica_events, state.clone())
             .await;
-    let _challenge_responder_handle =
+    let challenge_responder_handle =
         start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone())
             .await;
 
@@ -186,17 +197,19 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
-    let app = create_router(state);
+    let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
     let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     );
-    // The chain-state coordinator stops only on a chain mismatch or a panic;
-    // both end the node.
+    // The chain-state coordinator stops only on a chain mismatch or a panic,
+    // the challenge responder only on a panic; each ends the node. A node that
+    // keeps signing without answering challenges risks its stake.
     let storage_path = &cli.storage.storage_path;
     tokio::select! {
         result = serve => result?,
         error = chain_state_fatal_error(chain_state_handle, storage_path) => return Err(error),
+        error = challenge_responder_stopped(challenge_responder_handle) => return Err(error),
     }
 
     Ok(())
@@ -216,6 +229,19 @@ async fn chain_state_fatal_error(
             }) => chain_mismatch_message(expected, connected, storage_path).into(),
             Ok(e) => e.into(),
             Err(e) => e.into(),
+        },
+        None => std::future::pending().await,
+    }
+}
+
+/// Resolves when the challenge responder ends; never without a responder.
+async fn challenge_responder_stopped(
+    handle: Option<ChallengeResponderHandle>,
+) -> Box<dyn std::error::Error> {
+    match handle {
+        Some(mut handle) => match handle.finished().await {
+            Ok(()) => "challenge responder stopped".into(),
+            Err(e) => format!("challenge responder failed: {e}").into(),
         },
         None => std::future::pending().await,
     }
