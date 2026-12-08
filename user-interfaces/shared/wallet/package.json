@@ -1,0 +1,40 @@
+{
+  "name": "@web3-storage/wallet",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.tsx",
+  "exports": {
+    ".": "./src/index.tsx",
+    "./styles.css": "./src/styles.css"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "dependencies": {
+    "@dedot/chaintypes": "^0.152.0",
+    "@luno-kit/react": "0.0.13",
+    "@luno-kit/ui": "0.0.13",
+    "@polkadot-labs/hdkd-helpers": "^0.0.34",
+    "@tanstack/react-query": "^5.108.0",
+    "@web3-storage/sdk": "workspace:*",
+    "dedot": "^0.16.0",
+    "polkadot-api": "^3.3.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
