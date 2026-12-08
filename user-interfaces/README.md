@@ -12,7 +12,7 @@ State management:
 - All apps use RxJS `BehaviorSubject` + `@react-rxjs/core` `bind()`. State files live in `src/state/*.state.ts`.
 
 All apps share `@web3-storage/network-config` (in `shared/network-config`) for endpoint selection and persistence.
-drive-ui, s3-ui, provider and photos share `@web3-storage/wallet` (in `shared/wallet`), a connect button built on luno-kit that offers browser extensions and dev accounts and returns a PAPI signer.
+drive-ui, s3-ui, provider and photos share `@web3-storage/wallet` (in `shared/wallet`), a connect button that connects browser extensions through `polkadot-api/pjs-signer`, offers dev accounts, and returns a PAPI signer.
 
 ## Local development
 
@@ -64,7 +64,7 @@ just test-ui
 
 `@web3-storage/wallet` sets the same test ids in every app that uses it:
 - `wallet-button`, `wallet-account-name`, `wallet-address`, `wallet-menu`
-- `wallet-connect-extension`, `wallet-extension-account-{address}`
+- `wallet-extension-{id}`, `wallet-no-extension`, `wallet-extension-account-{address}`
 - `wallet-dev-account-{alice..ferdie}`, `wallet-custom-seed`, `wallet-custom-submit`
 - `wallet-error`, `wallet-disconnect`
 
