@@ -510,21 +510,16 @@ fn plain_account_signature_verifies_against_the_account_key_bytes() {
     let key_bytes = pair.public().0; // == AccountId32::from(pair.public()).encode()
 
     use crate::impls::signatures::plain_account_verifies;
-    assert_eq!(
-        plain_account_verifies(&sig, message, &key_bytes),
-        Some(true)
-    );
-    assert_eq!(
-        plain_account_verifies(&sig, b"tampered", &key_bytes),
-        Some(false)
-    );
+    assert!(plain_account_verifies(&sig, message, &key_bytes));
+    assert!(!plain_account_verifies(&sig, b"tampered", &key_bytes));
     // An account whose encoding is not 32 bytes has no plain-account
     // identity to verify against (e.g. this mock's u64 AccountId, whose
     // SCALE encoding is its 8 LE bytes).
-    assert_eq!(
-        plain_account_verifies(&sig, message, &999u64.to_le_bytes()),
-        None
-    );
+    assert!(!plain_account_verifies(
+        &sig,
+        message,
+        &999u64.to_le_bytes()
+    ));
 }
 
 #[test]
