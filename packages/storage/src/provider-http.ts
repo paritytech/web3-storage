@@ -116,7 +116,7 @@ export interface ProviderNodeInfo {
   // Older nodes do not send `status`, `version` and `leaf_versions`.
   /** `healthy` whenever the node answers. */
   status?: string;
-  /** Release version of the node binary. */
+  /** Release version and commit of the node binary. */
   version?: string;
   /** `MmrLeaf.leaf_version` values `/commit` accepts. */
   leaf_versions?: number[];
