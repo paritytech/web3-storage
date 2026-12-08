@@ -11,6 +11,8 @@ import { test, expect } from "../fixtures";
 import { removeMember, setMember } from "@web3-storage/sdk";
 import { Bob, Charlie, createDriveViaApi, getApi } from "@web3-storage/test-helpers";
 import {
+  installMockExtension,
+  savedExtensionEntry,
   waitForConnection,
   waitForMinBlock,
 } from "@web3-storage/test-helpers/playwright";
@@ -21,10 +23,16 @@ test.setTimeout(180_000);
 async function openTabB(browser: import("@playwright/test").Browser) {
   // New context with the same localStorage seed as the fixture.
   const ctx = await browser.newContext();
-  await ctx.addInitScript(() => {
-    localStorage.setItem("web3-storage-selected-network", "local");
-    localStorage.setItem("drive-ui.wallet.dev-account", "Bob");
-  });
+  await installMockExtension(ctx);
+  await ctx.addInitScript(
+    (entries: Record<string, string>) => {
+      for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v);
+    },
+    {
+      "web3-storage-selected-network": "local",
+      ...savedExtensionEntry("drive-ui.wallet.", Bob.address),
+    },
+  );
   const tabB = await ctx.newPage();
   await tabB.goto("http://localhost:5174/");
   // Tab B has its own chain WS — wait until it's actually subscribed and has

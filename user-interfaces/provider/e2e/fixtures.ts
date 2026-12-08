@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { makeLocalPageFixture, expect } from "@web3-storage/test-helpers/playwright";
+import { Eve } from "@web3-storage/test-helpers";
+import {
+  expect,
+  installMockExtension,
+  makeLocalPageFixture,
+  savedExtensionEntry,
+} from "@web3-storage/test-helpers/playwright";
 
 export const test = makeLocalPageFixture({
   localStorage: {
@@ -9,8 +15,9 @@ export const test = makeLocalPageFixture({
     // signed in. globalSetup pre-registers Eve as a provider; specs that
     // need a different account (e.g. the wizard test using Ferdie) switch
     // explicitly via the wallet menu.
-    "provider-dashboard.wallet.dev-account": "Eve",
+    ...savedExtensionEntry("provider-dashboard.wallet.", Eve.address),
   },
+  beforeGoto: (page) => installMockExtension(page),
 });
 
 export { expect };

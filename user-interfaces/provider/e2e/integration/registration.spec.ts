@@ -14,14 +14,14 @@
  */
 import { test, expect } from "../fixtures";
 import { firstMatch, READ_OPTS } from "@web3-storage/sdk";
-import { Eve, Ferdie, getApi } from "@web3-storage/test-helpers";
+import { Eve, Ferdie, getApi, getDevSigner, type DevAccountName } from "@web3-storage/test-helpers";
 
 test.describe.configure({ mode: "serial" });
 test.setTimeout(180_000);
 
-async function switchToAccount(page: import("@playwright/test").Page, name: string) {
+async function switchToAccount(page: import("@playwright/test").Page, name: DevAccountName) {
   await page.getByTestId("wallet-button").click();
-  await page.getByTestId(`wallet-dev-account-${name.toLowerCase()}`).click();
+  await page.getByTestId(`wallet-extension-account-${getDevSigner(name).address}`).click();
   await expect(page.getByTestId("wallet-account-name")).toContainText(name, {
     timeout: 30_000,
   });

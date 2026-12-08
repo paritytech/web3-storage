@@ -15,7 +15,12 @@
  * response must still prove the leaf against that commitment.
  */
 import type { Page } from "@playwright/test";
-import { makeLocalPageFixture, expect } from "@web3-storage/test-helpers/playwright";
+import {
+  expect,
+  installMockExtension,
+  makeLocalPageFixture,
+  savedExtensionEntry,
+} from "@web3-storage/test-helpers/playwright";
 import { Alice, Bob, createBucketViaApi, getApi } from "@web3-storage/test-helpers";
 import {
   challengeOffchain,
@@ -29,8 +34,9 @@ const PROVIDER_URL = process.env.PROVIDER_URL ?? "http://127.0.0.1:3333";
 const test = makeLocalPageFixture({
   localStorage: {
     "web3-storage-selected-network": "local",
-    "provider-dashboard.wallet.dev-account": "Alice",
+    ...savedExtensionEntry("provider-dashboard.wallet.", Alice.address),
   },
+  beforeGoto: (page) => installMockExtension(page),
 });
 
 test.setTimeout(240_000);

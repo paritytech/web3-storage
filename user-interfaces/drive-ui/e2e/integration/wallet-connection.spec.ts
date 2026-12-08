@@ -54,19 +54,3 @@ test("disconnect returns to the disconnected state", async ({ localPage }) => {
     timeout: 30_000,
   });
 });
-
-test("switching from the extension to a dev account shows the dev name", async ({
-  localPage,
-}) => {
-  await connectExtension(localPage);
-  await localPage.getByTestId("wallet-button").click();
-  await localPage.getByTestId("wallet-dev-account-bob").click();
-  await expect(localPage.getByTestId("wallet-account-name")).toHaveText("Bob");
-  await localPage.getByTestId("wallet-button").click();
-  await expect(
-    localPage.getByTestId(`wallet-extension-account-${Dave.address}`),
-  ).toHaveCount(0);
-  expect(
-    await localPage.evaluate((k) => localStorage.getItem(k), "drive-ui.wallet.dev-account"),
-  ).toBe("Bob");
-});
