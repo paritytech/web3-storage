@@ -149,9 +149,24 @@ describe("WalletProvider", () => {
     await waitFor(() => expect(lastCall(onChange)?.source).toBe("extension"));
     first.unmount();
 
+    // A reload starts with fresh modules, so luno-kit's connection store is
+    // empty and the account can only come back through autoConnect.
+    vi.resetModules();
+    const fresh = await import("./index");
     const second = vi.fn<(a: WalletAccount | null) => void>();
-    setup(second);
-    await waitFor(() => expect(lastCall(second)?.source).toBe("extension"));
+    render(
+      <fresh.WalletProvider
+        appName="Test App"
+        storageKeyPrefix="test.wallet."
+        devAccounts={["Alice", "Bob"]}
+        onAccountChange={second}
+      >
+        <fresh.WalletButton />
+      </fresh.WalletProvider>,
+    );
+    await waitFor(() => expect(lastCall(second)?.source).toBe("extension"), {
+      timeout: 3000,
+    });
     expect(lastCall(second)?.name).toBe("Extension Alice");
   });
 
