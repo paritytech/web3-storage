@@ -23,8 +23,7 @@ test.describe.configure({ mode: "serial" });
 
 async function connectExtension(page: import("@playwright/test").Page) {
   await page.getByTestId("wallet-button").click();
-  await page.getByTestId("wallet-connect-extension").click();
-  await page.getByRole("dialog").getByText(/polkadot/i).first().click();
+  await page.getByTestId("wallet-extension-polkadot-js").click();
   await expect(page.getByTestId("wallet-account-name")).toHaveText(
     EXTENSION_ACCOUNT_NAME,
     { timeout: 15_000 },
