@@ -17,8 +17,9 @@ export function WalletButton({ theme = "light", placement = "bottom-end", classN
     account,
     devAccounts,
     allowCustomSeed,
+    extensions,
     extensionAccounts,
-    extensionName,
+    connecting,
     menuOpen,
     setMenuOpen,
     connectExtension,
@@ -82,6 +83,25 @@ export function WalletButton({ theme = "light", placement = "bottom-end", classN
 
             <div className="wallet-section">
               <div className="wallet-section-title">Browser wallet</div>
+              {extensions.length === 0 && (
+                <div className="wallet-empty" data-testid="wallet-no-extension">
+                  No browser wallet found
+                </div>
+              )}
+              {extensions.map((extension) => (
+                <button
+                  key={extension.id}
+                  type="button"
+                  role="menuitem"
+                  className="wallet-item"
+                  data-selected={extension.connected}
+                  data-testid={`wallet-extension-${extension.id}`}
+                  disabled={connecting}
+                  onClick={() => run(() => connectExtension(extension.id))}
+                >
+                  {extension.label}
+                </button>
+              ))}
               {extensionAccounts.map((a) => (
                 <button
                   key={a.address}
@@ -98,15 +118,6 @@ export function WalletButton({ theme = "light", placement = "bottom-end", classN
                   </span>
                 </button>
               ))}
-              <button
-                type="button"
-                role="menuitem"
-                className="wallet-item"
-                data-testid="wallet-connect-extension"
-                onClick={connectExtension}
-              >
-                {extensionName ? `Switch wallet (${extensionName})` : "Connect browser wallet"}
-              </button>
             </div>
 
             {devAccounts.length > 0 && (

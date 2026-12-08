@@ -17,13 +17,8 @@
     "react": "^18.0.0 || ^19.0.0"
   },
   "dependencies": {
-    "@dedot/chaintypes": "^0.152.0",
-    "@luno-kit/react": "0.0.13",
-    "@luno-kit/ui": "0.0.13",
     "@polkadot-labs/hdkd-helpers": "^0.0.34",
-    "@tanstack/react-query": "^5.108.0",
     "@web3-storage/sdk": "workspace:*",
-    "dedot": "^0.16.0",
     "polkadot-api": "^3.3.0"
   },
   "devDependencies": {

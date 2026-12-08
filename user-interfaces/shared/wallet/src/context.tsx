@@ -10,29 +10,28 @@ import {
   useState,
 } from "react";
 import {
-  useAccount,
-  useAccounts,
-  useActiveConnector,
-  useDisconnect,
-  useSigner,
-} from "@luno-kit/react";
-import { LunoKitProvider, useConnectModal } from "@luno-kit/ui";
-import { ss58Address, ss58Decode } from "@polkadot-labs/hdkd-helpers";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  getTxCreatorFromPjs,
-  type SignPayload,
-  type SignRaw,
+  connectInjectedExtension,
+  getInjectedExtensions,
+  type InjectedExtension,
+  type InjectedPolkadotAccount,
 } from "polkadot-api/pjs-signer";
 import type { DevAccountName } from "@web3-storage/sdk";
 
-import { createWalletConfig } from "./config";
 import {
   devAccountFromName,
   devAccountFromSeed,
   loadDevSelection,
   saveDevSelection,
 } from "./dev-accounts";
+import {
+  extensionLabel,
+  findAccount,
+  loadExtensionSelection,
+  saveExtensionSelection,
+  supportedAccounts,
+  toWalletAccount,
+  waitForExtension,
+} from "./extensions";
 import type { WalletAccount, WalletProviderProps } from "./types";
 
 export interface ExtensionAccountOption {
@@ -41,19 +40,32 @@ export interface ExtensionAccountOption {
   selected: boolean;
 }
 
+export interface ExtensionOption {
+  id: string;
+  label: string;
+  connected: boolean;
+}
+
 interface WalletContextValue {
   account: WalletAccount | null;
   devAccounts: readonly DevAccountName[];
   allowCustomSeed: boolean;
+  extensions: ExtensionOption[];
   extensionAccounts: ExtensionAccountOption[];
-  extensionName: string | null;
+  connecting: boolean;
   menuOpen: boolean;
   setMenuOpen: (open: boolean) => void;
-  connectExtension: () => void;
+  connectExtension: (extensionId: string) => Promise<void>;
   selectExtensionAccount: (address: string) => void;
   selectDevAccount: (name: DevAccountName) => Promise<void>;
   selectCustomSeed: (seed: string) => Promise<void>;
   disconnect: () => Promise<void>;
+}
+
+interface ExtensionConnection {
+  extension: InjectedExtension;
+  accounts: InjectedPolkadotAccount[];
+  selectedAddress: string | null;
 }
 
 const WalletContext = createContext<WalletContextValue | null>(null);
@@ -77,7 +89,8 @@ function accountKey(account: WalletAccount | null): string {
     : "none";
 }
 
-function WalletBridge({
+export function WalletProvider({
+  appName,
   storageKeyPrefix,
   devAccounts,
   allowCustomSeed = false,
@@ -86,42 +99,125 @@ function WalletBridge({
   children,
 }: WalletProviderProps) {
   const devStorageKey = `${storageKeyPrefix}dev-account`;
+  const extensionStorageKey = `${storageKeyPrefix}extension`;
   const [devSelection, setDevSelection] = useState<DevSelection>(() => {
     const name = loadDevSelection(devStorageKey);
     return name && devAccounts.includes(name) ? { kind: "named", name } : null;
   });
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [connection, setConnection] = useState<ExtensionConnection | null>(
+    null,
+  );
+  const [installed, setInstalled] = useState<string[]>(() =>
+    typeof window === "undefined" ? [] : getInjectedExtensions(),
+  );
+  const [connecting, setConnecting] = useState(false);
+  const [menuOpen, setMenuOpenState] = useState(false);
 
-  const { account: lunoAccount } = useAccount();
-  const { accounts: lunoAccounts, selectAccount } = useAccounts();
-  const { data: lunoSigner } = useSigner();
-  const connector = useActiveConnector();
-  const { disconnectAsync } = useDisconnect();
-  const { open: openConnectModal } = useConnectModal();
+  const attemptRef = useRef(0);
+  const connectionRef = useRef<ExtensionConnection | null>(null);
+
+  const setMenuOpen = useCallback((open: boolean) => {
+    if (open) setInstalled(getInjectedExtensions());
+    setMenuOpenState(open);
+  }, []);
+
+  const dropExtension = useCallback(() => {
+    attemptRef.current += 1;
+    connectionRef.current?.extension.disconnect();
+    connectionRef.current = null;
+    setConnection(null);
+    setConnecting(false);
+  }, []);
+
+  const connectWithAttempt = useCallback(
+    async (extensionId: string, savedAddress: string | null, attempt: number) => {
+      try {
+        const extension = await connectInjectedExtension(extensionId, appName);
+        if (attempt !== attemptRef.current) {
+          extension.disconnect();
+          return;
+        }
+        const accounts = supportedAccounts(extension.getAccounts());
+        const selected = findAccount(accounts, savedAddress) ?? accounts[0];
+        connectionRef.current?.extension.disconnect();
+        const next: ExtensionConnection = {
+          extension,
+          accounts,
+          selectedAddress: selected?.address ?? null,
+        };
+        connectionRef.current = next;
+        extension.subscribe((updated) => {
+          const current = connectionRef.current;
+          if (!current || current.extension !== extension) return;
+          const remaining = supportedAccounts(updated);
+          const kept = findAccount(remaining, current.selectedAddress);
+          const updatedConnection: ExtensionConnection = {
+            extension,
+            accounts: remaining,
+            selectedAddress: (kept ?? remaining[0])?.address ?? null,
+          };
+          connectionRef.current = updatedConnection;
+          setConnection(updatedConnection);
+        });
+        saveDevSelection(devStorageKey, null);
+        setDevSelection(null);
+        saveExtensionSelection(extensionStorageKey, {
+          extensionId,
+          address: next.selectedAddress ?? "",
+        });
+        setConnection(next);
+        setConnecting(false);
+      } catch (e) {
+        if (attempt === attemptRef.current) setConnecting(false);
+        throw e;
+      }
+    },
+    [appName, devStorageKey, extensionStorageKey],
+  );
+
+  const connectExtension = useCallback(
+    async (extensionId: string) => {
+      attemptRef.current += 1;
+      setConnecting(true);
+      await connectWithAttempt(extensionId, null, attemptRef.current);
+      setMenuOpenState(false);
+    },
+    [connectWithAttempt],
+  );
+
+  useEffect(() => {
+    const saved = loadExtensionSelection(extensionStorageKey);
+    if (!saved) return;
+    attemptRef.current += 1;
+    const attempt = attemptRef.current;
+    setConnecting(true);
+    void (async () => {
+      const available = await waitForExtension(saved.extensionId);
+      if (attempt !== attemptRef.current) return;
+      if (!available) {
+        setConnecting(false);
+        return;
+      }
+      try {
+        await connectWithAttempt(saved.extensionId, saved.address, attempt);
+      } catch {
+        return;
+      }
+    })();
+    return () => {
+      attemptRef.current += 1;
+      connectionRef.current?.extension.disconnect();
+      connectionRef.current = null;
+    };
+  }, [extensionStorageKey, connectWithAttempt]);
 
   const extensionAccount = useMemo<WalletAccount | null>(() => {
-    if (!lunoAccount || !lunoSigner) return null;
-    const [publicKey] = ss58Decode(lunoAccount.address);
-    return {
-      source: "extension",
-      address:
-        ss58Prefix === undefined
-          ? lunoAccount.address
-          : ss58Address(publicKey, ss58Prefix),
-      publicKey,
-      name:
-        lunoAccount.name ??
-        lunoAccounts.find((a) => a.address === lunoAccount.address)?.name ??
-        undefined,
-      walletId: connector?.id,
-      signer: getTxCreatorFromPjs(
-        lunoAccount.address,
-        lunoSigner.signPayload as SignPayload,
-        lunoSigner.signRaw as SignRaw,
-        lunoAccount.type,
-      ),
-    };
-  }, [lunoAccount, lunoAccounts, lunoSigner, connector?.id, ss58Prefix]);
+    if (!connection) return null;
+    const selected = findAccount(connection.accounts, connection.selectedAddress);
+    return selected
+      ? toWalletAccount(selected, connection.extension.name, ss58Prefix)
+      : null;
+  }, [connection, ss58Prefix]);
 
   const devAccount = useMemo<WalletAccount | null>(() => {
     if (!devSelection) return null;
@@ -129,13 +225,6 @@ function WalletBridge({
       ? devAccountFromName(devSelection.name, ss58Prefix)
       : devAccountFromSeed(devSelection.seed, ss58Prefix);
   }, [devSelection, ss58Prefix]);
-
-  useEffect(() => {
-    if (extensionAccount && devSelection) {
-      saveDevSelection(devStorageKey, null);
-      setDevSelection(null);
-    }
-  }, [extensionAccount, devSelection, devStorageKey]);
 
   const account = devAccount ?? extensionAccount;
 
@@ -149,71 +238,82 @@ function WalletBridge({
     onAccountChangeRef.current?.(account);
   }, [account]);
 
-  const disconnectExtension = useCallback(async () => {
-    if (connector) await disconnectAsync();
-  }, [connector, disconnectAsync]);
-
   const selectDevAccount = useCallback(
     async (name: DevAccountName) => {
-      await disconnectExtension();
+      dropExtension();
+      saveExtensionSelection(extensionStorageKey, null);
       saveDevSelection(devStorageKey, name);
       setDevSelection({ kind: "named", name });
-      setMenuOpen(false);
+      setMenuOpenState(false);
     },
-    [disconnectExtension, devStorageKey],
+    [dropExtension, extensionStorageKey, devStorageKey],
   );
 
   const selectCustomSeed = useCallback(
     async (seed: string) => {
       devAccountFromSeed(seed);
-      await disconnectExtension();
+      dropExtension();
+      saveExtensionSelection(extensionStorageKey, null);
       saveDevSelection(devStorageKey, null);
       setDevSelection({ kind: "seed", seed });
-      setMenuOpen(false);
+      setMenuOpenState(false);
     },
-    [disconnectExtension, devStorageKey],
+    [dropExtension, extensionStorageKey, devStorageKey],
   );
 
   const disconnect = useCallback(async () => {
-    await disconnectExtension();
+    dropExtension();
+    saveExtensionSelection(extensionStorageKey, null);
     saveDevSelection(devStorageKey, null);
     setDevSelection(null);
-    setMenuOpen(false);
-  }, [disconnectExtension, devStorageKey]);
-
-  const connectExtension = useCallback(() => {
-    setMenuOpen(false);
-    openConnectModal?.();
-  }, [openConnectModal]);
+    setMenuOpenState(false);
+  }, [dropExtension, extensionStorageKey, devStorageKey]);
 
   const selectExtensionAccount = useCallback(
     (address: string) => {
-      const target = lunoAccounts.find((a) => a.address === address);
-      if (target) selectAccount(target);
-      setMenuOpen(false);
+      const current = connectionRef.current;
+      if (current && findAccount(current.accounts, address)) {
+        const updated = { ...current, selectedAddress: address };
+        connectionRef.current = updated;
+        setConnection(updated);
+        saveExtensionSelection(extensionStorageKey, {
+          extensionId: current.extension.name,
+          address,
+        });
+      }
+      setMenuOpenState(false);
     },
-    [lunoAccounts, selectAccount],
+    [extensionStorageKey],
   );
 
-  const extensionAccounts = useMemo<ExtensionAccountOption[]>(
+  const extensions = useMemo<ExtensionOption[]>(
     () =>
-      connector
-        ? lunoAccounts.map((a) => ({
-            address: a.address,
-            name: a.name ?? undefined,
-            selected: a.address === lunoAccount?.address,
-          }))
-        : [],
-    [connector, lunoAccounts, lunoAccount?.address],
+      installed.map((id) => ({
+        id,
+        label: extensionLabel(id),
+        connected: connection?.extension.name === id,
+      })),
+    [installed, connection],
   );
+
+  const extensionAccounts = useMemo<ExtensionAccountOption[]>(() => {
+    if (!connection) return [];
+    const selected = findAccount(connection.accounts, connection.selectedAddress);
+    return connection.accounts.map((a) => ({
+      address: a.address,
+      name: a.name,
+      selected: a === selected,
+    }));
+  }, [connection]);
 
   const value = useMemo<WalletContextValue>(
     () => ({
       account,
       devAccounts,
       allowCustomSeed,
+      extensions,
       extensionAccounts,
-      extensionName: connector?.name ?? null,
+      connecting,
       menuOpen,
       setMenuOpen,
       connectExtension,
@@ -226,9 +326,11 @@ function WalletBridge({
       account,
       devAccounts,
       allowCustomSeed,
+      extensions,
       extensionAccounts,
-      connector?.name,
+      connecting,
       menuOpen,
+      setMenuOpen,
       connectExtension,
       selectExtensionAccount,
       selectDevAccount,
@@ -239,22 +341,6 @@ function WalletBridge({
 
   return (
     <WalletContext.Provider value={value}>{children}</WalletContext.Provider>
-  );
-}
-
-export function WalletProvider(props: WalletProviderProps) {
-  const { appName, storageKeyPrefix } = props;
-  const [queryClient] = useState(() => new QueryClient());
-  const config = useMemo(
-    () => createWalletConfig(appName, storageKeyPrefix),
-    [appName, storageKeyPrefix],
-  );
-  return (
-    <QueryClientProvider client={queryClient}>
-      <LunoKitProvider config={config}>
-        <WalletBridge {...props} />
-      </LunoKitProvider>
-    </QueryClientProvider>
   );
 }
 

@@ -1,6 +1,3 @@
-@layer theme, base, components, utilities;
-@import "@luno-kit/ui/styles.css";
-
 .wallet-root {
   --wallet-fg: #1a1a2e;
   --wallet-bg: #ffffff;
@@ -139,6 +136,16 @@
   color: var(--wallet-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.7rem;
+}
+
+.wallet-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.wallet-empty {
+  color: var(--wallet-muted);
+  padding: 0.35rem 0.5rem;
 }
 
 .wallet-disconnect {
