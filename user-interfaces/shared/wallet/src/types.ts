@@ -27,5 +27,6 @@ export interface WalletProviderProps {
 
 export interface WalletButtonProps {
   theme?: "light" | "dark";
+  placement?: "bottom-end" | "top-start";
   className?: string;
 }

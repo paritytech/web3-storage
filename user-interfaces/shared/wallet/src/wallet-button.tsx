@@ -12,7 +12,7 @@ function shortAddress(address: string): string {
     : address;
 }
 
-export function WalletButton({ theme = "light", className }: WalletButtonProps) {
+export function WalletButton({ theme = "light", placement = "bottom-end", className }: WalletButtonProps) {
   const {
     account,
     devAccounts,
@@ -49,6 +49,7 @@ export function WalletButton({ theme = "light", className }: WalletButtonProps) 
     <div
       className={`wallet-root${className ? ` ${className}` : ""}`}
       data-theme={theme}
+      data-placement={placement}
     >
       <button
         type="button"

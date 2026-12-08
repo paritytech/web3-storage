@@ -1,3 +1,4 @@
+@layer theme, base, components, utilities;
 @import "@luno-kit/ui/styles.css";
 
 .wallet-root {
@@ -185,4 +186,11 @@
 .wallet-error {
   color: var(--wallet-danger);
   font-size: 0.75rem;
+}
+
+.wallet-root[data-placement="top-start"] .wallet-menu {
+  right: auto;
+  left: 0;
+  top: auto;
+  bottom: calc(100% + 0.4rem);
 }
