@@ -15,10 +15,11 @@ use sp_core::{crypto::Ss58Codec, Encode, Pair};
 use sp_keyring::Sr25519Keyring;
 use sp_runtime::{transaction_validity, ApplyExtrinsicResult, BuildStorage};
 use storage_paseo_runtime::{
-    paseo_constants::currency::UNIT, xcm_config::LocationToAccountId, AllPalletsWithoutSystem,
-    Balance, Balances, Block, BlockNumber, Runtime, RuntimeCall, RuntimeEvent,
-    RuntimeGenesisConfig, RuntimeHoldReason, RuntimeOrigin, SessionKeys, StorageProvider, System,
-    TxExtension, UncheckedExtrinsic, WeightToFee,
+    paseo_constants::currency::UNIT,
+    xcm_config::{Barrier, LocationToAccountId},
+    AllPalletsWithoutSystem, Balance, Balances, Block, BlockNumber, Runtime, RuntimeCall,
+    RuntimeEvent, RuntimeGenesisConfig, RuntimeHoldReason, RuntimeOrigin, SessionKeys,
+    StorageProvider, System, TxExtension, UncheckedExtrinsic, WeightToFee,
 };
 use storage_primitives::AgreementTerms;
 use xcm::latest::prelude::*;
@@ -759,11 +760,59 @@ fn should_register_provider_via_xcm_from_sibling_parachain() {
 }
 
 #[test]
+fn barrier_denies_reserve_transfer_to_relay_chain() {
+    use frame_support::traits::ProcessMessageError;
+    use xcm_executor::traits::{Properties, ShouldExecute};
+
+    let mut instructions = vec![InitiateReserveWithdraw::<RuntimeCall> {
+        assets: Wild(All),
+        reserve: Location::parent(),
+        xcm: Xcm(vec![]),
+    }];
+    let mut properties = Properties {
+        weight_credit: Weight::MAX,
+        message_id: None,
+    };
+    assert_eq!(
+        Barrier::should_execute(
+            &Location::here(),
+            &mut instructions,
+            Weight::MAX,
+            &mut properties
+        ),
+        Err(ProcessMessageError::Unsupported)
+    );
+}
+
+#[test]
+fn barrier_allows_unpaid_execution_only_from_system_siblings() {
+    use xcm_executor::traits::{Properties, ShouldExecute};
+
+    let should_execute = |para_id: u32| {
+        let mut instructions = vec![UnpaidExecution::<RuntimeCall> {
+            weight_limit: Unlimited,
+            check_origin: None,
+        }];
+        Barrier::should_execute(
+            &Location::new(1, [Parachain(para_id)]),
+            &mut instructions,
+            Weight::from_parts(1_000, 1_000),
+            &mut Properties {
+                weight_credit: Weight::zero(),
+                message_id: None,
+            },
+        )
+    };
+    // System para IDs are below 2000.
+    assert_ok!(should_execute(1000));
+    assert!(should_execute(3000).is_err());
+}
+
+#[test]
 fn should_fail_xcm_unpaid_execution_from_unauthorized_origin() {
     // Alice's account on the relay chain: `(1, [AccountId32 { Alice }])`.
-    // This matches none of the unpaid-execution allowlists
-    // (`ParentOrParentsExecutivePlurality`, `FellowsPlurality`, `Equals<GovernanceLocation>`,
-    // `IsSiblingParachain`), so the barrier must reject an unpaid message from here.
+    // This matches no unpaid-execution allowlist entry, so the barrier must reject an unpaid
+    // message from here.
     let alice_on_relay = Location::new(
         1,
         [Junction::AccountId32 {

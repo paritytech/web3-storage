@@ -980,52 +980,6 @@ async fn delete_endpoint_returns_503_when_no_signing_key() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Stats endpoint
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn test_stats_endpoint_empty() {
-    let server = TestServer::new().await;
-
-    let resp = server
-        .client
-        .get(server.url("/stats"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["total_buckets"], 0);
-    assert_eq!(body["total_nodes"], 0);
-    assert_eq!(body["total_bytes"], 0);
-    assert!(body.get("buckets").is_none());
-}
-
-#[tokio::test]
-async fn test_stats_endpoint() {
-    let server = TestServer::new().await;
-
-    // Upload data so stats are non-zero
-    upload_and_commit(&server, 1).await;
-
-    let resp = server
-        .client
-        .get(server.url("/stats"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["total_buckets"], 1);
-    // upload_and_commit stores one 25-byte chunk.
-    assert_eq!(body["total_nodes"], 1);
-    assert_eq!(body["total_bytes"], 25);
-    assert!(body.get("buckets").is_none());
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Chunk proof endpoint
 // ─────────────────────────────────────────────────────────────────────────────
 

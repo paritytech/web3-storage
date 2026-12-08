@@ -12,12 +12,16 @@
 use crate::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use frame_support::{pallet_prelude::*, traits::fungible::InspectHold};
-use sp_runtime::{traits::Saturating, TryRuntimeError};
+use sp_runtime::{
+    traits::{Saturating, Zero},
+    TryRuntimeError,
+};
 use storage_primitives::BucketId;
 
 impl<T: Config> Pallet<T> {
     /// Checks the pallet's storage invariants; run by `try-runtime`.
     pub fn do_try_state() -> Result<(), TryRuntimeError> {
+        Self::check_config()?;
         Self::check_pending_challenges()?;
         Self::check_committed_bytes()?;
         Self::check_buckets_and_membership()?;
@@ -145,6 +149,23 @@ impl<T: Config> Pallet<T> {
                 "AgreementNonces entry exists for an account that does not exist"
             );
         }
+        Ok(())
+    }
+
+    /// Config invariants, checked by `integrity_test` and `try_state`.
+    pub(crate) fn check_config() -> Result<(), TryRuntimeError> {
+        ensure!(
+            !T::SettlementTimeout::get().is_zero(),
+            "SettlementTimeout must be non-zero"
+        );
+        ensure!(
+            T::MaxChunkSize::get() >= storage_primitives::DEFAULT_CHUNK_SIZE,
+            "MaxChunkSize must be >= DEFAULT_CHUNK_SIZE"
+        );
+        ensure!(
+            T::AnchorBlockTimeMillis::get() > 0,
+            "AnchorBlockTimeMillis must be non-zero"
+        );
         Ok(())
     }
 

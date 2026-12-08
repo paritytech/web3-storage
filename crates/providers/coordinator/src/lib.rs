@@ -66,15 +66,14 @@ pub(crate) enum Error {
 async fn with_timeout<T>(
     what: &'static str,
     budget: Duration,
-    fut: impl Future<Output = Result<T, Error>>,
+    fut: impl Future<Output = T>,
 ) -> Result<T, Error> {
-    match tokio::time::timeout(budget, fut).await {
-        Ok(result) => result,
-        Err(_) => Err(Error::Timeout {
+    tokio::time::timeout(budget, fut)
+        .await
+        .map_err(|_| Error::Timeout {
             what,
             secs: budget.as_secs(),
-        }),
-    }
+        })
 }
 
 // ── ChainStateCoordinator ─────────────────────────────────────────────────────
@@ -168,11 +167,10 @@ impl ChainStateCoordinator {
         /// block gets the same budget as every other.
         const STALL_TIMEOUT: Duration = Duration::from_secs(60);
         /// Budget for one read of the chain state, on connect or after a
-        /// runtime upgrade: ordinary RPC round-trips on
-        /// an already-synced connection, but on the light client they have no
-        /// timeout of their own and a wedged backend would otherwise hang the
-        /// reconnect loop forever.
-        const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(60);
+        /// runtime upgrade, and for one provider record refresh. On the light
+        /// client these reads have no timeout of their own, and a wedged
+        /// backend would otherwise hang the reconnect loop forever.
+        const STATE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
         let ChainConnection { mut blocks, client } = connection;
         let chain = client.as_ref();
@@ -184,7 +182,7 @@ impl ChainStateCoordinator {
         // missed, so the other coordinators re-scan chain state.
         with_timeout(
             "Chain bootstrap",
-            BOOTSTRAP_TIMEOUT,
+            STATE_READ_TIMEOUT,
             self.read_chain_state(chain),
         )
         .await?;
@@ -255,7 +253,7 @@ impl ChainStateCoordinator {
                 );
                 with_timeout(
                     "Chain state read",
-                    BOOTSTRAP_TIMEOUT,
+                    STATE_READ_TIMEOUT,
                     self.read_chain_state(chain),
                 )
                 .await?;
@@ -267,7 +265,12 @@ impl ChainStateCoordinator {
                      {}, refreshing state",
                     block.number
                 );
-                refresh_provider_state(chain, &self.chain_state, &self.provider_account).await;
+                with_timeout(
+                    "Provider refresh",
+                    STATE_READ_TIMEOUT,
+                    refresh_provider_state(chain, &self.chain_state, &self.provider_account),
+                )
+                .await?;
             }
             read_again = runtime_upgraded;
         }
@@ -277,9 +280,8 @@ impl ChainStateCoordinator {
 
     /// Read the pallet constants and the provider's registration, then tell
     /// the other coordinators to reconcile with a
-    /// [`BlockEvent::Resubscribed`]. Never `Err`; the `Result` is for
-    /// [`with_timeout`].
-    async fn read_chain_state(&self, chain: &dyn ChainStateChainClient) -> Result<(), Error> {
+    /// [`BlockEvent::Resubscribed`].
+    async fn read_chain_state(&self, chain: &dyn ChainStateChainClient) {
         sync_constants(chain, &self.chain_state).await;
         refresh_provider_state(chain, &self.chain_state, &self.provider_account).await;
         let _ = self.events_tx.send(BlockEvent::Resubscribed {
@@ -288,7 +290,6 @@ impl ChainStateCoordinator {
                 .current_anchor_block
                 .load(std::sync::atomic::Ordering::Relaxed),
         });
-        Ok(())
     }
 }
 
@@ -461,7 +462,7 @@ mod tests {
         let err = with_timeout(
             "Chain bootstrap",
             Duration::from_secs(5),
-            std::future::pending::<Result<(), Error>>(),
+            std::future::pending::<()>(),
         )
         .await
         .expect_err("a never-ready future must hit the budget");
@@ -473,21 +474,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn with_timeout_passes_results_through() {
-        let ok = with_timeout("op", Duration::from_secs(1), async { Ok::<_, Error>(7) })
+    async fn with_timeout_passes_the_value_through() {
+        let value = with_timeout("op", Duration::from_secs(1), async { 7 })
             .await
             .expect("value passes through");
-        assert_eq!(ok, 7);
-
-        let err = with_timeout("op", Duration::from_secs(1), async {
-            Err::<(), _>(ChainClientError::query("op", "inner failure").into())
-        })
-        .await
-        .expect_err("inner error passes through");
-        assert!(
-            err.to_string().contains("inner failure"),
-            "unexpected error: {err}"
-        );
+        assert_eq!(value, 7);
     }
 
     // ── mock chain follower ────────────────────────────────────────────────

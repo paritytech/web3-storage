@@ -33,7 +33,7 @@ export interface ProviderInfo {
   account: string
   stake: bigint
   capacity: bigint
-  usedCapacity: bigint
+  committedBytes: bigint
   bucketCount: number
   registeredAt: number
   multiaddr?: string
@@ -206,7 +206,7 @@ const pendingChallenges$ = challenges$.pipe(
 const capacityUsage$ = providerInfo$.pipe(
   map((info) => {
     if (!info || info.capacity === 0n) return 0
-    return Number((info.usedCapacity * 100n) / info.capacity)
+    return Number((info.committedBytes * 100n) / info.capacity)
   })
 )
 
@@ -308,22 +308,6 @@ export async function loadProviderData(
       } catch (e) {
         console.warn('Failed to load bucket details:', e)
       }
-    }
-
-    // Fetch real storage usage from provider node /stats endpoint
-    try {
-      const providerHttp = getProviderHttp()
-      const statsRes = await fetch(`${providerHttp}/stats`)
-      if (statsRes.ok) {
-        const stats = await statsRes.json()
-        if (providerData) {
-          const info = convertProviderInfo(address, providerData.info)
-          info.usedCapacity = BigInt(stats.total_bytes || 0)
-          providerInfo$.next(info)
-        }
-      }
-    } catch {
-      // Provider node may not be reachable — ignore
     }
 
     // Calculate earnings from agreements
@@ -588,7 +572,7 @@ function convertProviderInfo(address: string, chain: OnChainProviderInfo): Provi
     account: address,
     stake: chain.stake,
     capacity: chain.capacity ?? 0n,
-    usedCapacity: chain.usedCapacity ?? 0n,
+    committedBytes: chain.committedBytes ?? 0n,
     bucketCount: chain.activeBuckets,
     registeredAt: chain.registeredAt,
     multiaddr: chain.multiaddr,

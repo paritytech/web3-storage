@@ -537,20 +537,23 @@ mod benchmarks {
     }
 
     /// Worst case: a bucket with `MaxMembers` members, each with a deposit
-    /// to release and a reverse-index entry to clear.
+    /// to release and a reverse-index entry to clear. Each member is added by
+    /// the previous one, so every deposit is held on a different account.
     #[benchmark]
     fn delete_bucket(m: Linear<1, { T::MaxMembers::get() }>) {
         let admin = funded_account::<T>("admin", 0);
         let bucket_id = setup_bucket::<T>(&admin);
+        let mut depositor = admin.clone();
         for i in 1..m {
             let member = funded_account::<T>("member", i);
             Pallet::<T>::set_member_internal(
-                &admin,
+                &depositor,
                 bucket_id,
-                member,
-                storage_primitives::Role::Reader,
+                member.clone(),
+                storage_primitives::Role::Admin,
             )
             .expect("benchmark admin cannot add a member");
+            depositor = member;
         }
 
         #[extrinsic_call]

@@ -111,16 +111,7 @@ pub mod pallet {
     #[pallet::hooks]
     impl<T: Config> Hooks<SystemBlockNumberFor<T>> for Pallet<T> {
         fn integrity_test() {
-            assert!(
-                T::MaxChunkSize::get() >= storage_primitives::DEFAULT_CHUNK_SIZE,
-                "MaxChunkSize must be at least DEFAULT_CHUNK_SIZE, the chunk size \
-                of leaf version 1, so every chunk of an accepted leaf fits a response"
-            );
-            assert!(
-                T::AnchorBlockTimeMillis::get() > 0,
-                "AnchorBlockTimeMillis must be non-zero; off-chain consumers \
-                convert anchor-denominated durations to wall-clock time with it"
-            );
+            frame_support::assert_ok!(Self::check_config());
         }
 
         #[cfg(feature = "try-runtime")]
