@@ -20,7 +20,7 @@ import {
 } from '@/lib/chain-client'
 import { configureFormat } from '@web3-storage/format'
 import { loadSelectedNetwork } from '@web3-storage/network-config'
-import { updateSs58Prefix } from '@/state/wallet.state'
+import { setSs58Prefix } from '@web3-storage/sdk'
 
 // Types
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error'
@@ -38,12 +38,14 @@ const chainInfo$ = new BehaviorSubject<ChainInfo | null>(null)
 const initialNetwork = loadSelectedNetwork()
 const endpoint$ = new BehaviorSubject<string>(initialNetwork.config.parachainWs)
 const connectionError$ = new BehaviorSubject<string | undefined>(undefined)
+const ss58Prefix$ = new BehaviorSubject<number | undefined>(undefined)
 
 // Block subscription cleanup
 let blockUnsubscribe: (() => void) | null = null
 
 // React hooks
 export const [useConnectionStatus] = bind(connectionStatus$, 'disconnected')
+export const connectionStatus$$ = connectionStatus$.asObservable()
 export const [useBlockNumber] = bind(blockNumber$, 0)
 /**
  * The pallet's anchor block — use this (never `useBlockNumber`) for anything
@@ -54,6 +56,7 @@ export const [useAnchorBlock] = bind(anchorBlock$.pipe(map((n) => n ?? 0)), 0)
 export const [useChainInfo] = bind(chainInfo$, null)
 export const [useEndpoint] = bind(endpoint$, initialNetwork.config.parachainWs)
 export const [useConnectionError] = bind(connectionError$, undefined)
+export const [useSs58Prefix] = bind(ss58Prefix$, undefined)
 
 export const [useIsConnected] = bind(
   connectionStatus$.pipe(map((status) => status === 'connected')),
@@ -90,7 +93,8 @@ export async function connect(wsEndpoint?: string): Promise<void> {
     // formatting, the SS58 prefix, minProviderStake, and the chain identity.
     const chainProps = await getChainProperties()
     configureFormat(chainProps)
-    await updateSs58Prefix(chainProps.ss58Prefix)
+    setSs58Prefix(chainProps.ss58Prefix)
+    ss58Prefix$.next(chainProps.ss58Prefix)
 
     // Store minProviderStake for the Registration page
     ;(globalThis as any).__minProviderStake = chainProps.minProviderStake

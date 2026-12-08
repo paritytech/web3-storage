@@ -29,8 +29,7 @@ const PROVIDER_URL = process.env.PROVIDER_URL ?? "http://127.0.0.1:3333";
 const test = makeLocalPageFixture({
   localStorage: {
     "web3-storage-selected-network": "local",
-    "provider-dashboard-wallet-mode": "dev",
-    "provider-dashboard-wallet-account": Alice.address,
+    "provider-dashboard.wallet.dev-account": "Alice",
   },
 });
 

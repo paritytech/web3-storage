@@ -20,9 +20,9 @@ test.describe.configure({ mode: "serial" });
 test.setTimeout(180_000);
 
 async function switchToAccount(page: import("@playwright/test").Page, name: string) {
-  await page.getByTestId("provider-account-button").click();
-  await page.getByTestId(`provider-account-select-${name} (Dev)`).click();
-  await expect(page.getByTestId("provider-account-name")).toContainText(name, {
+  await page.getByTestId("wallet-button").click();
+  await page.getByTestId(`wallet-dev-account-${name.toLowerCase()}`).click();
+  await expect(page.getByTestId("wallet-account-name")).toContainText(name, {
     timeout: 30_000,
   });
 }

@@ -527,6 +527,9 @@ importers:
       '@web3-storage/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      '@web3-storage/wallet':
+        specifier: workspace:*
+        version: link:../shared/wallet
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1

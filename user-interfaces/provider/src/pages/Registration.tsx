@@ -34,12 +34,10 @@ import {
   useSelectedAccount,
   useSelectedBalance,
   useIsSelectedRegistered,
-  useWalletStatus,
-  refreshExtensions,
-  connectExtension,
   markAsRegistered,
 } from '@/state/wallet.state'
 import { useIsConnected, connect as connectChain } from '@/state/chain.state'
+import { useWalletMenu } from '@web3-storage/wallet'
 import {
   useProviderInfo,
   useProviderSettings,
@@ -92,7 +90,7 @@ export function Registration() {
   const selectedAccount = useSelectedAccount()
   const balance = useSelectedBalance()
   const isRegistered = useIsSelectedRegistered()
-  const walletStatus = useWalletStatus()
+  const walletMenu = useWalletMenu()
   const isChainConnected = useIsConnected()
 
   // Wizard state
@@ -158,15 +156,7 @@ export function Registration() {
         await connectChain()
       }
 
-      // Refresh and connect to wallet extension
-      const available = refreshExtensions()
-      if (available.length === 0) {
-        setError('No wallet extensions found. Please install Polkadot.js, Talisman, or SubWallet.')
-        return
-      }
-
-      // Connect to first available extension (or could show picker)
-      await connectExtension(available[0])
+      walletMenu.open()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Connection failed')
     }
@@ -297,19 +287,9 @@ export function Registration() {
               className="w-full"
               size="lg"
               onClick={handleConnect}
-              disabled={walletStatus === 'connecting'}
             >
-              {walletStatus === 'connecting' ? (
-                <>
-                  <Spinner size="sm" className="mr-2" />
-                  Connecting...
-                </>
-              ) : (
-                <>
-                  Connect Wallet
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </>
-              )}
+              Connect Wallet
+              <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           </CardContent>
         </Card>
