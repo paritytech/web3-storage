@@ -1120,8 +1120,7 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // `verify_signature` looks up the signer (admin) in `Providers`, so admin
-        // must have a provider record with a valid sr25519 public key.
+        // Worst case: the admin's account key fails, then its provider key verifies.
         let _ = Pallet::<T>::register_provider(
             RawOrigin::Signed(admin.clone()).into(),
             b"/ip4/127.0.0.1/tcp/3001".to_vec().try_into().unwrap(),
