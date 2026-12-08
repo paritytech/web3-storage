@@ -340,7 +340,7 @@ pub(crate) struct MembershipCache {
     /// The lock holds the time of the bucket's last failed fetch, so a lookup
     /// that waited during that fetch reuses the failure. An entry exists only
     /// while a lookup holds or waits for it.
-    fetch_locks: Mutex<HashMap<BucketId, Arc<FetchLock>>>,
+    fetch_locks: Mutex<HashMap<BucketId, FetchEntry>>,
     /// How long an entry is served before the chain is rechecked. Also bounds
     /// an empty entry's residency - see [`MembershipExpiry`].
     ttl: Duration,
@@ -355,48 +355,46 @@ pub(crate) struct MembershipCache {
     invalidations: Box<dyn MembershipInvalidations>,
 }
 
-/// One bucket's entry in [`MembershipCache::fetch_locks`].
+/// The time of the bucket's last failed fetch, behind the bucket's fetch lock.
 type FetchLock = tokio::sync::Mutex<Option<Instant>>;
+
+/// One bucket's entry in [`MembershipCache::fetch_locks`].
+#[derive(Default)]
+struct FetchEntry {
+    lock: Arc<FetchLock>,
+    /// Lookups that hold or wait for `lock`. The entry is removed at zero.
+    users: usize,
+}
 
 /// A lookup's reference to its bucket's [`FetchLock`]. Dropping the last one
 /// removes the bucket's entry from the map.
 struct FetchSlot<'a> {
-    locks: &'a Mutex<HashMap<BucketId, Arc<FetchLock>>>,
+    locks: &'a Mutex<HashMap<BucketId, FetchEntry>>,
     bucket_id: BucketId,
-    lock: Option<Arc<FetchLock>>,
+    lock: Arc<FetchLock>,
 }
 
 impl<'a> FetchSlot<'a> {
-    fn new(locks: &'a Mutex<HashMap<BucketId, Arc<FetchLock>>>, bucket_id: BucketId) -> Self {
-        let lock = locks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(bucket_id)
-            .or_default()
-            .clone();
+    fn new(locks: &'a Mutex<HashMap<BucketId, FetchEntry>>, bucket_id: BucketId) -> Self {
+        let mut map = locks.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = map.entry(bucket_id).or_default();
+        entry.users += 1;
         Self {
             locks,
             bucket_id,
-            lock: Some(lock),
+            lock: entry.lock.clone(),
         }
-    }
-
-    fn lock(&self) -> &FetchLock {
-        self.lock.as_ref().expect("set until drop")
     }
 }
 
 impl Drop for FetchSlot<'_> {
     fn drop(&mut self) {
-        // Release this reference under the map lock, so a concurrent
-        // `FetchSlot::new` either sees the entry removed or keeps it alive.
-        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
-        self.lock = None;
-        if locks
-            .get(&self.bucket_id)
-            .is_some_and(|lock| Arc::strong_count(lock) == 1)
-        {
-            locks.remove(&self.bucket_id);
+        let mut map = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = map.get_mut(&self.bucket_id) {
+            entry.users -= 1;
+            if entry.users == 0 {
+                map.remove(&self.bucket_id);
+            }
         }
     }
 }
@@ -518,8 +516,10 @@ impl MembershipCache {
         }
         let slot = FetchSlot::new(&self.fetch_locks, bucket_id);
         let waiting_since = Instant::now();
-        let mut failed_at = slot.lock().lock().await;
-        // A lookup that held the lock may have resolved the bucket.
+        let mut failed_at = slot.lock.lock().await;
+        // A lookup that held the lock may have resolved the bucket. If any
+        // invalidation landed during that fetch, the fetch did not cache its
+        // result, so the next waiting lookup misses here and fetches again.
         self.drain_invalidations().await;
         if let Some(entry) = self.fresh_entry(bucket_id).await {
             return Ok(entry);
