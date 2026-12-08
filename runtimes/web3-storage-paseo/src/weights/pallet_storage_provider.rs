@@ -19,7 +19,7 @@
 //! THIS FILE WAS AUTO-GENERATED USING THE SUBSTRATE BENCHMARK CLI VERSION 65.0.0
 //! DATE: 2026-12-08, STEPS: `50`, REPEAT: `20`, LOW RANGE: `[]`, HIGH RANGE: `[]`
 //! WORST CASE MAP SIZE: `1000000`
-//! HOSTNAME: `a0f6c5abeb01`, CPU: `Intel(R) Xeon(R) CPU @ 2.60GHz`
+//! HOSTNAME: `ce74ae9b1d06`, CPU: `Intel(R) Xeon(R) CPU @ 2.60GHz`
 //! WASM-EXECUTION: `Compiled`, CHAIN: `None`, DB CACHE: 1024
 
 // Executed Command:
@@ -70,8 +70,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `276`
 		//  Estimated: `3869`
-		// Minimum execution time: 95_523_000 picoseconds.
-		Weight::from_parts(103_137_000, 0)
+		// Minimum execution time: 93_988_000 picoseconds.
+		Weight::from_parts(98_364_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
 			.saturating_add(T::DbWeight::get().reads(8))
 			.saturating_add(T::DbWeight::get().writes(3))
@@ -88,8 +88,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `428`
 		//  Estimated: `3893`
-		// Minimum execution time: 18_469_000 picoseconds.
-		Weight::from_parts(19_856_000, 0)
+		// Minimum execution time: 18_166_000 picoseconds.
+		Weight::from_parts(19_842_000, 0)
 			.saturating_add(Weight::from_parts(0, 3893))
 			.saturating_add(T::DbWeight::get().reads(4))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -108,8 +108,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `616`
 		//  Estimated: `3869`
-		// Minimum execution time: 88_737_000 picoseconds.
-		Weight::from_parts(95_210_000, 0)
+		// Minimum execution time: 87_352_000 picoseconds.
+		Weight::from_parts(92_304_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
 			.saturating_add(T::DbWeight::get().reads(5))
 			.saturating_add(T::DbWeight::get().writes(3))
@@ -120,8 +120,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `372`
 		//  Estimated: `3869`
-		// Minimum execution time: 12_715_000 picoseconds.
-		Weight::from_parts(13_634_000, 0)
+		// Minimum execution time: 12_642_000 picoseconds.
+		Weight::from_parts(13_718_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
 			.saturating_add(T::DbWeight::get().reads(1))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -134,8 +134,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `368`
 		//  Estimated: `3869`
-		// Minimum execution time: 13_486_000 picoseconds.
-		Weight::from_parts(14_370_000, 0)
+		// Minimum execution time: 13_435_000 picoseconds.
+		Weight::from_parts(14_426_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
 			.saturating_add(T::DbWeight::get().reads(2))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -150,8 +150,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `583`
 		//  Estimated: `3869`
-		// Minimum execution time: 58_402_000 picoseconds.
-		Weight::from_parts(61_321_000, 0)
+		// Minimum execution time: 57_407_000 picoseconds.
+		Weight::from_parts(60_450_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
 			.saturating_add(T::DbWeight::get().reads(3))
 			.saturating_add(T::DbWeight::get().writes(3))
@@ -168,8 +168,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `443`
 		//  Estimated: `3869`
-		// Minimum execution time: 22_179_000 picoseconds.
-		Weight::from_parts(23_492_000, 0)
+		// Minimum execution time: 23_356_000 picoseconds.
+		Weight::from_parts(24_730_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
 			.saturating_add(T::DbWeight::get().reads(4))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -180,8 +180,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `368`
 		//  Estimated: `3869`
-		// Minimum execution time: 13_425_000 picoseconds.
-		Weight::from_parts(14_350_000, 0)
+		// Minimum execution time: 13_199_000 picoseconds.
+		Weight::from_parts(14_135_000, 0)
 			.saturating_add(Weight::from_parts(0, 3869))
 			.saturating_add(T::DbWeight::get().reads(1))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -192,8 +192,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `753`
 		//  Estimated: `4218`
-		// Minimum execution time: 12_965_000 picoseconds.
-		Weight::from_parts(13_871_000, 0)
+		// Minimum execution time: 13_309_000 picoseconds.
+		Weight::from_parts(14_472_000, 0)
 			.saturating_add(Weight::from_parts(0, 4218))
 			.saturating_add(T::DbWeight::get().reads(1))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -204,8 +204,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `622`
 		//  Estimated: `4087`
-		// Minimum execution time: 14_358_000 picoseconds.
-		Weight::from_parts(15_348_000, 0)
+		// Minimum execution time: 14_059_000 picoseconds.
+		Weight::from_parts(15_023_000, 0)
 			.saturating_add(Weight::from_parts(0, 4087))
 			.saturating_add(T::DbWeight::get().reads(1))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -216,8 +216,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `807`
 		//  Estimated: `4272`
-		// Minimum execution time: 17_234_000 picoseconds.
-		Weight::from_parts(19_222_000, 0)
+		// Minimum execution time: 16_990_000 picoseconds.
+		Weight::from_parts(18_940_000, 0)
 			.saturating_add(Weight::from_parts(0, 4272))
 			.saturating_add(T::DbWeight::get().reads(1))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -238,8 +238,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `896`
 		//  Estimated: `11515`
-		// Minimum execution time: 69_460_000 picoseconds.
-		Weight::from_parts(73_505_000, 0)
+		// Minimum execution time: 69_266_000 picoseconds.
+		Weight::from_parts(72_169_000, 0)
 			.saturating_add(Weight::from_parts(0, 11515))
 			.saturating_add(T::DbWeight::get().reads(6))
 			.saturating_add(T::DbWeight::get().writes(4))
@@ -256,8 +256,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `1039`
 		//  Estimated: `11515`
-		// Minimum execution time: 64_115_000 picoseconds.
-		Weight::from_parts(68_069_000, 0)
+		// Minimum execution time: 63_957_000 picoseconds.
+		Weight::from_parts(66_942_000, 0)
 			.saturating_add(Weight::from_parts(0, 11515))
 			.saturating_add(T::DbWeight::get().reads(4))
 			.saturating_add(T::DbWeight::get().writes(4))
@@ -278,8 +278,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `1449`
 		//  Estimated: `4914`
-		// Minimum execution time: 110_730_000 picoseconds.
-		Weight::from_parts(116_386_000, 0)
+		// Minimum execution time: 115_949_000 picoseconds.
+		Weight::from_parts(121_752_000, 0)
 			.saturating_add(Weight::from_parts(0, 4914))
 			.saturating_add(T::DbWeight::get().reads(6))
 			.saturating_add(T::DbWeight::get().writes(5))
@@ -302,8 +302,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `318`
 		//  Estimated: `11515`
-		// Minimum execution time: 97_759_000 picoseconds.
-		Weight::from_parts(103_603_000, 0)
+		// Minimum execution time: 97_617_000 picoseconds.
+		Weight::from_parts(102_359_000, 0)
 			.saturating_add(Weight::from_parts(0, 11515))
 			.saturating_add(T::DbWeight::get().reads(6))
 			.saturating_add(T::DbWeight::get().writes(5))
@@ -325,11 +325,11 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `275 + m * (299 ±0)`
 		//  Estimated: `3812 + m * (10525 ±0)`
-		// Minimum execution time: 108_637_000 picoseconds.
-		Weight::from_parts(45_040_338, 0)
+		// Minimum execution time: 102_599_000 picoseconds.
+		Weight::from_parts(55_147_417, 0)
 			.saturating_add(Weight::from_parts(0, 3812))
-			// Standard Error: 118_777
-			.saturating_add(Weight::from_parts(43_985_430, 0).saturating_mul(m.into()))
+			// Standard Error: 48_973
+			.saturating_add(Weight::from_parts(43_464_732, 0).saturating_mul(m.into()))
 			.saturating_add(T::DbWeight::get().reads(1))
 			.saturating_add(T::DbWeight::get().reads((3_u64).saturating_mul(m.into())))
 			.saturating_add(T::DbWeight::get().writes(4))
@@ -368,8 +368,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `603`
 		//  Estimated: `11515`
-		// Minimum execution time: 237_812_000 picoseconds.
-		Weight::from_parts(252_399_000, 0)
+		// Minimum execution time: 236_097_000 picoseconds.
+		Weight::from_parts(248_515_000, 0)
 			.saturating_add(Weight::from_parts(0, 11515))
 			.saturating_add(T::DbWeight::get().reads(12))
 			.saturating_add(T::DbWeight::get().writes(8))
@@ -402,8 +402,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `1579`
 		//  Estimated: `5044`
-		// Minimum execution time: 179_510_000 picoseconds.
-		Weight::from_parts(188_359_000, 0)
+		// Minimum execution time: 179_588_000 picoseconds.
+		Weight::from_parts(185_759_000, 0)
 			.saturating_add(Weight::from_parts(0, 5044))
 			.saturating_add(T::DbWeight::get().reads(12))
 			.saturating_add(T::DbWeight::get().writes(6))
@@ -436,8 +436,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `972`
 		//  Estimated: `4437`
-		// Minimum execution time: 170_327_000 picoseconds.
-		Weight::from_parts(176_813_000, 0)
+		// Minimum execution time: 168_349_000 picoseconds.
+		Weight::from_parts(173_659_000, 0)
 			.saturating_add(Weight::from_parts(0, 4437))
 			.saturating_add(T::DbWeight::get().reads(12))
 			.saturating_add(T::DbWeight::get().writes(5))
@@ -460,8 +460,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `877`
 		//  Estimated: `4342`
-		// Minimum execution time: 72_327_000 picoseconds.
-		Weight::from_parts(76_654_000, 0)
+		// Minimum execution time: 74_610_000 picoseconds.
+		Weight::from_parts(79_473_000, 0)
 			.saturating_add(Weight::from_parts(0, 4342))
 			.saturating_add(T::DbWeight::get().reads(7))
 			.saturating_add(T::DbWeight::get().writes(4))
@@ -476,8 +476,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `764`
 		//  Estimated: `6362`
-		// Minimum execution time: 73_546_000 picoseconds.
-		Weight::from_parts(76_919_000, 0)
+		// Minimum execution time: 76_760_000 picoseconds.
+		Weight::from_parts(80_477_000, 0)
 			.saturating_add(Weight::from_parts(0, 6362))
 			.saturating_add(T::DbWeight::get().reads(5))
 			.saturating_add(T::DbWeight::get().writes(5))
@@ -496,8 +496,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `1112`
 		//  Estimated: `8799`
-		// Minimum execution time: 111_476_000 picoseconds.
-		Weight::from_parts(117_779_000, 0)
+		// Minimum execution time: 116_787_000 picoseconds.
+		Weight::from_parts(121_966_000, 0)
 			.saturating_add(Weight::from_parts(0, 8799))
 			.saturating_add(T::DbWeight::get().reads(7))
 			.saturating_add(T::DbWeight::get().writes(6))
@@ -523,11 +523,11 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `1552 + a * (103 ±0)`
 		//  Estimated: `6196 + a * (2603 ±0)`
-		// Minimum execution time: 118_842_000 picoseconds.
-		Weight::from_parts(126_457_506, 0)
+		// Minimum execution time: 126_380_000 picoseconds.
+		Weight::from_parts(131_491_869, 0)
 			.saturating_add(Weight::from_parts(0, 6196))
-			// Standard Error: 698_572
-			.saturating_add(Weight::from_parts(33_784_793, 0).saturating_mul(a.into()))
+			// Standard Error: 485_254
+			.saturating_add(Weight::from_parts(38_649_830, 0).saturating_mul(a.into()))
 			.saturating_add(T::DbWeight::get().reads(9))
 			.saturating_add(T::DbWeight::get().reads((1_u64).saturating_mul(a.into())))
 			.saturating_add(T::DbWeight::get().writes(6))
@@ -554,8 +554,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `1581`
 		//  Estimated: `6196`
-		// Minimum execution time: 119_041_000 picoseconds.
-		Weight::from_parts(126_877_000, 0)
+		// Minimum execution time: 126_065_000 picoseconds.
+		Weight::from_parts(129_554_000, 0)
 			.saturating_add(Weight::from_parts(0, 6196))
 			.saturating_add(T::DbWeight::get().reads(9))
 			.saturating_add(T::DbWeight::get().writes(6))
@@ -572,8 +572,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `2181`
 		//  Estimated: `15385`
-		// Minimum execution time: 260_819_000 picoseconds.
-		Weight::from_parts(267_508_000, 0)
+		// Minimum execution time: 279_807_000 picoseconds.
+		Weight::from_parts(285_769_000, 0)
 			.saturating_add(Weight::from_parts(0, 15385))
 			.saturating_add(T::DbWeight::get().reads(8))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -586,8 +586,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `2235`
 		//  Estimated: `15385`
-		// Minimum execution time: 257_485_000 picoseconds.
-		Weight::from_parts(260_900_000, 0)
+		// Minimum execution time: 259_044_000 picoseconds.
+		Weight::from_parts(264_332_000, 0)
 			.saturating_add(Weight::from_parts(0, 15385))
 			.saturating_add(T::DbWeight::get().reads(6))
 			.saturating_add(T::DbWeight::get().writes(1))
@@ -617,13 +617,13 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallengesByBucket` (`max_values`: None, `max_size`: Some(76), added: 2551, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::Challenges` (r:0 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	fn challenge_checkpoint() -> Weight {
 		// Proof Size summary in bytes:
 		//  Measured:  `1289`
 		//  Estimated: `4754`
-		// Minimum execution time: 90_455_000 picoseconds.
-		Weight::from_parts(100_504_000, 0)
+		// Minimum execution time: 91_903_000 picoseconds.
+		Weight::from_parts(99_063_000, 0)
 			.saturating_add(Weight::from_parts(0, 4754))
 			.saturating_add(T::DbWeight::get().reads(12))
 			.saturating_add(T::DbWeight::get().writes(6))
@@ -655,14 +655,14 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallengesByBucket` (`max_values`: None, `max_size`: Some(76), added: 2551, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::Challenges` (r:0 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	fn challenge_off_chain() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `1488`
-		//  Estimated: `4953`
-		// Minimum execution time: 140_384_000 picoseconds.
-		Weight::from_parts(146_424_000, 0)
-			.saturating_add(Weight::from_parts(0, 4953))
+		//  Measured:  `1542`
+		//  Estimated: `5007`
+		// Minimum execution time: 137_977_000 picoseconds.
+		Weight::from_parts(142_518_000, 0)
+			.saturating_add(Weight::from_parts(0, 5007))
 			.saturating_add(T::DbWeight::get().reads(13))
 			.saturating_add(T::DbWeight::get().writes(6))
 	}
@@ -691,19 +691,19 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallengesByBucket` (`max_values`: None, `max_size`: Some(76), added: 2551, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::Challenges` (r:0 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	fn challenge_replica() -> Weight {
 		// Proof Size summary in bytes:
 		//  Measured:  `1417`
 		//  Estimated: `4882`
-		// Minimum execution time: 91_034_000 picoseconds.
-		Weight::from_parts(100_917_000, 0)
+		// Minimum execution time: 93_594_000 picoseconds.
+		Weight::from_parts(101_092_000, 0)
 			.saturating_add(Weight::from_parts(0, 4882))
 			.saturating_add(T::DbWeight::get().reads(12))
 			.saturating_add(T::DbWeight::get().writes(6))
 	}
 	/// Storage: `StorageProvider::Challenges` (r:1 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallenges` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallenges` (`max_values`: None, `max_size`: Some(52), added: 2527, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
@@ -722,16 +722,16 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `StorageProvider::Providers` (`max_values`: None, `max_size`: Some(404), added: 2879, mode: `MaxEncodedLen`)
 	fn respond_to_challenge_proof() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `1569`
+		//  Measured:  `1570`
 		//  Estimated: `6196`
-		// Minimum execution time: 629_992_000 picoseconds.
-		Weight::from_parts(647_408_000, 0)
+		// Minimum execution time: 634_801_000 picoseconds.
+		Weight::from_parts(651_777_000, 0)
 			.saturating_add(Weight::from_parts(0, 6196))
 			.saturating_add(T::DbWeight::get().reads(10))
 			.saturating_add(T::DbWeight::get().writes(6))
 	}
 	/// Storage: `StorageProvider::Challenges` (r:1 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallenges` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallenges` (`max_values`: None, `max_size`: Some(52), added: 2527, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
@@ -750,16 +750,16 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `StorageProvider::Providers` (`max_values`: None, `max_size`: Some(404), added: 2879, mode: `MaxEncodedLen`)
 	fn respond_to_challenge_chunk_out_of_range() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `1569`
+		//  Measured:  `1570`
 		//  Estimated: `6196`
-		// Minimum execution time: 115_153_000 picoseconds.
-		Weight::from_parts(120_469_000, 0)
+		// Minimum execution time: 120_377_000 picoseconds.
+		Weight::from_parts(125_532_000, 0)
 			.saturating_add(Weight::from_parts(0, 6196))
 			.saturating_add(T::DbWeight::get().reads(10))
 			.saturating_add(T::DbWeight::get().writes(6))
 	}
 	/// Storage: `StorageProvider::Challenges` (r:1 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallenges` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallenges` (`max_values`: None, `max_size`: Some(52), added: 2527, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
@@ -770,8 +770,6 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `ParachainSystem::LastRelayChainBlockNumber` (`max_values`: Some(1), `max_size`: None, mode: `Measured`)
 	/// Storage: `StorageProvider::Buckets` (r:1 w:0)
 	/// Proof: `StorageProvider::Buckets` (`max_values`: None, `max_size`: None, mode: `Measured`)
-	/// Storage: `StorageProvider::StorageAgreements` (r:1 w:0)
-	/// Proof: `StorageProvider::StorageAgreements` (`max_values`: None, `max_size`: Some(291), added: 2766, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::Providers` (r:2 w:1)
 	/// Proof: `StorageProvider::Providers` (`max_values`: None, `max_size`: Some(404), added: 2879, mode: `MaxEncodedLen`)
 	/// Storage: `Balances::Holds` (r:1 w:1)
@@ -780,16 +778,16 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `System::Account` (`max_values`: None, `max_size`: Some(128), added: 2603, mode: `MaxEncodedLen`)
 	fn respond_to_challenge_deleted() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `2038`
+		//  Measured:  `1845`
 		//  Estimated: `6748`
-		// Minimum execution time: 146_927_000 picoseconds.
-		Weight::from_parts(152_688_000, 0)
+		// Minimum execution time: 140_714_000 picoseconds.
+		Weight::from_parts(145_752_000, 0)
 			.saturating_add(Weight::from_parts(0, 6748))
-			.saturating_add(T::DbWeight::get().reads(12))
+			.saturating_add(T::DbWeight::get().reads(11))
 			.saturating_add(T::DbWeight::get().writes(6))
 	}
 	/// Storage: `StorageProvider::Challenges` (r:1 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallenges` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallenges` (`max_values`: None, `max_size`: Some(52), added: 2527, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
@@ -800,8 +798,6 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `ParachainSystem::LastRelayChainBlockNumber` (`max_values`: Some(1), `max_size`: None, mode: `Measured`)
 	/// Storage: `StorageProvider::Buckets` (r:1 w:0)
 	/// Proof: `StorageProvider::Buckets` (`max_values`: None, `max_size`: None, mode: `Measured`)
-	/// Storage: `StorageProvider::StorageAgreements` (r:1 w:0)
-	/// Proof: `StorageProvider::StorageAgreements` (`max_values`: None, `max_size`: Some(291), added: 2766, mode: `MaxEncodedLen`)
 	/// Storage: `Balances::Holds` (r:1 w:1)
 	/// Proof: `Balances::Holds` (`max_values`: None, `max_size`: Some(211), added: 2686, mode: `MaxEncodedLen`)
 	/// Storage: `System::Account` (r:2 w:1)
@@ -810,16 +806,16 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `StorageProvider::Providers` (`max_values`: None, `max_size`: Some(404), added: 2879, mode: `MaxEncodedLen`)
 	fn respond_to_challenge_superseded() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `1817`
+		//  Measured:  `1624`
 		//  Estimated: `6196`
-		// Minimum execution time: 97_832_000 picoseconds.
-		Weight::from_parts(107_006_000, 0)
+		// Minimum execution time: 91_478_000 picoseconds.
+		Weight::from_parts(99_965_000, 0)
 			.saturating_add(Weight::from_parts(0, 6196))
-			.saturating_add(T::DbWeight::get().reads(11))
+			.saturating_add(T::DbWeight::get().reads(10))
 			.saturating_add(T::DbWeight::get().writes(6))
 	}
 	/// Storage: `StorageProvider::Challenges` (r:1 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallenges` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallenges` (`max_values`: None, `max_size`: Some(52), added: 2527, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
@@ -830,10 +826,10 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `System::Account` (`max_values`: None, `max_size`: Some(128), added: 2603, mode: `MaxEncodedLen`)
 	fn cancel_challenge() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `831`
+		//  Measured:  `832`
 		//  Estimated: `3676`
-		// Minimum execution time: 69_462_000 picoseconds.
-		Weight::from_parts(71_723_000, 0)
+		// Minimum execution time: 72_158_000 picoseconds.
+		Weight::from_parts(74_729_000, 0)
 			.saturating_add(Weight::from_parts(0, 3676))
 			.saturating_add(T::DbWeight::get().reads(5))
 			.saturating_add(T::DbWeight::get().writes(5))
@@ -856,8 +852,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `1718`
 		//  Estimated: `6196`
-		// Minimum execution time: 128_563_000 picoseconds.
-		Weight::from_parts(135_276_000, 0)
+		// Minimum execution time: 127_788_000 picoseconds.
+		Weight::from_parts(131_593_000, 0)
 			.saturating_add(Weight::from_parts(0, 6196))
 			.saturating_add(T::DbWeight::get().reads(8))
 			.saturating_add(T::DbWeight::get().writes(5))
@@ -872,8 +868,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 		// Proof Size summary in bytes:
 		//  Measured:  `803`
 		//  Estimated: `6196`
-		// Minimum execution time: 68_073_000 picoseconds.
-		Weight::from_parts(72_412_000, 0)
+		// Minimum execution time: 66_267_000 picoseconds.
+		Weight::from_parts(71_351_000, 0)
 			.saturating_add(Weight::from_parts(0, 6196))
 			.saturating_add(T::DbWeight::get().reads(4))
 			.saturating_add(T::DbWeight::get().writes(4))
@@ -881,7 +877,7 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Storage: `ParachainSystem::ValidationData` (r:1 w:0)
 	/// Proof: `ParachainSystem::ValidationData` (`max_values`: Some(1), `max_size`: None, mode: `Measured`)
 	/// Storage: `StorageProvider::Challenges` (r:1 w:1)
-	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(187), added: 2662, mode: `MaxEncodedLen`)
+	/// Proof: `StorageProvider::Challenges` (`max_values`: None, `max_size`: Some(188), added: 2663, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallenges` (r:1 w:1)
 	/// Proof: `StorageProvider::PendingChallenges` (`max_values`: None, `max_size`: Some(52), added: 2527, mode: `MaxEncodedLen`)
 	/// Storage: `StorageProvider::PendingChallengesByBucket` (r:1 w:1)
@@ -896,10 +892,10 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Proof: `StorageProvider::NextChallengeIndex` (`max_values`: None, `max_size`: Some(22), added: 2497, mode: `MaxEncodedLen`)
 	fn resolve_expired_challenge() -> Weight {
 		// Proof Size summary in bytes:
-		//  Measured:  `1171`
+		//  Measured:  `1172`
 		//  Estimated: `8799`
-		// Minimum execution time: 113_241_000 picoseconds.
-		Weight::from_parts(117_797_000, 0)
+		// Minimum execution time: 112_416_000 picoseconds.
+		Weight::from_parts(116_721_000, 0)
 			.saturating_add(Weight::from_parts(0, 8799))
 			.saturating_add(T::DbWeight::get().reads(10))
 			.saturating_add(T::DbWeight::get().writes(10))
