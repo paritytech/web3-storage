@@ -119,7 +119,6 @@ export function toWalletAccount(
 ): WalletAccount {
   const [publicKey] = ss58Decode(account.address);
   return {
-    source: "extension",
     address:
       ss58Prefix === undefined
         ? account.address

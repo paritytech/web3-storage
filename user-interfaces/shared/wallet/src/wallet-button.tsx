@@ -15,8 +15,6 @@ function shortAddress(address: string): string {
 export function WalletButton({ theme = "light", placement = "bottom-end", className }: WalletButtonProps) {
   const {
     account,
-    devAccounts,
-    allowCustomSeed,
     extensions,
     extensionAccounts,
     connecting,
@@ -24,11 +22,8 @@ export function WalletButton({ theme = "light", placement = "bottom-end", classN
     setMenuOpen,
     connectExtension,
     selectExtensionAccount,
-    selectDevAccount,
-    selectCustomSeed,
     disconnect,
   } = useWalletContext();
-  const [seed, setSeed] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const run = async (action: () => Promise<void>) => {
@@ -39,12 +34,6 @@ export function WalletButton({ theme = "light", placement = "bottom-end", classN
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-
-  const submitSeed = () =>
-    run(async () => {
-      await selectCustomSeed(seed.trim());
-      setSeed("");
-    });
 
   return (
     <div
@@ -119,51 +108,6 @@ export function WalletButton({ theme = "light", placement = "bottom-end", classN
                 </button>
               ))}
             </div>
-
-            {devAccounts.length > 0 && (
-              <div className="wallet-section">
-                <div className="wallet-section-title">Dev accounts</div>
-                {devAccounts.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    role="menuitem"
-                    className="wallet-item"
-                    data-selected={
-                      account?.source === "dev" && account.name === name
-                    }
-                    data-testid={`wallet-dev-account-${name.toLowerCase()}`}
-                    onClick={() => run(() => selectDevAccount(name))}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {allowCustomSeed && (
-              <div className="wallet-section">
-                <div className="wallet-section-title">Custom seed</div>
-                <div className="wallet-row">
-                  <input
-                    className="wallet-input"
-                    data-testid="wallet-custom-seed"
-                    value={seed}
-                    onChange={(e) => setSeed(e.target.value)}
-                    placeholder="//CustomAccount or mnemonic"
-                  />
-                  <button
-                    type="button"
-                    className="wallet-submit"
-                    data-testid="wallet-custom-submit"
-                    disabled={!seed.trim()}
-                    onClick={submitSeed}
-                  >
-                    Use
-                  </button>
-                </div>
-              </div>
-            )}
 
             {error && (
               <div className="wallet-error" data-testid="wallet-error">

@@ -21,8 +21,6 @@ function AppWithInit() {
     <WalletProvider
       appName="Photos"
       storageKeyPrefix="photos.wallet."
-      devAccounts={['Alice', 'Bob', 'Charlie', 'Dave', 'Eve', 'Ferdie']}
-      allowCustomSeed
       ss58Prefix={ss58Prefix}
       onAccountChange={setActiveAccount}
     >

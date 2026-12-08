@@ -3,7 +3,7 @@
 /**
  * Wallet State - active account, balance and registration status.
  *
- * Account selection (browser extensions and dev accounts) lives in
+ * Account selection (browser extensions) lives in
  * `@web3-storage/wallet`. The wallet provider reports the active account
  * through `setActiveAccount`.
  */

@@ -53,7 +53,7 @@ export default function DrivePage() {
         <EmptyState
           icon={<User className="h-12 w-12" />}
           title="Select an Account"
-          description="Connect a browser wallet or choose a dev account to access your drives."
+          description="Connect a browser wallet to access your drives."
           action={
             <Button data-testid="select-account-empty" onClick={walletMenu.open}>
               <User className="mr-2 h-4 w-4" />

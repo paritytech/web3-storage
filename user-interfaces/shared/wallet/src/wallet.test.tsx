@@ -80,8 +80,6 @@ function Tree({ onAccountChange }: { onAccountChange: (a: WalletAccount | null) 
     <WalletProvider
       appName="Test App"
       storageKeyPrefix="test.wallet."
-      devAccounts={["Alice", "Bob"]}
-      allowCustomSeed
       ss58Prefix={42}
       onAccountChange={onAccountChange}
     >
@@ -156,7 +154,7 @@ describe("WalletProvider", () => {
   it("reports an extension account with a signer", async () => {
     setup(onChange);
     connectPolkadotJs();
-    await waitFor(() => expect(lastCall(onChange)?.source).toBe("extension"));
+    await waitFor(() => expect(lastCall(onChange)).not.toBeNull());
     const account = lastCall(onChange)!;
     expect(account.name).toBe("Extension Alice");
     expect(account.address).toBe(aliceAddress);
@@ -195,27 +193,10 @@ describe("WalletProvider", () => {
     expect(screen.queryByText("Eth")).toBeNull();
   });
 
-  it("switches to a dev account and drops the extension account", async () => {
-    setup(onChange);
-    connectPolkadotJs();
-    await waitFor(() => expect(lastCall(onChange)?.source).toBe("extension"));
-
-    openMenu();
-    fireEvent.click(screen.getByTestId("wallet-dev-account-bob"));
-    await waitFor(() => expect(lastCall(onChange)?.source).toBe("dev"));
-    expect(lastCall(onChange)?.name).toBe("Bob");
-    expect(screen.getByTestId("test-active").textContent).toBe("Bob");
-    expect(extension.unsubscribe).toHaveBeenCalled();
-    expect(localStorage.getItem("test.wallet.extension")).toBeNull();
-
-    openMenu();
-    expect(screen.queryByTestId(`wallet-extension-account-${aliceAddress}`)).toBeNull();
-  });
-
   it("reports null and disconnects the extension on disconnect", async () => {
     setup(onChange);
     connectPolkadotJs();
-    await waitFor(() => expect(lastCall(onChange)?.source).toBe("extension"));
+    await waitFor(() => expect(lastCall(onChange)?.name).toBe("Extension Alice"));
 
     openMenu();
     fireEvent.click(screen.getByTestId("wallet-disconnect"));
@@ -224,29 +205,20 @@ describe("WalletProvider", () => {
     expect(localStorage.getItem("test.wallet.extension")).toBeNull();
   });
 
-  it("reports null on disconnect of a dev account", async () => {
-    setup(onChange);
-    openMenu();
-    fireEvent.click(screen.getByTestId("wallet-dev-account-alice"));
-    await waitFor(() => expect(lastCall(onChange)?.name).toBe("Alice"));
-
-    openMenu();
-    fireEvent.click(screen.getByTestId("wallet-disconnect"));
-    await waitFor(() => expect(lastCall(onChange)).toBeNull());
-    expect(localStorage.getItem("test.wallet.dev-account")).toBeNull();
-  });
-
-  it("restores the dev selection after a reload", async () => {
+  it("ignores a dev account saved by an older version", async () => {
     localStorage.setItem("test.wallet.dev-account", "Bob");
     setup(onChange);
-    await waitFor(() => expect(lastCall(onChange)?.name).toBe("Bob"));
-    expect(lastCall(onChange)?.source).toBe("dev");
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(lastCall(onChange)).toBeNull();
+    expect(screen.getByTestId("wallet-account-name").textContent).toBe("Connect Wallet");
+    expect(screen.getByTestId("test-active").textContent).toBe("none");
   });
 
   it("reconnects the extension and the saved account after a reload", async () => {
     const first = setup(onChange);
     connectPolkadotJs();
-    await waitFor(() => expect(lastCall(onChange)?.source).toBe("extension"));
+    await waitFor(() => expect(lastCall(onChange)?.name).toBe("Extension Alice"));
     openMenu();
     fireEvent.click(screen.getByTestId(`wallet-extension-account-${bobAddress}`));
     await waitFor(() => expect(lastCall(onChange)?.name).toBe("Extension Bob"));
@@ -254,8 +226,7 @@ describe("WalletProvider", () => {
 
     const second = vi.fn<(a: WalletAccount | null) => void>();
     render(<Tree onAccountChange={second} />);
-    await waitFor(() => expect(lastCall(second)?.source).toBe("extension"));
-    expect(lastCall(second)?.name).toBe("Extension Bob");
+    await waitFor(() => expect(lastCall(second)?.name).toBe("Extension Bob"));
   });
 
   it("restores an extension that injects itself after the app mounts", async () => {
@@ -265,10 +236,9 @@ describe("WalletProvider", () => {
     setTimeout(() => {
       extension = installExtension();
     }, 300);
-    await waitFor(() => expect(lastCall(onChange)?.source).toBe("extension"), {
+    await waitFor(() => expect(lastCall(onChange)?.name).toBe("Extension Alice"), {
       timeout: 3000,
     });
-    expect(lastCall(onChange)?.name).toBe("Extension Alice");
   });
 
   it("keeps the saved selection when the extension never appears", async () => {
@@ -310,22 +280,19 @@ describe("WalletProvider", () => {
     expect(lastCall(onChange)).toBeNull();
   });
 
-  it("keeps a dev account chosen while a restore is pending", async () => {
+  it("drops a restore that resolves after the provider unmounts", async () => {
     saveSelection();
     let release: () => void = () => {};
     extension = installExtension({
       enable: () => new Promise<void>((resolve) => (release = resolve)),
     });
-    setup(onChange);
+    const view = setup(onChange);
     await waitFor(() => expect(extension.enable).toHaveBeenCalled());
+    view.unmount();
 
-    openMenu();
-    fireEvent.click(screen.getByTestId("wallet-dev-account-bob"));
-    await waitFor(() => expect(lastCall(onChange)?.name).toBe("Bob"));
     release();
     await waitFor(() => expect(extension.unsubscribe).toHaveBeenCalled());
-    expect(lastCall(onChange)?.name).toBe("Bob");
-    expect(lastCall(onChange)?.source).toBe("dev");
+    expect(lastCall(onChange)).toBeNull();
   });
 
   it("opens the menu from useWalletMenu", async () => {
@@ -340,7 +307,6 @@ describe("WalletProvider", () => {
       <WalletProvider
         appName="Test App"
         storageKeyPrefix="test.wallet."
-        devAccounts={[]}
       >
         <WalletButton theme="dark" />
       </WalletProvider>,

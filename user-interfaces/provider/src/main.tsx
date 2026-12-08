@@ -22,7 +22,6 @@ function AppWithInit() {
     <WalletProvider
       appName="Storage Provider Dashboard"
       storageKeyPrefix="provider-dashboard.wallet."
-      devAccounts={['Alice', 'Bob', 'Charlie', 'Dave', 'Eve', 'Ferdie']}
       ss58Prefix={ss58Prefix}
       onAccountChange={setActiveAccount}
     >

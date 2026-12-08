@@ -12,7 +12,7 @@ State management:
 - All apps use RxJS `BehaviorSubject` + `@react-rxjs/core` `bind()`. State files live in `src/state/*.state.ts`.
 
 All apps share `@web3-storage/network-config` (in `shared/network-config`) for endpoint selection and persistence.
-drive-ui, s3-ui, provider and photos share `@web3-storage/wallet` (in `shared/wallet`), a connect button that connects browser extensions through `polkadot-api/pjs-signer`, offers dev accounts, and returns a PAPI signer.
+drive-ui, s3-ui, provider and photos share `@web3-storage/wallet` (in `shared/wallet`), a connect button that connects browser extensions only, through `polkadot-api/pjs-signer`, and returns a PAPI signer.
 
 ## Local development
 
@@ -65,7 +65,6 @@ just test-ui
 `@web3-storage/wallet` sets the same test ids in every app that uses it:
 - `wallet-button`, `wallet-account-name`, `wallet-address`, `wallet-menu`
 - `wallet-extension-{id}`, `wallet-no-extension`, `wallet-extension-account-{address}`
-- `wallet-dev-account-{alice..ferdie}`, `wallet-custom-seed`, `wallet-custom-submit`
 - `wallet-error`, `wallet-disconnect`
 
 Each of drive-ui, s3-ui and provider has `e2e/integration/wallet-connection.spec.ts`, which connects through the mock extension.
@@ -78,7 +77,7 @@ Examples in use across the UIs:
 
 **drive-ui** (post PR 1):
 - `connect-button`, `connect-dialog`, `connect-endpoint-input`, `connect-submit`
-- `wallet-button`, `wallet-menu`, `wallet-dev-account-alice`, `signer-address`, `balance-display`
+- `wallet-button`, `wallet-menu`, `wallet-extension-account-{address}`, `signer-address`, `balance-display`
 - `block-number` (chain-connection indicator — present in every UI)
 - `drive-list`, `drive-list-item-{id}`, `drive-list-delete-{id}`
 - `new-drive-dialog`, `new-drive-name`, `new-drive-submit`
@@ -91,7 +90,7 @@ Examples in use across the UIs:
 
 **provider**:
 - `nav-{label}` (overview / registration / agreements / buckets / checkpoints / challenges / earnings)
-- `wallet-button`, `wallet-account-name`, `wallet-dev-account-{name}`, `wallet-disconnect`
+- `wallet-button`, `wallet-account-name`, `wallet-extension-account-{address}`, `wallet-disconnect`
 - `registration-stake-input`, `registration-stake-continue`, `registration-multiaddr-input`, `registration-priceperbyte-input`, `registration-maxcapacity-input`, `registration-minduration-input`, `registration-maxduration-input`, `registration-settings-continue`, `registration-submit`, `registration-complete`
 - `settings-multiaddr-input`, `settings-multiaddr-update`, `settings-priceperbyte-input`, `settings-maxcapacity-input`, `settings-update`
 - `provider-info`, `stat-card-{slug}`, `stat-value-{slug}`

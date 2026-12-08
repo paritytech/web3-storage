@@ -15,14 +15,6 @@ import {
   type InjectedExtension,
   type InjectedPolkadotAccount,
 } from "polkadot-api/pjs-signer";
-import type { DevAccountName } from "@web3-storage/sdk";
-
-import {
-  devAccountFromName,
-  devAccountFromSeed,
-  loadDevSelection,
-  saveDevSelection,
-} from "./dev-accounts";
 import {
   extensionLabel,
   findAccount,
@@ -48,8 +40,6 @@ export interface ExtensionOption {
 
 interface WalletContextValue {
   account: WalletAccount | null;
-  devAccounts: readonly DevAccountName[];
-  allowCustomSeed: boolean;
   extensions: ExtensionOption[];
   extensionAccounts: ExtensionAccountOption[];
   connecting: boolean;
@@ -57,8 +47,6 @@ interface WalletContextValue {
   setMenuOpen: (open: boolean) => void;
   connectExtension: (extensionId: string) => Promise<void>;
   selectExtensionAccount: (address: string) => void;
-  selectDevAccount: (name: DevAccountName) => Promise<void>;
-  selectCustomSeed: (seed: string) => Promise<void>;
   disconnect: () => Promise<void>;
 }
 
@@ -78,32 +66,20 @@ function useWalletContext(): WalletContextValue {
   return value;
 }
 
-type DevSelection =
-  | { kind: "named"; name: DevAccountName }
-  | { kind: "seed"; seed: string }
-  | null;
-
 function accountKey(account: WalletAccount | null): string {
   return account
-    ? `${account.source}:${account.address}:${account.name ?? ""}`
+    ? `${account.address}:${account.name ?? ""}`
     : "none";
 }
 
 export function WalletProvider({
   appName,
   storageKeyPrefix,
-  devAccounts,
-  allowCustomSeed = false,
   ss58Prefix,
   onAccountChange,
   children,
 }: WalletProviderProps) {
-  const devStorageKey = `${storageKeyPrefix}dev-account`;
   const extensionStorageKey = `${storageKeyPrefix}extension`;
-  const [devSelection, setDevSelection] = useState<DevSelection>(() => {
-    const name = loadDevSelection(devStorageKey);
-    return name && devAccounts.includes(name) ? { kind: "named", name } : null;
-  });
   const [connection, setConnection] = useState<ExtensionConnection | null>(
     null,
   );
@@ -119,14 +95,6 @@ export function WalletProvider({
   const setMenuOpen = useCallback((open: boolean) => {
     if (open) setInstalled(getInjectedExtensions());
     setMenuOpenState(open);
-  }, []);
-
-  const dropExtension = useCallback(() => {
-    attemptRef.current += 1;
-    connectionRef.current?.extension.disconnect();
-    connectionRef.current = null;
-    setConnection(null);
-    setConnecting(false);
   }, []);
 
   const connectWithAttempt = useCallback(
@@ -159,8 +127,6 @@ export function WalletProvider({
           connectionRef.current = updatedConnection;
           setConnection(updatedConnection);
         });
-        saveDevSelection(devStorageKey, null);
-        setDevSelection(null);
         saveExtensionSelection(extensionStorageKey, {
           extensionId,
           address: next.selectedAddress ?? "",
@@ -172,7 +138,7 @@ export function WalletProvider({
         throw e;
       }
     },
-    [appName, devStorageKey, extensionStorageKey],
+    [appName, extensionStorageKey],
   );
 
   const connectExtension = useCallback(
@@ -211,22 +177,13 @@ export function WalletProvider({
     };
   }, [extensionStorageKey, connectWithAttempt]);
 
-  const extensionAccount = useMemo<WalletAccount | null>(() => {
+  const account = useMemo<WalletAccount | null>(() => {
     if (!connection) return null;
     const selected = findAccount(connection.accounts, connection.selectedAddress);
     return selected
       ? toWalletAccount(selected, connection.extension.name, ss58Prefix)
       : null;
   }, [connection, ss58Prefix]);
-
-  const devAccount = useMemo<WalletAccount | null>(() => {
-    if (!devSelection) return null;
-    return devSelection.kind === "named"
-      ? devAccountFromName(devSelection.name, ss58Prefix)
-      : devAccountFromSeed(devSelection.seed, ss58Prefix);
-  }, [devSelection, ss58Prefix]);
-
-  const account = devAccount ?? extensionAccount;
 
   const onAccountChangeRef = useRef(onAccountChange);
   onAccountChangeRef.current = onAccountChange;
@@ -238,36 +195,15 @@ export function WalletProvider({
     onAccountChangeRef.current?.(account);
   }, [account]);
 
-  const selectDevAccount = useCallback(
-    async (name: DevAccountName) => {
-      dropExtension();
-      saveExtensionSelection(extensionStorageKey, null);
-      saveDevSelection(devStorageKey, name);
-      setDevSelection({ kind: "named", name });
-      setMenuOpenState(false);
-    },
-    [dropExtension, extensionStorageKey, devStorageKey],
-  );
-
-  const selectCustomSeed = useCallback(
-    async (seed: string) => {
-      devAccountFromSeed(seed);
-      dropExtension();
-      saveExtensionSelection(extensionStorageKey, null);
-      saveDevSelection(devStorageKey, null);
-      setDevSelection({ kind: "seed", seed });
-      setMenuOpenState(false);
-    },
-    [dropExtension, extensionStorageKey, devStorageKey],
-  );
-
   const disconnect = useCallback(async () => {
-    dropExtension();
+    attemptRef.current += 1;
+    connectionRef.current?.extension.disconnect();
+    connectionRef.current = null;
+    setConnection(null);
+    setConnecting(false);
     saveExtensionSelection(extensionStorageKey, null);
-    saveDevSelection(devStorageKey, null);
-    setDevSelection(null);
     setMenuOpenState(false);
-  }, [dropExtension, extensionStorageKey, devStorageKey]);
+  }, [extensionStorageKey]);
 
   const selectExtensionAccount = useCallback(
     (address: string) => {
@@ -309,8 +245,6 @@ export function WalletProvider({
   const value = useMemo<WalletContextValue>(
     () => ({
       account,
-      devAccounts,
-      allowCustomSeed,
       extensions,
       extensionAccounts,
       connecting,
@@ -318,14 +252,10 @@ export function WalletProvider({
       setMenuOpen,
       connectExtension,
       selectExtensionAccount,
-      selectDevAccount,
-      selectCustomSeed,
       disconnect,
     }),
     [
       account,
-      devAccounts,
-      allowCustomSeed,
       extensions,
       extensionAccounts,
       connecting,
@@ -333,8 +263,6 @@ export function WalletProvider({
       setMenuOpen,
       connectExtension,
       selectExtensionAccount,
-      selectDevAccount,
-      selectCustomSeed,
       disconnect,
     ],
   );

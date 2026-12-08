@@ -124,7 +124,6 @@ describe("accounts", () => {
   it("maps an injected account to a wallet account", () => {
     const account = injected(alice.publicKey, 0, "sr25519", "Extension Alice");
     const wallet = toWalletAccount(account, "polkadot-js", 42);
-    expect(wallet.source).toBe("extension");
     expect(wallet.walletId).toBe("polkadot-js");
     expect(wallet.name).toBe("Extension Alice");
     expect(wallet.publicKey).toEqual(alice.publicKey);

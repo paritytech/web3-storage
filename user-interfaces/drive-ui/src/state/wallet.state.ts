@@ -3,7 +3,7 @@
 /**
  * Wallet State - active account.
  *
- * Account selection (browser extensions and dev accounts) lives in
+ * Account selection (browser extensions) lives in
  * `@web3-storage/wallet`. The wallet provider reports the active account
  * through `setActiveAccount`, which feeds the signer streams below.
  */
@@ -11,7 +11,7 @@
 import { BehaviorSubject, combineLatest, map } from "rxjs";
 import { bind } from "@react-rxjs/core";
 import { getApi } from "@/state/chain.state";
-import type { ChainSigner, Keypair } from "@web3-storage/sdk";
+import type { ChainSigner } from "@web3-storage/sdk";
 import type { WalletAccount } from "@web3-storage/wallet";
 
 export type Signer = ChainSigner["signer"];
@@ -24,7 +24,6 @@ export interface AccountBalance {
 const signer$ = new BehaviorSubject<Signer | null>(null);
 const signerAddress$ = new BehaviorSubject<string | null>(null);
 const signerName$ = new BehaviorSubject<string | null>(null);
-const keypair$ = new BehaviorSubject<Keypair | null>(null);
 const balance$ = new BehaviorSubject<AccountBalance | null>(null);
 
 export const [useSignerAddress] = bind(signerAddress$, null);
@@ -38,14 +37,12 @@ export const [useHasSigner] = bind(
 
 export function setActiveAccount(account: WalletAccount | null): void {
   if (!account) {
-    keypair$.next(null);
     signer$.next(null);
     signerAddress$.next(null);
     signerName$.next(null);
     balance$.next(null);
     return;
   }
-  keypair$.next(account.keypair ?? null);
   signer$.next(account.signer);
   signerAddress$.next(account.address);
   signerName$.next(account.name ?? null);
@@ -74,7 +71,6 @@ export function getSignerAddress(): string | null {
 }
 
 export const signer$$ = signer$.asObservable();
-export const keypair$$ = keypair$.asObservable();
 export const signerAddress$$ = signerAddress$.asObservable();
 
 export const signerInfo$ = combineLatest([signerAddress$, signerName$]).pipe(

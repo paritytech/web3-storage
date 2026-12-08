@@ -26,8 +26,6 @@ function AppWithInit() {
     <WalletProvider
       appName="S3 Storage"
       storageKeyPrefix="s3-ui.wallet."
-      devAccounts={["Alice", "Bob", "Charlie", "Dave"]}
-      allowCustomSeed
       ss58Prefix={ss58Prefix}
       onAccountChange={setActiveAccount}
     >

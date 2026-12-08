@@ -8,7 +8,6 @@ import { getSelectedAccount, selectedAccount$, setActiveAccount, ss58Prefix$, up
 const signer = { publicKey: new Uint8Array(32).fill(7) } as WalletAccount['signer']
 
 const account: WalletAccount = {
-  source: 'dev',
   address: '5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY',
   publicKey: signer.publicKey,
   name: 'Alice',

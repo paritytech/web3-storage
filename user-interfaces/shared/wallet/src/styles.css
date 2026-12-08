@@ -101,6 +101,11 @@
   border-top: 1px solid var(--wallet-border);
 }
 
+.wallet-section:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
 .wallet-section-title {
   color: var(--wallet-muted);
   font-size: 0.7rem;
@@ -152,42 +157,6 @@
   color: var(--wallet-danger);
   border-top: 1px solid var(--wallet-border);
   border-radius: 0 0 5px 5px;
-}
-
-.wallet-row {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.wallet-input {
-  flex: 1;
-  min-width: 0;
-  background: var(--wallet-input-bg);
-  color: inherit;
-  border: 1px solid var(--wallet-border);
-  border-radius: 5px;
-  padding: 0.3rem 0.5rem;
-  font: inherit;
-}
-
-.wallet-input:focus {
-  outline: none;
-  border-color: var(--wallet-accent);
-}
-
-.wallet-submit {
-  background: var(--wallet-accent);
-  color: #fff;
-  border: none;
-  border-radius: 5px;
-  padding: 0.3rem 0.7rem;
-  font: inherit;
-  cursor: pointer;
-}
-
-.wallet-submit:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .wallet-error {

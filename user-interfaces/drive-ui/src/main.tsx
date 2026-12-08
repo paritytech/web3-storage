@@ -26,8 +26,6 @@ function AppWithInit() {
     <WalletProvider
       appName="Web3 Drive"
       storageKeyPrefix="drive-ui.wallet."
-      devAccounts={["Alice", "Bob", "Charlie", "Dave"]}
-      allowCustomSeed
       ss58Prefix={ss58Prefix}
       onAccountChange={setActiveAccount}
     >
