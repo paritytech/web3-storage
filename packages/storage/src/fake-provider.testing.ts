@@ -36,7 +36,6 @@ interface StoredNode {
 interface Leaf {
   dataRoot: string;
   dataSize: bigint;
-  totalSize: bigint;
 }
 
 export interface FakeCall {
@@ -55,7 +54,6 @@ function leafHash(leaf: Leaf): Uint8Array {
     leafVersion: LEAF_VERSION,
     dataRoot: hexToBytes(leaf.dataRoot),
     dataSize: leaf.dataSize,
-    totalSize: leaf.totalSize,
   });
 }
 
@@ -178,9 +176,7 @@ export class FakeProvider {
     if (!leaves) return json(404, { error: "bucket_not_found" });
     const start = leaves.length;
     for (const dataRoot of roots) {
-      const dataSize = this.treeSize(dataRoot);
-      const totalSize = (leaves[leaves.length - 1]?.totalSize ?? 0n) + dataSize;
-      leaves.push({ dataRoot, dataSize, totalSize });
+      leaves.push({ dataRoot, dataSize: this.treeSize(dataRoot) });
     }
     return json(200, {
       mmr_root: toHex(this.mmrRoot(leaves)),
@@ -309,7 +305,6 @@ export class FakeProvider {
         leaf_version: LEAF_VERSION,
         data_root: leaf.dataRoot,
         data_size: Number(leaf.dataSize),
-        total_size: Number(leaf.totalSize),
       },
       items: items.map(toHex),
     });

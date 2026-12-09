@@ -36,7 +36,7 @@ pub mod api {
         "StorageProvider",
         "Revive",
     ];
-    pub static RUNTIME_APIS: [&str; 22usize] = [
+    pub static RUNTIME_APIS: [&str; 23usize] = [
         "Core",
         "Metadata",
         "BlockBuilder",
@@ -49,6 +49,7 @@ pub mod api {
         "CollectCollationInfo",
         "AuraUnincludedSegmentApi",
         "RelayParentOffsetApi",
+        "TargetBlockRate",
         "SchedulingV3EnabledApi",
         "GetParachainInfo",
         "GenesisBuilder",
@@ -131,6 +132,9 @@ pub mod api {
             }
             pub fn relay_parent_offset_api(&self) -> relay_parent_offset_api::RelayParentOffsetApi {
                 relay_parent_offset_api::RelayParentOffsetApi
+            }
+            pub fn target_block_rate(&self) -> target_block_rate::TargetBlockRate {
+                target_block_rate::TargetBlockRate
             }
             pub fn scheduling_v3_enabled_api(
                 &self,
@@ -1089,6 +1093,47 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::core::primitive::u8;
+                }
+            }
+        }
+        pub mod target_block_rate {
+            use super::root_mod;
+            use super::runtime_types;
+            #[doc = " API for parachain target block rate."]
+            #[doc = ""]
+            #[doc = " This runtime API allows the parachain runtime to communicate the target block rate"]
+            #[doc = " to the node side. The target block rate is always valid for the next relay chain slot."]
+            #[doc = ""]
+            #[doc = " The runtime can not enforce this target block rate. It only acts as a maximum, but not more."]
+            #[doc = " In the end it depends on the collator how many blocks will be produced. If there are no cores"]
+            #[doc = " available or the collator is offline, no blocks at all will be produced."]
+            pub struct TargetBlockRate;
+            impl TargetBlockRate {
+                #[doc = " Get the target block rate for this parachain."]
+                #[doc = ""]
+                #[doc = " Returns the target number of blocks per relay chain slot."]
+                pub fn target_block_rate(
+                    &self,
+                ) -> ::subxt::runtime_apis::StaticPayload<(), target_block_rate::output::Output>
+                {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "TargetBlockRate",
+                        "target_block_rate",
+                        (),
+                        [
+                            99u8, 233u8, 190u8, 0u8, 224u8, 85u8, 68u8, 63u8, 205u8, 90u8, 74u8,
+                            206u8, 52u8, 67u8, 144u8, 6u8, 84u8, 62u8, 37u8, 143u8, 233u8, 222u8,
+                            247u8, 117u8, 181u8, 201u8, 76u8, 242u8, 225u8, 124u8, 105u8, 229u8,
+                        ],
+                    )
+                }
+            }
+            pub mod target_block_rate {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = ::core::primitive::u32;
                 }
             }
         }
@@ -2091,10 +2136,9 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            60u8, 21u8, 61u8, 63u8, 128u8, 90u8, 99u8, 224u8, 45u8, 135u8, 143u8,
-                            243u8, 22u8, 207u8, 125u8, 141u8, 190u8, 252u8, 88u8, 205u8, 80u8,
-                            77u8, 211u8, 99u8, 140u8, 159u8, 141u8, 104u8, 227u8, 126u8, 102u8,
-                            116u8,
+                            252u8, 122u8, 186u8, 85u8, 45u8, 27u8, 177u8, 147u8, 96u8, 170u8,
+                            236u8, 117u8, 82u8, 114u8, 55u8, 81u8, 213u8, 94u8, 218u8, 67u8, 17u8,
+                            15u8, 90u8, 65u8, 6u8, 91u8, 194u8, 245u8, 212u8, 82u8, 175u8, 26u8,
                         ],
                     )
                 }
@@ -4113,9 +4157,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                23u8, 170u8, 185u8, 163u8, 48u8, 90u8, 242u8, 187u8, 49u8, 99u8, 41u8, 37u8, 210u8,
-                246u8, 55u8, 126u8, 172u8, 102u8, 148u8, 108u8, 92u8, 229u8, 253u8, 100u8, 104u8,
-                132u8, 109u8, 38u8, 251u8, 73u8, 221u8, 228u8,
+                133u8, 226u8, 21u8, 253u8, 226u8, 107u8, 237u8, 33u8, 184u8, 245u8, 84u8, 238u8,
+                35u8, 252u8, 211u8, 201u8, 133u8, 189u8, 1u8, 114u8, 205u8, 177u8, 49u8, 130u8,
+                4u8, 146u8, 158u8, 166u8, 91u8, 252u8, 64u8, 136u8,
             ]
     }
     pub mod system {
@@ -9160,10 +9204,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                89u8, 60u8, 54u8, 65u8, 4u8, 113u8, 21u8, 113u8, 184u8, 217u8,
-                                160u8, 145u8, 70u8, 180u8, 91u8, 162u8, 21u8, 144u8, 67u8, 0u8,
-                                144u8, 19u8, 14u8, 36u8, 85u8, 127u8, 42u8, 129u8, 121u8, 187u8,
-                                226u8, 135u8,
+                                174u8, 197u8, 205u8, 104u8, 101u8, 61u8, 218u8, 119u8, 101u8, 81u8,
+                                182u8, 66u8, 222u8, 60u8, 185u8, 85u8, 248u8, 129u8, 251u8, 115u8,
+                                91u8, 95u8, 131u8, 224u8, 254u8, 227u8, 193u8, 221u8, 252u8, 157u8,
+                                102u8, 39u8,
                             ],
                         )
                     }
@@ -9186,10 +9230,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                171u8, 253u8, 246u8, 41u8, 179u8, 104u8, 10u8, 57u8, 136u8, 39u8,
-                                141u8, 128u8, 75u8, 73u8, 147u8, 230u8, 204u8, 155u8, 108u8, 104u8,
-                                253u8, 215u8, 202u8, 236u8, 118u8, 88u8, 98u8, 244u8, 77u8, 155u8,
-                                153u8, 242u8,
+                                68u8, 205u8, 165u8, 116u8, 91u8, 33u8, 33u8, 188u8, 2u8, 180u8,
+                                115u8, 54u8, 156u8, 48u8, 179u8, 203u8, 230u8, 180u8, 42u8, 101u8,
+                                135u8, 223u8, 132u8, 67u8, 22u8, 194u8, 136u8, 205u8, 228u8, 70u8,
+                                127u8, 164u8,
                             ],
                         )
                     }
@@ -9228,10 +9272,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                143u8, 204u8, 56u8, 200u8, 19u8, 158u8, 123u8, 0u8, 142u8, 120u8,
-                                81u8, 238u8, 70u8, 175u8, 100u8, 149u8, 216u8, 53u8, 154u8, 43u8,
-                                82u8, 35u8, 49u8, 66u8, 44u8, 109u8, 188u8, 159u8, 4u8, 108u8,
-                                125u8, 35u8,
+                                164u8, 83u8, 178u8, 203u8, 15u8, 1u8, 43u8, 248u8, 99u8, 99u8,
+                                196u8, 21u8, 213u8, 101u8, 219u8, 250u8, 32u8, 231u8, 10u8, 90u8,
+                                202u8, 196u8, 95u8, 203u8, 180u8, 245u8, 255u8, 228u8, 9u8, 166u8,
+                                154u8, 53u8,
                             ],
                         )
                     }
@@ -15428,10 +15472,10 @@ pub mod api {
                             "batch",
                             super::Batch { calls },
                             [
-                                155u8, 68u8, 236u8, 249u8, 190u8, 174u8, 216u8, 90u8, 10u8, 207u8,
-                                55u8, 158u8, 82u8, 46u8, 164u8, 250u8, 196u8, 222u8, 94u8, 163u8,
-                                24u8, 117u8, 31u8, 43u8, 201u8, 179u8, 52u8, 214u8, 103u8, 63u8,
-                                147u8, 200u8,
+                                121u8, 205u8, 209u8, 207u8, 118u8, 156u8, 200u8, 30u8, 98u8, 50u8,
+                                10u8, 165u8, 8u8, 167u8, 39u8, 188u8, 26u8, 185u8, 37u8, 94u8,
+                                237u8, 241u8, 221u8, 182u8, 164u8, 158u8, 138u8, 175u8, 112u8,
+                                200u8, 64u8, 45u8,
                             ],
                         )
                     }
@@ -15462,10 +15506,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                42u8, 197u8, 237u8, 57u8, 75u8, 162u8, 97u8, 75u8, 164u8, 2u8,
-                                146u8, 112u8, 104u8, 148u8, 180u8, 210u8, 179u8, 100u8, 11u8,
-                                115u8, 222u8, 42u8, 70u8, 72u8, 97u8, 51u8, 76u8, 253u8, 157u8,
-                                250u8, 31u8, 165u8,
+                                126u8, 148u8, 59u8, 9u8, 164u8, 92u8, 101u8, 111u8, 117u8, 201u8,
+                                232u8, 20u8, 143u8, 179u8, 246u8, 241u8, 230u8, 212u8, 187u8,
+                                235u8, 86u8, 15u8, 94u8, 243u8, 19u8, 121u8, 181u8, 210u8, 144u8,
+                                190u8, 76u8, 117u8,
                             ],
                         )
                     }
@@ -15491,10 +15535,10 @@ pub mod api {
                             "batch_all",
                             super::BatchAll { calls },
                             [
-                                173u8, 194u8, 29u8, 120u8, 192u8, 162u8, 70u8, 89u8, 169u8, 59u8,
-                                140u8, 175u8, 208u8, 96u8, 61u8, 16u8, 200u8, 130u8, 211u8, 126u8,
-                                86u8, 172u8, 173u8, 130u8, 245u8, 253u8, 169u8, 57u8, 78u8, 12u8,
-                                110u8, 34u8,
+                                91u8, 164u8, 142u8, 143u8, 40u8, 42u8, 227u8, 173u8, 93u8, 37u8,
+                                16u8, 137u8, 251u8, 203u8, 29u8, 109u8, 171u8, 215u8, 66u8, 208u8,
+                                106u8, 227u8, 26u8, 178u8, 82u8, 29u8, 232u8, 151u8, 150u8, 229u8,
+                                244u8, 140u8,
                             ],
                         )
                     }
@@ -15518,10 +15562,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                84u8, 144u8, 145u8, 227u8, 228u8, 82u8, 38u8, 18u8, 42u8, 233u8,
-                                28u8, 253u8, 163u8, 190u8, 240u8, 217u8, 157u8, 150u8, 93u8, 235u8,
-                                46u8, 138u8, 24u8, 20u8, 228u8, 24u8, 66u8, 68u8, 131u8, 40u8,
-                                15u8, 185u8,
+                                207u8, 120u8, 21u8, 16u8, 127u8, 53u8, 227u8, 72u8, 195u8, 195u8,
+                                159u8, 155u8, 39u8, 229u8, 33u8, 56u8, 170u8, 195u8, 57u8, 247u8,
+                                66u8, 58u8, 100u8, 38u8, 111u8, 209u8, 92u8, 240u8, 114u8, 240u8,
+                                56u8, 241u8,
                             ],
                         )
                     }
@@ -15548,10 +15592,10 @@ pub mod api {
                             "force_batch",
                             super::ForceBatch { calls },
                             [
-                                63u8, 135u8, 45u8, 127u8, 179u8, 179u8, 32u8, 6u8, 22u8, 92u8,
-                                52u8, 103u8, 43u8, 57u8, 28u8, 19u8, 199u8, 173u8, 72u8, 105u8,
-                                178u8, 218u8, 4u8, 132u8, 217u8, 104u8, 122u8, 253u8, 39u8, 38u8,
-                                134u8, 35u8,
+                                223u8, 128u8, 47u8, 35u8, 7u8, 187u8, 220u8, 82u8, 55u8, 116u8,
+                                87u8, 62u8, 200u8, 204u8, 15u8, 73u8, 186u8, 155u8, 222u8, 161u8,
+                                82u8, 129u8, 76u8, 63u8, 254u8, 39u8, 118u8, 1u8, 6u8, 124u8,
+                                102u8, 165u8,
                             ],
                         )
                     }
@@ -15575,10 +15619,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                87u8, 182u8, 88u8, 177u8, 0u8, 252u8, 168u8, 235u8, 187u8, 37u8,
-                                190u8, 227u8, 84u8, 39u8, 240u8, 45u8, 181u8, 127u8, 190u8, 175u8,
-                                33u8, 81u8, 151u8, 11u8, 90u8, 84u8, 34u8, 151u8, 219u8, 230u8,
-                                43u8, 227u8,
+                                71u8, 99u8, 254u8, 8u8, 13u8, 219u8, 3u8, 29u8, 27u8, 51u8, 214u8,
+                                160u8, 177u8, 167u8, 207u8, 160u8, 169u8, 30u8, 27u8, 37u8, 199u8,
+                                26u8, 97u8, 199u8, 33u8, 129u8, 3u8, 71u8, 202u8, 212u8, 54u8,
+                                114u8,
                             ],
                         )
                     }
@@ -15618,10 +15662,10 @@ pub mod api {
                                 fallback: ::subxt::alloc::boxed::Box::new(fallback),
                             },
                             [
-                                59u8, 202u8, 66u8, 83u8, 137u8, 217u8, 226u8, 135u8, 61u8, 88u8,
-                                182u8, 35u8, 138u8, 38u8, 192u8, 165u8, 223u8, 153u8, 106u8, 72u8,
-                                225u8, 139u8, 247u8, 232u8, 18u8, 225u8, 231u8, 172u8, 138u8, 86u8,
-                                89u8, 211u8,
+                                255u8, 169u8, 144u8, 69u8, 219u8, 145u8, 177u8, 135u8, 217u8, 79u8,
+                                73u8, 54u8, 58u8, 222u8, 211u8, 139u8, 74u8, 2u8, 162u8, 9u8,
+                                167u8, 15u8, 252u8, 112u8, 239u8, 214u8, 8u8, 208u8, 190u8, 161u8,
+                                200u8, 189u8,
                             ],
                         )
                     }
@@ -15644,10 +15688,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                185u8, 92u8, 131u8, 204u8, 64u8, 152u8, 100u8, 148u8, 207u8, 7u8,
-                                70u8, 49u8, 169u8, 47u8, 176u8, 32u8, 187u8, 141u8, 156u8, 245u8,
-                                182u8, 204u8, 248u8, 104u8, 24u8, 9u8, 108u8, 215u8, 243u8, 16u8,
-                                165u8, 242u8,
+                                191u8, 77u8, 98u8, 88u8, 26u8, 83u8, 137u8, 192u8, 189u8, 89u8,
+                                230u8, 215u8, 123u8, 14u8, 131u8, 92u8, 131u8, 114u8, 55u8, 255u8,
+                                247u8, 166u8, 81u8, 195u8, 6u8, 254u8, 4u8, 9u8, 225u8, 56u8,
+                                230u8, 142u8,
                             ],
                         )
                     }
@@ -18035,10 +18079,10 @@ pub mod api {
                                 response,
                             },
                             [
-                                34u8, 122u8, 34u8, 205u8, 103u8, 233u8, 8u8, 142u8, 213u8, 71u8,
-                                237u8, 37u8, 253u8, 45u8, 202u8, 99u8, 16u8, 188u8, 156u8, 22u8,
-                                214u8, 40u8, 51u8, 187u8, 87u8, 176u8, 105u8, 251u8, 164u8, 145u8,
-                                96u8, 86u8,
+                                142u8, 184u8, 180u8, 98u8, 207u8, 212u8, 48u8, 60u8, 181u8, 21u8,
+                                76u8, 145u8, 184u8, 123u8, 237u8, 164u8, 255u8, 166u8, 223u8,
+                                222u8, 152u8, 202u8, 245u8, 174u8, 241u8, 9u8, 68u8, 132u8, 138u8,
+                                231u8, 11u8, 36u8,
                             ],
                         )
                     }
@@ -20567,10 +20611,10 @@ pub mod api {
                                 transaction_encoded,
                             },
                             [
-                                30u8, 249u8, 206u8, 68u8, 18u8, 50u8, 125u8, 41u8, 175u8, 19u8,
-                                84u8, 9u8, 104u8, 201u8, 68u8, 176u8, 75u8, 45u8, 127u8, 117u8,
-                                6u8, 18u8, 187u8, 184u8, 180u8, 105u8, 51u8, 183u8, 158u8, 105u8,
-                                81u8, 190u8,
+                                200u8, 71u8, 67u8, 115u8, 44u8, 103u8, 181u8, 251u8, 125u8, 41u8,
+                                146u8, 4u8, 186u8, 244u8, 241u8, 226u8, 106u8, 33u8, 252u8, 223u8,
+                                150u8, 220u8, 124u8, 140u8, 112u8, 3u8, 170u8, 16u8, 3u8, 218u8,
+                                75u8, 195u8,
                             ],
                         )
                     }
@@ -20738,10 +20782,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                201u8, 207u8, 236u8, 248u8, 46u8, 137u8, 237u8, 190u8, 122u8,
-                                161u8, 208u8, 37u8, 57u8, 202u8, 66u8, 147u8, 89u8, 139u8, 110u8,
-                                35u8, 113u8, 155u8, 98u8, 15u8, 103u8, 79u8, 197u8, 56u8, 120u8,
-                                181u8, 22u8, 221u8,
+                                125u8, 154u8, 208u8, 26u8, 11u8, 184u8, 250u8, 43u8, 37u8, 204u8,
+                                23u8, 85u8, 150u8, 219u8, 81u8, 115u8, 104u8, 122u8, 227u8, 117u8,
+                                108u8, 201u8, 133u8, 204u8, 151u8, 238u8, 146u8, 200u8, 133u8,
+                                233u8, 180u8, 115u8,
                             ],
                         )
                     }
@@ -21165,10 +21209,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            116u8, 252u8, 171u8, 232u8, 171u8, 25u8, 191u8, 131u8, 17u8, 30u8,
-                            43u8, 52u8, 157u8, 0u8, 13u8, 193u8, 199u8, 100u8, 25u8, 242u8, 44u8,
-                            168u8, 162u8, 132u8, 183u8, 30u8, 12u8, 154u8, 225u8, 250u8, 99u8,
-                            89u8,
+                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
+                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
+                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
                         ],
                     )
                 }
@@ -33080,7 +33123,6 @@ pub mod api {
                     pub leaf_version: ::core::primitive::u8,
                     pub data_root: ::subxt::utils::H256,
                     pub data_size: ::core::primitive::u64,
-                    pub total_size: ::core::primitive::u64,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,

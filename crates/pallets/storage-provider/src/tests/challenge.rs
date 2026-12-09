@@ -1603,7 +1603,6 @@ mod challenge_tests {
             leaf_version,
             data_root,
             data_size,
-            total_size: data_size,
         };
         mmr::proof(&[leaf], 0).unwrap().unwrap()
     }
@@ -2176,7 +2175,6 @@ mod challenge_tests {
                 leaf_version: storage_primitives::LEAF_VERSION,
                 data_root: H256::repeat_byte(0xff),
                 data_size: 1,
-                total_size: 1,
             };
             let bad_mmr_proof = MmrProof {
                 leaf: bad_leaf,
@@ -3550,13 +3548,11 @@ mod challenge_tests {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: storage_primitives::hash_leaf(&chunk0),
             data_size: 5,
-            total_size: 5,
         };
         let leaf1 = MmrLeaf {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: storage_primitives::hash_leaf(&chunk1),
             data_size: 5,
-            total_size: 10,
         };
         let root = mmr::root(&[leaf0.clone(), leaf1.clone()]).unwrap();
         (root, [(chunk0, leaf0), (chunk1, leaf1)])
