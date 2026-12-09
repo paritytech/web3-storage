@@ -286,8 +286,8 @@ pub(crate) const PEAK_PREFIX: u8 = 0x02;
 /// Leaves and internal nodes use different prefixes, so the bytes of an
 /// internal node never hash to the same value as a leaf.
 // DRIFT-047: the design has one prefix per hash kind (`0x00`..`0x05`), `mmr_root = blake2_256(0x05
-// ++ start_seq ++ leaf_count ++ bag_peaks)`, an `MmrLeaf` without `total_size` and bounded proof
-// lists ("Hash Prefixes", "MMR Leaf", "MMR Proof"). Proposal: change the code.
+// ++ start_seq ++ leaf_count ++ bag_peaks)` and bounded proof lists ("Hash Prefixes", "MMR
+// Proof"). Proposal: change the code.
 pub fn hash_leaf(data: &[u8]) -> H256 {
     let mut preimage = Vec::with_capacity(1 + data.len());
     preimage.push(LEAF_PREFIX);

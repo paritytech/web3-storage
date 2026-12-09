@@ -4314,8 +4314,8 @@ little-endian.
 <!-- DRIFT-047: the code has three prefixes: `0x00` for chunks and MMR leaves,
 `0x01` for chunk-tree nodes and MMR nodes, `0x02` for the peak bag. The root is
 `bag_peaks(peaks)` and does not bind `start_seq` or `leaf_count`; the empty
-root is `H256::zero()`. `MmrLeaf` still has `total_size`. `MmrProof.items` is
-an unbounded `Vec<H256>`. Proposal: change the code. -->
+root is `H256::zero()`. `MmrProof.items` is an unbounded `Vec<H256>`.
+Proposal: change the code. -->
 
 | Prefix | Preimage | Hashes | Function |
 |---|---|---|---|
