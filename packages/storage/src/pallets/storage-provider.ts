@@ -18,7 +18,6 @@ export { signedTermsBucketId };
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
   getProviderNodeInfo,
-  type ChallengeResponse,
   type ProviderCommit,
 } from "../provider-http.js";
 import type { ChainSigner } from "../signers.js";
@@ -520,24 +519,6 @@ export async function challengeCheckpoint(
     api.event.StorageProvider.ChallengeCreated,
     "ChallengeCreated (checkpoint)",
   ).challenge_id;
-}
-
-/** Submit `response`, as built by `fetchChallengeProof`, for `challengeId`. */
-export async function respondToChallenge(
-  api: ParachainApi,
-  provider: ChainSigner,
-  challengeId: any,
-  response: ChallengeResponse,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.respond_to_challenge({
-      challenge_id: challengeId,
-      response,
-    }),
-    provider.signer,
-    { label: "respond_to_challenge", ...opts },
-  );
 }
 
 export async function cancelChallenge(
