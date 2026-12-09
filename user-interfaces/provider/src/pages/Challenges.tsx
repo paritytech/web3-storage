@@ -45,21 +45,15 @@ function ChallengesContent() {
 
   type RowChallenge = typeof challenges[number]
 
-  const runRowAction = async (
-    challenge: RowChallenge,
-    firstStep: string,
-    action: (onProgress: (status: TxStatus) => void) => Promise<void>,
-  ) => {
+  const handleResolve = async (challenge: RowChallenge) => {
     if (!selectedAccount) return
 
     const key = challengeKey(challenge)
     setActionError(null)
-    setInFlight({ key, step: firstStep })
+    setInFlight({ key, step: 'Signing...' })
     try {
-      await action((status) => {
-        if (status.type === 'signing') {
-          setInFlight({ key, step: 'Signing...' })
-        } else if (status.type === 'broadcast') {
+      await resolveExpiredChallenge(challenge, selectedAccount, (status: TxStatus) => {
+        if (status.type === 'broadcast') {
           setInFlight({ key, step: 'Broadcasting...' })
         } else if (status.type === 'inBlock') {
           setInFlight({ key, step: 'Confirming...' })
@@ -67,16 +61,12 @@ function ChallengesContent() {
       })
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
-      console.error('Challenge action failed:', error)
+      console.error('Resolve expired challenge failed:', error)
       setActionError({ key, message: msg })
     } finally {
       setInFlight(null)
     }
   }
-
-  const handleResolve = (challenge: RowChallenge) =>
-    runRowAction(challenge, 'Signing...', (onProgress) =>
-      resolveExpiredChallenge(challenge, selectedAccount!, onProgress))
 
   const getStatusIcon = (status: string) => {
     switch (status) {

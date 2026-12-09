@@ -2,7 +2,8 @@
 
 import { Subject } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
-import { firstMatch } from "./waits.js";
+import type { ParachainApi } from "./address.js";
+import { firstMatch, waitForChallengeDefended } from "./waits.js";
 
 describe("firstMatch", () => {
   it("skips non-matching emissions and resolves with the first match", async () => {
@@ -35,5 +36,38 @@ describe("firstMatch", () => {
     await p;
     vi.useRealTimers();
     expect(ticks.length).toBe(3);
+  });
+});
+
+describe("waitForChallengeDefended", () => {
+  type Defended = {
+    challenge_id: { deadline: number; index: number };
+    provider_cost: bigint;
+  };
+
+  function apiWith(blocks: Subject<{ events: Array<{ payload: Defended }> }>) {
+    return {
+      event: { StorageProvider: { ChallengeDefended: { watch: () => blocks } } },
+    } as unknown as ParachainApi;
+  }
+
+  it("resolves with the event of the given challenge only", async () => {
+    const blocks = new Subject<{ events: Array<{ payload: Defended }> }>();
+    const p = waitForChallengeDefended(apiWith(blocks), { deadline: 10, index: 1 });
+    blocks.next({ events: [{ payload: { challenge_id: { deadline: 10, index: 0 }, provider_cost: 1n } }] });
+    blocks.next({
+      events: [
+        { payload: { challenge_id: { deadline: 11, index: 1 }, provider_cost: 2n } },
+        { payload: { challenge_id: { deadline: 10, index: 1 }, provider_cost: 3n } },
+      ],
+    });
+    await expect(p).resolves.toMatchObject({ provider_cost: 3n });
+  });
+
+  it("times out naming the challenge", async () => {
+    const blocks = new Subject<{ events: Array<{ payload: Defended }> }>();
+    await expect(
+      waitForChallengeDefended(apiWith(blocks), { deadline: 10, index: 1 }, { timeoutMs: 20 }),
+    ).rejects.toThrow("Timed out after 20ms waiting for ChallengeDefended for challenge 10/1");
   });
 });
