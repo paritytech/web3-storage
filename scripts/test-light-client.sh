@@ -64,6 +64,13 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     fi
     if curl -sf "http://127.0.0.1:$PROVIDER_PORT/info" 2>/dev/null \
             | grep -q '"provider_registration_info":{'; then
+        # The node signs commitments, so its challenge responder must run by
+        # default.
+        if ! grep -q "Challenge responder started" "$LOG"; then
+            echo "FAILED: the challenge responder did not start. Last log lines:"
+            tail -30 "$LOG"
+            exit 1
+        fi
         echo "PASSED: provider synced its on-chain registration via the light client."
         grep -E "light client|following finalized" "$LOG" | tail -3
         exit 0
