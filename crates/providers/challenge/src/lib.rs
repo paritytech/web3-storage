@@ -196,9 +196,10 @@ pub enum ChallengeResponseResult {
         challenge_id: (u32, u16),
         error: String,
     },
-    /// The chain included the response, but its dispatch failed. It does not
-    /// schedule a retry, but the next scan submits it again while the
-    /// challenge is open. Unless a response is accepted by the deadline, the
+    /// The chain included the response, but its dispatch failed. The
+    /// responder submits a response to this challenge again only when it
+    /// differs from the one the chain rejected, for example after the proof
+    /// data was restored. Unless a response is accepted by the deadline, the
     /// provider's stake is slashed.
     ResponseRejected {
         challenge_id: (u32, u16),
@@ -326,6 +327,9 @@ pub struct ChallengeResponder {
     /// A timeout does not stop the task, so the next attempt waits for the
     /// same task and uses its result.
     proof_tasks: HashMap<(u32, u16), ProofTask>,
+    /// The response the chain rejected at dispatch, by challenge. The same
+    /// response fails the same way and pays the fee again.
+    rejections: HashMap<(u32, u16), ChallengeResponse>,
 }
 
 impl ChallengeResponder {
@@ -340,6 +344,7 @@ impl ChallengeResponder {
             proof_source,
             chain_client,
             proof_tasks: HashMap::new(),
+            rejections: HashMap::new(),
         }
     }
 
@@ -482,6 +487,8 @@ impl ChallengeResponder {
                     .collect();
                 self.proof_tasks
                     .retain(|challenge_id, _| open.contains(challenge_id));
+                self.rejections
+                    .retain(|challenge_id, _| open.contains(challenge_id));
 
                 let mut complete = true;
                 for challenge in challenges {
@@ -545,10 +552,21 @@ impl ChallengeResponder {
             }
         };
 
+        if self.rejections.get(&challenge_id) == Some(&response) {
+            let error = "the chain rejected this response before and the proof data has not \
+                         changed; not submitting it again"
+                .to_string();
+            tracing::error!("Challenge {challenge_id:?}: {error}");
+            return ChallengeResponseResult::ResponseRejected {
+                challenge_id,
+                error,
+            };
+        }
+
         // Step 3: submit and report the outcome
         match self
             .chain_client
-            .submit_response(challenge_id, response)
+            .submit_response(challenge_id, response.clone())
             .await
         {
             Ok(block_hash) => {
@@ -584,6 +602,7 @@ impl ChallengeResponder {
                 tracing::error!("Failed to submit response: {}", e);
                 let error = e.to_string();
                 if matches!(e, ChallengeError::Rejected { .. }) {
+                    self.rejections.insert(challenge_id, response);
                     ChallengeResponseResult::ResponseRejected {
                         challenge_id,
                         error,
@@ -733,6 +752,8 @@ mod tests {
     enum Lookup {
         /// The data is there.
         Found,
+        /// The data is there, with chunk bytes that differ from `Found`.
+        OtherBytes,
         /// The data is provably absent - the slashing case.
         Missing,
         /// The backend itself failed; the data may well still be there.
@@ -757,7 +778,7 @@ mod tests {
             };
             match self.mmr {
                 // Four chunks, so the challenged chunk index 3 is in range.
-                Lookup::Found => Ok(MmrProof {
+                Lookup::Found | Lookup::OtherBytes => Ok(MmrProof {
                     leaf: MmrLeaf {
                         leaf_version: LEAF_VERSION,
                         data_root: data_root(),
@@ -783,6 +804,9 @@ mod tests {
             };
             match self.chunk {
                 Lookup::Found => Ok((b"chunk bytes".to_vec(), vec![H256::repeat_byte(0x33)])),
+                Lookup::OtherBytes => {
+                    Ok((b"other chunk bytes".to_vec(), vec![H256::repeat_byte(0x33)]))
+                }
                 Lookup::Missing => Err(ChallengeError::ProofDataMissing { target }),
                 Lookup::BackendFailed => Err(ChallengeError::Storage {
                     reason: "chunk file unreadable".to_string(),
@@ -1209,6 +1233,67 @@ mod tests {
             "unexpected results: {results:?}"
         );
         assert_eq!(chain.scans.load(Ordering::SeqCst), 0);
+    }
+
+    /// A response that failed at dispatch fails the same way again and pays
+    /// its fee again, so later scans do not resubmit it while the proof data
+    /// is unchanged.
+    #[tokio::test(start_paused = true)]
+    async fn scans_do_not_resubmit_a_rejected_response() {
+        let chain = Arc::new(MockChainClient {
+            reject_dispatch: true,
+            challenge_open: true,
+            ..Default::default()
+        });
+        let config = ChallengeResponderConfig::new(AccountId32::new([1u8; 32]));
+        let poll_interval = config.poll_interval;
+        let responder = ChallengeResponder::new(
+            config,
+            Arc::new(MockProofSource {
+                mmr: Lookup::Found,
+                chunk: Lookup::Found,
+            }),
+            Box::new(chain.clone()),
+        );
+        let (_events_tx, events_rx) = broadcast::channel(16);
+        let handle = responder.start(events_rx, None);
+
+        tokio::time::sleep(10 * poll_interval).await;
+        handle.stop().await.expect("responder task");
+
+        assert!(chain.scans.load(Ordering::SeqCst) > 1);
+        assert_eq!(*chain.submitted.lock().expect("lock"), vec![(100, 1)]);
+    }
+
+    /// After the operator restores the proof data, the response differs from
+    /// the one the chain rejected, and submitting it can still prevent the
+    /// slash.
+    #[tokio::test]
+    async fn response_that_differs_from_the_rejected_one_is_submitted() {
+        let chain = Arc::new(MockChainClient {
+            reject_dispatch: true,
+            challenge_open: true,
+            ..Default::default()
+        });
+        let mut responder = ChallengeResponder::new(
+            ChallengeResponderConfig::new(AccountId32::new([1u8; 32])),
+            Arc::new(MockProofSource {
+                mmr: Lookup::Found,
+                chunk: Lookup::Found,
+            }),
+            Box::new(chain.clone()),
+        );
+
+        responder.respond_to_challenge(&challenge(1)).await;
+        responder.respond_to_challenge(&challenge(1)).await;
+        assert_eq!(chain.submitted.lock().expect("lock").len(), 1);
+
+        responder.proof_source = Arc::new(MockProofSource {
+            mmr: Lookup::Found,
+            chunk: Lookup::OtherBytes,
+        });
+        responder.respond_to_challenge(&challenge(1)).await;
+        assert_eq!(chain.submitted.lock().expect("lock").len(), 2);
     }
 
     /// With the periodic scan off (`poll_interval` zero), nothing else
