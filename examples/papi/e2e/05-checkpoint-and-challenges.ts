@@ -5,9 +5,9 @@
  *
  * Accounts: //Alice (provider), //Bob (client)
  *
- * Tests: off-chain challenge, client checkpoint, on-chain challenges. The
- * provider node answers every challenge against Alice by itself; the tests
- * wait for its `ChallengeDefended`.
+ * Tests: off-chain challenge, client checkpoint, on-chain challenges, cancel.
+ * The provider node answers every challenge against Alice by itself; the
+ * tests wait for its `ChallengeDefended`.
  *
  * Usage: node e2e/05-checkpoint-and-challenges.js [chain_ws] [provider_url]
  */
@@ -15,6 +15,7 @@
 import assert from "node:assert";
 import {
   asHex,
+  cancelChallenge,
   challengeCheckpoint,
   challengeOffchain,
   decodeMultiSignature,
@@ -23,6 +24,7 @@ import {
   makeSigner,
   setBucketVisibility,
   submitClientCheckpoint,
+  toHex,
   uploadChunk,
   waitForChallengeDefended,
 } from "@web3-storage/sdk";
@@ -193,6 +195,46 @@ async function main() {
         provider_signature: decodeMultiSignature(uploadInfo.providerSignature),
       });
       await submitTxExpectFailure(tx, client.signer, "LeafInSnapshot", "5.8");
+    },
+  });
+
+  tests.push({
+    name: "5.9 Challenger cancels a challenge the node cannot answer",
+    fn: async () => {
+      // The test signs, with Alice's key, a commitment to an MMR root the
+      // node does not have, so the node cannot answer and the cancel cannot
+      // race the node's response. Leaf 999 is past the end of the snapshot.
+      const commitment = {
+        mmr_root: new Uint8Array(32).fill(0xab),
+        start_seq: BigInt(uploadInfo.startSeq),
+        leaf_count: 1000n,
+      };
+      // SCALE `CommitmentPayload { version: 1, bucket_id, commitment }`.
+      const payload = new Uint8Array(1 + 8 + 32 + 8 + 8);
+      const view = new DataView(payload.buffer);
+      payload[0] = 1;
+      view.setBigUint64(1, bucketId, true);
+      payload.set(commitment.mmr_root, 9);
+      view.setBigUint64(41, commitment.start_seq, true);
+      view.setBigUint64(49, commitment.leaf_count, true);
+      const signature = provider.keypair!.sign(payload);
+
+      const challengeId = await challengeOffchain(api, client, provider, bucketId, {
+        mmrRoot: toHex(commitment.mmr_root),
+        startSeq: commitment.start_seq.toString(),
+        leafCount: commitment.leaf_count.toString(),
+        leafIndex: 999,
+        // SCALE `MultiSignature::Sr25519`: variant byte 1, then the signature.
+        providerSignature: toHex(new Uint8Array([1, ...signature])),
+      });
+
+      // Only the challenger may withdraw it.
+      const tx = api.tx.StorageProvider.cancel_challenge({ challenge_id: challengeId });
+      await submitTxExpectFailure(tx, provider.signer, "NotChallengeCreator", "5.9");
+      const result = await cancelChallenge(api, client, challengeId);
+      const events = api.event.StorageProvider.ChallengeCancelled.filter(result.events as never);
+      assert.strictEqual(events.length, 1, "Expected ChallengeCancelled event");
+      assert.ok(events[0].payload.deposit > 0n, "the released deposit is non-zero");
     },
   });
 
