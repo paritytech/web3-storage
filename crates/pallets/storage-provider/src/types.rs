@@ -67,15 +67,12 @@ pub struct ProviderInfo<T: Config> {
     pub settings: ProviderSettings<T>,
     /// Agreement and challenge counters.
     pub stats: ProviderStats<T>,
-    /// Earliest block at which `complete_deregister` can succeed. It also
-    /// requires no agreements and no pending challenges. `None` means no
-    /// deregistration is announced. Until `complete_deregister` succeeds, the
-    /// provider stays registered, a failed challenge still slashes it, and its
-    /// stake stays held.
-    pub deregister_at: Option<BlockNumberFor<T>>,
+    /// Open challenges against this provider. While it is above 0,
+    /// `deregister_provider` fails with `ProviderHasPendingChallenges`.
+    pub pending_challenges: u32,
     /// Storage deposit for this record: held on the provider at
     /// registration, separate from the stake, released by
-    /// `complete_deregister`.
+    /// `deregister_provider`.
     pub deposit: TicketOf<T>,
 }
 
@@ -461,9 +458,9 @@ impl<T: Config> StorageAgreement<T> {
 }
 
 /// Active challenge against a provider.
-// DRIFT-034: the design stores `agreement_id`, `kind: ChallengeKind` and `virtual_liability` in
-// the challenge and names the leaf by `seq`, so settlement, extension and bucket deletion proceed
-// while a challenge is open; a challenge on a deleted bucket resolves as `ChallengeCancelled`.
+// DRIFT-034: the design stores `agreement_id` and `virtual_liability` in the challenge and names
+// the leaf by `seq`, so settlement, extension and bucket deletion proceed while a challenge is
+// open; a challenge on a deleted bucket resolves as `ChallengeCancelled`.
 // Proposal: change the code (#656, open, covers `agreement_id`).
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
@@ -477,6 +474,9 @@ pub struct Challenge<T: Config> {
     /// The commitment being challenged; its `leaf_count` binds the proof
     /// to the exact `leaf_index` in `respond_to_challenge`.
     pub commitment: Commitment,
+    /// The call that created the challenge. It decides which responses are
+    /// valid: `Superseded` only for `Offchain`, `Deleted` not for `Replica`.
+    pub kind: ChallengeKind,
     /// Leaf index and chunk index that the challenge targets.
     pub target: ChunkLocation,
     /// Challenger's deposit, held under `HoldReason::ChallengeDeposit`.
@@ -490,6 +490,28 @@ pub struct Challenge<T: Config> {
     /// `respond_to_challenge` computes the response time for the fee
     /// split from it.
     pub created_at: BlockNumberFor<T>,
+}
+
+/// The call that created a `Challenge`.
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Encode,
+    Decode,
+    DecodeWithMemTracking,
+    TypeInfo,
+    MaxEncodedLen,
+    Debug,
+)]
+pub enum ChallengeKind {
+    /// `challenge_checkpoint`: the bucket's snapshot at creation.
+    Checkpoint,
+    /// `challenge_offchain`: a commitment that the provider signed off chain.
+    Offchain,
+    /// `challenge_replica`: the replica's last confirmed sync.
+    Replica,
 }
 
 /// Challenge response from provider.
@@ -526,11 +548,11 @@ pub enum ChallengeResponse<T: Config> {
     },
     /// The bucket admin signed a commitment that starts after the challenged
     /// sequence number.
-    /// Primary providers only; a replica gets `InvalidDeletionClaim`.
+    /// Not valid for a `challenge_replica` challenge
+    /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
     // DRIFT-038: in the design `Deleted` is a unit variant checked against the current snapshot's
-    // `start_seq`; `Superseded` is valid only for an off-chain challenge and compares the whole
-    // commitment; `Proof` checks the chunk length and bounds `chunk_proof`. Proposal: change the
-    // code.
+    // `start_seq`; `Superseded` compares the whole commitment; `Proof` checks the chunk length and
+    // bounds `chunk_proof`. Proposal: change the code.
     Deleted {
         /// Root of the newer commitment that no longer contains the
         /// challenged sequence number.
@@ -546,7 +568,14 @@ pub enum ChallengeResponse<T: Config> {
         admin_signature: sp_runtime::MultiSignature,
     },
     /// The bucket's current snapshot has a different root from the challenged
-    /// commitment and still covers the challenged sequence number.
-    /// Primary providers only; a replica gets `InvalidSupersededClaim`.
+    /// commitment and covers the challenged sequence number.
+    /// Valid only for a `challenge_offchain` challenge
+    /// (`InvalidSupersededClaim` otherwise). `challenge_offchain` rejects a
+    /// leaf that the snapshot covers, so a snapshot that covers the leaf is
+    /// newer than the challenge. The commitment of a `challenge_checkpoint`
+    /// challenge was the snapshot. `Proof` against that commitment answers
+    /// after any later checkpoint, so the provider keeps the leaves of a
+    /// snapshot it signed while a challenge on it is open. If a later
+    /// checkpoint deletes the leaf, `Deleted` also answers.
     Superseded,
 }

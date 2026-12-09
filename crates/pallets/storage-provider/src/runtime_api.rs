@@ -45,9 +45,6 @@ pub struct ProviderInfoResponse {
     pub min_agreement_bytes: u64,
     /// Available capacity in bytes (None if unlimited).
     pub available_capacity: Option<u64>,
-    /// Anchor block at which deregistration becomes finalisable
-    /// (`None` = not deregistering).
-    pub deregister_at: Option<u32>,
     /// Historical, quality-signal statistics for this provider.
     pub stats: ProviderStatsInfo,
 }
@@ -246,7 +243,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(2)]
+    #[api_version(3)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,

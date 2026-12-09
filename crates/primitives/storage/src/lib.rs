@@ -402,7 +402,7 @@ mod tests {
         const NODE_AB: &str = "ee616625a590167bc4b3dc703ab4f3f2ddecbee6b9d05fee9281f02046e6082e";
         const ROOT_3_CHUNKS: &str =
             "17321db51c1ef3ec1f77e271aa300b4e5c6091708bcba37e46025774a26142ee";
-        const MMR_LEAF: &str = "5941e24c88492304e9bf5ba943790c6fb89bbd6afc74e08603d931e5b9ac3b5b";
+        const MMR_LEAF: &str = "3a6da5f01fed323d1107f30c59b90bfb7c8a14a83a6a2db452b88cb1ecd21f5e";
 
         #[test]
         fn leaf_hash_uses_the_leaf_prefix() {
@@ -432,7 +432,6 @@ mod tests {
                 leaf_version: LEAF_VERSION,
                 data_root: H256::repeat_byte(0x11),
                 data_size: 1,
-                total_size: 2,
             };
             assert_eq!(hash_leaf(&leaf.encode()), h(MMR_LEAF));
         }

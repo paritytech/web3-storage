@@ -441,6 +441,12 @@ export async function submitClientCheckpoint(
   });
 }
 
+/**
+ * Submits `challenge_offchain` on a commitment the provider signed in
+ * `/commit`. The leaf must be past the end of the bucket's snapshot, or the
+ * bucket must have no snapshot: the chain rejects a leaf that the snapshot
+ * covers (`LeafInSnapshot`). Use {@link challengeCheckpoint} for that leaf.
+ */
 export async function challengeOffchain(
   api: ParachainApi,
   client: ChainSigner,
@@ -610,30 +616,6 @@ export async function deregisterProvider(
     api.tx.StorageProvider.deregister_provider(),
     provider.signer,
     { label: "deregister_provider", ...opts },
-  );
-}
-
-export async function completeDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.complete_deregister(),
-    provider.signer,
-    { label: "complete_deregister", ...opts },
-  );
-}
-
-export async function cancelDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.cancel_deregister(),
-    provider.signer,
-    { label: "cancel_deregister", ...opts },
   );
 }
 

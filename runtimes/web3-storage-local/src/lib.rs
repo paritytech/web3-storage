@@ -172,7 +172,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 4_020,
+    spec_version: 4_021,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -404,6 +404,8 @@ impl cumulus_pallet_xcmp_queue::migration::v5::V5Config for Runtime {
 }
 
 parameter_types! {
+    /// In parachain blocks: 6 hours only while the chain authors at the
+    /// target block rate that `HOURS` assumes.
     pub const Period: u32 = 6 * HOURS;
     pub const Offset: u32 = 0;
 }
@@ -418,7 +420,7 @@ impl pallet_session::Config for Runtime {
     type SessionHandler = <SessionKeys as sp_runtime::traits::OpaqueKeys>::KeyTypeIdProviders;
     type Keys = SessionKeys;
     type WeightInfo = weights::pallet_session::WeightInfo<Runtime>;
-    type DisablingStrategy = pallet_session::disabling::UpToLimitDisablingStrategy;
+    type DisablingStrategy = ();
     type Currency = Balances;
     type KeyDeposit = ConstU128<0>;
 }
@@ -433,7 +435,6 @@ impl pallet_aura::Config for Runtime {
 
 parameter_types! {
     pub const PotId: PalletId = PalletId(*b"PotStake");
-    pub const SessionLength: BlockNumber = 6 * HOURS;
     /// StakingAdmin pluralistic body.
     pub const StakingAdminBodyId: xcm::v5::BodyId = xcm::v5::BodyId::Defense;
     /// Fellows pluralistic body.
@@ -743,6 +744,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
         fn max_claim_queue_offset() -> u8 {
             cumulus_pallet_parachain_system::Pallet::<Runtime>::max_claim_queue_offset()
+        }
+    }
+
+    // A ceiling hint for the slot-based collator; the realised rate is set by
+    // the scheduled cores and the node's authoring policy.
+    impl cumulus_primitives_core::TargetBlockRate<Block> for Runtime {
+        fn target_block_rate() -> u32 {
+            BLOCK_PROCESSING_VELOCITY
         }
     }
 

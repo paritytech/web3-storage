@@ -14,6 +14,7 @@ import {
   merkleRoot,
   metadataMerkleRoot,
   merkleTree,
+  mmrLeafHash,
   splitChunks,
   u64le,
   verifyChunkProof,
@@ -58,6 +59,11 @@ describe("golden vectors", () => {
     expect(toHex(merkleRoot([leafA, leafB, leafC]))).toBe(
       "0x17321db51c1ef3ec1f77e271aa300b4e5c6091708bcba37e46025774a26142ee",
     );
+  });
+
+  it("hashes an MMR leaf over leaf_version, data_root and data_size", () => {
+    const leaf = { leafVersion: LEAF_VERSION, dataRoot: new Uint8Array(32).fill(0x11), dataSize: 1n };
+    expect(toHex(mmrLeafHash(leaf))).toBe("0x3a6da5f01fed323d1107f30c59b90bfb7c8a14a83a6a2db452b88cb1ecd21f5e");
   });
 
   it("tags metadata leaves and nodes", () => {
@@ -237,13 +243,12 @@ describe("verifyChunkProof", () => {
 });
 
 describe("verifyMmrProof", () => {
-  const leafHash = (l: { leafVersion: number; dataRoot: Uint8Array; dataSize: bigint; totalSize: bigint }) =>
-    hashLeaf(concatBytes(new Uint8Array([l.leafVersion]), l.dataRoot, u64le(l.dataSize), u64le(l.totalSize)));
+  const leafHash = (l: { leafVersion: number; dataRoot: Uint8Array; dataSize: bigint }) =>
+    hashLeaf(concatBytes(new Uint8Array([l.leafVersion]), l.dataRoot, u64le(l.dataSize)));
   const leaves = [1, 2, 3].map((n) => ({
     leafVersion: LEAF_VERSION,
     dataRoot: computeCid(new Uint8Array([n])),
     dataSize: 1n,
-    totalSize: BigInt(n),
   }));
   const hashes = leaves.map(leafHash);
   const peak0 = hashChildren(hashes[0], hashes[1]);
@@ -259,7 +264,7 @@ describe("verifyMmrProof", () => {
 
   it("bags the peaks right of the leaf's peak into one item", () => {
     // 7 leaves: peaks of 4, 2 and 1 leaves. Leaf 0 has one item for the two right peaks.
-    const more = [4, 5, 6, 7].map((n) => leafHash({ leafVersion: LEAF_VERSION, dataRoot: computeCid(new Uint8Array([n])), dataSize: 1n, totalSize: 0n }));
+    const more = [4, 5, 6, 7].map((n) => leafHash({ leafVersion: LEAF_VERSION, dataRoot: computeCid(new Uint8Array([n])), dataSize: 1n }));
     const all = [...hashes, ...more];
     const p4 = hashChildren(hashChildren(all[0], all[1]), hashChildren(all[2], all[3]));
     const p2 = hashChildren(all[4], all[5]);
@@ -296,7 +301,6 @@ describe("verifyMmrProof", () => {
           leafVersion: LEAF_VERSION,
           dataRoot: new Uint8Array(32).fill(v.leaf_index + 1),
           dataSize: index,
-          totalSize: 2n * index,
         },
         items: v.items.map(hexToBytes),
       };

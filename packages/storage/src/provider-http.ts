@@ -108,15 +108,13 @@ export interface ProviderNodeReadiness {
   signing_configured: boolean;
   /** The node has synced its on-chain registration from a finalized block. */
   provider_info_loaded: boolean;
-  /** The synced registration is in its deregister-announcement window. */
-  deregistering: boolean;
 }
 
 export interface ProviderNodeInfo {
   // Older nodes do not send `status`, `version` and `leaf_versions`.
   /** `healthy` whenever the node answers. */
   status?: string;
-  /** Release version of the node binary. */
+  /** Release version and commit of the node binary. */
   version?: string;
   /** `MmrLeaf.leaf_version` values `/commit` accepts. */
   leaf_versions?: number[];
@@ -364,7 +362,6 @@ export async function fetchChallengeProof(
     leaf_version: proof.leaf.leafVersion,
     data_root: toHex(proof.leaf.dataRoot),
     data_size: proof.leaf.dataSize,
-    total_size: proof.leaf.totalSize,
   };
   const mmr_proof = { leaf, items: proof.items.map((h) => toHex(h)) };
   if (challenge.target.chunk_index >= BigInt(leafChunkCount(leaf))) {
@@ -614,7 +611,6 @@ export async function getMmrProof(
       leafVersion: res.leaf.leaf_version,
       dataRoot: hexToBytes(res.leaf.data_root),
       dataSize: BigInt(res.leaf.data_size),
-      totalSize: BigInt(res.leaf.total_size),
     },
     items: (res.items as string[]).map(hexToBytes),
   };

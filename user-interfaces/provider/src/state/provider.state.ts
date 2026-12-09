@@ -33,11 +33,10 @@ export interface ProviderInfo {
   account: string
   stake: bigint
   capacity: bigint
-  usedCapacity: bigint
+  committedBytes: bigint
   bucketCount: number
   registeredAt: number
   multiaddr?: string
-  deregisterAt?: number
 }
 
 export interface ProviderSettings {
@@ -207,7 +206,7 @@ const pendingChallenges$ = challenges$.pipe(
 const capacityUsage$ = providerInfo$.pipe(
   map((info) => {
     if (!info || info.capacity === 0n) return 0
-    return Number((info.usedCapacity * 100n) / info.capacity)
+    return Number((info.committedBytes * 100n) / info.capacity)
   })
 )
 
@@ -309,22 +308,6 @@ export async function loadProviderData(
       } catch (e) {
         console.warn('Failed to load bucket details:', e)
       }
-    }
-
-    // Fetch real storage usage from provider node /stats endpoint
-    try {
-      const providerHttp = getProviderHttp()
-      const statsRes = await fetch(`${providerHttp}/stats`)
-      if (statsRes.ok) {
-        const stats = await statsRes.json()
-        if (providerData) {
-          const info = convertProviderInfo(address, providerData.info)
-          info.usedCapacity = BigInt(stats.total_bytes || 0)
-          providerInfo$.next(info)
-        }
-      }
-    } catch {
-      // Provider node may not be reachable — ignore
     }
 
     // Calculate earnings from agreements
@@ -472,8 +455,8 @@ export async function addStake(
 }
 
 /**
- * Announce intent to de-register (step 1 of 2).
- * Requires no active agreements (committed_bytes == 0).
+ * De-register the provider and return its stake.
+ * Requires no active agreements (committed_bytes == 0) and no pending challenges.
  */
 export async function deregisterProvider(
   signer: import('polkadot-api/pjs-signer').InjectedPolkadotAccount,
@@ -487,37 +470,9 @@ export async function deregisterProvider(
     const { submitDeregisterProvider } = await import('@/lib/chain-client')
     await submitDeregisterProvider(signer, onProgress)
 
-    // Reload from chain to reflect deregisterAt and frozen settings
-    const address = providerInfo$.getValue()?.account
-    if (address) await loadProviderData(address)
-  } catch (err) {
-    error$.next(err instanceof Error ? err.message : 'De-registration announcement failed')
-    throw err
-  } finally {
-    isLoading$.next(false)
-  }
-}
-
-/**
- * Complete de-registration (step 2 of 2).
- * Requires cooldown period to have elapsed.
- */
-export async function completeDeregister(
-  signer: import('polkadot-api/pjs-signer').InjectedPolkadotAccount,
-  onProgress?: (status: import('@/lib/chain-client').TxStatus) => void
-): Promise<void> {
-  if (isLoading$.getValue()) throw new Error('Another operation is in progress')
-  isLoading$.next(true)
-  error$.next(null)
-
-  try {
-    const { submitCompleteDeregister } = await import('@/lib/chain-client')
-    await submitCompleteDeregister(signer, onProgress)
-
-    // Provider no longer exists — clear all state
     clearProviderState()
   } catch (err) {
-    error$.next(err instanceof Error ? err.message : 'De-registration completion failed')
+    error$.next(err instanceof Error ? err.message : 'De-registration failed')
     throw err
   } finally {
     isLoading$.next(false)
@@ -617,11 +572,10 @@ function convertProviderInfo(address: string, chain: OnChainProviderInfo): Provi
     account: address,
     stake: chain.stake,
     capacity: chain.capacity ?? 0n,
-    usedCapacity: chain.usedCapacity ?? 0n,
+    committedBytes: chain.committedBytes ?? 0n,
     bucketCount: chain.activeBuckets,
     registeredAt: chain.registeredAt,
     multiaddr: chain.multiaddr,
-    deregisterAt: chain.deregisterAt,
   }
 }
 
@@ -728,7 +682,6 @@ export const providerActions = {
   updateMultiaddr,
   addStake,
   deregisterProvider,
-  completeDeregister,
   respondToChallenge,
   clearProviderState,
   clearLocalCache,

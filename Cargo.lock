@@ -10069,7 +10069,7 @@ dependencies = [
 
 [[package]]
 name = "storage-provider-node"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "array-bytes 6.2.3",
  "async-trait",

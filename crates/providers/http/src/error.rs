@@ -84,9 +84,6 @@ pub enum Error {
         min_agreement_bytes: u64,
     },
 
-    #[error("Provider is deregistering; not accepting new agreements")]
-    ProviderDeregistering,
-
     #[error(
         "Chain state not ready: the node has not yet read the anchor block or the request timeout from the chain"
     )]
@@ -501,16 +498,6 @@ impl IntoResponse for Error {
                     details: Some(serde_json::json!({
                         "message": "the node has not yet read the anchor block or the \
                                     request timeout from the chain"
-                    })),
-                },
-            ),
-            Error::ProviderDeregistering => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                ErrorResponse {
-                    error: "provider_deregistering".to_string(),
-                    details: Some(serde_json::json!({
-                        "message": "provider has announced deregistration and is no \
-                                    longer accepting new storage agreements"
                     })),
                 },
             ),

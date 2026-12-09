@@ -95,8 +95,14 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Allow git to read the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Build provider
         run: just build-provider
+
+      - name: Check the binary reports the commit of the checkout
+        run: scripts/check-provider-commit.sh target/release/storage-provider-node
 
       # Upload only what the test jobs consume: provider binary + the final
       # compressed wasm per runtime. NOT the full wbuild tree (~900 MiB Cargo
@@ -933,7 +939,7 @@ jobs:
 
   integration-tests-complete:
     name: Integration Tests
-    needs: [changes, build, integration-tests, e2e-integration-tests, sc-integration-tests, ui-integration-tests, utils-integration-tests, coverage-gate]
+    needs: [set-image, changes, build, integration-tests, e2e-integration-tests, sc-integration-tests, ui-integration-tests, utils-integration-tests, coverage-gate]
     if: always()
     runs-on: ubuntu-latest
     steps:

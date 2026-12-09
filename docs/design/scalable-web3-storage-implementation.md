@@ -960,11 +960,10 @@ pub struct ChallengeId<BlockNumber> {
     pub index: u16,
 }
 
-// DRIFT-034: the code's `Challenge` has no `agreement_id`, `kind` or
-// `virtual_liability` and reads the live agreement at response time. The
-// target is `ChunkLocation { leaf_index, chunk_index }`, not a sequence
-// number. Open challenges are counted in the maps `PendingChallenges` and
-// `PendingChallengesByBucket`, which block `end_agreement`,
+// DRIFT-034: the code's `Challenge` has no `agreement_id` or
+// `virtual_liability`. The target is `ChunkLocation { leaf_index, chunk_index }`, not a sequence
+// number. Open challenges on a bucket are also counted in the map
+// `PendingChallengesByBucket`, which blocks `end_agreement`,
 // `claim_expired_agreement` and `delete_bucket`. A challenge on a deleted
 // bucket has no resolution branch. `NextChallengeIndex` is removed only in
 // `resolve_expired_challenge`, and unconditionally. Proposal: change the code
@@ -1925,11 +1924,6 @@ impl<T: Config> Pallet<T> {
         new_stake: BalanceOf<T>,
     ) -> DispatchResult;
 
-    // DRIFT-027: the code deregisters in two steps: `deregister_provider`
-    // announces, then `complete_deregister` or `cancel_deregister`;
-    // `ProviderInfo.deregister_at`, `Config::DeregisterAnnouncementPeriod`,
-    // events `DeregisterAnnounced` / `DeregisterCancelled`. Proposal: change
-    // the code to the one call.
     /// Deregister and withdraw stake.
     ///
     /// A provider offboards by not accepting new agreements/extensions and
@@ -2931,10 +2925,8 @@ impl<T: Config> Pallet<T> {
     /// `CommitmentPayload` with `extend_checkpoint`.
     /// A commitment with `leaf_count` above 2^48 does not decode (`LeafCount`).
     // DRIFT-036: the code takes no `agreement_id` (a signature from an ended
-    // agreement of the same provider is accepted), takes one signature, and
-    // does not reject a target inside or before the snapshot's range
-    // (`LeafInSnapshot`, `ChallengedLeafDeleted`). Proposal: change the code
-    // (#656, open, covers `agreement_id`).
+    // agreement of the same provider is accepted) and takes one signature.
+    // Proposal: change the code (#656, open, covers `agreement_id`).
     pub fn challenge_offchain(
         origin: OriginFor<T>,
         bucket_id: BucketId,
@@ -3169,8 +3161,8 @@ pub enum ChallengeResponse<T: Config> {
     },
     // DRIFT-038: in the code `Deleted` contains `{ new_mmr_root,
     // new_start_seq, admin, admin_signature }` and is verified against the
-    // admin signature, not against the on-chain snapshot. `Superseded` is
-    // accepted for a checkpoint challenge and compares only `mmr_root`.
+    // admin signature, not against the on-chain snapshot. `Superseded`
+    // compares only `mmr_root`.
     // `Proof` has no chunk length check and `chunk_proof` is an unbounded
     // `Vec<H256>`. Proposal: change the code.
     /// Data was deleted: the current snapshot's `start_seq` is past the
@@ -3707,7 +3699,7 @@ GET /info
 Response:
 {
   "status": "healthy",
-  "version": "0.1.0",
+  "version": "0.5.2-378804c25e3",  // crate version and build commit
   "leaf_versions": [1]   // MmrLeaf.leaf_version values /commit accepts
 }
 
@@ -3939,24 +3931,18 @@ Health Check
 GET /health
 
 Response (200 OK):
-{ "status": "healthy", "version": "0.1.0" }
+{ "status": "healthy", "version": "0.5.2-378804c25e3" }
 
-Stats
-─────
-GET /stats
+`version` is the crate version and the 11-character commit the binary was
+built from, as `--version` prints it. The commit is `unknown` when the build
+could not read it from git.
 
-Response:
-{
-  "provider_id": "5G...",            // SS58 address
-  "total_buckets": 3,
-  "total_nodes": 1234,
-  "total_bytes": 42949672960
-}
-
-Note: Public observability endpoint. The node also exports these totals as
+Storage totals
+──────────────
+No HTTP endpoint. The node exports its buckets, nodes and stored bytes as
 Prometheus metrics on its metrics port, localhost-only by default. Aggregate
-totals only — a per-bucket breakdown would let anyone enumerate the node's
-buckets, sidestepping the per-bucket read gates.
+totals only — a per-bucket breakdown would let anyone who reads the metrics
+enumerate the node's buckets, sidestepping the per-bucket read gates.
 ```
 
 ### Replica Sync Status

@@ -264,12 +264,19 @@ pub enum ResponderCommand {
 pub struct ChallengeResponderHandle {
     command_tx: mpsc::Sender<ResponderCommand>,
     running: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl ChallengeResponderHandle {
     /// Check if the responder is running.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
+    }
+
+    /// Resolves when the responder task ends: `Ok` after a stop, `Err` if it
+    /// panicked.
+    pub async fn finished(&mut self) -> Result<(), tokio::task::JoinError> {
+        (&mut self.task).await
     }
 
     /// Stop the responder.
@@ -333,7 +340,7 @@ impl ChallengeResponder {
         let running = Arc::new(AtomicBool::new(true));
         let running_clone = running.clone();
 
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             self.run_loop(command_rx, events_rx, running_clone, callback)
                 .await;
         });
@@ -341,6 +348,7 @@ impl ChallengeResponder {
         Ok(ChallengeResponderHandle {
             command_tx,
             running,
+            task,
         })
     }
 
@@ -679,7 +687,6 @@ mod tests {
                         leaf_version: LEAF_VERSION,
                         data_root: data_root(),
                         data_size: 4 * u64::from(DEFAULT_CHUNK_SIZE),
-                        total_size: 4 * u64::from(DEFAULT_CHUNK_SIZE),
                     },
                     items: vec![H256::repeat_byte(0x22)],
                 }),

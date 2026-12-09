@@ -87,13 +87,6 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         // Health and info
         .route("/health", get(health))
         .route("/info", get(info))
-        // TODO: keep or remove `/stats`? The Prometheus exporter serves the
-        // same totals. The provider dashboard UI reads `total_bytes` from it
-        // as the used capacity. The chain has the contracted bytes
-        // (`ProviderInfo::committed_bytes`) and the agreements, but not the
-        // bytes or nodes actually stored, so removing it leaves the UI no
-        // source for used capacity.
-        .route("/stats", get(stats))
         // Node operations
         .route("/node", get(get_node).put(upload_node))
         .route("/exists", post(check_exists))
@@ -200,21 +193,8 @@ async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
         readiness: ProviderReadiness {
             signing_configured: state.signer.is_some(),
             provider_info_loaded: provider_registration_info.is_some(),
-            deregistering: provider_registration_info
-                .as_ref()
-                .is_some_and(|info| info.deregister_at.is_some()),
         },
         provider_registration_info,
-    })
-}
-
-async fn stats(State(state): State<Arc<ProviderState>>) -> Json<StatsResponse> {
-    let stats = state.storage.stats();
-    Json(StatsResponse {
-        provider_id: state.provider_id.clone(),
-        total_buckets: stats.buckets as usize,
-        total_nodes: stats.nodes,
-        total_bytes: stats.bytes,
     })
 }
 
@@ -639,8 +619,6 @@ async fn get_historical_roots(
 ///   provider-info refresh once the keys agree. Not specific to this endpoint:
 ///   the guard is in [`provider_types::ProviderSigner::sign`], so `/commit`, `/commitment`,
 ///   `/checkpoint-signature` and deletion proofs return it too.
-/// - `provider_deregistering` — provider has announced deregistration and no longer
-///   signs new terms.
 async fn negotiate_terms(
     State(state): State<Arc<ProviderState>>,
     Json(req): Json<NegotiateRequest>,
@@ -672,12 +650,6 @@ async fn negotiate_terms(
         .read()
         .clone()
         .ok_or(SigningRefused::Unregistered)?;
-
-    // A provider that has announced deregistration is winding down and must not
-    // sign new terms — the on-chain pallet rejects them too once deregistering.
-    if info.deregister_at.is_some() {
-        return Err(Error::ProviderDeregistering);
-    }
 
     // Signing with a key the chain doesn't know about produces terms that can
     // never be redeemed — fail fast instead. Checked against the snapshot this
