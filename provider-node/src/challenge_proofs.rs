@@ -277,7 +277,7 @@ mod tests {
             leaf_index: 0,
         };
 
-        let err = proof_error(Error::TreeTooLarge { max_nodes: 10 }, target);
+        let err = proof_error(Error::BucketBusy(1), target);
 
         assert!(!err.risks_slashing());
         assert!(

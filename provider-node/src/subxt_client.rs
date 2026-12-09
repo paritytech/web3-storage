@@ -689,15 +689,53 @@ impl ChallengeChainClient for SubxtChainClient {
         let block_hash = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await
-            .map_err(|e| match e {
-                ChainClientError::TxRejected { .. } => ChallengeError::Rejected {
-                    reason: e.to_string(),
-                },
-                e => ChallengeError::Chain {
-                    reason: e.to_string(),
-                },
-            })?;
+            .map_err(response_submission_error)?;
 
         Ok(block_hash.unwrap_or_default())
+    }
+}
+
+/// Map a failed `respond_to_challenge` submission. A dispatch failure is
+/// [`ChallengeError::Rejected`]: the same response fails the same way again.
+/// Any other failure is [`ChallengeError::Chain`], which the responder
+/// retries.
+fn response_submission_error(e: ChainClientError) -> ChallengeError {
+    match e {
+        ChainClientError::TxRejected { .. } => ChallengeError::Rejected {
+            reason: e.to_string(),
+        },
+        e => ChallengeError::Chain {
+            reason: e.to_string(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The responder pays a fee each time it resubmits a response that
+    /// failed at dispatch, and the stake is slashed when it stops
+    /// resubmitting one that failed in transport. The mapping must keep the
+    /// two apart.
+    #[test]
+    fn only_a_dispatch_failure_is_reported_as_a_rejected_response() {
+        let dispatch = response_submission_error(ChainClientError::tx_rejected(
+            "respond_to_challenge",
+            "InvalidProof",
+        ));
+        let transport = response_submission_error(ChainClientError::tx_submit(
+            "respond_to_challenge",
+            "tx watch failed",
+        ));
+
+        assert!(
+            matches!(dispatch, ChallengeError::Rejected { .. }),
+            "unexpected error: {dispatch:?}"
+        );
+        assert!(
+            matches!(transport, ChallengeError::Chain { .. }),
+            "unexpected error: {transport:?}"
+        );
     }
 }
