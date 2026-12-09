@@ -226,7 +226,8 @@ fn spec_source(value: &str) -> SpecSource {
 impl RpcParams {
     /// Resolve the CLI flags into a concrete [`ChainTransport`].
     ///
-    /// Errors when the light transport has no relay spec source.
+    /// Errors when the light transport has no relay spec source, or has a
+    /// relay spec file but no `--para-chain-spec`.
     pub fn chain_transport(&self) -> Result<ChainTransport, String> {
         match self.chain_transport {
             TransportKind::Rpc => Ok(ChainTransport::Rpc {
