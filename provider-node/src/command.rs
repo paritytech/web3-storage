@@ -118,7 +118,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let deps = ProviderDeps {
         storage,
         auth,
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::VERSION,
     };
 
     // Resolve provider identity

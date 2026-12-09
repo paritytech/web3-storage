@@ -4113,9 +4113,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                144u8, 178u8, 157u8, 50u8, 250u8, 76u8, 18u8, 25u8, 198u8, 188u8, 1u8, 23u8, 59u8,
-                12u8, 6u8, 204u8, 244u8, 9u8, 57u8, 131u8, 202u8, 78u8, 72u8, 252u8, 4u8, 0u8,
-                23u8, 100u8, 53u8, 21u8, 155u8, 179u8,
+                23u8, 170u8, 185u8, 163u8, 48u8, 90u8, 242u8, 187u8, 49u8, 99u8, 41u8, 37u8, 210u8,
+                246u8, 55u8, 126u8, 172u8, 102u8, 148u8, 108u8, 92u8, 229u8, 253u8, 100u8, 104u8,
+                132u8, 109u8, 38u8, 251u8, 73u8, 221u8, 228u8,
             ]
     }
     pub mod system {
@@ -16873,8 +16873,8 @@ pub mod api {
             #[doc = "Provider must be in current snapshot's provider list."]
             #[doc = ""]
             #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-            #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-            #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+            #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+            #[doc = "with `ProviderNotInSnapshot`."]
             pub struct ChallengeCheckpoint {
                 pub bucket_id: challenge_checkpoint::BucketId,
                 pub provider: challenge_checkpoint::Provider,
@@ -16907,10 +16907,16 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Challenge off-chain commitment (requires provider signature)."]
             #[doc = ""]
-            #[doc = "Works regardless of current snapshot state - the signature proves"]
-            #[doc = "the provider committed to this data."]
+            #[doc = "Any account may call. On a private bucket only a bucket member or"]
+            #[doc = "the owner of a primary agreement may challenge a primary"]
+            #[doc = "(`NotAuthorizedForPrivateBucket`)."]
             #[doc = ""]
-            #[doc = "Preferred for hot buckets where snapshots change frequently."]
+            #[doc = "The signature proves the provider committed to this data. The"]
+            #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+            #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+            #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+            #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+            #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
             pub struct ChallengeOffchain {
                 pub bucket_id: challenge_offchain::BucketId,
                 pub provider: challenge_offchain::Provider,
@@ -16982,9 +16988,10 @@ pub mod api {
             #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
             #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
             #[doc = "proof that the data was legitimately deleted, or a note that the"]
-            #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-            #[doc = "primary providers only; a replica is liable for exactly the root"]
-            #[doc = "it confirmed)."]
+            #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+            #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+            #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+            #[doc = "root it confirmed."]
             #[doc = ""]
             #[doc = "A valid response settles the deposit between challenger and"]
             #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -17910,8 +17917,8 @@ pub mod api {
                     #[doc = "Provider must be in current snapshot's provider list."]
                     #[doc = ""]
                     #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-                    #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-                    #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+                    #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+                    #[doc = "with `ProviderNotInSnapshot`."]
                     pub fn challenge_checkpoint(
                         &self,
                         bucket_id: super::challenge_checkpoint::BucketId,
@@ -17937,10 +17944,16 @@ pub mod api {
                     }
                     #[doc = "Challenge off-chain commitment (requires provider signature)."]
                     #[doc = ""]
-                    #[doc = "Works regardless of current snapshot state - the signature proves"]
-                    #[doc = "the provider committed to this data."]
+                    #[doc = "Any account may call. On a private bucket only a bucket member or"]
+                    #[doc = "the owner of a primary agreement may challenge a primary"]
+                    #[doc = "(`NotAuthorizedForPrivateBucket`)."]
                     #[doc = ""]
-                    #[doc = "Preferred for hot buckets where snapshots change frequently."]
+                    #[doc = "The signature proves the provider committed to this data. The"]
+                    #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+                    #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+                    #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+                    #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+                    #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
                     pub fn challenge_offchain(
                         &self,
                         bucket_id: super::challenge_offchain::BucketId,
@@ -17998,9 +18011,10 @@ pub mod api {
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
                     #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
                     #[doc = "proof that the data was legitimately deleted, or a note that the"]
-                    #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-                    #[doc = "primary providers only; a replica is liable for exactly the root"]
-                    #[doc = "it confirmed)."]
+                    #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+                    #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+                    #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+                    #[doc = "root it confirmed."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -19235,10 +19249,9 @@ pub mod api {
                         "StorageProvider",
                         "Challenges",
                         [
-                            37u8, 105u8, 216u8, 252u8, 113u8, 67u8, 226u8, 250u8, 20u8, 9u8, 153u8,
-                            224u8, 236u8, 154u8, 173u8, 85u8, 68u8, 254u8, 24u8, 169u8, 205u8,
-                            172u8, 143u8, 63u8, 222u8, 169u8, 104u8, 144u8, 167u8, 142u8, 164u8,
-                            200u8,
+                            91u8, 23u8, 19u8, 28u8, 10u8, 70u8, 192u8, 80u8, 231u8, 134u8, 193u8,
+                            52u8, 60u8, 159u8, 127u8, 236u8, 92u8, 170u8, 89u8, 138u8, 224u8, 42u8,
+                            172u8, 14u8, 58u8, 67u8, 158u8, 69u8, 208u8, 44u8, 143u8, 128u8,
                         ],
                     )
                 }
@@ -21152,10 +21165,10 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            116u8, 166u8, 102u8, 147u8, 101u8, 7u8, 206u8, 214u8, 182u8, 48u8,
-                            13u8, 231u8, 127u8, 31u8, 239u8, 190u8, 57u8, 113u8, 220u8, 48u8,
-                            235u8, 146u8, 231u8, 159u8, 0u8, 226u8, 33u8, 141u8, 210u8, 200u8,
-                            66u8, 23u8,
+                            116u8, 252u8, 171u8, 232u8, 171u8, 25u8, 191u8, 131u8, 17u8, 30u8,
+                            43u8, 52u8, 157u8, 0u8, 13u8, 193u8, 199u8, 100u8, 25u8, 242u8, 44u8,
+                            168u8, 162u8, 132u8, 183u8, 30u8, 12u8, 154u8, 225u8, 250u8, 99u8,
+                            89u8,
                         ],
                     )
                 }
@@ -27613,8 +27626,8 @@ pub mod api {
                     #[doc = "Provider must be in current snapshot's provider list."]
                     #[doc = ""]
                     #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-                    #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-                    #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+                    #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+                    #[doc = "with `ProviderNotInSnapshot`."]
                     challenge_checkpoint {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27623,10 +27636,16 @@ pub mod api {
                     #[codec(index = 42)]
                     #[doc = "Challenge off-chain commitment (requires provider signature)."]
                     #[doc = ""]
-                    #[doc = "Works regardless of current snapshot state - the signature proves"]
-                    #[doc = "the provider committed to this data."]
+                    #[doc = "Any account may call. On a private bucket only a bucket member or"]
+                    #[doc = "the owner of a primary agreement may challenge a primary"]
+                    #[doc = "(`NotAuthorizedForPrivateBucket`)."]
                     #[doc = ""]
-                    #[doc = "Preferred for hot buckets where snapshots change frequently."]
+                    #[doc = "The signature proves the provider committed to this data. The"]
+                    #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+                    #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+                    #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+                    #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+                    #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
                     challenge_offchain {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27648,9 +27667,10 @@ pub mod api {
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
                     #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
                     #[doc = "proof that the data was legitimately deleted, or a note that the"]
-                    #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-                    #[doc = "primary providers only; a replica is liable for exactly the root"]
-                    #[doc = "it confirmed)."]
+                    #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+                    #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+                    #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+                    #[doc = "root it confirmed."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -27917,23 +27937,26 @@ pub mod api {
                     InvalidProof,
                     #[codec(index = 51)]
                     #[doc = "`new_start_seq` does not cover the challenged leaf, the admin"]
-                    #[doc = "signature does not verify, or the responder is a replica"]
-                    #[doc = "(`Deleted` is a primary-only defense). The challenge stays open."]
+                    #[doc = "signature does not verify, or `challenge_replica` created the"]
+                    #[doc = "challenge. The challenge stays open; answer a `challenge_replica`"]
+                    #[doc = "challenge with `Proof`."]
                     InvalidDeletionClaim,
                     #[codec(index = 52)]
-                    #[doc = "No canonical snapshot replaces the challenged root and covers the"]
-                    #[doc = "challenged leaf, or the responder is a replica (`Superseded` is a"]
-                    #[doc = "primary-only defense). The challenge stays open."]
+                    #[doc = "`challenge_offchain` did not create the challenge, or no canonical"]
+                    #[doc = "snapshot replaces the challenged root and covers the challenged"]
+                    #[doc = "leaf. The challenge stays open; answer with `Proof`, or with"]
+                    #[doc = "`Deleted` if a deletion removed the leaf and `challenge_replica`"]
+                    #[doc = "did not create the challenge."]
                     InvalidSupersededClaim,
                     #[codec(index = 53)]
                     #[doc = "Only the account that created the challenge may cancel it."]
                     NotChallengeCreator,
                     #[codec(index = 54)]
-                    #[doc = "The provider did not sign the bucket's current snapshot, so there"]
-                    #[doc = "is no on-chain commitment to challenge; use `challenge_offchain`"]
-                    #[doc = "with a signed commitment instead. `checkpoint` and"]
-                    #[doc = "`extend_checkpoint` return it when a signer is not a primary of"]
-                    #[doc = "the bucket."]
+                    #[doc = "The provider did not sign the bucket's current snapshot, so it is"]
+                    #[doc = "not liable for the leaves the snapshot covers. If you have its"]
+                    #[doc = "signature over the snapshot's commitment, add it with"]
+                    #[doc = "`extend_checkpoint` first. `checkpoint` and `extend_checkpoint`"]
+                    #[doc = "return it when a signer is not a primary of the bucket."]
                     ProviderNotInSnapshot,
                     #[codec(index = 55)]
                     #[doc = "`target.leaf_index` is not below the commitment's `leaf_count`: the"]
@@ -28032,6 +28055,17 @@ pub mod api {
                     #[doc = "The bucket still has a storage agreement. End or claim every"]
                     #[doc = "agreement before deleting the bucket."]
                     BucketNotEmpty,
+                    #[codec(index = 79)]
+                    #[doc = "The bucket's snapshot covers the leaf that `challenge_offchain`"]
+                    #[doc = "targets. Use `challenge_checkpoint` for a primary and"]
+                    #[doc = "`challenge_replica` for a replica."]
+                    LeafInSnapshot,
+                    #[codec(index = 80)]
+                    #[doc = "The leaf that `challenge_offchain` targets is below the snapshot's"]
+                    #[doc = "`start_seq`: a deletion removed it, and no primary is liable for"]
+                    #[doc = "it. A replica stays liable for its last sync; use"]
+                    #[doc = "`challenge_replica`."]
+                    ChallengedLeafDeleted,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -28603,6 +28637,7 @@ pub mod api {
                     pub provider: ::subxt::utils::AccountId32,
                     pub challenger: ::subxt::utils::AccountId32,
                     pub commitment: runtime_types::storage_primitives::Commitment,
+                    pub kind: runtime_types::pallet_storage_provider::types::ChallengeKind,
                     pub target: runtime_types::storage_primitives::ChunkLocation,
                     pub deposit: ::core::primitive::u128,
                     pub authorized: ::core::primitive::bool,
@@ -28621,6 +28656,24 @@ pub mod api {
                 pub struct ChallengeId<_0> {
                     pub deadline: _0,
                     pub index: ::core::primitive::u16,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub enum ChallengeKind {
+                    #[codec(index = 0)]
+                    Checkpoint,
+                    #[codec(index = 1)]
+                    Offchain,
+                    #[codec(index = 2)]
+                    Replica,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,

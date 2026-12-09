@@ -242,8 +242,11 @@ pub(crate) fn replica_agreements_for_local_buckets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use storage_subxt::api::runtime_types::storage_primitives::{
-        ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+    use storage_subxt::api::runtime_types::{
+        pallet_storage_provider::types::ChallengeKind,
+        storage_primitives::{
+            ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+        },
     };
 
     const OURS: [u8; 32] = [9u8; 32];
@@ -263,6 +266,7 @@ mod tests {
                 start_seq: 100,
                 leaf_count: 9,
             },
+            kind: ChallengeKind::Checkpoint,
             target: RuntimeChunkLocation {
                 leaf_index: 7,
                 chunk_index: 5,
