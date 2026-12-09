@@ -35,7 +35,6 @@ pub(crate) fn to_runtime_mmr_proof(mmr_proof: storage_primitives::MmrProof) -> R
             leaf_version: mmr_proof.leaf.leaf_version,
             data_root: to_runtime_hash(mmr_proof.leaf.data_root),
             data_size: mmr_proof.leaf.data_size,
-            total_size: mmr_proof.leaf.total_size,
         },
         items: mmr_proof.items.into_iter().map(to_runtime_hash).collect(),
     }
@@ -533,7 +532,6 @@ mod tests {
                 leaf_version: 1,
                 data_root: H256::repeat_byte(2),
                 data_size: 3,
-                total_size: 4,
             },
             items: vec![H256::repeat_byte(5), H256::repeat_byte(6)],
         });
@@ -545,7 +543,6 @@ mod tests {
                     leaf_version: 1,
                     data_root: subxt::utils::H256([2u8; 32]),
                     data_size: 3,
-                    total_size: 4,
                 },
                 items: vec![
                     subxt::utils::H256([5u8; 32]),
