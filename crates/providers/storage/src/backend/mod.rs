@@ -725,7 +725,7 @@ mod tests {
             path: dir.path().to_path_buf(),
         };
 
-        assert!(!spec.exists(), "an empty directory holds no store");
+        assert!(!spec.exists(), "an empty directory contains no store");
         drop(spec.build(None).unwrap());
         assert!(spec.exists());
     }

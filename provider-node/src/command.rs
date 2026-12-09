@@ -6,7 +6,7 @@ use crate::{
     chain_connection::{self, ChainHandle},
     chain_follower::{read_provider_info, SubxtChainFollower},
     chain_state_coordinator::ChainStateCoordinator,
-    cli::{Cli, StorageParams, DEFAULT_PROVIDER_ID},
+    cli::{Cli, DEFAULT_PROVIDER_ID},
     membership::{BlockEventInvalidations, ChainMembershipResolver},
     metrics,
     storage::{chain_mismatch_message, open_storage},
@@ -78,10 +78,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // authenticator's operator self-auth. Both stay off when the provider id
     // is not an SS58 account (the placeholder default).
     let provider_account = AccountId32::from_ss58check(&provider_id).ok();
-    if let Some(account) = &provider_account {
-        refuse_empty_store_for_committed_provider(&cli.storage, &handle, account).await?;
-    }
-    let storage = open_storage(&cli.storage, genesis_hash)?;
+    let committed_bytes = match &provider_account {
+        Some(account) => read_provider_info(handle.api.clone(), account)
+            .await?
+            .map_or(0, |info| info.committed_bytes),
+        None => 0,
+    };
+    let storage = open_storage(&cli.storage, genesis_hash, committed_bytes)?;
     chain_tx.send_replace(Some(handle));
     let resolver = ChainMembershipResolver::new(chain_rx.clone(), provider_account.clone());
     // Incoherent, not unsafe - warn rather than clamp an explicit choice.
@@ -231,31 +234,6 @@ async fn chain_state_fatal_error(
         },
         None => std::future::pending().await,
     }
-}
-
-/// Fails when --storage-path has no store but the chain lists committed bytes
-/// for `account`, unless --allow-empty-store is set.
-async fn refuse_empty_store_for_committed_provider(
-    params: &StorageParams,
-    handle: &ChainHandle,
-    account: &AccountId32,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if params.allow_empty_store || params.spec().exists() {
-        return Ok(());
-    }
-    let committed_bytes = read_provider_info(handle.api.clone(), account)
-        .await?
-        .map_or(0, |info| info.committed_bytes);
-    if committed_bytes > 0 {
-        return Err(format!(
-            "{} holds no store, but the chain lists {committed_bytes} committed bytes for \
-             {account}. Point --storage-path at the provider's data, or pass \
-             --allow-empty-store to start with an empty store.",
-            params.storage_path.display()
-        )
-        .into());
-    }
-    Ok(())
 }
 
 /// Resolves when the challenge responder ends; never without a responder.

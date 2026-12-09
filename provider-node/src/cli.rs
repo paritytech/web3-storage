@@ -73,8 +73,9 @@ pub struct StorageParams {
     #[arg(long, default_value = "./provider-data", env = "STORAGE_PATH")]
     pub storage_path: PathBuf,
 
-    /// Start with an empty store at --storage-path even though the chain lists
-    /// committed bytes for this provider.
+    /// Create a new, empty store at --storage-path even though the chain lists
+    /// committed bytes for this provider. Has no effect when a store already
+    /// exists there.
     #[arg(long)]
     pub allow_empty_store: bool,
 }
