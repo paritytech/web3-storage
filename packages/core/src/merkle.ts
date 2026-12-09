@@ -220,7 +220,6 @@ export interface MmrLeaf {
   leafVersion: number;
   dataRoot: Uint8Array;
   dataSize: bigint;
-  totalSize: bigint;
 }
 
 /** `MmrProof` of `storage_primitives`. */
@@ -273,12 +272,12 @@ export function verifyMmrProof(proof: MmrProof, leafIndex: bigint, mmrRoot: Uint
 
 /**
  * Hash of an MMR leaf: the leaf hash of `leaf_version ++ data_root ++
- * u64_le(data_size) ++ u64_le(total_size)`, as `MmrLeaf::hash` in
+ * u64_le(data_size)`, as `MmrLeaf::hash` in
  * crates/primitives/storage.
  */
 export function mmrLeafHash(leaf: MmrLeaf): Uint8Array {
   return hashLeaf(
-    concatBytes(new Uint8Array([leaf.leafVersion]), leaf.dataRoot, u64le(leaf.dataSize), u64le(leaf.totalSize)),
+    concatBytes(new Uint8Array([leaf.leafVersion]), leaf.dataRoot, u64le(leaf.dataSize)),
   );
 }
 
