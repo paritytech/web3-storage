@@ -16,10 +16,9 @@ use crate::challenge_responder::{
 };
 use crate::runtime_conversions::{
     bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
-    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, to_runtime_hash,
-    to_runtime_mmr_proof, to_runtime_signature,
+    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
-use crate::signer::{keypair_from_seed, SignerSetupError};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
 use sp_core::crypto::Ss58Codec;
@@ -82,7 +81,7 @@ impl SubxtChainClient {
     /// reproduces the provider's registered account — the identity every
     /// on-chain action must be signed by.
     pub fn new(chain_rx: ChainWatch, seed: &str) -> Result<Self, SignerSetupError> {
-        let signer = keypair_from_seed(seed)?;
+        let signer = subxt_keypair(seed)?;
 
         tracing::info!(
             "Chain client signing as {}",

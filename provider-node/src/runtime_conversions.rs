@@ -23,6 +23,25 @@ pub(crate) fn subxt_account(who: &sp_runtime::AccountId32) -> subxt::utils::Acco
     subxt::utils::AccountId32(*<sp_runtime::AccountId32 as AsRef<[u8; 32]>>::as_ref(who))
 }
 
+/// An unusable `--keyfile` seed. The node stops at startup with it.
+#[derive(Debug, thiserror::Error)]
+pub enum SignerSetupError {
+    /// The `--keyfile` contents are not a valid seed URI.
+    #[error("invalid seed URI: {0}")]
+    SecretUri(#[from] subxt_signer::SecretUriError),
+    /// The seed parsed but no sr25519 keypair could be derived from it.
+    #[error("cannot build keypair from seed: {0}")]
+    Keypair(#[from] subxt_signer::sr25519::Error),
+}
+
+/// The `subxt` sr25519 keypair for a seed URI (e.g. `//Alice` or a mnemonic).
+pub(crate) fn subxt_keypair(
+    seed: &str,
+) -> Result<subxt_signer::sr25519::Keypair, SignerSetupError> {
+    let uri: subxt_signer::SecretUri = seed.parse()?;
+    Ok(subxt_signer::sr25519::Keypair::from_uri(&uri)?)
+}
+
 /// `storage-primitives` and the generated bindings carry structurally identical
 /// proof types; only the `H256` differs (`sp_core` vs `subxt::utils`).
 pub(crate) fn to_runtime_hash(hash: H256) -> subxt::utils::H256 {
@@ -241,6 +260,41 @@ pub(crate) fn replica_agreements_for_local_buckets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chain client and `ProviderState` parse the seed with different
+    /// libraries; the node stops if their accounts differ.
+    #[test]
+    fn subxt_keypair_account_matches_provider_id() {
+        use sp_core::crypto::Ss58Codec;
+        let mnemonic = sp_core::crypto::DEV_PHRASE;
+        let seeds = [
+            "//Alice".to_string(),
+            mnemonic.to_string(),
+            format!("{mnemonic}//Alice"),
+            format!("{mnemonic}///password"),
+            format!("0x{}", "11".repeat(32)),
+        ];
+        for seed in seeds {
+            let keypair = subxt_keypair(&seed).unwrap();
+            assert_eq!(
+                sp_core::crypto::AccountId32::from(keypair.public_key().0).to_ss58check(),
+                provider_http::ProviderState::provider_id_from_seed(&seed).unwrap(),
+                "seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn subxt_keypair_rejects_invalid_seed() {
+        assert!(matches!(
+            subxt_keypair("bad!seed"),
+            Err(SignerSetupError::SecretUri(_))
+        ));
+        assert!(matches!(
+            subxt_keypair("not a valid mnemonic"),
+            Err(SignerSetupError::Keypair(_))
+        ));
+    }
     use storage_subxt::api::runtime_types::{
         pallet_storage_provider::types::ChallengeKind,
         storage_primitives::{
