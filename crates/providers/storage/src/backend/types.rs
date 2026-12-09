@@ -226,7 +226,6 @@ mod tests {
                         leaf_version: LEAF_VERSION,
                         data_root: H256::repeat_byte(0xcd),
                         data_size: 111,
-                        total_size: 222,
                     }],
                     used_bytes: 999,
                     node_count: 5,
@@ -245,12 +244,10 @@ mod tests {
                     "0700000000000000",
                     // leaves: Vec<MmrLeaf>, compact length 1
                     "04",
-                    // leaves[0]: leaf_version = 1, data_root (0xcd * 32), data_size = 111,
-                    // total_size = 222
+                    // leaves[0]: leaf_version = 1, data_root (0xcd * 32), data_size = 111
                     "01",
                     "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
                     "6f00000000000000",
-                    "de00000000000000",
                     // used_bytes: u64 = 999
                     "e703000000000000",
                     // node_count: u64 = 5
@@ -304,7 +301,6 @@ mod tests {
                     leaf_version: LEAF_VERSION,
                     data_root: H256::repeat_byte(0xcd),
                     data_size: 111,
-                    total_size: 222,
                 },
                 concat!(
                     // leaf_version: u8 = 1
@@ -313,8 +309,6 @@ mod tests {
                     "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
                     // data_size: u64 = 111 (little-endian)
                     "6f00000000000000",
-                    // total_size: u64 = 222
-                    "de00000000000000",
                 ),
             );
         }
@@ -384,7 +378,6 @@ mod tests {
             leaf_version: LEAF_VERSION,
             data_root: H256::repeat_byte(0xcd),
             data_size: 111,
-            total_size: 222,
         });
         assert_eq!(bucket.leaf_count(), 1);
     }

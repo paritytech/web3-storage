@@ -47,7 +47,7 @@ export const [useConnectionStatus] = bind(connectionStatus$, 'disconnected')
 export const [useBlockNumber] = bind(blockNumber$, 0)
 /**
  * The pallet's anchor block — use this (never `useBlockNumber`) for anything
- * compared against on-chain durations: deregister cooldown, agreement
+ * compared against on-chain durations: agreement
  * expiry/progress, challenge deadlines, checkpoint windows.
  */
 export const [useAnchorBlock] = bind(anchorBlock$.pipe(map((n) => n ?? 0)), 0)

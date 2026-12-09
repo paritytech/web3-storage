@@ -248,7 +248,7 @@ pub struct DeleteResponse {
 pub struct InfoResponse {
     /// `healthy` whenever the node answers.
     pub status: String,
-    /// Release version of the node binary.
+    /// Release version and commit of the node binary.
     pub version: String,
     /// `MmrLeaf::leaf_version` values `/commit` accepts. `/commit` takes no
     /// version yet and writes `storage_primitives::LEAF_VERSION`.
@@ -269,9 +269,6 @@ pub struct ProviderReadiness {
     pub signing_configured: bool,
     /// On-chain provider registration info has been loaded.
     pub provider_info_loaded: bool,
-    /// The provider has announced deregistration; `/negotiate` is disabled and
-    /// returns 503 even when every other flag is `true`.
-    pub deregistering: bool,
 }
 
 /// Health check response.
@@ -279,7 +276,7 @@ pub struct ProviderReadiness {
 pub struct HealthResponse {
     /// `healthy` whenever the node answers.
     pub status: String,
-    /// Release version of the node binary.
+    /// Release version and commit of the node binary.
     pub version: String,
 }
 
