@@ -188,7 +188,6 @@ async function main() {
       leafIndex: upload.commit.leaf_indices[0],
       providerSignature: upload.commit.provider_signature,
     });
-    // The provider node answers the challenge by itself.
     await waitForChallengeDefended(api, offchainId);
     console.log("  ChallengeDefended ✓");
 

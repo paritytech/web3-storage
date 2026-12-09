@@ -179,12 +179,8 @@ type ChallengeDefended = ObservedValueOf<
 >["events"][number]["payload"];
 
 /**
- * Wait for the `ChallengeDefended` event of `challengeId` and return it.
- *
- * The provider node answers every challenge against its account by itself,
- * after it sees the challenge in a finalized block. The watch reads finalized
- * blocks, and the response can only finalize after the challenge did, so
- * call this right after the challenge call returns.
+ * Wait for the provider node's `ChallengeDefended` event for `challengeId`.
+ * Reads finalized blocks, so call it right after the challenge call returns.
  */
 export async function waitForChallengeDefended(
   api: ParachainApi,

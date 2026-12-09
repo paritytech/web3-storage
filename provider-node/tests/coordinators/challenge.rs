@@ -181,14 +181,14 @@ async fn test_no_challenges() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn test_stop_command() {
+async fn test_stop() {
     let mock = MockChallengeChainClient::new();
     let (storage, _dir) = temp_rocksdb();
-    let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_secs(60),
-        ..ChallengeResponderConfig::new(alice_account())
-    };
-    let responder = ChallengeResponder::new(config, proof_source(&storage), Box::new(mock));
+    let responder = ChallengeResponder::new(
+        ChallengeResponderConfig::new(alice_account()),
+        proof_source(&storage),
+        Box::new(mock),
+    );
     let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     handle.stop().await.unwrap();

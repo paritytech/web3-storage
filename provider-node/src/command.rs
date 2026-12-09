@@ -148,10 +148,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The signing chain client shared by every coordinator: one signer (the
     // provider's own account) over the shared watch connection; coordinators
     // each get a cheap clone. Requires a signing key, so this is only
-    // available when a seed was provided. With a seed, the node signs
-    // commitments, so it must also be able to answer challenges as
-    // `provider_id`: a seed the client cannot use, or one that gives a
-    // different account, stops the node.
+    // available when a seed was provided. The node stops if the client
+    // cannot sign as `provider_id`, because it could not answer challenges.
     let chain_client = match &seed {
         Some(seed) => {
             let client = SubxtChainClient::new(chain_rx.clone(), seed)?;

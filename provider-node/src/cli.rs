@@ -378,10 +378,8 @@ pub struct AuthParams {
     pub auth_cache_max_entries: u64,
 }
 
-/// Parameters for the challenge responder background service. The responder
-/// runs whenever `--keyfile` is set, and no option turns it off: the node signs
-/// commitments, and an unanswered challenge against them slashes the
-/// provider's stake.
+/// Parameters for the challenge responder. It runs whenever `--keyfile` is
+/// set: an unanswered challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
     /// Seconds between safety-net `Challenges` reconciliation scans.

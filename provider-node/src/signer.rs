@@ -2,9 +2,7 @@
 
 //! The provider's signing key, built from the `--keyfile` seed.
 
-/// Turning the configured seed into a keypair happens once at startup:
-/// `command.rs` stops the node with this error. It never reaches a request,
-/// so it is not an HTTP error.
+/// An unusable `--keyfile` seed. The node stops at startup with it.
 #[derive(Debug, thiserror::Error)]
 pub enum SignerSetupError {
     /// The `--keyfile` contents are not a valid seed URI.
@@ -27,9 +25,8 @@ mod tests {
     use provider_http::ProviderState;
     use sp_core::crypto::Ss58Codec;
 
-    /// The node stops at startup when the chain client and `ProviderState`
-    /// derive different accounts from one seed, so both parsers must agree on
-    /// every seed form an operator can put in a keyfile.
+    /// The chain client and `ProviderState` parse the seed with different
+    /// libraries; the node stops if their accounts differ.
     #[test]
     fn keypair_account_matches_provider_id() {
         let mnemonic = sp_core::crypto::DEV_PHRASE;

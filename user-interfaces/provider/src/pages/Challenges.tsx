@@ -43,9 +43,7 @@ function ChallengesContent() {
   const [inFlight, setInFlight] = useState<{ key: string; step: string } | null>(null)
   const [actionError, setActionError] = useState<{ key: string; message: string } | null>(null)
 
-  type RowChallenge = typeof challenges[number]
-
-  const handleResolve = async (challenge: RowChallenge) => {
+  const handleResolve = async (challenge: typeof challenges[number]) => {
     if (!selectedAccount) return
 
     const key = challengeKey(challenge)
@@ -119,9 +117,8 @@ function ChallengesContent() {
                   {pendingChallenges.length > 1 ? 's' : ''} Require Attention
                 </p>
                 <p className="text-sm text-yellow-500/80 mt-1">
-                  The provider node answers each challenge before its deadline. A challenge
-                  that stays pending means the node is not answering: check that it is running.
-                  An unanswered challenge slashes your stake.
+                  A challenge that stays pending means the node is not answering: check that
+                  it is running. An unanswered challenge slashes your stake.
                 </p>
               </div>
             </div>

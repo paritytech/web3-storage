@@ -7,8 +7,7 @@
  *  1. Setup provider, bucket, and agreement (on-chain)
  *  2. Upload data to the provider (HTTP) and verify it
  *  3. Submit two challenges; the provider node answers both
- *  4. Assert exactly 2 ChallengeDefended events
- *  5. Wait for agreement expiry, claim payment, assert provider earned
+ *  4. Wait for agreement expiry, claim payment, assert provider earned
  *
  * Prerequisites:
  *   - Parachain running at ws://127.0.0.1:2222
@@ -148,19 +147,6 @@ async function claimPaymentAfterExpiry(api: ParachainApi, papi: PolkadotClient, 
   console.log("PASSED: Provider received payment!");
 }
 
-// Wait for the provider node to answer `challengeId` and log its event.
-async function recordDefended(
-  api: ParachainApi,
-  challengeId: { deadline: number; index: number },
-) {
-  const event = await waitForChallengeDefended(api, challengeId);
-  console.log("  >> ChallengeDefended event:", {
-    deadline: event.challenge_id.deadline,
-    index: event.challenge_id.index,
-  });
-  return event;
-}
-
 async function main() {
   const provider = makeSigner(PROVIDER_SEED);
   const client = makeSigner(CLIENT_SEED);
@@ -174,7 +160,6 @@ async function main() {
   await waitForChainReady(api);
   await waitForBlockProduction(api);
   await waitForNextBlock(papi);
-  const defendedEvents = [];
 
   try {
     console.log("\n=== Step 1: Setup ===");
@@ -199,7 +184,7 @@ async function main() {
     );
 
     console.log("\n=== Step 4: Provider node answers the off-chain challenge ===");
-    defendedEvents.push(await recordDefended(api, offchainId));
+    await waitForChallengeDefended(api, offchainId);
     console.log("  Challenge defended");
 
     console.log("\n=== Step 5: Submit checkpoint ===");
@@ -224,20 +209,8 @@ async function main() {
     );
 
     console.log("\n=== Step 7: Provider node answers the checkpoint challenge ===");
-    defendedEvents.push(await recordDefended(api, checkpointId));
+    await waitForChallengeDefended(api, checkpointId);
     console.log("  Challenge defended");
-
-    console.log("\n=== Verifying challenge results ===");
-    console.log(
-      "ChallengeDefended events: %d (expected: 2)",
-      defendedEvents.length
-    );
-    assert.strictEqual(
-      defendedEvents.length,
-      2,
-      `Expected 2 ChallengeDefended events, got ${defendedEvents.length}`
-    );
-    console.log("PASSED: Both challenges were defended!");
 
     console.log("\n=== Step 8: Wait for agreement expiry & claim payment ===");
     await claimPaymentAfterExpiry(api, papi, provider, client, bucketId);

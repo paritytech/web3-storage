@@ -247,9 +247,8 @@ pub struct ChallengeResponderHandle {
 }
 
 impl ChallengeResponderHandle {
-    /// Resolves when the responder task ends. While the handle exists, that
-    /// happens only on a panic (`Err`). Do not call [`Self::stop`] after this
-    /// resolved: the task's `JoinHandle` cannot be awaited twice.
+    /// Resolves when the responder task panics. Do not call [`Self::stop`]
+    /// after it resolved.
     pub async fn finished(&mut self) -> Result<(), tokio::task::JoinError> {
         (&mut self.task).await
     }
@@ -322,11 +321,9 @@ impl ChallengeResponder {
 
         loop {
             tokio::select! {
-                // Prefer the stop signal over event/scan work, so a stop sent
-                // right after start() is honored first.
+                // Check the stop signal (or a dropped handle) first.
                 biased;
 
-                // A stop signal or a dropped handle stops the responder.
                 _ = &mut stop_rx => {
                     tracing::info!("Challenge responder stopping");
                     break;
