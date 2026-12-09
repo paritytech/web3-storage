@@ -241,14 +241,15 @@ pub trait StorageBackend: Send + Sync {
     /// Commit data roots to the bucket's MMR.
     fn commit(&self, bucket_id: BucketId, data_roots: Vec<H256>) -> Result<CommitOutcome, Error>;
 
-    /// Node budget for one content-tree traversal; see [`MAX_TREE_WALK_VISITS`].
+    /// Node budget for the tree walks of one commit; see [`MAX_TREE_WALK_VISITS`].
     fn max_tree_walk_visits(&self) -> u64 {
         MAX_TREE_WALK_VISITS
     }
 
     /// Visit every node under `root` in DFS order, once per path that reaches
-    /// it. Fails with [`Error::NodeNotFound`] on a missing node and with
-    /// [`Error::TreeTooLarge`] once `visited` passes
+    /// it. `visited` is a running visit count the caller shares across walks;
+    /// the walk increments it. Fails with [`Error::NodeNotFound`] on a missing
+    /// node and with [`Error::TreeTooLarge`] once `visited` passes
     /// [`Self::max_tree_walk_visits`]. A chunk is visited by its size and is
     /// not read.
     fn walk_tree(
@@ -504,8 +505,8 @@ fn shape_at<B: StorageBackend + ?Sized>(backend: &B, hash: &H256) -> Result<Node
 /// In the chunk tree the left child of a node spans a power of two of chunks,
 /// so each node on the right edge adds the size of its left child, and the
 /// last chunk adds one. An edge deeper than [`MAX_TREE_DEPTH`] is not a chunk
-/// tree. Reads no chunk data. The cost is at most about `MAX_TREE_DEPTH²/2`
-/// shape reads, the same order as the read that needs the count.
+/// tree. Reads no chunk data. The cost is at most about
+/// `(MAX_TREE_DEPTH + 1)²` shape reads, the same order as the read that needs the count.
 fn chunk_count<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u64, Error> {
     let mut count = 0u64;
     let mut hash = root;

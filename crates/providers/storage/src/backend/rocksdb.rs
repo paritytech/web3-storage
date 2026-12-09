@@ -3084,6 +3084,19 @@ mod tests {
             Err(Error::TreeTooLarge { max_nodes: 40 })
         ));
         assert_eq!(storage.commit(BUCKET, vec![large]).unwrap().leaf_count, 1);
+
+        // A repeated root within the budget (2 × 15 visits) adds one leaf and
+        // one reference per occurrence.
+        let refs_before = storage.refcount_entry(&small).unwrap().unwrap().0;
+        assert_eq!(
+            storage
+                .commit(BUCKET, vec![small, small])
+                .unwrap()
+                .leaf_count,
+            3
+        );
+        let refs_after = storage.refcount_entry(&small).unwrap().unwrap().0;
+        assert_eq!(refs_after, refs_before + 2);
     }
 
     /// `data_size` is the logical size: reads and challenge chunk indices

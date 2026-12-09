@@ -69,9 +69,10 @@ pub enum Error {
     #[error("Bucket {0} is busy")]
     BucketBusy(u64),
 
-    /// The content tree under a data root has more than `max_nodes` nodes
-    /// when every shared subtree is counted once per path that reaches it.
-    /// Deduplication lets a few stored nodes span such a tree.
+    /// The trees of a commit's data roots have more than `max_nodes` nodes in
+    /// total, counting each shared subtree once per path that reaches it and
+    /// a repeated root again. Deduplication lets a few stored nodes span such
+    /// a tree. Commit fewer roots per request.
     #[error("Content tree exceeds {max_nodes} nodes")]
     TreeTooLarge { max_nodes: u64 },
 
