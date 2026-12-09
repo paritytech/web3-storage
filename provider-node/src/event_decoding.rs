@@ -116,14 +116,13 @@ pub fn decode_block_events(
 }
 
 /// The coordinator-relevant [`BlockEvent`]s for a decoded storage-provider
-/// event: none, one, or the event's own [`BlockEvent`] followed by
-/// [`BlockEvent::ProviderChanged`] when the event also changes the provider's
-/// stake or `committed_bytes`.
+/// event: the [`BlockEvent`] that the chain-state coordinator broadcasts, if
+/// any, and [`BlockEvent::ProviderChanged`] when the event changes the
+/// provider's record (lifecycle, settings, stake or `committed_bytes`). The
+/// order has no effect: the chain-state coordinator reads the provider record
+/// after it has handled all events of the block.
 fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEvent> {
-    let provider_changed = |provider: subxt::utils::AccountId32| BlockEvent::ProviderChanged {
-        provider: AccountId32::new(provider.0),
-    };
-    let (own_event, refreshed_provider) = match event {
+    let (block_event, refreshed_provider) = match event {
         StorageProviderEvent::ChallengeCreated {
             challenge_id,
             bucket_id,
@@ -189,17 +188,17 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
         | StorageProviderEvent::ProviderSettingsUpdated { provider, .. }
         | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. }
         | StorageProviderEvent::ProviderStakeAdded { provider, .. }
-        | StorageProviderEvent::ChallengeSlashed { provider, .. } => {
-            (Some(provider_changed(provider)), None)
-        }
+        | StorageProviderEvent::ChallengeSlashed { provider, .. } => (None, Some(provider)),
         // A new arm above also needs a check in `is_membership_event` or
         // `is_other_relevant_event`; without it, `decode_block_events`
         // skips that event.
         _ => (None, None),
     };
-    own_event
-        .into_iter()
-        .chain(refreshed_provider.map(provider_changed))
+    block_event.into_iter().chain(
+        refreshed_provider.map(|provider| BlockEvent::ProviderChanged {
+            provider: AccountId32::new(provider.0),
+        }),
+    )
 }
 
 /// A membership event that failed to decode against the static bindings is
@@ -232,6 +231,20 @@ mod tests {
         Commitment,
     };
 
+    fn block_events(event: StorageProviderEvent) -> Vec<BlockEvent> {
+        to_block_events(event).collect()
+    }
+
+    fn membership_changed(bucket_id: u64) -> BlockEvent {
+        BlockEvent::BucketMembershipChanged { bucket_id }
+    }
+
+    fn provider_changed(account_byte: u8) -> BlockEvent {
+        BlockEvent::ProviderChanged {
+            provider: AccountId32::new([account_byte; 32]),
+        }
+    }
+
     #[test]
     fn replica_agreement_established_maps_bucket_and_account() {
         let ev = StorageProviderEvent::ReplicaAgreementEstablished {
@@ -250,28 +263,50 @@ mod tests {
             },
             expires_at: 150,
         };
-        let mut events = to_block_events(ev);
-        let Some(BlockEvent::ReplicaAgreementEstablished {
-            bucket_id,
-            provider,
-        }) = events.next()
-        else {
-            panic!("expected ReplicaAgreementEstablished");
-        };
-        assert_eq!(bucket_id, 11);
-        assert_eq!(provider, AccountId32::new([4u8; 32]));
         // The replica agreement adds to the provider's `committed_bytes`.
-        assert!(matches!(
-            events.next(),
-            Some(BlockEvent::ProviderChanged { provider }) if provider == AccountId32::new([4u8; 32])
-        ));
-        assert!(events.next().is_none());
+        assert_eq!(
+            block_events(ev),
+            [
+                BlockEvent::ReplicaAgreementEstablished {
+                    bucket_id: 11,
+                    provider: AccountId32::new([4u8; 32]),
+                },
+                provider_changed(4),
+            ]
+        );
     }
 
     #[test]
-    fn stake_and_slash_events_refresh_the_provider() {
+    fn provider_record_events_refresh_the_provider() {
+        use storage_subxt::api::runtime_types::{
+            bounded_collections::bounded_vec::BoundedVec,
+            pallet_storage_provider::types::ProviderSettings,
+        };
+
         let provider = subxt::utils::AccountId32([4u8; 32]);
         let events = [
+            StorageProviderEvent::ProviderRegistered { provider, stake: 1 },
+            StorageProviderEvent::ProviderDeregistered {
+                provider,
+                stake_returned: 1,
+            },
+            StorageProviderEvent::ProviderSettingsUpdated {
+                provider,
+                settings: ProviderSettings {
+                    min_duration: 1,
+                    max_duration: 2,
+                    price_per_byte: 1,
+                    accepting_primary: true,
+                    replica_sync_price: None,
+                    accepting_extensions: true,
+                    max_capacity: 0,
+                    min_agreement_bytes: 1,
+                },
+            },
+            StorageProviderEvent::ProviderMultiaddrUpdated {
+                provider,
+                multiaddr: BoundedVec(vec![]),
+            },
             StorageProviderEvent::ProviderStakeAdded {
                 provider,
                 amount: 1,
@@ -287,10 +322,7 @@ mod tests {
             },
         ];
         for event in events {
-            assert!(matches!(
-                to_block_events(event).next(),
-                Some(BlockEvent::ProviderChanged { provider }) if provider == AccountId32::new([4u8; 32])
-            ));
+            assert_eq!(block_events(event), [provider_changed(4)]);
         }
     }
 
@@ -305,10 +337,10 @@ mod tests {
             },
             providers: vec![subxt::utils::AccountId32([4u8; 32])],
         };
-        assert!(matches!(
-            to_block_events(checkpointed).next(),
-            Some(BlockEvent::BucketCheckpointed { bucket_id: 22 })
-        ));
+        assert_eq!(
+            block_events(checkpointed),
+            [BlockEvent::BucketCheckpointed { bucket_id: 22 }]
+        );
     }
 
     #[test]
@@ -323,19 +355,15 @@ mod tests {
             challenger: subxt::utils::AccountId32([9u8; 32]),
             respond_by: 1234,
         };
-        let Some(BlockEvent::ChallengeCreated {
-            deadline,
-            index,
-            bucket_id,
-            provider,
-        }) = to_block_events(ev).next()
-        else {
-            panic!("expected ChallengeCreated");
-        };
-        assert_eq!(deadline, 1234);
-        assert_eq!(index, 7);
-        assert_eq!(bucket_id, 42);
-        assert_eq!(provider, AccountId32::new([5u8; 32]));
+        assert_eq!(
+            block_events(ev),
+            [BlockEvent::ChallengeCreated {
+                deadline: 1234,
+                index: 7,
+                bucket_id: 42,
+                provider: AccountId32::new([5u8; 32]),
+            }]
+        );
     }
 
     #[test]
@@ -344,10 +372,7 @@ mod tests {
             bucket_id: 9,
             admin: subxt::utils::AccountId32([4u8; 32]),
         };
-        assert!(matches!(
-            to_block_events(ev).next(),
-            Some(BlockEvent::BucketMembershipChanged { bucket_id: 9 })
-        ));
+        assert_eq!(block_events(ev), [membership_changed(9)]);
     }
 
     #[test]
@@ -359,10 +384,7 @@ mod tests {
             member: subxt::utils::AccountId32([3u8; 32]),
             role: Role::Writer,
         };
-        assert!(matches!(
-            to_block_events(ev).next(),
-            Some(BlockEvent::BucketMembershipChanged { bucket_id: 7 })
-        ));
+        assert_eq!(block_events(ev), [membership_changed(7)]);
     }
 
     #[test]
@@ -371,19 +393,13 @@ mod tests {
             bucket_id: 7,
             member: subxt::utils::AccountId32([3u8; 32]),
         };
-        assert!(matches!(
-            to_block_events(ev).next(),
-            Some(BlockEvent::BucketMembershipChanged { bucket_id: 7 })
-        ));
+        assert_eq!(block_events(ev), [membership_changed(7)]);
     }
 
     #[test]
     fn bucket_deleted_maps_bucket_id() {
         let ev = StorageProviderEvent::BucketDeleted { bucket_id: 8 };
-        assert!(matches!(
-            to_block_events(ev).next(),
-            Some(BlockEvent::BucketMembershipChanged { bucket_id: 8 })
-        ));
+        assert_eq!(block_events(ev), [membership_changed(8)]);
     }
 
     #[test]
@@ -394,10 +410,7 @@ mod tests {
             bucket_id: 6,
             visibility: Visibility::Private,
         };
-        assert!(matches!(
-            to_block_events(ev).next(),
-            Some(BlockEvent::BucketMembershipChanged { bucket_id: 6 })
-        ));
+        assert_eq!(block_events(ev), [membership_changed(6)]);
     }
 
     #[test]
@@ -445,23 +458,15 @@ mod tests {
             },
         ];
 
-        for (event, expected) in events.into_iter().zip(13u64..) {
-            let mut block_events = to_block_events(event);
-            assert!(
-                matches!(
-                    block_events.next(),
-                    Some(BlockEvent::BucketMembershipChanged { bucket_id }) if bucket_id == expected
-                ),
-                "bucket {expected}"
-            );
-            // Every event here but `AgreementExtended` changes the provider's
-            // stake or `committed_bytes`.
-            let refreshes_provider = matches!(
-                block_events.next(),
-                Some(BlockEvent::ProviderChanged { provider })
-                    if provider == AccountId32::new([3u8; 32])
-            );
-            assert_eq!(refreshes_provider, expected != 17, "bucket {expected}");
+        for (event, bucket_id) in events.into_iter().zip(13u64..) {
+            // Every event here but `AgreementExtended` (bucket 17) changes the
+            // provider's `committed_bytes`.
+            let expected = if bucket_id == 17 {
+                vec![membership_changed(bucket_id)]
+            } else {
+                vec![membership_changed(bucket_id), provider_changed(3)]
+            };
+            assert_eq!(block_events(event), expected, "bucket {bucket_id}");
         }
     }
 
