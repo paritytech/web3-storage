@@ -56,9 +56,6 @@ const KEY_CHAIN_GENESIS_HASH: &[u8] = b"chain_genesis_hash";
 /// can retry.
 const BUCKET_LOCK_TIMEOUT_MS: i64 = 30_000;
 
-/// Data roots whose chunk count [`DiskStorage`] keeps.
-const CHUNK_COUNT_CACHE_ENTRIES: u64 = 10_000;
-
 /// Disk-based storage backend using RocksDB.
 ///
 /// The read-modify-write paths (`init_bucket`, `store_node`, `commit`,
@@ -70,8 +67,6 @@ const CHUNK_COUNT_CACHE_ENTRIES: u64 = 10_000;
 pub struct DiskStorage {
     db: Arc<TransactionDB>,
     max_tree_walk_visits: u64,
-    /// Chunk counts of read data roots. Finding one walks a path per level.
-    chunk_counts: moka::sync::Cache<H256, u64>,
     /// The sum of the bucket rows' counters: summed by `open`, then changed
     /// by each write after it commits.
     totals: StatsTotals,
@@ -150,7 +145,6 @@ impl DiskStorage {
         let storage = Self {
             db: Arc::new(db),
             max_tree_walk_visits: super::MAX_TREE_WALK_VISITS,
-            chunk_counts: moka::sync::Cache::new(CHUNK_COUNT_CACHE_ENTRIES),
             totals: StatsTotals::default(),
         };
         let StorageStats {
@@ -1106,15 +1100,6 @@ impl DiskStorage {
 }
 
 impl StorageBackend for DiskStorage {
-    fn chunk_count(&self, root: H256) -> Result<u64, Error> {
-        if let Some(count) = self.chunk_counts.get(&root) {
-            return Ok(count);
-        }
-        let count = super::walk_chunk_count(self, root)?;
-        self.chunk_counts.insert(root, count);
-        Ok(count)
-    }
-
     fn max_tree_walk_visits(&self) -> u64 {
         self.max_tree_walk_visits
     }
@@ -3085,15 +3070,6 @@ mod tests {
         hash
     }
 
-    #[test]
-    fn chunk_count_is_cached_per_data_root() {
-        let (storage, _dir) = storage_with_bucket(u64::MAX);
-        let root = diamond_tree(&storage, BUCKET, 4);
-
-        assert_eq!(StorageBackend::chunk_count(&storage, root).unwrap(), 16);
-        assert_eq!(storage.chunk_counts.get(&root), Some(16));
-    }
-
     /// A commit walks a repeated root once, and its roots share one budget.
     #[test]
     fn commit_shares_one_visit_budget_across_distinct_roots() {
@@ -3261,10 +3237,7 @@ mod tests {
         ));
         assert!(storage.get_chunk_at_index(root, 2).is_ok());
 
-        // Finding the chunk count walks the right edge, through the deleted
-        // last chunk, unless the count is cached.
         delete(leaves[2]);
-        storage.chunk_counts.invalidate_all();
         assert!(matches!(
             storage.get_chunk_at_index(root, 0),
             Err(Error::NodeNotFound(_))
