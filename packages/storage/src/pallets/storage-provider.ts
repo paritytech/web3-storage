@@ -619,30 +619,6 @@ export async function deregisterProvider(
   );
 }
 
-export async function completeDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.complete_deregister(),
-    provider.signer,
-    { label: "complete_deregister", ...opts },
-  );
-}
-
-export async function cancelDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.cancel_deregister(),
-    provider.signer,
-    { label: "cancel_deregister", ...opts },
-  );
-}
-
 export async function updateProviderMultiaddr(
   api: ParachainApi,
   provider: ChainSigner,

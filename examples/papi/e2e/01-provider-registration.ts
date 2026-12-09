@@ -31,6 +31,7 @@ import assert from "node:assert";
 import {
   addStake,
   bytesEq,
+  deregisterProvider,
   makeSigner,
   READ_OPTS,
   registerProvider,
@@ -80,10 +81,14 @@ async function main() {
 
   const { papi, api } = await setupChain(CHAIN_WS);
 
-  // Ensure Charlie is not already registered (from a previous run).
-  // If already registered, deregister first — but that's complex, so we just
-  // check and skip registration test if needed, or re-use a fresh chain.
-  const existing = await api.query.StorageProvider.Providers.getValue(charlie.address, READ_OPTS);
+  // A previous run on the same chain can leave Charlie registered. Deregister
+  // him so 1.1 runs. The runtime rejects that while he has agreements or open
+  // challenges, and 1.1 is then skipped.
+  let existing = await api.query.StorageProvider.Providers.getValue(charlie.address, READ_OPTS);
+  if (existing && existing.committed_bytes === 0n && existing.pending_challenges === 0) {
+    await deregisterProvider(api, charlie);
+    existing = undefined;
+  }
 
   const tests: Array<{ name: string; fn: () => Promise<void> }> = [];
 
@@ -104,7 +109,7 @@ async function main() {
     tests.push({
       name: "1.1 Register new provider (SKIPPED — already registered)",
       fn: async () => {
-        console.log("    Charlie already registered from a prior run; skipping");
+        console.log("    Charlie has agreements or open challenges from a prior run; skipping");
       },
     });
   }

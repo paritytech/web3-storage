@@ -146,10 +146,9 @@ SCALE-encoded `MultiSignature` hex, decoded by `decodeMultiSignature`.
 
 ## Deliberately NOT in this package
 
-- **Test-only powers**: Sudo-based registry cleanup, `submitTxExpectFailure`,
+- **Test-only helpers**: registry cleanup, `submitTxExpectFailure`,
   `ensureSoleAcceptingProvider`, Playwright fixtures —
-  `@web3-storage/test-helpers` owns those. Nothing SDK-shaped should be able
-  to `kill_storage`.
+  `@web3-storage/test-helpers` owns those.
 - **Demo/E2E orchestration**: CLI arg parsing, pretty-printing —
   `examples/papi/support.ts`.
 - **UI state stores and status strings** — presentation. The waits expose an

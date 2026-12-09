@@ -113,11 +113,6 @@ export function Providers() {
                             you
                           </Badge>
                         )}
-                        {p.deregisterAt !== undefined && (
-                          <Badge className="ml-2" variant="warning">
-                            deregistering
-                          </Badge>
-                        )}
                       </TableCell>
                       <TableCell className="max-w-48 truncate font-mono text-xs text-gray-400">
                         {p.multiaddr}
