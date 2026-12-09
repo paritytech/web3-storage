@@ -20,7 +20,6 @@ use crate::runtime_conversions::{
     subxt_keypair, to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature,
     AgreementFromRuntimeApi, SignerSetupError,
 };
-use futures::StreamExt;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
 use sp_core::crypto::Ss58Codec;
@@ -46,7 +45,7 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Claims one [`SubxtChainClient::claim_expired_agreements`] batch contains.
+/// Maximum number of claims in one batch.
 const MAX_CLAIMS_PER_BATCH: usize = 16;
 
 /// Outcome of one submit-and-watch pass (see
@@ -288,10 +287,9 @@ impl SubxtChainClient {
         }
     }
 
-    /// Claim up to [`MAX_CLAIMS_PER_BATCH`] claimable agreements without an
-    /// open challenge in one `force_batch`. `round` moves the start of the
-    /// claimable list, so claims that keep failing do not block the others.
-    pub async fn claim_expired_agreements(&self, round: usize) -> Result<(), ChainClientError> {
+    /// Claim every claimable agreement without an open challenge, in
+    /// `force_batch` calls of at most [`MAX_CLAIMS_PER_BATCH`] claims.
+    pub async fn claim_expired_agreements(&self) -> Result<(), ChainClientError> {
         let account = subxt::utils::AccountId32(self.signer.public_key().0);
         let at = self.at_current_block().await?;
         let (agreements, now) = tokio::try_join!(
@@ -314,48 +312,34 @@ impl SubxtChainClient {
 
         let storage = at.storage();
 
-        // The challenge reads run concurrently and in list order.
-        let skip = round.wrapping_mul(MAX_CLAIMS_PER_BATCH);
-        let mut checks =
-            futures::stream::iter(claimable_buckets(agreements, now, settlement_timeout, skip))
-                .map(|bucket_id| {
-                    let read = storage.try_fetch(pending_challenges.clone(), (bucket_id, account));
-                    async move {
-                        let challenged = read
-                            .await
-                            .map_err(|e| ChainClientError::query("PendingChallengesByBucket", e))?
-                            .is_some();
-                        Ok::<_, ChainClientError>((bucket_id, challenged))
-                    }
-                })
-                .buffered(MAX_CLAIMS_PER_BATCH);
         let mut claims = Vec::new();
-        while claims.len() < MAX_CLAIMS_PER_BATCH {
-            let Some(check) = checks.next().await else {
-                break;
-            };
-            let (bucket_id, challenged) = check?;
+        for bucket_id in claimable_buckets(agreements, now, settlement_timeout) {
+            // The pallet keeps an entry only while the count is above zero.
+            let challenged = storage
+                .try_fetch(pending_challenges.clone(), (bucket_id, account))
+                .await
+                .map_err(|e| ChainClientError::query("PendingChallengesByBucket", e))?
+                .is_some();
             if !challenged {
                 claims.push(bucket_id);
             }
         }
-        if claims.is_empty() {
-            return Ok(());
-        }
 
-        let calls = claims
-            .iter()
-            .map(|&bucket_id| {
-                RuntimeCall::StorageProvider(StorageProviderCall::claim_expired_agreement {
-                    bucket_id,
+        for batch in claims.chunks(MAX_CLAIMS_PER_BATCH) {
+            let calls = batch
+                .iter()
+                .map(|&bucket_id| {
+                    RuntimeCall::StorageProvider(StorageProviderCall::claim_expired_agreement {
+                        bucket_id,
+                    })
                 })
-            })
-            .collect();
-        let tx = storage_subxt::api::tx().utility().force_batch(calls);
-        self.submit_and_finalize(&tx, "claim_expired_agreement batch")
-            .await?;
-        // `force_batch` lands even when items fail.
-        tracing::info!(?claims, "submitted expired agreement claims");
+                .collect();
+            let tx = storage_subxt::api::tx().utility().force_batch(calls);
+            self.submit_and_finalize(&tx, "claim_expired_agreement batch")
+                .await?;
+            // `force_batch` lands even when items fail, so this lists attempts.
+            tracing::info!(?batch, "attempted expired agreement claims");
+        }
         Ok(())
     }
 

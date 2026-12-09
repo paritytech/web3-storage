@@ -239,9 +239,9 @@ const CLAIM_INTERVAL: Duration = Duration::from_secs(600);
 /// [`CLAIM_INTERVAL`].
 async fn claim_expired_agreements(chain_client: SubxtChainClient) {
     let mut interval = tokio::time::interval(CLAIM_INTERVAL);
-    for round in 0.. {
+    loop {
         interval.tick().await;
-        if let Err(e) = chain_client.claim_expired_agreements(round).await {
+        if let Err(e) = chain_client.claim_expired_agreements().await {
             tracing::warn!("claiming expired agreements failed: {e}");
         }
     }
