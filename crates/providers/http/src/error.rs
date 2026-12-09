@@ -518,7 +518,15 @@ impl IntoResponse for Error {
             ),
         };
 
-        (status, Json(error_response)).into_response()
+        let mut response = (status, Json(error_response)).into_response();
+        if matches!(self, Error::StorageBusy) {
+            // The blocking pool frees up within seconds.
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("1"),
+            );
+        }
+        response
     }
 }
 
@@ -531,6 +539,18 @@ mod tests {
 
     fn status_of(err: Error) -> StatusCode {
         err.into_response().status()
+    }
+
+    #[test]
+    fn storage_busy_tells_the_client_when_to_retry() {
+        let response = Error::StorageBusy.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
+        assert!(Error::RateLimited
+            .into_response()
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .is_none());
     }
 
     #[test]
