@@ -81,7 +81,7 @@ pub mod pallet {
         BucketId, ChunkLocation, Commitment, CommitmentPayload, EndAction, Role, Visibility,
     };
 
-    const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
+    const STORAGE_VERSION: StorageVersion = StorageVersion::new(2);
 
     #[pallet::pallet]
     #[pallet::storage_version(STORAGE_VERSION)]
@@ -915,20 +915,23 @@ pub mod pallet {
         /// The challenge stays open; respond again before the deadline.
         InvalidProof,
         /// `new_start_seq` does not cover the challenged leaf, the admin
-        /// signature does not verify, or the responder is a replica
-        /// (`Deleted` is a primary-only defense). The challenge stays open.
+        /// signature does not verify, or `challenge_replica` created the
+        /// challenge. The challenge stays open; answer a `challenge_replica`
+        /// challenge with `Proof`.
         InvalidDeletionClaim,
-        /// No canonical snapshot replaces the challenged root and covers the
-        /// challenged leaf, or the responder is a replica (`Superseded` is a
-        /// primary-only defense). The challenge stays open.
+        /// `challenge_offchain` did not create the challenge, or no canonical
+        /// snapshot replaces the challenged root and covers the challenged
+        /// leaf. The challenge stays open; answer with `Proof`, or with
+        /// `Deleted` if a deletion removed the leaf and `challenge_replica`
+        /// did not create the challenge.
         InvalidSupersededClaim,
         /// Only the account that created the challenge may cancel it.
         NotChallengeCreator,
-        /// The provider did not sign the bucket's current snapshot, so there
-        /// is no on-chain commitment to challenge; use `challenge_offchain`
-        /// with a signed commitment instead. `checkpoint` and
-        /// `extend_checkpoint` return it when a signer is not a primary of
-        /// the bucket.
+        /// The provider did not sign the bucket's current snapshot, so it is
+        /// not liable for the leaves the snapshot covers. If you have its
+        /// signature over the snapshot's commitment, add it with
+        /// `extend_checkpoint` first. `checkpoint` and `extend_checkpoint`
+        /// return it when a signer is not a primary of the bucket.
         ProviderNotInSnapshot,
         /// `target.leaf_index` is not below the commitment's `leaf_count`: the
         /// leaf does not exist, so no proof could defend the challenge. Pick a
@@ -1011,6 +1014,15 @@ pub mod pallet {
         /// The bucket still has a storage agreement. End or claim every
         /// agreement before deleting the bucket.
         BucketNotEmpty,
+        /// The bucket's snapshot covers the leaf that `challenge_offchain`
+        /// targets. Use `challenge_checkpoint` for a primary and
+        /// `challenge_replica` for a replica.
+        LeafInSnapshot,
+        /// The leaf that `challenge_offchain` targets is below the snapshot's
+        /// `start_seq`: a deletion removed it, and no primary is liable for
+        /// it. A replica stays liable for its last sync; use
+        /// `challenge_replica`.
+        ChallengedLeafDeleted,
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -2262,8 +2274,8 @@ pub mod pallet {
         /// Provider must be in current snapshot's provider list.
         ///
         /// NOTE: May race with new checkpoints in hot buckets. If the provider is
-        /// no longer in the snapshot when the transaction executes, this fails.
-        /// For hot buckets, prefer challenge_offchain with the signature you have.
+        /// no longer in the snapshot when the transaction executes, this fails
+        /// with `ProviderNotInSnapshot`.
         #[pallet::call_index(40)]
         #[pallet::weight(T::WeightInfo::challenge_checkpoint())]
         pub fn challenge_checkpoint(
@@ -2279,10 +2291,16 @@ pub mod pallet {
 
         /// Challenge off-chain commitment (requires provider signature).
         ///
-        /// Works regardless of current snapshot state - the signature proves
-        /// the provider committed to this data.
+        /// Any account may call. On a private bucket only a bucket member or
+        /// the owner of a primary agreement may challenge a primary
+        /// (`NotAuthorizedForPrivateBucket`).
         ///
-        /// Preferred for hot buckets where snapshots change frequently.
+        /// The signature proves the provider committed to this data. The
+        /// challenged leaf must be past the end of the bucket's snapshot, or
+        /// the bucket must have no snapshot. For a leaf that the snapshot
+        /// covers (`LeafInSnapshot`), use `challenge_checkpoint`, or
+        /// `challenge_replica` for a replica. A leaf below the snapshot's
+        /// `start_seq` was deleted (`ChallengedLeafDeleted`).
         #[pallet::call_index(42)]
         #[pallet::weight(T::WeightInfo::challenge_off_chain())]
         pub fn challenge_offchain(
@@ -2311,6 +2329,21 @@ pub mod pallet {
                 Error::<T>::AgreementExpired
             );
 
+            // The snapshot replaces a primary's other commitments for the
+            // leaves it covers: `challenge_checkpoint` challenges those. A
+            // replica is liable for its last sync: `challenge_replica`.
+            if let Some(snapshot) = &bucket.snapshot {
+                let challenged_seq = commitment.start_seq.saturating_add(target.leaf_index);
+                ensure!(
+                    challenged_seq >= snapshot.commitment.start_seq,
+                    Error::<T>::ChallengedLeafDeleted
+                );
+                ensure!(
+                    challenged_seq >= snapshot.range_end(),
+                    Error::<T>::LeafInSnapshot
+                );
+            }
+
             // Build the commitment payload that the provider signed.
             //
             // TODO(#316): the liveness check above is keyed `(bucket_id,
@@ -2335,6 +2368,7 @@ pub mod pallet {
                 provider,
                 &agreement.role,
                 commitment,
+                ChallengeKind::Offchain,
                 target,
             )?;
             Ok(())
@@ -2386,6 +2420,7 @@ pub mod pallet {
                 provider,
                 &agreement.role,
                 commitment,
+                ChallengeKind::Replica,
                 target,
             )?;
             Ok(())
@@ -2394,9 +2429,10 @@ pub mod pallet {
         /// Challenged provider only. Answer before the deadline with a chunk
         /// proof, a proof that the leaf has no chunk at the challenged index, a
         /// proof that the data was legitimately deleted, or a note that the
-        /// challenged state has been superseded (`Deleted` and `Superseded`:
-        /// primary providers only; a replica is liable for exactly the root
-        /// it confirmed).
+        /// challenged state has been superseded. `Superseded` is valid only
+        /// for a `challenge_offchain` challenge. `Deleted` is not valid for a
+        /// `challenge_replica` challenge: a replica is liable for exactly the
+        /// root it confirmed.
         ///
         /// A valid response settles the deposit between challenger and
         /// provider. An invalid one is rejected (`InvalidProof`,
@@ -2470,7 +2506,7 @@ pub mod pallet {
                     Self::ensure_admin(&admin, &bucket)?;
 
                     ensure!(
-                        Self::responder_is_primary(&challenge),
+                        challenge.kind != ChallengeKind::Replica,
                         Error::<T>::InvalidDeletionClaim
                     );
 
@@ -2491,18 +2527,22 @@ pub mod pallet {
                         },
                     );
                     ensure!(
-                        Self::verify_signature(
+                        Self::verify_account_signature(
                             &admin_signature,
                             &deletion_payload.encode(),
                             &admin
-                        )
-                        .is_ok(),
+                        ),
                         Error::<T>::InvalidDeletionClaim
                     );
                 }
                 ChallengeResponse::Superseded => {
+                    // Only an off-chain commitment can differ from every
+                    // canonical state. The commitment of a checkpoint
+                    // challenge was the snapshot, and the provider must keep
+                    // the leaves of a snapshot it signed. A replica is liable
+                    // for exactly its last sync.
                     ensure!(
-                        Self::responder_is_primary(&challenge),
+                        challenge.kind == ChallengeKind::Offchain,
                         Error::<T>::InvalidSupersededClaim
                     );
 
