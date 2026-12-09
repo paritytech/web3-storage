@@ -35,7 +35,7 @@ export { clientReady$, connectToChain, getClient, requireApi, subscribeToBlocks 
 
 /**
  * The pallet's anchor block — the clock every on-chain duration (agreement
- * expiry, challenge deadlines, checkpoint windows, deregister cooldown) is
+ * expiry, challenge deadlines, checkpoint windows) is
  * measured against. NOT the parachain height: on live networks the two clocks
  * differ by millions of blocks, so pallet-clock comparisons must read this.
  */
@@ -220,7 +220,6 @@ export interface OnChainProviderInfo {
   activeBuckets: number
   registeredAt: number
   multiaddr?: string
-  deregisterAt?: number
   /** Chain's `lifetime_revenue` for the current registration. */
   lifetimeRevenue: bigint
 }
@@ -332,7 +331,6 @@ export async function getProviderData(
     activeBuckets: provider.stats.agreements_total,
     registeredAt: provider.stats.registered_at,
     multiaddr: new TextDecoder().decode(provider.multiaddr),
-    deregisterAt: provider.deregister_at ?? undefined,
     lifetimeRevenue: provider.stats.lifetime_revenue,
   }
   const s = provider.settings
@@ -586,19 +584,9 @@ export async function submitDeregisterProvider(
   onProgress?: TxProgressCallback,
 ): Promise<void> {
   const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration announcement...' })
+  onProgress?.({ type: 'signing', message: 'Signing de-registration...' })
   const tx = a.tx.StorageProvider.deregister_provider()
   await submit(tx, signer, 'Deregister provider', onProgress)
-}
-
-export async function submitCompleteDeregister(
-  signer: InjectedPolkadotAccount,
-  onProgress?: TxProgressCallback,
-): Promise<void> {
-  const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration completion...' })
-  const tx = a.tx.StorageProvider.complete_deregister()
-  await submit(tx, signer, 'Complete deregister', onProgress)
 }
 
 // ── Challenge resolution ────────────────────────────────────────────────────

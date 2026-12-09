@@ -403,7 +403,7 @@ fn resolve_expired_challenge_refunds_challenger_without_provider_record() {
         ));
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert!(Challenges::<Test>::get(101, 0).is_none());
-        assert!(!PendingChallenges::<Test>::contains_key(2));
+        assert_eq!(pending_challenges(2), 0);
         assert!(!PendingChallengesByBucket::<Test>::contains_key(
             bucket_id, 2
         ));
@@ -1229,7 +1229,7 @@ fn cancel_challenge_refunds_deposit_and_resolves_counters() {
             index: 0,
         };
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 100);
-        assert_eq!(PendingChallenges::<Test>::get(2), 1);
+        assert_eq!(pending_challenges(2), 1);
         assert_eq!(PendingChallengesByBucket::<Test>::get(bucket_id, 2), 1);
 
         run_to_block(5);
@@ -1241,7 +1241,7 @@ fn cancel_challenge_refunds_deposit_and_resolves_counters() {
         assert!(Challenges::<Test>::get(101, 0).is_none());
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert_eq!(Balances::free_balance(3), free_before);
-        assert!(!PendingChallenges::<Test>::contains_key(2));
+        assert_eq!(pending_challenges(2), 0);
         assert!(!PendingChallengesByBucket::<Test>::contains_key(
             bucket_id, 2
         ));
@@ -1377,7 +1377,7 @@ fn cancel_challenge_leaves_sibling_untouched() {
         let bucket_id = setup_with_snapshot(2, 1);
         open_challenge(3, bucket_id);
         open_challenge(4, bucket_id);
-        assert_eq!(PendingChallenges::<Test>::get(2), 2);
+        assert_eq!(pending_challenges(2), 2);
 
         assert_ok!(StorageProvider::cancel_challenge(
             RuntimeOrigin::signed(3),
@@ -1392,7 +1392,7 @@ fn cancel_challenge_leaves_sibling_untouched() {
         assert_eq!(sibling.challenger, 4);
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert_eq!(held(HoldReason::ChallengeDeposit, 4), 100);
-        assert_eq!(PendingChallenges::<Test>::get(2), 1);
+        assert_eq!(pending_challenges(2), 1);
         assert_eq!(PendingChallengesByBucket::<Test>::get(bucket_id, 2), 1);
         assert_ok!(StorageProvider::do_try_state());
     });
@@ -2653,7 +2653,7 @@ mod challenge_tests {
             assert_eq!(Balances::free_balance(999), treasury_before + stake);
             assert_eq!(Balances::total_issuance(), issuance_before);
             assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
-            assert!(!PendingChallenges::<Test>::contains_key(2));
+            assert_eq!(pending_challenges(2), 0);
             assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
             assert!(Challenges::<Test>::get(101, 0).is_none());
             assert_eq!(NextChallengeIndex::<Test>::get(101), 0);
@@ -2996,7 +2996,7 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
+            assert_eq!(pending_challenges(2), 1);
             assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
 
             assert_ok!(StorageProvider::respond_to_challenge(
@@ -3011,7 +3011,7 @@ mod challenge_tests {
                     chunk_proof,
                 },
             ));
-            assert!(!PendingChallenges::<Test>::contains_key(2));
+            assert_eq!(pending_challenges(2), 0);
             assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
         });
     }
@@ -3035,7 +3035,7 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
+            assert_eq!(pending_challenges(2), 1);
             assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
 
             let bad_proof = vec![H256::repeat_byte(0xab)];
@@ -3054,7 +3054,7 @@ mod challenge_tests {
                 ),
                 Error::<Test>::InvalidProof
             );
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
+            assert_eq!(pending_challenges(2), 1);
             assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
         });
     }
@@ -3076,7 +3076,7 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
+            assert_eq!(pending_challenges(2), 1);
             assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
 
             // Deadline = 1 + ChallengeTimeout(100) = 101; advance past it and
@@ -3093,7 +3093,7 @@ mod challenge_tests {
                 Providers::<Test>::get(2).unwrap().stats.challenges_failed,
                 1
             );
-            assert!(!PendingChallenges::<Test>::contains_key(2));
+            assert_eq!(pending_challenges(2), 0);
             assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
         });
     }
@@ -3395,23 +3395,13 @@ mod challenge_tests {
 
     // Deregister race ──────────────────────────────────────────────────────────
 
-    /// With a pending challenge, `complete_deregister` is rejected with
-    /// `ProviderHasPendingChallenges`; after a timeout slash resolves it,
-    /// completion succeeds.
-    ///
-    /// `deregister_provider` (announce) itself requires `committed_bytes == 0`,
-    /// and Case A blocks ending the agreement while the challenge is pending —
-    /// so a realistic path can't even reach `complete_deregister` with a live
-    /// challenge. We therefore set up the announce preconditions by zeroing
-    /// `committed_bytes` and stamping `deregister_at` directly, isolating the
-    /// `complete_deregister` pending-challenge gate. The challenge itself is
-    /// real (so the counter is genuinely maintained by the pallet).
+    /// A challenge opened on the provider's last agreement blocks both
+    /// `end_agreement` and `deregister_provider` until it is resolved.
     #[test]
-    fn complete_deregister_blocked_while_challenge_pending() {
+    fn challenge_on_last_agreement_blocks_end_agreement_and_deregistration() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            // Provider 2, bucket 0 owned by 1; challenge deadline = 101.
             setup_primary_with_snapshot(mmr_root, 0, 1);
 
             assert_ok!(StorageProvider::challenge_checkpoint(
@@ -3423,23 +3413,18 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
+            assert_eq!(pending_challenges(2), 1);
 
-            // Stamp the announce preconditions directly (see doc comment).
-            Providers::<Test>::mutate(2, |p| {
-                let p = p.as_mut().unwrap();
-                p.committed_bytes = 0;
-                p.deregister_at = Some(101); // period elapsed at block 101
-            });
-
-            // Block 102 is >= deregister_at (101) and past the challenge
-            // deadline, but the unresolved challenge still blocks completion
-            // until it is resolved — here by the provider itself.
-            System::set_block_number(102);
             assert_noop!(
-                StorageProvider::complete_deregister(RuntimeOrigin::signed(2)),
-                Error::<Test>::ProviderHasPendingChallenges
+                StorageProvider::end_agreement(RuntimeOrigin::signed(1), 0, 2, EndAction::Pay),
+                Error::<Test>::AgreementHasPendingChallenge
             );
+            assert_noop!(
+                StorageProvider::deregister_provider(RuntimeOrigin::signed(2)),
+                Error::<Test>::ProviderHasActiveAgreements
+            );
+
+            System::set_block_number(102);
             assert_ok!(StorageProvider::resolve_expired_challenge(
                 RuntimeOrigin::signed(2),
                 ChallengeId {
@@ -3447,23 +3432,16 @@ mod challenge_tests {
                     index: 0,
                 }
             ));
-            assert!(!PendingChallenges::<Test>::contains_key(2));
-
-            // With the challenge resolved and committed_bytes zero, completion
-            // succeeds.
-            assert_ok!(StorageProvider::complete_deregister(RuntimeOrigin::signed(
-                2
-            )));
-            assert!(Providers::<Test>::get(2).is_none());
+            assert_eq!(pending_challenges(2), 0);
+            assert_eq!(Providers::<Test>::get(2).unwrap().stake, 0);
         });
     }
 
-    /// Directly assert the `ProviderHasPendingChallenges` rejection on
-    /// `complete_deregister` while a real challenge is live (announce
-    /// preconditions stamped directly, window elapsed, but the challenge still
-    /// pending because nobody resolved it).
+    /// With committed bytes at 0 and an open challenge, `deregister_provider`
+    /// fails with `ProviderHasPendingChallenges` and succeeds once the
+    /// challenge is resolved.
     #[test]
-    fn complete_deregister_rejects_pending_challenge_error() {
+    fn deregister_provider_blocked_while_challenge_pending() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
@@ -3478,24 +3456,29 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
+            assert_eq!(pending_challenges(2), 1);
 
-            // Stamp announce preconditions so the only remaining gate is the
-            // pending-challenge counter.
-            Providers::<Test>::mutate(2, |p| {
-                let p = p.as_mut().unwrap();
-                p.committed_bytes = 0;
-                p.deregister_at = Some(101);
-            });
+            Providers::<Test>::mutate(2, |p| p.as_mut().unwrap().committed_bytes = 0);
 
-            // The challenge is still pending. Period elapsed (101 >= 101),
-            // committed_bytes zero, so the
-            // rejection is `ProviderHasPendingChallenges`.
-            System::set_block_number(101);
             assert_noop!(
-                StorageProvider::complete_deregister(RuntimeOrigin::signed(2)),
+                StorageProvider::deregister_provider(RuntimeOrigin::signed(2)),
                 Error::<Test>::ProviderHasPendingChallenges
             );
+
+            System::set_block_number(102);
+            assert_ok!(StorageProvider::resolve_expired_challenge(
+                RuntimeOrigin::signed(2),
+                ChallengeId {
+                    deadline: 101,
+                    index: 0,
+                }
+            ));
+            assert_eq!(pending_challenges(2), 0);
+
+            assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
+                2
+            )));
+            assert!(Providers::<Test>::get(2).is_none());
         });
     }
 

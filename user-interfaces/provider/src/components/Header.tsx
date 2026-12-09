@@ -195,7 +195,7 @@ export function Header() {
   return (
     <header className="border-b border-gray-800 bg-gray-900/50 backdrop-blur-sm sticky top-0 z-50">
       <div className="container mx-auto px-4">
-        <div className="flex items-center justify-between h-16">
+        <div className="flex flex-wrap items-center justify-between gap-y-2 min-h-16 py-2">
           {/* Logo */}
           <div className="flex items-center gap-3">
             <a
@@ -208,7 +208,7 @@ export function Header() {
             </a>
             <Link to="/" className="flex items-center gap-2">
               <Server className="h-6 w-6 text-purple-500" />
-              <span className="font-bold text-lg">Provider Dashboard</span>
+              <span className="font-bold text-lg whitespace-nowrap">Provider Dashboard</span>
             </Link>
           </div>
 
