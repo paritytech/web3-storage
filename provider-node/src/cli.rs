@@ -368,12 +368,14 @@ pub struct AuthParams {
 /// Parameters for the challenge responder background service.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Enable the autonomous challenge responder. Without this flag, the
-    /// provider relies on an external orchestrator (e.g. the client SDK
-    /// driving challenges) to surface incoming challenges via HTTP proof
-    /// endpoints. With this flag, the provider polls chain state itself.
-    #[arg(long, env = "ENABLE_CHALLENGE_RESPONDER")]
-    pub enable_challenge_responder: bool,
+    /// Do not answer challenges from this node. By default the node answers
+    /// every challenge against its account whenever `--keyfile` is set.
+    /// Only a `respond_to_challenge` signed by the provider account answers a
+    /// challenge, and an unanswered challenge slashes the provider's stake.
+    /// Set this only when you answer challenges with that account another
+    /// way, for example from the provider dashboard.
+    #[arg(long, env = "DISABLE_CHALLENGE_RESPONDER")]
+    pub disable_challenge_responder: bool,
 
     /// Seconds between safety-net `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
@@ -450,7 +452,7 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
-        assert!(!cli.challenge_responder.enable_challenge_responder);
+        assert!(!cli.challenge_responder.disable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
     }

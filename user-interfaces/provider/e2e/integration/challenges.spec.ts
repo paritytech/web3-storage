@@ -6,9 +6,8 @@
  * Bob creates a bucket on the node's provider (Alice), uploads a chunk and
  * checkpoints it. Bob then challenges Alice on the checkpoint. The spec signs in as
  * Alice and answers the challenge from the Challenges page. The provider node
- * does not answer challenges by itself in this setup (the challenge responder
- * is off unless `--enable-challenge-responder` is passed), so the UI is the
- * only responder.
+ * does not answer challenges by itself in this setup (the node runs with
+ * `--disable-challenge-responder`), so the UI is the only responder.
  *
  * The second test commits another chunk to the bucket after the challenge, so
  * the bucket's current MMR no longer matches the challenged commitment. The

@@ -76,9 +76,9 @@ pub struct SubxtChainClient {
 }
 
 /// Turning the configured seed into a keypair is all [`SubxtChainClient::new`]
-/// can fail at, and it happens once at startup: `command.rs` logs it and runs
-/// without a chain client. It never reaches a request, so it is deliberately
-/// not an HTTP error.
+/// can fail at, and it happens once at startup: `command.rs` stops the node
+/// with it. It never reaches a request, so it is deliberately not an HTTP
+/// error.
 #[derive(Debug, thiserror::Error)]
 pub enum SignerSetupError {
     /// The `--keyfile` contents are not a valid seed URI.
@@ -108,6 +108,11 @@ impl SubxtChainClient {
             signer,
             submit_lock: Arc::new(tokio::sync::Mutex::new(())),
         })
+    }
+
+    /// The account this client signs extrinsics with.
+    pub fn account(&self) -> sp_core::crypto::AccountId32 {
+        sp_core::crypto::AccountId32::from(self.signer.public_key().0)
     }
 
     /// The current live connection, or an error while the chain has never
@@ -699,5 +704,35 @@ impl ChallengeChainClient for SubxtChainClient {
             })?;
 
         Ok(block_hash.unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use provider_http::ProviderState;
+
+    /// The node stops at startup when the chain client and `ProviderState`
+    /// derive different accounts from one seed, so both parsers must agree on
+    /// every seed form an operator can put in a keyfile.
+    #[test]
+    fn chain_client_account_matches_provider_id() {
+        let mnemonic = sp_core::crypto::DEV_PHRASE;
+        let seeds = [
+            "//Alice".to_string(),
+            mnemonic.to_string(),
+            format!("{mnemonic}//Alice"),
+            format!("{mnemonic}///password"),
+            format!("0x{}", "11".repeat(32)),
+        ];
+        for seed in seeds {
+            let (_tx, chain_rx) = tokio::sync::watch::channel(None);
+            let client = SubxtChainClient::new(chain_rx, &seed).unwrap();
+            assert_eq!(
+                client.account().to_ss58check(),
+                ProviderState::provider_id_from_seed(&seed).unwrap(),
+                "seed {seed}"
+            );
+        }
     }
 }
