@@ -151,8 +151,10 @@ pub struct RpcParams {
     pub public_multiaddr: Option<String>,
 
     /// Comma-separated reverse-proxy IPs. On requests from these, the
-    /// `/negotiate` rate limit keys on the last `X-Forwarded-For` entry
-    /// instead of the proxy's IP.
+    /// `/negotiate` rate limit keys on the last `X-Forwarded-For` entry that
+    /// is not one of these IPs. Each proxy must append to or overwrite
+    /// `X-Forwarded-For`. The per-IP connection limit does not apply to these
+    /// IPs, so the proxy must limit connections per client.
     #[arg(
         long,
         value_name = "IP",

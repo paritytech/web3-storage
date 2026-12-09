@@ -147,6 +147,7 @@ pub fn create_router(
         // Replica sync status
         .route("/replica/historical_roots", get(get_historical_roots))
         .route("/replica/sync_status", get(get_replica_sync_status))
+        // Applies only to the routes above: add new routes above this line.
         .layer(from_fn(read_body))
         // Off-chain term negotiation: signed AgreementTerms the caller redeems
         // on-chain (create_bucket_with_primary / add_primary_provider /
@@ -187,21 +188,43 @@ struct NegotiateLimiter {
     trusted_proxies: Vec<IpAddr>,
 }
 
-/// The client's IP: the last `X-Forwarded-For` entry when `peer` is a trusted
-/// proxy, otherwise `peer`. Only the last entry comes from the proxy; the
-/// client writes the others.
+/// The client's IP. When `peer` is a trusted proxy, this is the last
+/// `X-Forwarded-For` entry that is not a trusted proxy: each proxy appends
+/// the address it saw, and the client writes the entries before those.
+/// Falls back to `peer` on an entry that is not an IP address.
 fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpAddr]) -> IpAddr {
+    let peer = peer.to_canonical();
     if !trusted_proxies.contains(&peer) {
         return peer;
     }
-    headers
+    let entries: Vec<&str> = headers
         .get_all("x-forwarded-for")
         .iter()
-        .next_back()
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.rsplit(',').next())
-        .and_then(|ip| ip.trim().parse().ok())
-        .unwrap_or(peer)
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .collect();
+    for entry in entries.into_iter().rev() {
+        let Ok(ip) = entry.trim().parse::<IpAddr>() else {
+            return peer;
+        };
+        let ip = ip.to_canonical();
+        if !trusted_proxies.contains(&ip) {
+            return ip;
+        }
+    }
+    peer
+}
+
+/// Rate-limit key of `ip`: the address for IPv4, the /64 prefix for IPv6,
+/// because one IPv6 client usually holds a whole /64.
+fn rate_limit_key(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => {
+            let [a, b, c, d, ..] = ip.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+    }
 }
 
 async fn rate_limit_by_ip_middleware(
@@ -210,7 +233,11 @@ async fn rate_limit_by_ip_middleware(
     request: Request,
     next: Next,
 ) -> Result<Response, Error> {
-    let ip = client_ip(addr.ip(), request.headers(), &negotiate.trusted_proxies).to_string();
+    let ip = rate_limit_key(client_ip(
+        addr.ip(),
+        request.headers(),
+        &negotiate.trusted_proxies,
+    ));
     match negotiate.limiter.check(&ip).await {
         Ok(decision) if decision.permitted => Ok(next.run(request).await),
         Ok(_) => Err(Error::RateLimited),
@@ -816,5 +843,38 @@ mod tests {
         );
         assert_eq!(client_ip(proxy, &headers, &[]), proxy);
         assert_eq!(client_ip(proxy, &HeaderMap::new(), &[proxy]), proxy);
+    }
+
+    #[test]
+    fn client_ip_skips_trusted_proxies_in_a_chain() {
+        let cdn: IpAddr = "10.0.0.2".parse().unwrap();
+        let nginx: IpAddr = "10.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "9.9.9.9, 1.1.1.1, 10.0.0.2".parse().unwrap(),
+        );
+
+        assert_eq!(
+            client_ip(nginx, &headers, &[cdn, nginx]),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        );
+        // An IPv4-mapped peer matches the IPv4 entry.
+        let mapped: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
+        assert_eq!(
+            client_ip(mapped, &headers, &[cdn, nginx]),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        );
+        // An entry that is not an IP address falls back to the peer.
+        headers.insert("x-forwarded-for", "1.1.1.1:80".parse().unwrap());
+        assert_eq!(client_ip(nginx, &headers, &[nginx]), nginx);
+    }
+
+    #[test]
+    fn rate_limit_key_groups_ipv6_by_slash_64() {
+        let key = |ip: &str| rate_limit_key(ip.parse().unwrap());
+        assert_eq!(key("1.2.3.4"), "1.2.3.4");
+        assert_eq!(key("2001:db8:1:2::1"), key("2001:db8:1:2:ffff::9"));
+        assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
     }
 }
