@@ -819,20 +819,29 @@ mod tests {
     }
 
     /// Records every submitted response; the chain accepts all of them
-    /// unless `reject_dispatch` is set.
+    /// unless `reject_dispatch` or `transport_failures` is set.
     #[derive(Default)]
     struct MockChainClient {
         submitted: Mutex<Vec<(u32, u16)>>,
         /// Every response fails at dispatch.
         reject_dispatch: bool,
-        /// `fetch_challenge` finds the challenge open.
+        /// Number of submissions that fail before the chain judges them.
+        transport_failures: AtomicUsize,
+        /// Challenge 1 is open: a scan lists it and `fetch_challenge` finds
+        /// any index.
         challenge_open: bool,
+        scans: AtomicUsize,
     }
 
     #[async_trait::async_trait]
     impl ChallengeChainClient for MockChainClient {
         async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, ChallengeError> {
-            Ok(Vec::new())
+            self.scans.fetch_add(1, Ordering::SeqCst);
+            Ok(self
+                .challenge_open
+                .then(|| challenge(1))
+                .into_iter()
+                .collect())
         }
 
         async fn fetch_challenge(
@@ -849,6 +858,17 @@ mod tests {
             _response: ChallengeResponse,
         ) -> Result<H256, ChallengeError> {
             self.submitted.lock().expect("lock").push(challenge_id);
+            let transport_failed = self
+                .transport_failures
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok();
+            if transport_failed {
+                return Err(ChallengeError::Chain {
+                    reason: "connection reset".to_string(),
+                });
+            }
             if self.reject_dispatch {
                 return Err(ChallengeError::Rejected {
                     reason: "proof did not verify".to_string(),
@@ -856,6 +876,82 @@ mod tests {
             }
             Ok(H256::repeat_byte(0xbb))
         }
+    }
+
+    /// The first MMR read fails in the backend; later reads find the data.
+    #[derive(Default)]
+    struct FailsOnce(AtomicBool);
+
+    impl ChallengeProofSource for FailsOnce {
+        fn get_mmr_proof_for_commitment(
+            &self,
+            bucket_id: BucketId,
+            commitment: &Commitment,
+            leaf_index: u64,
+        ) -> Result<MmrProof, ChallengeError> {
+            let mmr = if self.0.swap(true, Ordering::SeqCst) {
+                Lookup::Found
+            } else {
+                Lookup::BackendFailed
+            };
+            MockProofSource {
+                mmr,
+                chunk: Lookup::Found,
+            }
+            .get_mmr_proof_for_commitment(bucket_id, commitment, leaf_index)
+        }
+
+        fn get_chunk_at_index(
+            &self,
+            data_root: H256,
+            chunk_index: u64,
+        ) -> Result<(Vec<u8>, Vec<H256>), ChallengeError> {
+            MockProofSource {
+                mmr: Lookup::Found,
+                chunk: Lookup::Found,
+            }
+            .get_chunk_at_index(data_root, chunk_index)
+        }
+    }
+
+    /// Starts a responder for `chain` with `poll_interval` zero (no periodic
+    /// scan), sends it a `ChallengeCreated` event for challenge 1, waits
+    /// `wait`, and returns the results the responder reported.
+    async fn results_after_event(
+        proof_source: Arc<dyn ChallengeProofSource>,
+        chain: Arc<MockChainClient>,
+        wait: Duration,
+    ) -> Vec<ChallengeResponseResult> {
+        let provider = AccountId32::new([1u8; 32]);
+        let responder = ChallengeResponder::new(
+            ChallengeResponderConfig {
+                poll_interval: Duration::ZERO,
+                ..ChallengeResponderConfig::new(provider.clone())
+            },
+            proof_source,
+            Box::new(chain),
+        );
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let sink = results.clone();
+        let (events_tx, events_rx) = broadcast::channel(16);
+        let handle = responder.start(
+            events_rx,
+            Some(Arc::new(move |result: ChallengeResponseResult| {
+                sink.lock().expect("lock").push(result)
+            })),
+        );
+        events_tx
+            .send(BlockEvent::ChallengeCreated {
+                deadline: 100,
+                index: 1,
+                bucket_id: 5,
+                provider,
+            })
+            .expect("send");
+        tokio::time::sleep(wait).await;
+        handle.stop().await.expect("responder task");
+        let reported = results.lock().expect("lock").clone();
+        reported
     }
 
     /// Runs `respond_to_challenge` against `mmr` and `chunk` lookups, and
@@ -1079,30 +1175,99 @@ mod tests {
         );
     }
 
-    /// A response that fails at dispatch is not retried.
-    #[tokio::test]
-    async fn rejected_response_is_not_retryable() {
+    /// A response that fails at dispatch pays its fee each time, so it does
+    /// not schedule a retry scan.
+    #[tokio::test(start_paused = true)]
+    async fn rejected_response_does_not_schedule_a_retry_scan() {
         let chain = Arc::new(MockChainClient {
             reject_dispatch: true,
             challenge_open: true,
             ..Default::default()
         });
-        let responder = ChallengeResponder::new(
-            ChallengeResponderConfig::new(AccountId32::new([1u8; 32])),
+        let config = ChallengeResponderConfig::new(AccountId32::new([1u8; 32]));
+
+        let results = results_after_event(
             Arc::new(MockProofSource {
                 mmr: Lookup::Found,
                 chunk: Lookup::Found,
             }),
-            Box::new(chain),
-        );
-
-        let result = responder.respond_to_challenge(&challenge(1)).await;
+            chain.clone(),
+            10 * config.retry_interval,
+        )
+        .await;
 
         assert!(
-            matches!(result, ChallengeResponseResult::ResponseRejected { .. }),
-            "unexpected result: {result:?}"
+            matches!(
+                results[..],
+                [ChallengeResponseResult::ResponseRejected { .. }]
+            ),
+            "unexpected results: {results:?}"
         );
-        assert!(!result.is_retryable());
+        assert_eq!(chain.scans.load(Ordering::SeqCst), 0);
+    }
+
+    /// With the periodic scan off (`poll_interval` zero), nothing else
+    /// answers a challenge whose proof failed in the storage backend. The
+    /// retry scan answers it before the deadline.
+    #[tokio::test(start_paused = true)]
+    async fn failed_proof_is_retried_without_the_periodic_scan() {
+        let chain = Arc::new(MockChainClient {
+            challenge_open: true,
+            ..Default::default()
+        });
+        let config = ChallengeResponderConfig::new(AccountId32::new([1u8; 32]));
+
+        let results = results_after_event(
+            Arc::new(FailsOnce::default()),
+            chain,
+            10 * config.retry_interval,
+        )
+        .await;
+
+        assert!(
+            matches!(
+                results[..],
+                [
+                    ChallengeResponseResult::ProofGenerationFailed { .. },
+                    ChallengeResponseResult::Success { .. }
+                ]
+            ),
+            "unexpected results: {results:?}"
+        );
+    }
+
+    /// With the periodic scan off (`poll_interval` zero), nothing else
+    /// resubmits a response whose submission failed before the chain judged
+    /// it. The retry scan submits it again.
+    #[tokio::test(start_paused = true)]
+    async fn failed_submission_is_retried_without_the_periodic_scan() {
+        let chain = Arc::new(MockChainClient {
+            challenge_open: true,
+            transport_failures: AtomicUsize::new(1),
+            ..Default::default()
+        });
+        let config = ChallengeResponderConfig::new(AccountId32::new([1u8; 32]));
+
+        let results = results_after_event(
+            Arc::new(MockProofSource {
+                mmr: Lookup::Found,
+                chunk: Lookup::Found,
+            }),
+            chain,
+            10 * config.retry_interval,
+        )
+        .await;
+
+        assert!(
+            matches!(
+                results[..],
+                [
+                    ChallengeResponseResult::SubmissionFailed { .. },
+                    ChallengeResponseResult::Success { .. }
+                ]
+            ),
+            "unexpected results: {results:?}"
+        );
     }
 
     #[tokio::test]
