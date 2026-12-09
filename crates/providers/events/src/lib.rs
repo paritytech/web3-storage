@@ -61,8 +61,7 @@ pub enum BlockEvent {
     /// - stake changes (`ProviderStakeAdded`, `ChallengeSlashed`);
     /// - agreement events that change `committed_bytes`
     ///   (`StorageAgreementEstablished`, `ReplicaAgreementEstablished`,
-    ///   `AgreementToppedUp`, `AgreementEnded`, `SlashedProviderRemoved`),
-    ///   after that event's own [`BlockEvent`].
+    ///   `AgreementToppedUp`, `AgreementEnded`, `SlashedProviderRemoved`).
     ///
     /// The chain-state coordinator reads the state of its own provider again
     /// and does not broadcast this event.

@@ -116,11 +116,13 @@ pub fn decode_block_events(
 }
 
 /// The coordinator-relevant [`BlockEvent`]s for a decoded storage-provider
-/// event: the event's own [`BlockEvent`], if any, followed by
-/// [`BlockEvent::ProviderChanged`] when the event changes the provider's
-/// record (lifecycle, settings, stake or `committed_bytes`).
+/// event: the [`BlockEvent`] that the chain-state coordinator broadcasts, if
+/// any, and [`BlockEvent::ProviderChanged`] when the event changes the
+/// provider's record (lifecycle, settings, stake or `committed_bytes`). The
+/// order has no effect: the chain-state coordinator reads the provider record
+/// after it has handled all events of the block.
 fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEvent> {
-    let (own_event, refreshed_provider) = match event {
+    let (block_event, refreshed_provider) = match event {
         StorageProviderEvent::ChallengeCreated {
             challenge_id,
             bucket_id,
@@ -192,7 +194,7 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
         // skips that event.
         _ => (None, None),
     };
-    own_event.into_iter().chain(
+    block_event.into_iter().chain(
         refreshed_provider.map(|provider| BlockEvent::ProviderChanged {
             provider: AccountId32::new(provider.0),
         }),
