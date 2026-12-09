@@ -289,6 +289,8 @@ impl SubxtChainClient {
 
     /// Claim every claimable agreement without an open challenge, in
     /// `force_batch` calls of at most [`MAX_CLAIMS_PER_BATCH`] claims.
+    /// A failed challenge read skips its bucket and a failed batch is logged;
+    /// the next pass retries both.
     pub async fn claim_expired_agreements(&self) -> Result<(), ChainClientError> {
         let account = subxt::utils::AccountId32(self.signer.public_key().0);
         let at = self.at_current_block().await?;
@@ -315,13 +317,14 @@ impl SubxtChainClient {
         let mut claims = Vec::new();
         for bucket_id in claimable_buckets(agreements, now, settlement_timeout) {
             // The pallet keeps an entry only while the count is above zero.
-            let challenged = storage
+            match storage
                 .try_fetch(pending_challenges.clone(), (bucket_id, account))
                 .await
-                .map_err(|e| ChainClientError::query("PendingChallengesByBucket", e))?
-                .is_some();
-            if !challenged {
-                claims.push(bucket_id);
+            {
+                Ok(None) => claims.push(bucket_id),
+                Ok(Some(_)) => {}
+                // The next pass checks this bucket again.
+                Err(e) => tracing::warn!(bucket_id, "PendingChallengesByBucket read failed: {e}"),
             }
         }
 
@@ -335,10 +338,16 @@ impl SubxtChainClient {
                 })
                 .collect();
             let tx = storage_subxt::api::tx().utility().force_batch(calls);
-            self.submit_and_finalize(&tx, "claim_expired_agreement batch")
-                .await?;
-            // `force_batch` lands even when items fail, so this lists attempts.
-            tracing::info!(?batch, "attempted expired agreement claims");
+            // A failed batch does not stop the later ones; the next pass
+            // retries it.
+            match self
+                .submit_and_finalize(&tx, "claim_expired_agreement batch")
+                .await
+            {
+                // `force_batch` lands even when items fail, so this lists attempts.
+                Ok(_) => tracing::info!(?batch, "attempted expired agreement claims"),
+                Err(e) => tracing::warn!(?batch, "expired agreement claims failed: {e}"),
+            }
         }
         Ok(())
     }
