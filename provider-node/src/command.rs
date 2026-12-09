@@ -198,12 +198,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.rpc.cors_allowed_origins.as_deref(),
         &cli.rpc.trusted_proxies,
     );
+    let serve_config = provider_http::server::ServeConfig {
+        trusted_proxies: cli.rpc.trusted_proxies.clone(),
+        ..Default::default()
+    };
     // The chain-state coordinator stops only on a chain mismatch or a panic,
     // the challenge responder only on a panic; each ends the node. A node that
     // keeps signing without answering challenges risks its stake.
     let storage_path = &cli.storage.storage_path;
     tokio::select! {
-        never = provider_http::server::serve(listener, app) => never,
+        never = provider_http::server::serve(listener, app, serve_config) => never,
         error = chain_state_fatal_error(chain_state_handle, storage_path) => return Err(error),
         error = challenge_responder_stopped(challenge_responder_handle) => return Err(error),
     }

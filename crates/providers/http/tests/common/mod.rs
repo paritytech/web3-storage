@@ -80,7 +80,11 @@ pub async fn serve(state: ProviderState) -> SocketAddr {
     let app = create_router(Arc::new(state), None, &[]);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(provider_http::server::serve(listener, app));
+    tokio::spawn(provider_http::server::serve(
+        listener,
+        app,
+        provider_http::server::ServeConfig::default(),
+    ));
     while tokio::net::TcpStream::connect(addr).await.is_err() {
         tokio::task::yield_now().await;
     }

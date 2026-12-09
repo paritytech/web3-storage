@@ -67,7 +67,15 @@ impl TestServer {
         let app = create_router(state, None, &[]);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(provider_http::server::serve(listener, app));
+        tokio::spawn(provider_http::server::serve(
+            listener,
+            app,
+            // The burst test opens 40 connections from loopback at once.
+            provider_http::server::ServeConfig {
+                max_connections_per_ip: 64,
+                ..Default::default()
+            },
+        ));
         tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
         Self {
             addr,
