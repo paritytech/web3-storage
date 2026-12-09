@@ -26,7 +26,7 @@ pub type BlockEventTx = tokio::sync::broadcast::Sender<BlockEvent>;
 pub type BlockEventRx = tokio::sync::broadcast::Receiver<BlockEvent>;
 
 /// One coordinator-relevant occurrence on the chain.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockEvent {
     /// `StorageProvider::ChallengeCreated` — the challenge responder point-reads
     /// the full challenge at `(deadline, index)` and responds.
@@ -54,12 +54,17 @@ pub enum BlockEvent {
     /// carries would build a set that never existed on chain if an earlier
     /// event was missed, so the cache drops the entry and re-resolves.
     BucketMembershipChanged { bucket_id: BucketId },
-    /// A provider-lifecycle event (`ProviderRegistered`,
-    /// `ProviderSettingsUpdated`, `ProviderMultiaddrUpdated`,
-    /// `DeregisterAnnounced`, `DeregisterCancelled`, `ProviderDeregistered`):
-    /// the `ProviderInfo` of `provider` changed on chain. The chain-state
-    /// coordinator reads the state of its own provider again and does not
-    /// broadcast this event.
+    /// The `ProviderInfo` of `provider` changed on chain. Emitted for:
+    /// - provider-lifecycle events (`ProviderRegistered`,
+    ///   `ProviderSettingsUpdated`, `ProviderMultiaddrUpdated`,
+    ///   `ProviderDeregistered`);
+    /// - stake changes (`ProviderStakeAdded`, `ChallengeSlashed`);
+    /// - agreement events that change `committed_bytes`
+    ///   (`StorageAgreementEstablished`, `ReplicaAgreementEstablished`,
+    ///   `AgreementToppedUp`, `AgreementEnded`, `SlashedProviderRemoved`).
+    ///
+    /// The chain-state coordinator reads the state of its own provider again
+    /// and does not broadcast this event.
     ProviderChanged { provider: AccountId32 },
     /// The block follower re-read chain state wholesale: after a (re)connect,
     /// at the first block of a new runtime, or at the block after one whose
