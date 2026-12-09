@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof};
 use tokio::sync::{broadcast, oneshot};
+use tokio::time::Instant;
 
 /// What proof data a failure was about.
 ///
@@ -374,23 +375,13 @@ impl ChallengeResponder {
         // A closed broadcast channel (follower gone) yields `Closed` on every
         // poll; disarm the events select arm then, or the loop busy-spins.
         let mut events_open = true;
-        // The safety-net interval's first tick fires immediately, doubling as
-        // the startup bootstrap scan (challenges raised while the node was
-        // down). With the safety net disabled, the bootstrap scan comes from
-        // the follower's `Resubscribed` event on its first connect instead.
-        let safety_net = !self.config.poll_interval.is_zero();
-        let mut interval = tokio::time::interval(if safety_net {
-            self.config.poll_interval
-        } else {
-            Duration::from_secs(3600)
-        });
-        // When set, a scan retries challenges whose read, proof or
-        // submission failed. Independent of the safety net.
-        let mut retry_at: Option<tokio::time::Instant> = None;
-        let retry_interval = self.config.retry_interval;
-        let schedule_retry = |retry_at: &mut Option<tokio::time::Instant>| {
-            retry_at.get_or_insert_with(|| tokio::time::Instant::now() + retry_interval);
-        };
+        // Time of the next timed scan: the periodic scan that runs every
+        // `poll_interval`, or an earlier scan that retries a failed read,
+        // proof or submission. With a non-zero `poll_interval`, the first
+        // scan runs at startup, for challenges raised while the node was
+        // down. With zero, that scan comes from the follower's
+        // `Resubscribed` event on its first connect.
+        let mut next_scan = (!self.config.poll_interval.is_zero()).then(Instant::now);
 
         loop {
             tokio::select! {
@@ -412,68 +403,71 @@ impl ChallengeResponder {
                             if self.config.provider_account != provider {
                                 continue;
                             }
-                            match with_timeout("fetch_challenge", self.config.read_timeout, self.chain_client.fetch_challenge(deadline, index)).await {
-                                Ok(Some(challenge)) => {
-                                    tracing::info!(
-                                        "Challenge event for bucket {} (deadline: {}, index: {})",
-                                        challenge.bucket_id,
-                                        deadline,
-                                        index
-                                    );
-                                    let result = self.respond_to_challenge(&challenge).await;
-                                    if result.is_retryable() {
-                                        schedule_retry(&mut retry_at);
-                                    }
-                                    if let Some(ref cb) = callback {
-                                        cb(result);
-                                    }
-                                }
-                                Ok(None) => {}
-                                Err(e) => {
-                                    tracing::warn!(
-                                        "Failed to fetch challenge {deadline}/{index} after event: {e}"
-                                    );
-                                    schedule_retry(&mut retry_at);
-                                }
+                            if !self.respond_to_event(deadline, index, &callback).await {
+                                let retry = Instant::now() + self.config.retry_interval;
+                                next_scan = Some(next_scan.map_or(retry, |scan| scan.min(retry)));
                             }
                         }
                         Ok(BlockEvent::Resubscribed { .. }) | Err(broadcast::error::RecvError::Lagged(_)) => {
                             // Events may have been missed: reconcile with a scan.
-                            retry_at = None;
-                            if !self.scan_and_respond(&callback).await {
-                                schedule_retry(&mut retry_at);
-                            }
+                            next_scan = self.scan_and_respond(&callback).await;
                         }
                         Ok(_) | Err(broadcast::error::RecvError::Closed) => {}
                     }
                 }
-                _ = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
-                    retry_at = None;
-                    if !self.scan_and_respond(&callback).await {
-                        schedule_retry(&mut retry_at);
-                    }
-                }
-                _ = interval.tick() => {
-                    if !safety_net {
-                        continue;
-                    }
-                    retry_at = None;
-                    if !self.scan_and_respond(&callback).await {
-                        schedule_retry(&mut retry_at);
-                    }
+                _ = wait_until(next_scan) => {
+                    next_scan = self.scan_and_respond(&callback).await;
                 }
             }
         }
     }
 
-    /// Full `Challenges` scan; respond to everything targeting this provider.
-    /// Returns `false` when the scan or any response failed in a way a retry
-    /// can fix.
-    async fn scan_and_respond(
+    /// Respond to the challenge a `ChallengeCreated` event announced. Returns
+    /// `false` when the read or the response failed in a way a retry can fix.
+    async fn respond_to_event(
         &mut self,
+        deadline: u32,
+        index: u16,
         callback: &Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
     ) -> bool {
         match with_timeout(
+            "fetch_challenge",
+            self.config.read_timeout,
+            self.chain_client.fetch_challenge(deadline, index),
+        )
+        .await
+        {
+            Ok(Some(challenge)) => {
+                tracing::info!(
+                    "Challenge event for bucket {} (deadline: {}, index: {})",
+                    challenge.bucket_id,
+                    deadline,
+                    index
+                );
+                let result = self.respond_to_challenge(&challenge).await;
+                let complete = !result.is_retryable();
+                if let Some(ref cb) = callback {
+                    cb(result);
+                }
+                complete
+            }
+            Ok(None) => true,
+            Err(e) => {
+                tracing::warn!("Failed to fetch challenge {deadline}/{index} after event: {e}");
+                false
+            }
+        }
+    }
+
+    /// Full `Challenges` scan; respond to everything targeting this provider.
+    /// Returns the time of the next timed scan: after `retry_interval` when
+    /// the scan or a response failed in a way a retry can fix, otherwise
+    /// after `poll_interval`, or `None` when `poll_interval` is zero.
+    async fn scan_and_respond(
+        &mut self,
+        callback: &Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
+    ) -> Option<Instant> {
+        let complete = match with_timeout(
             "poll_challenges",
             self.config.scan_timeout,
             self.chain_client.poll_challenges(),
@@ -511,6 +505,13 @@ impl ChallengeResponder {
                 tracing::warn!("Failed to poll for challenges: {}", e);
                 false
             }
+        };
+        if !complete {
+            Some(Instant::now() + self.config.retry_interval)
+        } else if self.config.poll_interval.is_zero() {
+            None
+        } else {
+            Some(Instant::now() + self.config.poll_interval)
         }
     }
 
@@ -702,6 +703,16 @@ fn proof_failure(
             challenge_id,
             error: e.to_string(),
         }
+    }
+}
+
+/// Completes at `time`. With `None` it never completes: the `select!` arm
+/// that awaits it is then inactive, and the loop continues on its other
+/// arms.
+async fn wait_until(time: Option<Instant>) {
+    match time {
+        Some(time) => tokio::time::sleep_until(time).await,
+        None => std::future::pending().await,
     }
 }
 
