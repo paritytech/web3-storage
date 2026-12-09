@@ -172,10 +172,7 @@ async fn test_no_challenges() {
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     tokio::time::sleep(Duration::from_millis(200)).await;
 
@@ -192,13 +189,9 @@ async fn test_stop_command() {
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder = ChallengeResponder::new(config, proof_source(&storage), Box::new(mock));
-    let mut handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     handle.stop().await.unwrap();
-    handle.finished().await.unwrap();
 }
 
 // --- Tests with realistic storage data ---
@@ -214,10 +207,7 @@ async fn test_successful_challenge_response() {
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     let mock_ref = Arc::clone(&mock);
     assert!(
@@ -319,10 +309,7 @@ async fn test_submission_failed() {
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(
@@ -363,10 +350,7 @@ async fn test_callback_invoked_on_success() {
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(
@@ -457,10 +441,7 @@ async fn respond_once_with(
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder = ChallengeResponder::new(config, source, Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(

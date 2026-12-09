@@ -93,7 +93,7 @@ async fn challenge_event_triggers_point_read_and_response() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::ChallengeCreated {
@@ -137,7 +137,7 @@ async fn foreign_challenge_event_is_ignored() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::ChallengeCreated {
@@ -170,7 +170,7 @@ async fn resubscribe_triggers_bootstrap_scan() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::Resubscribed { at_block: 42 })
@@ -204,7 +204,7 @@ async fn membership_scope_unknown_does_not_trigger_bootstrap_scan() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::MembershipScopeUnknown { at_block: 42 })

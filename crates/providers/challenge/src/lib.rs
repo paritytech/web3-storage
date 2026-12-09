@@ -16,7 +16,7 @@ use sp_runtime::AccountId32;
 use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, oneshot};
 
 /// What proof data a failure was about.
 ///
@@ -70,9 +70,6 @@ pub enum ChallengeError {
         /// What went wrong.
         reason: String,
     },
-    /// The responder is shutting down; its control channel is closed.
-    #[error("challenge responder is shutting down")]
-    Shutdown,
 }
 
 impl ChallengeError {
@@ -243,32 +240,25 @@ impl<T: ChallengeChainClient> ChallengeChainClient for Arc<T> {
     }
 }
 
-/// Commands for controlling the responder.
-#[derive(Debug)]
-enum ResponderCommand {
-    /// Stop the responder.
-    Stop,
-}
-
-/// Handle for controlling the challenge responder.
+/// Handle to a running challenge responder. Dropping it stops the responder.
 pub struct ChallengeResponderHandle {
-    command_tx: mpsc::Sender<ResponderCommand>,
+    stop_tx: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl ChallengeResponderHandle {
-    /// Resolves when the responder task ends: `Ok` after a stop, `Err` if it
-    /// panicked.
+    /// Resolves when the responder task ends. While the handle exists, that
+    /// happens only on a panic (`Err`). Do not call [`Self::stop`] after this
+    /// resolved: the task's `JoinHandle` cannot be awaited twice.
     pub async fn finished(&mut self) -> Result<(), tokio::task::JoinError> {
         (&mut self.task).await
     }
 
-    /// Stop the responder.
-    pub async fn stop(&self) -> Result<(), ChallengeError> {
-        self.command_tx
-            .send(ResponderCommand::Stop)
-            .await
-            .map_err(|_| ChallengeError::Shutdown)
+    /// Stop the responder and wait for its task to end.
+    pub async fn stop(self) -> Result<(), tokio::task::JoinError> {
+        // A send error means the task has already ended.
+        let _ = self.stop_tx.send(());
+        self.task.await
     }
 }
 
@@ -299,24 +289,20 @@ impl ChallengeResponder {
     /// event fan-out; the responder reacts to `ChallengeCreated` events and
     /// reconciles with a full scan on `Resubscribed` / lag / the safety-net
     /// interval.
-    pub async fn start(
+    pub fn start(
         self,
         events_rx: BlockEventRx,
         callback: Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
-    ) -> Result<ChallengeResponderHandle, ChallengeError> {
-        let (command_tx, command_rx) = mpsc::channel::<ResponderCommand>(32);
-
-        let task = tokio::spawn(async move {
-            self.run_loop(command_rx, events_rx, callback).await;
-        });
-
-        Ok(ChallengeResponderHandle { command_tx, task })
+    ) -> ChallengeResponderHandle {
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let task = tokio::spawn(self.run_loop(stop_rx, events_rx, callback));
+        ChallengeResponderHandle { stop_tx, task }
     }
 
     /// Main responder loop.
     async fn run_loop(
         self,
-        mut command_rx: mpsc::Receiver<ResponderCommand>,
+        mut stop_rx: oneshot::Receiver<()>,
         mut events_rx: BlockEventRx,
         callback: Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
     ) {
@@ -334,16 +320,14 @@ impl ChallengeResponder {
             Duration::from_secs(3600)
         });
 
-        tracing::info!("Challenge responder started");
-
         loop {
             tokio::select! {
-                // Prefer the stop command over event/scan work, so a Stop
-                // queued right after start() is honored first.
+                // Prefer the stop signal over event/scan work, so a stop sent
+                // right after start() is honored first.
                 biased;
 
-                // `Stop` is the only command, and a closed channel also stops.
-                _ = command_rx.recv() => {
+                // A stop signal or a dropped handle stops the responder.
+                _ = &mut stop_rx => {
                     tracing::info!("Challenge responder stopping");
                     break;
                 }

@@ -185,8 +185,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         start_replica_sync_coordinator(&cli, chain_client.as_ref(), replica_events, state.clone())
             .await;
     let challenge_responder_handle =
-        start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone())
-            .await?;
+        start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone());
 
     // Sync the on-chain multiaddr. Runs only with a signing key. Advertise the
     // public multiaddr when configured, otherwise derive one from the bind
@@ -338,15 +337,13 @@ async fn start_replica_sync_coordinator(
 /// Start the challenge responder for a node with a signing key. Without a
 /// signing key the node signs no commitments, so it has no challenges to
 /// answer.
-async fn start_challenge_responder(
+fn start_challenge_responder(
     cli: &Cli,
     chain_client: Option<&SubxtChainClient>,
     events_rx: BlockEventRx,
     state: Arc<ProviderState>,
-) -> Result<Option<ChallengeResponderHandle>, Box<dyn std::error::Error>> {
-    let Some(chain_client) = chain_client else {
-        return Ok(None);
-    };
+) -> Option<ChallengeResponderHandle> {
+    let chain_client = chain_client?;
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_secs(cli.challenge_responder.challenge_poll_interval),
@@ -359,10 +356,7 @@ async fn start_challenge_responder(
         Box::new(chain_client.clone()),
     );
 
-    let handle = responder
-        .start(events_rx, None)
-        .await
-        .map_err(|e| format!("challenge responder failed to start: {e}"))?;
+    let handle = responder.start(events_rx, None);
     tracing::info!("Challenge responder started for {}", state.provider_id());
-    Ok(Some(handle))
+    Some(handle)
 }
