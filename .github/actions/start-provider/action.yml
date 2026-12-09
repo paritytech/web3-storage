@@ -97,6 +97,20 @@ runs:
         label: ${{ inputs.label }}
         log-file: /tmp/provider-${{ inputs.label }}.log
 
+    - name: Check /health reports the version of the binary
+      shell: bash
+      env:
+        PORT: ${{ inputs.port }}
+        LABEL: ${{ inputs.label }}
+      run: |
+        set -euo pipefail
+        REPORTED=$(curl -sf "http://127.0.0.1:${PORT}/health" | jq -r '.version')
+        BINARY=$(./target/release/storage-provider-node --version)
+        if [ "storage-provider-node ${REPORTED}" != "${BINARY}" ]; then
+          echo "::error::${LABEL} provider reports version '${REPORTED}' on /health; the binary is '${BINARY}'."
+          exit 1
+        fi
+
     # The exporter binds in the background and only logs a failure, so check
     # that it serves.
     - shell: bash

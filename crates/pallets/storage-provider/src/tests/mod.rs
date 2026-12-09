@@ -12,6 +12,11 @@ fn test_public_key() -> frame_support::BoundedVec<u8, frame_support::traits::Con
     vec![1u8; 32].try_into().unwrap()
 }
 
+/// Open challenges recorded on the provider, 0 when it has no record.
+fn pending_challenges(provider: u64) -> u32 {
+    Providers::<Test>::get(provider).map_or(0, |p| p.pending_challenges)
+}
+
 /// Replica terms used by tests that only need some valid value.
 fn replica_params() -> storage_primitives::ReplicaTerms<u64, u64> {
     storage_primitives::ReplicaTerms {
@@ -114,7 +119,7 @@ mod extend_topup;
 mod genesis;
 mod holds;
 mod member_buckets;
-mod migration_v1;
+mod migration_v2;
 mod misc;
 mod primary_provider;
 mod provider;

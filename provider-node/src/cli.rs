@@ -35,7 +35,7 @@ impl StorageBackendKind {
 
 /// Storage Provider Node - Off-chain storage server for Web3 Storage.
 #[derive(Debug, Parser)]
-#[command(name = "storage-provider-node", version, about)]
+#[command(name = "storage-provider-node", version = crate::VERSION, about)]
 pub struct Cli {
     #[clap(flatten)]
     pub storage: StorageParams,
@@ -133,8 +133,9 @@ pub struct RpcParams {
 
     /// Parachain spec for the light transport: a spec file path (a raw spec
     /// with boot nodes serving the light request-response protocols), or a
-    /// ws:// / wss:// node URL to fetch it from. Defaults to fetching from
-    /// --chain-rpc (dev only).
+    /// ws:// / wss:// node URL to fetch it from. Required when
+    /// --relay-chain-spec is a file; otherwise defaults to fetching from
+    /// --chain-rpc.
     #[arg(long, value_name = "FILE|WS_URL", env = "PARA_CHAIN_SPEC")]
     pub para_chain_spec: Option<String>,
 
@@ -219,8 +220,7 @@ pub enum TransportKind {
     Rpc,
     /// Embedded smoldot light client. Chain specs come from
     /// `--relay-chain-spec` / `--para-chain-spec` — a spec file path, or a
-    /// ws:// URL to fetch from (dev only); the parachain spec defaults to
-    /// fetching from `--chain-rpc`.
+    /// ws:// URL to fetch from (dev only).
     Light,
 }
 
@@ -237,24 +237,37 @@ fn spec_source(value: &str) -> SpecSource {
 impl RpcParams {
     /// Resolve the CLI flags into a concrete [`ChainTransport`].
     ///
-    /// Errors when the light transport has no relay spec source.
+    /// Errors when the light transport has no relay spec source, or has a
+    /// relay spec file but no `--para-chain-spec`.
     pub fn chain_transport(&self) -> Result<ChainTransport, String> {
         match self.chain_transport {
             TransportKind::Rpc => Ok(ChainTransport::Rpc {
                 url: self.chain_rpc.clone(),
             }),
-            TransportKind::Light => Ok(ChainTransport::LightClient {
-                relay_spec: self.relay_chain_spec.as_deref().map(spec_source).ok_or(
+            TransportKind::Light => {
+                let relay_spec = self.relay_chain_spec.as_deref().map(spec_source).ok_or(
                     "--chain-transport light needs --relay-chain-spec (a spec file, or, \
                      for dev, a ws:// node URL to fetch it from)"
                         .to_string(),
-                )?,
-                para_spec: self
-                    .para_chain_spec
-                    .as_deref()
-                    .map(spec_source)
-                    .unwrap_or_else(|| SpecSource::FetchFromRpc(self.chain_rpc.clone())),
-            }),
+                )?;
+                // Fetching from --chain-rpc trusts that node, so it is the
+                // default only when the relay spec is fetched as well.
+                let para_spec = match (self.para_chain_spec.as_deref(), &relay_spec) {
+                    (Some(value), _) => spec_source(value),
+                    (None, SpecSource::FetchFromRpc(_)) => {
+                        SpecSource::FetchFromRpc(self.chain_rpc.clone())
+                    }
+                    (None, SpecSource::File(_)) => {
+                        return Err(
+                            "a --relay-chain-spec file needs --para-chain-spec too".to_string()
+                        )
+                    }
+                };
+                Ok(ChainTransport::LightClient {
+                    relay_spec,
+                    para_spec,
+                })
+            }
         }
     }
 }
@@ -376,16 +389,10 @@ pub struct AuthParams {
     pub auth_cache_max_entries: u64,
 }
 
-/// Parameters for the challenge responder background service.
+/// Parameters for the challenge responder. It runs whenever `--keyfile` is
+/// set: an unanswered challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Enable the autonomous challenge responder. Without this flag, the
-    /// provider relies on an external orchestrator (e.g. the client SDK
-    /// driving challenges) to surface incoming challenges via HTTP proof
-    /// endpoints. With this flag, the provider polls chain state itself.
-    #[arg(long, env = "ENABLE_CHALLENGE_RESPONDER")]
-    pub enable_challenge_responder: bool,
-
     /// Seconds between safety-net `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
     /// stream; this scan only catches events lost to edge cases. 0 disables it.
@@ -461,9 +468,26 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
-        assert!(!cli.challenge_responder.enable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
+    }
+
+    /// Every build between two releases has the same crate version, so an
+    /// operator can only identify a binary if the version also contains the
+    /// commit.
+    #[test]
+    fn version_contains_the_crate_version_and_the_commit() {
+        use clap::CommandFactory;
+        let rendered = Cli::command().render_version();
+        let commit = rendered
+            .trim()
+            .strip_prefix(concat!(
+                "storage-provider-node ",
+                env!("CARGO_PKG_VERSION"),
+                "-"
+            ))
+            .unwrap_or_else(|| panic!("no crate version followed by a commit in '{rendered}'"));
+        assert!(!commit.is_empty(), "empty commit in '{rendered}'");
     }
 
     #[test]
@@ -636,6 +660,20 @@ mod tests {
             matches!(relay_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:9900")
         );
         assert!(matches!(para_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:2222"));
+    }
+
+    #[test]
+    fn light_transport_with_relay_spec_file_requires_para_spec() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--chain-transport",
+            "light",
+            "--relay-chain-spec",
+            "/specs/relay.json",
+        ])
+        .unwrap();
+        let err = cli.rpc.chain_transport().unwrap_err();
+        assert!(err.contains("--para-chain-spec"), "unexpected error: {err}");
     }
 
     #[test]

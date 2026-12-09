@@ -175,7 +175,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     impl_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     authoring_version: 1,
-    spec_version: 5_003,
+    spec_version: 5_004,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -748,6 +748,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
         fn max_claim_queue_offset() -> u8 {
             cumulus_pallet_parachain_system::Pallet::<Runtime>::max_claim_queue_offset()
+        }
+    }
+
+    // A ceiling hint for the slot-based collator; the realised rate is set by
+    // the scheduled cores and the node's authoring policy.
+    impl cumulus_primitives_core::TargetBlockRate<Block> for Runtime {
+        fn target_block_rate() -> u32 {
+            BLOCK_PROCESSING_VELOCITY
         }
     }
 

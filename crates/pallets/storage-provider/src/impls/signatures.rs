@@ -6,17 +6,19 @@ use frame_support::pallet_prelude::*;
 /// Verify a signature against a bare account's own key bytes: on
 /// AccountId32 runtimes the SCALE-encoded AccountId IS the public key,
 /// and `MultiSignature::verify` handles every scheme against it.
-/// `None` when the encoding is not 32 bytes — such a runtime has no
+/// `false` when the encoding is not 32 bytes - such a runtime has no
 /// plain-account identity to verify against.
 pub(crate) fn plain_account_verifies(
     signature: &sp_runtime::MultiSignature,
     message: &[u8],
     encoded_signer: &[u8],
-) -> Option<bool> {
+) -> bool {
     use sp_runtime::traits::Verify;
 
-    let bytes: [u8; 32] = encoded_signer.try_into().ok()?;
-    Some(signature.verify(message, &sp_runtime::AccountId32::new(bytes)))
+    let Ok(bytes) = <[u8; 32]>::try_from(encoded_signer) else {
+        return false;
+    };
+    signature.verify(message, &sp_runtime::AccountId32::new(bytes))
 }
 
 impl<T: Config> Pallet<T> {
@@ -51,40 +53,47 @@ impl<T: Config> Pallet<T> {
         Ok(signer.into_account())
     }
 
-    /// Verify a MultiSignature against an encoded message using stored public key.
-    ///
-    /// This:
-    /// 1. Retrieves the provider's registered public key from storage
-    /// 2. Reconstructs the appropriate public key type from raw bytes
-    /// 3. Verifies the signature matches the message and public key
-    ///
-    /// Returns Error::InvalidSignature if verification fails.
+    /// Verify `signature` over `message` against the registered public key of
+    /// the provider `signer`. `ProviderNotFound` if `signer` is not
+    /// registered, `InvalidPublicKey` if the key does not fit the signature
+    /// scheme, `InvalidSignature` if the signature does not verify.
     pub(crate) fn verify_signature(
         signature: &sp_runtime::MultiSignature,
         message: &[u8],
         signer: &T::AccountId,
     ) -> DispatchResult {
-        use sp_runtime::traits::Verify;
-
-        // Registered providers sign with their registered key. A plain
-        // account (e.g. the bucket admin signing a deletion authorization
-        // for the `Deleted` challenge defense) has no registry entry, so
-        // its own key bytes are the verification identity.
-        let Some(provider) = Providers::<T>::get(signer) else {
-            return match plain_account_verifies(signature, message, &signer.encode()) {
-                None => Err(Error::<T>::InvalidPublicKey.into()),
-                Some(false) => Err(Error::<T>::InvalidSignature.into()),
-                Some(true) => Ok(()),
-            };
-        };
-        let account_id = Self::expected_signer_account(provider.public_key.as_slice(), signature)?;
-
-        // Verify signature against the account ID
-        let is_valid = signature.verify(message, &account_id);
-
-        ensure!(is_valid, Error::<T>::InvalidSignature);
-
+        let provider = Providers::<T>::get(signer).ok_or(Error::<T>::ProviderNotFound)?;
+        ensure!(
+            Self::verifies_with_key(signature, message, &provider.public_key)?,
+            Error::<T>::InvalidSignature
+        );
         Ok(())
+    }
+
+    /// Verify a signature by an account that may also be a registered
+    /// provider, such as a bucket admin: accept the account's own key or its
+    /// registered provider key.
+    pub(crate) fn verify_account_signature(
+        signature: &sp_runtime::MultiSignature,
+        message: &[u8],
+        signer: &T::AccountId,
+    ) -> bool {
+        plain_account_verifies(signature, message, &signer.encode())
+            || Providers::<T>::get(signer).is_some_and(|provider| {
+                Self::verifies_with_key(signature, message, &provider.public_key).unwrap_or(false)
+            })
+    }
+
+    /// Whether `signature` over `message` verifies against `public_key`.
+    /// `InvalidPublicKey` if the key does not fit the signature scheme.
+    fn verifies_with_key(
+        signature: &sp_runtime::MultiSignature,
+        message: &[u8],
+        public_key: &[u8],
+    ) -> Result<bool, Error<T>> {
+        use sp_runtime::traits::Verify;
+        let account = Self::expected_signer_account(public_key, signature)?;
+        Ok(signature.verify(message, &account))
     }
 
     /// Verify a provider signature over a SCALE-encoded
@@ -101,15 +110,11 @@ impl<T: Config> Pallet<T> {
         sig: &sp_runtime::MultiSignature,
         context: &[u8],
     ) -> DispatchResult {
-        use sp_runtime::traits::Verify;
-
-        let account_id = Self::expected_signer_account(provider_info.public_key.as_slice(), sig)?;
-
         let mut payload = context.to_vec();
         terms.encode_to(&mut payload);
         let hash = sp_io::hashing::blake2_256(&payload);
         ensure!(
-            sig.verify(&hash[..], &account_id),
+            Self::verifies_with_key(sig, &hash, &provider_info.public_key)?,
             Error::<T>::InvalidProviderSignature
         );
         Ok(())
