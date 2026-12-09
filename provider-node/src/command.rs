@@ -97,7 +97,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_max_stale(Duration::from_secs(cli.auth.auth_max_stale))
         .with_max_entries(cli.auth.auth_cache_max_entries)
         .with_invalidations(BlockEventInvalidations::new(events_tx.subscribe()));
-    if let Some(account) = provider_account.clone() {
+    if let Some(account) = provider_account {
         authenticator = authenticator.with_provider_account(account);
     }
     let auth = Arc::new(authenticator);
@@ -151,18 +151,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // available when a seed was provided. The node stops if the client
     // cannot sign as `provider_id`, because it could not answer challenges.
     let chain_client = match &seed {
-        Some(seed) => {
-            let client = SubxtChainClient::new(chain_rx.clone(), seed)?;
-            if Some(client.account()) != provider_account {
-                return Err(format!(
-                    "the chain client signs as {}, but the provider id is {}",
-                    client.account().to_ss58check(),
-                    state.provider_id()
-                )
-                .into());
-            }
-            Some(client)
-        }
+        Some(seed) => Some(SubxtChainClient::new(
+            chain_rx.clone(),
+            seed,
+            state.provider_id(),
+        )?),
         None => None,
     };
 
@@ -171,7 +164,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let replica_events = events_tx.subscribe();
     let challenge_events = events_tx.subscribe();
 
-    // Optional services: a startup failure here does not stop the node.
     let follower = Arc::new(SubxtChainFollower::new(
         transport,
         connect_timeout,
@@ -179,6 +171,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         genesis_hash,
     ));
     let chain_state_handle = start_chain_state_coordinator(follower, events_tx, state.clone());
+    // Optional: replica sync that fails to start does not stop the node.
     let _replica_sync_handle =
         start_replica_sync_coordinator(&cli, chain_client.as_ref(), replica_events, state.clone())
             .await;
@@ -238,15 +231,12 @@ async fn chain_state_fatal_error(
     }
 }
 
-/// Resolves when the challenge responder ends; never without a responder.
+/// Resolves when the challenge responder panics; never without a responder.
 async fn challenge_responder_stopped(
     handle: Option<ChallengeResponderHandle>,
 ) -> Box<dyn std::error::Error> {
     match handle {
-        Some(mut handle) => match handle.finished().await {
-            Ok(()) => "challenge responder stopped".into(),
-            Err(e) => format!("challenge responder failed: {e}").into(),
-        },
+        Some(handle) => format!("challenge responder failed: {}", handle.finished().await).into(),
         None => std::future::pending().await,
     }
 }

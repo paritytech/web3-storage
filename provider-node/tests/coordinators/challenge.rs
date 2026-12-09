@@ -194,6 +194,46 @@ async fn test_stop() {
     handle.stop().await.unwrap();
 }
 
+/// A chain client whose scan panics, standing in for a bug in the responder.
+struct PanickingChainClient;
+
+#[async_trait::async_trait]
+impl ChallengeChainClient for PanickingChainClient {
+    async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, ChallengeError> {
+        panic!("scan failed");
+    }
+
+    async fn fetch_challenge(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<DetectedChallenge>, ChallengeError> {
+        unimplemented!()
+    }
+
+    async fn submit_response(
+        &self,
+        _challenge_id: (u32, u16),
+        _response: ChallengeResponse,
+    ) -> Result<H256, ChallengeError> {
+        unimplemented!()
+    }
+}
+
+/// `finished` resolves with the panic; the node then stops.
+#[tokio::test(start_paused = true)]
+async fn test_finished_on_panic() {
+    let (storage, _dir) = temp_rocksdb();
+    let responder = ChallengeResponder::new(
+        ChallengeResponderConfig::new(alice_account()),
+        proof_source(&storage),
+        Box::new(PanickingChainClient),
+    );
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
+
+    assert!(handle.finished().await.is_panic());
+}
+
 // --- Tests with realistic storage data ---
 
 #[tokio::test(start_paused = true)]

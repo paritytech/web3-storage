@@ -79,9 +79,14 @@ impl SubxtChainClient {
     /// Create the signing chain client from the connection watch channel and
     /// the provider's seed URI (e.g. `//Alice` or a mnemonic), which
     /// reproduces the provider's registered account — the identity every
-    /// on-chain action must be signed by.
-    pub fn new(chain_rx: ChainWatch, seed: &str) -> Result<Self, SignerSetupError> {
-        let signer = subxt_keypair(seed)?;
+    /// on-chain action must be signed by. Fails if the seed does not sign as
+    /// `provider_id`.
+    pub fn new(
+        chain_rx: ChainWatch,
+        seed: &str,
+        provider_id: &str,
+    ) -> Result<Self, SignerSetupError> {
+        let signer = subxt_keypair(seed, provider_id)?;
 
         tracing::info!(
             "Chain client signing as {}",

@@ -32,14 +32,29 @@ pub enum SignerSetupError {
     /// The seed parsed but no sr25519 keypair could be derived from it.
     #[error("cannot build keypair from seed: {0}")]
     Keypair(#[from] subxt_signer::sr25519::Error),
+    /// The keypair signs as another account than the provider id. The node
+    /// could not answer challenges against the provider id.
+    #[error("the chain client signs as {signer}, but the provider id is {provider_id}")]
+    AccountMismatch { signer: String, provider_id: String },
 }
 
 /// The `subxt` sr25519 keypair for a seed URI (e.g. `//Alice` or a mnemonic).
+/// Fails if the keypair does not sign as `provider_id` (SS58).
 pub(crate) fn subxt_keypair(
     seed: &str,
+    provider_id: &str,
 ) -> Result<subxt_signer::sr25519::Keypair, SignerSetupError> {
+    use sp_core::crypto::{AccountId32, Ss58Codec};
     let uri: subxt_signer::SecretUri = seed.parse()?;
-    Ok(subxt_signer::sr25519::Keypair::from_uri(&uri)?)
+    let keypair = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
+    let signer = AccountId32::from(keypair.public_key().0);
+    if AccountId32::from_ss58check(provider_id).ok() != Some(signer.clone()) {
+        return Err(SignerSetupError::AccountMismatch {
+            signer: signer.to_ss58check(),
+            provider_id: provider_id.to_string(),
+        });
+    }
+    Ok(keypair)
 }
 
 /// `storage-primitives` and the generated bindings carry structurally identical
@@ -261,11 +276,17 @@ pub(crate) fn replica_agreements_for_local_buckets(
 mod tests {
     use super::*;
 
+    use storage_subxt::api::runtime_types::{
+        pallet_storage_provider::types::ChallengeKind,
+        storage_primitives::{
+            ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+        },
+    };
+
     /// The chain client and `ProviderState` parse the seed with different
     /// libraries; the node stops if their accounts differ.
     #[test]
     fn subxt_keypair_account_matches_provider_id() {
-        use sp_core::crypto::Ss58Codec;
         let mnemonic = sp_core::crypto::DEV_PHRASE;
         let seeds = [
             "//Alice".to_string(),
@@ -275,32 +296,34 @@ mod tests {
             format!("0x{}", "11".repeat(32)),
         ];
         for seed in seeds {
-            let keypair = subxt_keypair(&seed).unwrap();
-            assert_eq!(
-                sp_core::crypto::AccountId32::from(keypair.public_key().0).to_ss58check(),
-                provider_http::ProviderState::provider_id_from_seed(&seed).unwrap(),
-                "seed {seed}"
-            );
+            let provider_id = provider_http::ProviderState::provider_id_from_seed(&seed).unwrap();
+            assert!(subxt_keypair(&seed, &provider_id).is_ok(), "seed {seed}");
         }
     }
 
     #[test]
     fn subxt_keypair_rejects_invalid_seed() {
+        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
         assert!(matches!(
-            subxt_keypair("bad!seed"),
+            subxt_keypair("bad!seed", &alice),
             Err(SignerSetupError::SecretUri(_))
         ));
         assert!(matches!(
-            subxt_keypair("not a valid mnemonic"),
+            subxt_keypair("not a valid mnemonic", &alice),
             Err(SignerSetupError::Keypair(_))
         ));
     }
-    use storage_subxt::api::runtime_types::{
-        pallet_storage_provider::types::ChallengeKind,
-        storage_primitives::{
-            ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
-        },
-    };
+
+    #[test]
+    fn subxt_keypair_rejects_other_account() {
+        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
+        for provider_id in [alice.as_str(), "not-an-account"] {
+            assert!(matches!(
+                subxt_keypair("//Bob", provider_id),
+                Err(SignerSetupError::AccountMismatch { .. })
+            ));
+        }
+    }
 
     const OURS: [u8; 32] = [9u8; 32];
 
