@@ -26,7 +26,7 @@ inputs:
     required: false
     default: /tmp/zombienet.log
   min-blocks-per-minute:
-    description: If > 0, measure the block-production rate over 60s, starting at block #10, and fail below this rate. 0 disables.
+    description: If > 0, measure the block-production rate over 60s, starting at block #2, and fail below this rate. 0 disables.
     required: false
     default: "0"
 
@@ -75,9 +75,9 @@ runs:
         wait_for_block "$MIN_BLOCK"
 
         if [ "$MIN_BLOCKS_PER_MINUTE" -gt 0 ]; then
-          # Block production is slower right after start-up. Start measuring at
-          # block #10 so the window covers steady block production.
-          WARMUP_BLOCK=10
+          # Genesis block takes more time to be finalized. Start measuring at
+          # block #2 so the window covers steady block production.
+          WARMUP_BLOCK=2
           # 60s window: one block more or less changes the rate by 1/min.
           WINDOW=60
           echo "Waiting for warm-up block #${WARMUP_BLOCK}..."
