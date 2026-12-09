@@ -112,6 +112,15 @@ pub trait ChallengeProofSource: Send + Sync {
     ) -> Result<(Vec<u8>, Vec<H256>), ChallengeError>;
 }
 
+/// Default [`ChallengeResponderConfig::read_timeout`].
+pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default [`ChallengeResponderConfig::scan_timeout`].
+pub const DEFAULT_SCAN_TIMEOUT: Duration = Duration::from_secs(300);
+/// Default [`ChallengeResponderConfig::proof_timeout`].
+pub const DEFAULT_PROOF_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default [`ChallengeResponderConfig::retry_interval`].
+pub const DEFAULT_RETRY_INTERVAL: Duration = Duration::from_secs(60);
+
 /// Configuration for the challenge responder.
 #[derive(Clone, Debug)]
 pub struct ChallengeResponderConfig {
@@ -140,10 +149,10 @@ impl ChallengeResponderConfig {
         Self {
             provider_account,
             poll_interval: Duration::from_secs(300),
-            read_timeout: Duration::from_secs(30),
-            scan_timeout: Duration::from_secs(300),
-            proof_timeout: Duration::from_secs(30),
-            retry_interval: Duration::from_secs(60),
+            read_timeout: DEFAULT_READ_TIMEOUT,
+            scan_timeout: DEFAULT_SCAN_TIMEOUT,
+            proof_timeout: DEFAULT_PROOF_TIMEOUT,
+            retry_interval: DEFAULT_RETRY_INTERVAL,
         }
     }
 }
