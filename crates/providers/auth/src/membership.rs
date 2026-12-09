@@ -535,15 +535,20 @@ impl MembershipCache {
                 "a concurrent fetch for this bucket failed".to_string(),
             ))
         } else {
-            tokio::time::timeout(FETCH_TIMEOUT, self.resolver.fetch_access(bucket_id))
-                .await
-                .unwrap_or_else(|_| {
-                    Err(MembershipError::Unavailable(format!(
-                        "no answer within {FETCH_TIMEOUT:?}"
-                    )))
-                })
+            let fetched =
+                tokio::time::timeout(FETCH_TIMEOUT, self.resolver.fetch_access(bucket_id))
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(MembershipError::Unavailable(format!(
+                            "no answer within {FETCH_TIMEOUT:?}"
+                        )))
+                    });
+            if let Err(error) = &fetched {
+                tracing::error!(bucket_id, "membership fetch failed: {error}");
+            }
+            *failed_at = fetched.is_err().then(Instant::now);
+            fetched
         };
-        *failed_at = fetched.is_err().then(Instant::now);
         match fetched {
             Ok(access) => {
                 let entry = Arc::new(CachedMembership::new(access));
@@ -758,6 +763,95 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         // A later lookup, with no fetch in flight, tries the chain again.
         assert!(cache.lookup(1).await.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    struct FailsOnce(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl MembershipResolver for FailsOnce {
+        async fn fetch_access(&self, _: BucketId) -> Result<BucketAccess, MembershipError> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err(MembershipError::Unavailable("chain down".to_string()))
+            } else {
+                Ok(BucketAccess::private(vec![]))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn lookup_that_starts_after_a_failed_fetch_queries_the_chain() {
+        use std::future::Future;
+        use std::task::Poll;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let proceed = Arc::new(AtomicBool::new(false));
+        let cache = MembershipCache::new(Gated {
+            inner: FailsOnce(calls.clone()),
+            proceed: proceed.clone(),
+        });
+        let first_done = AtomicBool::new(false);
+
+        let mut first = Box::pin(async {
+            let result = cache.lookup(1).await;
+            first_done.store(true, Ordering::SeqCst);
+            result
+        });
+        let mut late = Box::pin(async {
+            while !first_done.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+            cache.lookup(1).await
+        });
+        let mut waiting = Box::pin(cache.lookup(1));
+        let mut gate = Box::pin(async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            proceed.store(true, Ordering::SeqCst);
+        });
+
+        let (mut first_result, mut late_result, mut waiting_result, mut gate_done) =
+            (None, None, None, false);
+        std::future::poll_fn(|cx| {
+            if first_result.is_none() {
+                if let Poll::Ready(result) = first.as_mut().poll(cx) {
+                    first_result = Some(result);
+                }
+            }
+            if late_result.is_none() {
+                if let Poll::Ready(result) = late.as_mut().poll(cx) {
+                    late_result = Some(result);
+                }
+            }
+            if waiting_result.is_none() {
+                if let Poll::Ready(result) = waiting.as_mut().poll(cx) {
+                    waiting_result = Some(result);
+                }
+            }
+            if !gate_done {
+                gate_done = gate.as_mut().poll(cx).is_ready();
+            }
+            if first_result.is_some()
+                && late_result.is_some()
+                && waiting_result.is_some()
+                && gate_done
+            {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+
+        assert!(first_result.unwrap().is_err());
+        assert!(waiting_result.unwrap().is_err());
+        let late_result = late_result.unwrap();
+        assert!(
+            late_result.is_ok(),
+            "late lookup returned {:?}",
+            late_result.err()
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
