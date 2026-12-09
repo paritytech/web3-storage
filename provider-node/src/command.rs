@@ -231,12 +231,15 @@ async fn chain_state_fatal_error(
     }
 }
 
-/// Resolves when the challenge responder panics; never without a responder.
+/// Resolves when the challenge responder ends; never without a responder.
 async fn challenge_responder_stopped(
     handle: Option<ChallengeResponderHandle>,
 ) -> Box<dyn std::error::Error> {
     match handle {
-        Some(handle) => format!("challenge responder failed: {}", handle.finished().await).into(),
+        Some(handle) => match handle.finished().await {
+            Ok(()) => "challenge responder stopped".into(),
+            Err(e) => format!("challenge responder failed: {e}").into(),
+        },
         None => std::future::pending().await,
     }
 }

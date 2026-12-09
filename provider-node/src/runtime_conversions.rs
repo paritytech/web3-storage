@@ -35,7 +35,12 @@ pub enum SignerSetupError {
     /// The keypair signs as another account than the provider id. The node
     /// could not answer challenges against the provider id.
     #[error("the chain client signs as {signer}, but the provider id is {provider_id}")]
-    AccountMismatch { signer: String, provider_id: String },
+    AccountMismatch {
+        /// The SS58 account of the seed's keypair.
+        signer: String,
+        /// The provider id the node runs as.
+        provider_id: String,
+    },
 }
 
 /// The `subxt` sr25519 keypair for a seed URI (e.g. `//Alice` or a mnemonic).

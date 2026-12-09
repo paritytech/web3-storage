@@ -201,9 +201,10 @@ async function main() {
   tests.push({
     name: "5.9 Challenger cancels a challenge the node cannot answer",
     fn: async () => {
-      // The test signs, with Alice's key, a commitment to an MMR root the
-      // node does not have, so the node cannot answer and the cancel cannot
-      // race the node's response. Leaf 999 is past the end of the snapshot.
+      // The test signs, with Alice's key, a commitment to 1000 leaves the
+      // node does not hold, so the node cannot build a proof and the cancel
+      // cannot race the node's response. Leaf 999 is past the end of the
+      // snapshot. The node logs one error for this challenge.
       const commitment = {
         mmr_root: new Uint8Array(32).fill(0xab),
         start_seq: BigInt(uploadInfo.startSeq),

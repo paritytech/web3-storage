@@ -247,14 +247,11 @@ pub struct ChallengeResponderHandle {
 }
 
 impl ChallengeResponderHandle {
-    /// Resolves with the panic of the responder task. The responder stops
-    /// only on [`Self::stop`] or a panic, and this future keeps the stop
-    /// handle alive.
-    pub async fn finished(self) -> tokio::task::JoinError {
+    /// Resolves when the responder task ends. This future keeps the stop
+    /// handle alive, so the task ends only on a panic.
+    pub async fn finished(self) -> Result<(), tokio::task::JoinError> {
         let _stop_tx = self.stop_tx;
-        self.task
-            .await
-            .expect_err("the responder ended without a stop signal")
+        self.task.await
     }
 
     /// Stop the responder and wait for its task to end.

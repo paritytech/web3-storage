@@ -231,7 +231,7 @@ async fn test_finished_on_panic() {
     );
     let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
-    assert!(handle.finished().await.is_panic());
+    assert!(handle.finished().await.unwrap_err().is_panic());
 }
 
 // --- Tests with realistic storage data ---
