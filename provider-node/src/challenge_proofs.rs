@@ -255,6 +255,10 @@ mod tests {
         storage
             .store_node(1, root, ChunkTreeNode::Internal { left: a, right })
             .unwrap();
+        assert!(matches!(
+            storage.get_chunk_at_index(root, 0),
+            Err(Error::NonCanonicalTree(_))
+        ));
         let source = StorageProofSource::new(storage);
 
         let err = source.get_chunk_at_index(root, 0).unwrap_err();

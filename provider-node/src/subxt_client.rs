@@ -689,8 +689,13 @@ impl ChallengeChainClient for SubxtChainClient {
         let block_hash = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await
-            .map_err(|e| ChallengeError::Chain {
-                reason: e.to_string(),
+            .map_err(|e| match e {
+                ChainClientError::TxRejected { .. } => ChallengeError::Rejected {
+                    reason: e.to_string(),
+                },
+                e => ChallengeError::Chain {
+                    reason: e.to_string(),
+                },
             })?;
 
         Ok(block_hash.unwrap_or_default())
