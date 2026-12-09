@@ -56,7 +56,6 @@ function provider(overrides: Partial<ProviderRow>): ProviderRow {
       lifetimeRevenue: 0n,
       reputation: 100,
     },
-    deregisterAt: undefined,
     ...overrides,
   }
 }
