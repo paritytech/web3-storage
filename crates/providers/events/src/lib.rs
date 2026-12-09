@@ -26,7 +26,7 @@ pub type BlockEventTx = tokio::sync::broadcast::Sender<BlockEvent>;
 pub type BlockEventRx = tokio::sync::broadcast::Receiver<BlockEvent>;
 
 /// One coordinator-relevant occurrence on the chain.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockEvent {
     /// `StorageProvider::ChallengeCreated` — the challenge responder point-reads
     /// the full challenge at `(deadline, index)` and responds.
