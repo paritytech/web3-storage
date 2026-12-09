@@ -24,8 +24,7 @@ import {
   OnChainChallenge,
   OnChainBucketDetails,
 } from '@/lib/chain-client'
-import { fetchChallengeProof, isSameAddress } from '@web3-storage/sdk'
-import { getProviderHttp } from '@/state/network.state'
+import { isSameAddress } from '@web3-storage/sdk'
 import { challengeKey } from '@/state/challengeKey'
 
 // Types (matching chain types with some UI additions)
@@ -509,31 +508,6 @@ export async function completeDeregister(
 }
 
 /**
- * Respond to a challenge: fetch proofs from provider node, submit on-chain.
- */
-export async function respondToChallenge(
-  challenge: Challenge,
-  signer: import('polkadot-api/pjs-signer').InjectedPolkadotAccount,
-  onProgress?: (status: import('@/lib/chain-client').TxStatus) => void,
-): Promise<void> {
-  const { requireApi, submitRespondToChallenge } = await import('@/lib/chain-client')
-  const challengeId = { deadline: challenge.deadline, index: challenge.id }
-
-  // Step 1: Fetch proofs from provider node
-  onProgress?.({ type: 'signing', message: 'Fetching proof from provider node...' })
-  const proof = await fetchChallengeProof(requireApi(), getProviderHttp(), challengeId, {
-    signer: signer.txCreator,
-    address: signer.address,
-    publicKey: signer.txCreator.publicKey,
-  })
-
-  // Step 2: Submit on-chain
-  await submitRespondToChallenge(challengeId, proof, signer, onProgress)
-
-  setChallengeStatus(challenge, 'responded')
-}
-
-/**
  * Resolve an expired challenge against this provider: slashes the stake and
  * clears the pending counter that blocks deregistration.
  */
@@ -713,7 +687,6 @@ export const providerActions = {
   addStake,
   deregisterProvider,
   completeDeregister,
-  respondToChallenge,
   clearProviderState,
   clearLocalCache,
 }

@@ -17,7 +17,6 @@ import {
 import {
   useChallenges,
   usePendingChallenges,
-  respondToChallenge,
   resolveExpiredChallenge,
 } from '@/state/provider.state'
 import { challengeKey } from '@/state/challengeKey'
@@ -41,8 +40,8 @@ function ChallengesContent() {
   // Track the in-flight/errored challenge by its globally-unique key, not by
   // `id` alone — `id` is the per-deadline index and collides across deadline
   // blocks, which would light up every row sharing that index.
-  const [respondingTo, setRespondingTo] = useState<{ key: string; step: string } | null>(null)
-  const [respondError, setRespondError] = useState<{ key: string; message: string } | null>(null)
+  const [inFlight, setInFlight] = useState<{ key: string; step: string } | null>(null)
+  const [actionError, setActionError] = useState<{ key: string; message: string } | null>(null)
 
   type RowChallenge = typeof challenges[number]
 
@@ -54,30 +53,26 @@ function ChallengesContent() {
     if (!selectedAccount) return
 
     const key = challengeKey(challenge)
-    setRespondError(null)
-    setRespondingTo({ key, step: firstStep })
+    setActionError(null)
+    setInFlight({ key, step: firstStep })
     try {
       await action((status) => {
         if (status.type === 'signing') {
-          setRespondingTo({ key, step: status.message.includes('Fetching') ? 'Fetching proof...' : 'Signing...' })
+          setInFlight({ key, step: 'Signing...' })
         } else if (status.type === 'broadcast') {
-          setRespondingTo({ key, step: 'Broadcasting...' })
+          setInFlight({ key, step: 'Broadcasting...' })
         } else if (status.type === 'inBlock') {
-          setRespondingTo({ key, step: 'Confirming...' })
+          setInFlight({ key, step: 'Confirming...' })
         }
       })
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       console.error('Challenge action failed:', error)
-      setRespondError({ key, message: msg })
+      setActionError({ key, message: msg })
     } finally {
-      setRespondingTo(null)
+      setInFlight(null)
     }
   }
-
-  const handleRespond = (challenge: RowChallenge) =>
-    runRowAction(challenge, 'Fetching proof...', (onProgress) =>
-      respondToChallenge(challenge, selectedAccount!, onProgress))
 
   const handleResolve = (challenge: RowChallenge) =>
     runRowAction(challenge, 'Signing...', (onProgress) =>
@@ -118,7 +113,7 @@ function ChallengesContent() {
       <div>
         <h1 className="text-2xl font-bold">Challenges</h1>
         <p className="text-gray-400">
-          Respond to data availability challenges to avoid slashing
+          Data availability challenges against this provider. The provider node answers each one.
         </p>
       </div>
 
@@ -134,8 +129,9 @@ function ChallengesContent() {
                   {pendingChallenges.length > 1 ? 's' : ''} Require Attention
                 </p>
                 <p className="text-sm text-yellow-500/80 mt-1">
-                  Respond before the deadline to avoid having your stake slashed. The provider
-                  node should automatically generate proofs for valid data.
+                  The provider node answers each challenge before its deadline. A challenge
+                  that stays pending means the node is not answering: check that it is running.
+                  An unanswered challenge slashes your stake.
                 </p>
               </div>
             </div>
@@ -295,37 +291,31 @@ function ChallengesContent() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {challenge.status === 'pending' || challenge.status === 'expired' ? (
+                        {challenge.status === 'pending' ? (
+                          <span className="text-yellow-400 text-sm">Node answering</span>
+                        ) : challenge.status === 'expired' ? (
                           <div className="space-y-1">
                             <Button
                               size="sm"
                               data-testid="challenge-action-button"
-                              onClick={() =>
-                                challenge.status === 'pending'
-                                  ? handleRespond(challenge)
-                                  : handleResolve(challenge)
-                              }
-                              disabled={respondingTo !== null}
+                              onClick={() => handleResolve(challenge)}
+                              disabled={inFlight !== null}
                             >
-                              {respondingTo?.key === rowKey ? (
+                              {inFlight?.key === rowKey ? (
                                 <>
                                   <Spinner size="sm" className="mr-2" />
-                                  {respondingTo.step}
+                                  {inFlight.step}
                                 </>
-                              ) : challenge.status === 'pending' ? (
-                                'Respond'
                               ) : (
                                 'Resolve'
                               )}
                             </Button>
-                            {challenge.status === 'expired' && (
-                              <p className="text-xs text-gray-500 max-w-[200px]">
-                                Slashes your stake; unblocks deregistration.
-                              </p>
-                            )}
-                            {respondError?.key === rowKey && respondingTo === null && (
-                              <p className="text-xs text-red-400 max-w-[200px] truncate" title={respondError.message}>
-                                {respondError.message}
+                            <p className="text-xs text-gray-500 max-w-[200px]">
+                              Slashes your stake; unblocks deregistration.
+                            </p>
+                            {actionError?.key === rowKey && inFlight === null && (
+                              <p className="text-xs text-red-400 max-w-[200px] truncate" title={actionError.message}>
+                                {actionError.message}
                               </p>
                             )}
                           </div>

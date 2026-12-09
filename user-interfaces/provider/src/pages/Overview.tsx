@@ -367,7 +367,7 @@ function OverviewContent() {
                 {pendingChallenges.length > 1 ? 's' : ''}
               </p>
               <p className="text-sm text-yellow-500/80">
-                Respond promptly to avoid slashing
+                The provider node answers them. If one stays pending, check that the node is running.
               </p>
             </div>
             <a
