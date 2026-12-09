@@ -20,7 +20,6 @@ import {
   hexToBytes,
   HttpError,
   httpFetch,
-  leafChunkCount,
   merkleRoot,
   merkleTree,
   nodeHash,
@@ -28,16 +27,13 @@ import {
   signProviderRequest,
   splitChunks,
   verifyChunkProof,
-  verifyMmrProof,
   type MmrProof,
   type ProviderRequestSigner,
   type TreeNode,
 } from "@web3-storage/core";
-import { Enum } from "polkadot-api";
 
-import { asHex, toHex, type ParachainApi } from "./address.js";
+import { asHex, toHex } from "./address.js";
 import type { ChainSigner } from "./signers.js";
-import { READ_OPTS } from "./tx.js";
 
 export interface ProviderFetchOpts extends ProviderHttpOpts {
   method?: string;
@@ -108,15 +104,13 @@ export interface ProviderNodeReadiness {
   signing_configured: boolean;
   /** The node has synced its on-chain registration from a finalized block. */
   provider_info_loaded: boolean;
-  /** The synced registration is in its deregister-announcement window. */
-  deregistering: boolean;
 }
 
 export interface ProviderNodeInfo {
   // Older nodes do not send `status`, `version` and `leaf_versions`.
   /** `healthy` whenever the node answers. */
   status?: string;
-  /** Release version of the node binary. */
+  /** Release version and commit of the node binary. */
   version?: string;
   /** `MmrLeaf.leaf_version` values `/commit` accepts. */
   leaf_versions?: number[];
@@ -295,98 +289,6 @@ export async function fetchCheckpointSignature(
   return providerFetch(providerUrl, "/checkpoint-signature", {
     params: { bucket_id: bucketId },
     sign: signer ? { signer: signer.signer, bucketId } : undefined,
-  });
-}
-
-/** The `response` argument of `respond_to_challenge`. */
-export type ChallengeResponse = Parameters<
-  ParachainApi["tx"]["StorageProvider"]["respond_to_challenge"]
->[0]["response"];
-
-/**
- * Build the response for `respond_to_challenge` by reading the challenge from
- * chain state and fetching the proofs from the provider node: a `Proof` with
- * the chunk, or `ChunkOutOfRange` with the leaf's MMR proof alone when the
- * challenged `chunk_index` is at or past the leaf's chunk count.
- *
- * The MMR proof is for the challenge's commitment, which `respond_to_challenge`
- * verifies against. A proof that does not verify against it throws here,
- * before the caller submits `respond_to_challenge` and pays its fee.
- *
- * `signer` authenticates the `GET /mmr_proof` step, which is Reader-gated on
- * private buckets — a bucket member works, and so does the provider's own
- * account (the node grants its own account every Reader check).
- * `GET /chunk_proof` is hash-keyed (a capability read) and stays unsigned.
- */
-export async function fetchChallengeProof(
-  api: ParachainApi,
-  providerUrl: string,
-  challengeId: { deadline: number; index: number },
-  signer?: ChainSigner,
-): Promise<ChallengeResponse> {
-  // Best block: a finalized read would lag the just-created challenge.
-  // Challenges is a StorageDoubleMap keyed by (deadline, index), so the single
-  // challenge is read directly with both keys.
-  const challenge = await api.query.StorageProvider.Challenges.getValue(
-    challengeId.deadline,
-    challengeId.index,
-    READ_OPTS,
-  );
-  if (!challenge)
-    throw new Error(
-      "Challenge not found: deadline " +
-        challengeId.deadline +
-        " index " +
-        challengeId.index,
-    );
-
-  const commitment: MmrProofCommitment = {
-    mmrRoot: hexToBytes(challenge.commitment.mmr_root),
-    startSeq: challenge.commitment.start_seq,
-    leafCount: challenge.commitment.leaf_count,
-  };
-  const proof = await getMmrProof(providerUrl, challenge.bucket_id, commitment, challenge.target.leaf_index, {
-    signer,
-  });
-  if (!verifyMmrProof(proof, challenge.target.leaf_index, commitment.mmrRoot, commitment.leafCount))
-    throw new Error(
-      "Provider /mmr_proof does not prove leaf " +
-        challenge.target.leaf_index +
-        " of the challenged commitment (root " +
-        toHex(commitment.mmrRoot) +
-        ", " +
-        commitment.leafCount +
-        " leaves): the provider node may be older than this client",
-    );
-
-  // `respond_to_challenge` takes the proof as hex with snake_case fields.
-  const leaf = {
-    leaf_version: proof.leaf.leafVersion,
-    data_root: toHex(proof.leaf.dataRoot),
-    data_size: proof.leaf.dataSize,
-    total_size: proof.leaf.totalSize,
-  };
-  const mmr_proof = { leaf, items: proof.items.map((h) => toHex(h)) };
-  if (challenge.target.chunk_index >= BigInt(leafChunkCount(leaf))) {
-    return Enum("ChunkOutOfRange", { mmr_proof });
-  }
-
-  const chunk = await providerFetch(providerUrl, "/chunk_proof", {
-    params: {
-      bucket_id: challenge.bucket_id,
-      data_root: leaf.data_root,
-      chunk_index: challenge.target.chunk_index,
-    },
-  });
-  if (!Array.isArray(chunk.proof))
-    throw new Error(
-      "Provider /chunk_proof response `proof` is not a list of hashes: the provider node is older than this client",
-    );
-
-  return Enum("Proof", {
-    chunk_data: base64ToBytes(chunk.chunk_data),
-    mmr_proof,
-    chunk_proof: chunk.proof.map((h: string) => asHex(h)),
   });
 }
 
@@ -614,7 +516,6 @@ export async function getMmrProof(
       leafVersion: res.leaf.leaf_version,
       dataRoot: hexToBytes(res.leaf.data_root),
       dataSize: BigInt(res.leaf.data_size),
-      totalSize: BigInt(res.leaf.total_size),
     },
     items: (res.items as string[]).map(hexToBytes),
   };

@@ -13,11 +13,10 @@
 use provider_events::{BlockEvent, BlockEventRx};
 use sp_core::H256;
 use sp_runtime::AccountId32;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, oneshot};
 
 /// What proof data a failure was about.
 ///
@@ -71,9 +70,6 @@ pub enum ChallengeError {
         /// What went wrong.
         reason: String,
     },
-    /// The responder is shutting down; its control channel is closed.
-    #[error("challenge responder is shutting down")]
-    Shutdown,
 }
 
 impl ChallengeError {
@@ -119,19 +115,16 @@ pub struct ChallengeResponderConfig {
     pub poll_interval: Duration,
     /// Maximum time for one challenge read or for gathering one proof.
     pub proof_timeout: Duration,
-    /// Whether to automatically respond to challenges.
-    pub auto_respond: bool,
 }
 
 impl ChallengeResponderConfig {
-    /// Config for `provider_account` with the default poll interval, proof
-    /// timeout and auto-respond setting.
+    /// Config for `provider_account` with the default poll interval and proof
+    /// timeout.
     pub fn new(provider_account: AccountId32) -> Self {
         Self {
             provider_account,
             poll_interval: Duration::from_secs(300),
             proof_timeout: Duration::from_secs(30),
-            auto_respond: true,
         }
     }
 }
@@ -247,60 +240,25 @@ impl<T: ChallengeChainClient> ChallengeChainClient for Arc<T> {
     }
 }
 
-/// Commands for controlling the responder.
-#[derive(Debug)]
-pub enum ResponderCommand {
-    /// Stop the responder.
-    Stop,
-    /// Pause automatic responses.
-    Pause,
-    /// Resume automatic responses.
-    Resume,
-    /// Manually respond to a specific challenge.
-    RespondTo(DetectedChallenge),
-}
-
-/// Handle for controlling the challenge responder.
+/// Handle to a running challenge responder. Dropping it stops the responder.
 pub struct ChallengeResponderHandle {
-    command_tx: mpsc::Sender<ResponderCommand>,
-    running: Arc<AtomicBool>,
+    stop_tx: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl ChallengeResponderHandle {
-    /// Check if the responder is running.
-    pub fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
+    /// Resolves when the responder task ends. This future keeps the stop
+    /// handle alive, so the task ends only on a panic.
+    pub async fn finished(self) -> Result<(), tokio::task::JoinError> {
+        let _stop_tx = self.stop_tx;
+        self.task.await
     }
 
-    /// Resolves when the responder task ends: `Ok` after a stop, `Err` if it
-    /// panicked.
-    pub async fn finished(&mut self) -> Result<(), tokio::task::JoinError> {
-        (&mut self.task).await
-    }
-
-    /// Stop the responder.
-    pub async fn stop(&self) -> Result<(), ChallengeError> {
-        self.command_tx
-            .send(ResponderCommand::Stop)
-            .await
-            .map_err(|_| ChallengeError::Shutdown)
-    }
-
-    /// Pause automatic responses.
-    pub async fn pause(&self) -> Result<(), ChallengeError> {
-        self.command_tx
-            .send(ResponderCommand::Pause)
-            .await
-            .map_err(|_| ChallengeError::Shutdown)
-    }
-
-    /// Resume automatic responses.
-    pub async fn resume(&self) -> Result<(), ChallengeError> {
-        self.command_tx
-            .send(ResponderCommand::Resume)
-            .await
-            .map_err(|_| ChallengeError::Shutdown)
+    /// Stop the responder and wait for its task to end.
+    pub async fn stop(self) -> Result<(), tokio::task::JoinError> {
+        // A send error means the task has already ended.
+        let _ = self.stop_tx.send(());
+        self.task.await
     }
 }
 
@@ -331,36 +289,23 @@ impl ChallengeResponder {
     /// event fan-out; the responder reacts to `ChallengeCreated` events and
     /// reconciles with a full scan on `Resubscribed` / lag / the safety-net
     /// interval.
-    pub async fn start(
+    pub fn start(
         self,
         events_rx: BlockEventRx,
         callback: Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
-    ) -> Result<ChallengeResponderHandle, ChallengeError> {
-        let (command_tx, command_rx) = mpsc::channel::<ResponderCommand>(32);
-        let running = Arc::new(AtomicBool::new(true));
-        let running_clone = running.clone();
-
-        let task = tokio::spawn(async move {
-            self.run_loop(command_rx, events_rx, running_clone, callback)
-                .await;
-        });
-
-        Ok(ChallengeResponderHandle {
-            command_tx,
-            running,
-            task,
-        })
+    ) -> ChallengeResponderHandle {
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let task = tokio::spawn(self.run_loop(stop_rx, events_rx, callback));
+        ChallengeResponderHandle { stop_tx, task }
     }
 
     /// Main responder loop.
     async fn run_loop(
         self,
-        mut command_rx: mpsc::Receiver<ResponderCommand>,
+        mut stop_rx: oneshot::Receiver<()>,
         mut events_rx: BlockEventRx,
-        running: Arc<AtomicBool>,
         callback: Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
     ) {
-        let mut paused = false;
         // A closed broadcast channel (follower gone) yields `Closed` on every
         // poll; disarm the events select arm then, or the loop busy-spins.
         let mut events_open = true;
@@ -375,52 +320,18 @@ impl ChallengeResponder {
             Duration::from_secs(3600)
         });
 
-        tracing::info!("Challenge responder started");
-
         loop {
             tokio::select! {
-                // Prefer control commands over event/scan work, so a
-                // Pause/Stop queued right after start() is honored first.
+                // Check the stop signal (or a dropped handle) first.
                 biased;
 
-                cmd = command_rx.recv() => {
-                    match cmd {
-                        Some(ResponderCommand::Stop) | None => {
-                            tracing::info!("Challenge responder stopping");
-                            running.store(false, Ordering::SeqCst);
-                            break;
-                        }
-                        Some(ResponderCommand::Pause) => {
-                            tracing::info!("Challenge responder paused");
-                            paused = true;
-                        }
-                        Some(ResponderCommand::Resume) => {
-                            tracing::info!("Challenge responder resumed");
-                            paused = false;
-                        }
-                        Some(ResponderCommand::RespondTo(challenge)) => {
-                            let result = self.respond_to_challenge(&challenge).await;
-                            if let Some(ref cb) = callback {
-                                cb(result);
-                            }
-                        }
-                    }
+                _ = &mut stop_rx => {
+                    tracing::info!("Challenge responder stopping");
+                    break;
                 }
-                // While paused, stop consuming so events stay queued instead of
-                // being dropped. Replaying them on resume is safe: each one is
-                // point-read against live chain state, so anything already
-                // resolved is a no-op; the chain rejects a response to an
-                // expired, unresolved one at transaction validation, without
-                // a fee. A pause longer than the channel's capacity surfaces
-                // as `Lagged` below, which reconciles with a full scan.
-                event = events_rx.recv(), if events_open && !paused => {
+                event = events_rx.recv(), if events_open => {
                     if matches!(event, Err(broadcast::error::RecvError::Closed)) {
                         events_open = false;
-                        continue;
-                    }
-                    // Unlike `paused`, this is permanent config: drain and drop,
-                    // since no later state change makes these actionable.
-                    if !self.config.auto_respond {
                         continue;
                     }
                     match event {
@@ -458,7 +369,7 @@ impl ChallengeResponder {
                     }
                 }
                 _ = interval.tick() => {
-                    if paused || !self.config.auto_respond || !safety_net {
+                    if !safety_net {
                         continue;
                     }
                     self.scan_and_respond(&callback).await;
@@ -738,7 +649,6 @@ mod tests {
                         leaf_version: LEAF_VERSION,
                         data_root: data_root(),
                         data_size: 4 * u64::from(DEFAULT_CHUNK_SIZE),
-                        total_size: 4 * u64::from(DEFAULT_CHUNK_SIZE),
                     },
                     items: vec![H256::repeat_byte(0x22)],
                 }),

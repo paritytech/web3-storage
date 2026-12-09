@@ -14,10 +14,11 @@ moka = { workspace = true }
 sp-core = { workspace = true, features = ["std"] }
 storage-primitives = { workspace = true, features = ["std"] }
 thiserror = { workspace = true }
+tokio = { workspace = true }
 tracing = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 test-helpers = []
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }

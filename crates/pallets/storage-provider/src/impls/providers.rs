@@ -6,17 +6,6 @@ use frame_support::traits::Consideration;
 use sp_runtime::traits::CheckedMul;
 
 impl<T: Config> Pallet<T> {
-    /// Reject any path that would create a new commitment for a
-    /// provider who has announced deregistration. `deregister_provider`
-    /// also flips `accepting_primary`/`accepting_extensions` to `false`,
-    pub(crate) fn ensure_provider_active(provider: &ProviderInfo<T>) -> DispatchResult {
-        ensure!(
-            provider.deregister_at.is_none(),
-            Error::<T>::DeregisterAnnounced
-        );
-        Ok(())
-    }
-
     /// Validate provider settings against committed bytes and stake.
     ///
     /// Shared by `update_provider_settings` and `register_provider_internal`.
@@ -104,7 +93,7 @@ impl<T: Config> Pallet<T> {
                 registered_at: anchor_block,
                 ..Default::default()
             },
-            deregister_at: None,
+            pending_challenges: 0,
             deposit: T::StorageDeposit::new(who, Self::provider_footprint())?,
         };
 

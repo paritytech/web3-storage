@@ -398,26 +398,13 @@ fn query_challenges_at_returns_data() {
         assert_eq!(c1.challenger, 5u64.encode());
         assert_eq!(c1.deadline, 101);
 
-        // Supersede the challenged root, then resolve sibling index 0.
-        Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
-            let bucket = maybe_bucket.as_mut().unwrap();
-            bucket.snapshot = Some(BucketSnapshot {
-                commitment: Commitment {
-                    mmr_root: H256::repeat_byte(0xCD),
-                    start_seq: 0,
-                    leaf_count: 10,
-                },
-                checkpoint_block: 1,
-                primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
-            });
-        });
-        assert_ok!(StorageProvider::respond_to_challenge(
-            RuntimeOrigin::signed(2),
+        // Resolve sibling index 0: its challenger cancels it.
+        assert_ok!(StorageProvider::cancel_challenge(
+            RuntimeOrigin::signed(3),
             ChallengeId {
                 deadline: 101,
                 index: 0,
             },
-            crate::ChallengeResponse::Superseded,
         ));
 
         // After removing sibling index 0, the survivor is still reported at its
@@ -563,7 +550,7 @@ fn query_challenger_challenges_empty_for_unknown() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// deregister_at propagation + challenge_candidates
+// challenge_candidates
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Give a registered provider a challenge record without running the full
@@ -593,32 +580,6 @@ fn reputation_score_matches_client_cases() {
     assert_eq!(stats(0, 10).reputation(), 0);
     // Mostly failed: floor of the defended share.
     assert_eq!(stats(3, 9).reputation(), 25);
-}
-
-#[test]
-fn query_provider_info_reports_deregister_at() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        assert_eq!(
-            StorageProvider::query_provider_info(&2)
-                .unwrap()
-                .deregister_at,
-            None
-        );
-
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            2
-        )));
-
-        let announced = Providers::<Test>::get(2).unwrap().deregister_at;
-        assert!(announced.is_some(), "announcement stamps deregister_at");
-        assert_eq!(
-            StorageProvider::query_provider_info(&2)
-                .unwrap()
-                .deregister_at,
-            announced.map(|b| b as u32),
-        );
-    });
 }
 
 #[test]
@@ -688,26 +649,6 @@ fn query_providers_reports_lifetime_revenue() {
         assert_eq!(
             listed[0].1.stats.lifetime_revenue,
             Providers::<Test>::get(2).unwrap().stats.lifetime_revenue as u128,
-        );
-    });
-}
-
-#[test]
-fn query_providers_reports_deregister_at() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            2
-        )));
-
-        let listed = StorageProvider::query_providers(0, 10);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(
-            listed[0].1.deregister_at,
-            Providers::<Test>::get(2)
-                .unwrap()
-                .deregister_at
-                .map(|b| b as u32),
         );
     });
 }

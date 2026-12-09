@@ -417,7 +417,6 @@ mod tests {
                 challenges_failed: 1,
                 ..Default::default()
             },
-            deregister_at: None,
         }
     }
 
