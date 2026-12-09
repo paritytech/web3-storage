@@ -337,7 +337,7 @@ pub(crate) struct MembershipCache {
     epoch: AtomicU64,
     /// A lookup that misses fetches under its bucket's lock, so concurrent
     /// misses on one bucket make one chain read and other buckets do not wait.
-    /// The lock holds the time of the bucket's last failed fetch, so a lookup
+    /// The lock contains the time of the bucket's last failed fetch, so a lookup
     /// that waited during that fetch reuses the failure. An entry exists only
     /// while a lookup holds or waits for it.
     fetch_locks: Mutex<HashMap<BucketId, FetchEntry>>,
@@ -738,13 +738,21 @@ mod tests {
         assert!(cache.fetch_locks.lock().unwrap().is_empty());
     }
 
-    struct DownResolver(Arc<AtomicUsize>);
+    /// Fails its first `failures` calls with `Unavailable`, then resolves an
+    /// empty private bucket.
+    struct FailsFirst {
+        calls: Arc<AtomicUsize>,
+        failures: usize,
+    }
 
     #[async_trait::async_trait]
-    impl MembershipResolver for DownResolver {
+    impl MembershipResolver for FailsFirst {
         async fn fetch_access(&self, _: BucketId) -> Result<BucketAccess, MembershipError> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Err(MembershipError::Unavailable("chain down".to_string()))
+            if self.calls.fetch_add(1, Ordering::SeqCst) < self.failures {
+                Err(MembershipError::Unavailable("chain down".to_string()))
+            } else {
+                Ok(BucketAccess::private(vec![]))
+            }
         }
     }
 
@@ -753,7 +761,10 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let proceed = Arc::new(AtomicBool::new(false));
         let cache = MembershipCache::new(Gated {
-            inner: DownResolver(calls.clone()),
+            inner: FailsFirst {
+                calls: calls.clone(),
+                failures: usize::MAX,
+            },
             proceed: proceed.clone(),
         });
 
@@ -766,93 +777,122 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
-    struct FailsOnce(Arc<AtomicUsize>);
-
-    #[async_trait::async_trait]
-    impl MembershipResolver for FailsOnce {
-        async fn fetch_access(&self, _: BucketId) -> Result<BucketAccess, MembershipError> {
-            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
-                Err(MembershipError::Unavailable("chain down".to_string()))
-            } else {
-                Ok(BucketAccess::private(vec![]))
-            }
-        }
-    }
-
     #[tokio::test]
     async fn lookup_that_starts_after_a_failed_fetch_queries_the_chain() {
-        use std::future::Future;
-        use std::task::Poll;
-
         let calls = Arc::new(AtomicUsize::new(0));
         let proceed = Arc::new(AtomicBool::new(false));
         let cache = MembershipCache::new(Gated {
-            inner: FailsOnce(calls.clone()),
+            inner: FailsFirst {
+                calls: calls.clone(),
+                failures: 1,
+            },
             proceed: proceed.clone(),
         });
         let first_done = AtomicBool::new(false);
 
-        let mut first = Box::pin(async {
-            let result = cache.lookup(1).await;
-            first_done.store(true, Ordering::SeqCst);
-            result
-        });
-        let mut late = Box::pin(async {
-            while !first_done.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-            cache.lookup(1).await
-        });
-        let mut waiting = Box::pin(cache.lookup(1));
-        let mut gate = Box::pin(async {
-            for _ in 0..10 {
-                tokio::task::yield_now().await;
-            }
-            proceed.store(true, Ordering::SeqCst);
-        });
-
-        let (mut first_result, mut late_result, mut waiting_result, mut gate_done) =
-            (None, None, None, false);
-        std::future::poll_fn(|cx| {
-            if first_result.is_none() {
-                if let Poll::Ready(result) = first.as_mut().poll(cx) {
-                    first_result = Some(result);
+        // `biased` polls the futures in the listed order, so the first lookup
+        // takes the fetch lock before `waiting` queues on it. The tokio mutex
+        // grants the lock in queue order, so `waiting` gets it before `late`,
+        // which queues only after the first fetch failed.
+        let (first, late, waiting, ()) = tokio::join!(
+            biased;
+            async {
+                let result = cache.lookup(1).await;
+                first_done.store(true, Ordering::SeqCst);
+                result
+            },
+            async {
+                while !first_done.load(Ordering::SeqCst) {
+                    tokio::task::yield_now().await;
                 }
-            }
-            if late_result.is_none() {
-                if let Poll::Ready(result) = late.as_mut().poll(cx) {
-                    late_result = Some(result);
+                cache.lookup(1).await
+            },
+            cache.lookup(1),
+            async {
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
                 }
-            }
-            if waiting_result.is_none() {
-                if let Poll::Ready(result) = waiting.as_mut().poll(cx) {
-                    waiting_result = Some(result);
-                }
-            }
-            if !gate_done {
-                gate_done = gate.as_mut().poll(cx).is_ready();
-            }
-            if first_result.is_some()
-                && late_result.is_some()
-                && waiting_result.is_some()
-                && gate_done
-            {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
-
-        assert!(first_result.unwrap().is_err());
-        assert!(waiting_result.unwrap().is_err());
-        let late_result = late_result.unwrap();
-        assert!(
-            late_result.is_ok(),
-            "late lookup returned {:?}",
-            late_result.err()
+                proceed.store(true, Ordering::SeqCst);
+            },
         );
+
+        assert!(first.is_err());
+        assert!(waiting.is_err());
+        assert!(late.is_ok(), "late lookup returned {:?}", late.err());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn cancelled_fetch_lets_a_waiting_lookup_fetch() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let proceed = Arc::new(AtomicBool::new(false));
+        let cache = MembershipCache::new(Gated {
+            inner: AgreementResolver {
+                max_bytes: 7,
+                calls: calls.clone(),
+            },
+            proceed: proceed.clone(),
+        });
+        let mut first = Box::pin(cache.lookup(1));
+        let mut second = Box::pin(cache.lookup(1));
+
+        // The first lookup takes the fetch lock and stops inside the resolver.
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("the resolver is gated"),
+            () = async {
+                while calls.load(Ordering::SeqCst) == 0 {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        // The second lookup queues on the lock: `lookup` has no await between
+        // `FetchSlot::new` and `lock()`, so `users == 2` means it is queued.
+        tokio::select! {
+            biased;
+            _ = &mut second => panic!("the first lookup holds the lock"),
+            () = tokio::task::yield_now() => {}
+        }
+        assert_eq!(cache.fetch_locks.lock().unwrap()[&1].users, 2);
+
+        drop(first);
+        proceed.store(true, Ordering::SeqCst);
+
+        second.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(cache.fetch_locks.lock().unwrap().is_empty());
+    }
+
+    struct Hangs(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl MembershipResolver for Hangs {
+        async fn fetch_access(&self, _: BucketId) -> Result<BucketAccess, MembershipError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fetch_without_an_answer_fails_after_the_timeout() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cache = MembershipCache::new(Hangs(calls.clone()));
+        let started = tokio::time::Instant::now();
+
+        // The outer timeout turns a missing fetch timeout into a failure, not a
+        // hung test.
+        let (first, second) = tokio::time::timeout(2 * FETCH_TIMEOUT, async {
+            tokio::join!(cache.lookup(1), cache.lookup(1))
+        })
+        .await
+        .expect("a lookup gives up after FETCH_TIMEOUT");
+
+        assert!(started.elapsed() >= FETCH_TIMEOUT);
+        assert!(matches!(first, Err(MembershipError::Unavailable(_))));
+        // The waiting lookup reuses the timed-out fetch.
+        assert!(matches!(second, Err(MembershipError::Unavailable(_))));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(cache.fetch_locks.lock().unwrap().is_empty());
     }
 
     #[test]
