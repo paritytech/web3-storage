@@ -42,8 +42,6 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
         || event.is::<pallet_events::ProviderRegistered>()
         || event.is::<pallet_events::ProviderSettingsUpdated>()
         || event.is::<pallet_events::ProviderMultiaddrUpdated>()
-        || event.is::<pallet_events::DeregisterAnnounced>()
-        || event.is::<pallet_events::DeregisterCancelled>()
         || event.is::<pallet_events::ProviderDeregistered>()
         || event.is::<pallet_events::ProviderStakeAdded>()
         || event.is::<pallet_events::ChallengeSlashed>()
@@ -190,8 +188,6 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
         | StorageProviderEvent::ProviderRegistered { provider, .. }
         | StorageProviderEvent::ProviderSettingsUpdated { provider, .. }
         | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. }
-        | StorageProviderEvent::DeregisterAnnounced { provider, .. }
-        | StorageProviderEvent::DeregisterCancelled { provider }
         | StorageProviderEvent::ProviderStakeAdded { provider, .. }
         | StorageProviderEvent::ChallengeSlashed { provider, .. } => {
             (Some(provider_changed(provider)), None)

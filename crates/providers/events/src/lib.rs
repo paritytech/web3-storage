@@ -57,7 +57,7 @@ pub enum BlockEvent {
     /// The `ProviderInfo` of `provider` changed on chain. Emitted for:
     /// - provider-lifecycle events (`ProviderRegistered`,
     ///   `ProviderSettingsUpdated`, `ProviderMultiaddrUpdated`,
-    ///   `DeregisterAnnounced`, `DeregisterCancelled`, `ProviderDeregistered`);
+    ///   `ProviderDeregistered`);
     /// - stake changes (`ProviderStakeAdded`, `ChallengeSlashed`);
     /// - agreement events that change `committed_bytes`
     ///   (`StorageAgreementEstablished`, `ReplicaAgreementEstablished`,
