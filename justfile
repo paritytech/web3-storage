@@ -40,10 +40,6 @@ PROVIDER_BACKEND := "rocksdb"
 PROVIDER_STORAGE_PATH := "./provider-data"
 PROVIDER_KEYFILE := ""
 PROVIDER_KEY_SCHEME := ""
-# The demos and e2e tests answer challenges themselves as the provider
-# account, so the node's own challenge responder is off by default here.
-# Enable it with: just PROVIDER_DISABLE_CHALLENGE_RESPONDER=false start-provider
-PROVIDER_DISABLE_CHALLENGE_RESPONDER := "true"
 
 # Network URLs (constructed from ports)
 RELAY_WS := "ws://127.0.0.1:" + RELAY_PORT
@@ -224,7 +220,6 @@ start-provider BACKEND=PROVIDER_BACKEND PORT=PROVIDER_PORT STORAGE_PATH=PROVIDER
     fi
 
     TARGET_DIR=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
-    DISABLE_CHALLENGE_RESPONDER="{{PROVIDER_DISABLE_CHALLENGE_RESPONDER}}" \
     "$TARGET_DIR/release/storage-provider-node" \
         $KEY_ARGS \
         $EXTRA_ARGS \

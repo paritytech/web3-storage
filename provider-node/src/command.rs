@@ -335,9 +335,9 @@ async fn start_replica_sync_coordinator(
     }
 }
 
-/// Start the challenge responder for a node with a signing key, unless
-/// `--disable-challenge-responder` is set. Without a signing key the node
-/// signs no commitments, so it has no challenges to answer.
+/// Start the challenge responder for a node with a signing key. Without a
+/// signing key the node signs no commitments, so it has no challenges to
+/// answer.
 async fn start_challenge_responder(
     cli: &Cli,
     chain_client: Option<&SubxtChainClient>,
@@ -347,14 +347,6 @@ async fn start_challenge_responder(
     let Some(chain_client) = chain_client else {
         return Ok(None);
     };
-    if cli.challenge_responder.disable_challenge_responder {
-        tracing::warn!(
-            "Challenge responder disabled: answer challenges against {} another way, \
-             or an unanswered challenge slashes its stake",
-            state.provider_id()
-        );
-        return Ok(None);
-    }
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_secs(cli.challenge_responder.challenge_poll_interval),
@@ -371,6 +363,6 @@ async fn start_challenge_responder(
         .start(events_rx, None)
         .await
         .map_err(|e| format!("challenge responder failed to start: {e}"))?;
-    tracing::info!("Challenge responder started — auto-responding to challenges");
+    tracing::info!("Challenge responder started for {}", state.provider_id());
     Ok(Some(handle))
 }

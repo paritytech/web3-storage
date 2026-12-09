@@ -365,18 +365,12 @@ pub struct AuthParams {
     pub auth_cache_max_entries: u64,
 }
 
-/// Parameters for the challenge responder background service.
+/// Parameters for the challenge responder background service. The responder
+/// runs whenever `--keyfile` is set, and no option turns it off: the node signs
+/// commitments, and an unanswered challenge against them slashes the
+/// provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Do not answer challenges from this node. By default the node answers
-    /// every challenge against its account whenever `--keyfile` is set.
-    /// Only a `respond_to_challenge` signed by the provider account answers a
-    /// challenge, and an unanswered challenge slashes the provider's stake.
-    /// Set this only when you answer challenges with that account another
-    /// way, for example from the provider dashboard.
-    #[arg(long, env = "DISABLE_CHALLENGE_RESPONDER")]
-    pub disable_challenge_responder: bool,
-
     /// Seconds between safety-net `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
     /// stream; this scan only catches events lost to edge cases. 0 disables it.
@@ -452,7 +446,6 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
-        assert!(!cli.challenge_responder.disable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
     }

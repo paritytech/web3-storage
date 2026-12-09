@@ -71,11 +71,8 @@ runs:
         echo "Starting ${LABEL} provider on :${PORT} (backend: ${BACKEND:-<binary default>})"
         # ${BACKEND:+...} expands to nothing when it is empty, so the run gets no
         # --storage-backend flag and exercises the binary's default.
-        # The e2e tests answer challenges themselves as the provider account,
-        # so the node's own challenge responder is off.
         nohup ./target/release/storage-provider-node \
           --keyfile "$KEYFILE" \
-          --disable-challenge-responder \
           ${BACKEND:+--storage-backend "$BACKEND"} \
           ${AUTH_CACHE_ENTRIES:+--auth-cache-max-entries "$AUTH_CACHE_ENTRIES"} \
           --storage-path "$STORAGE_PATH" \
