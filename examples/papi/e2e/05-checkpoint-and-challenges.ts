@@ -5,8 +5,9 @@
  *
  * Accounts: //Alice (provider), //Bob (client)
  *
- * Tests: off-chain challenge + defense, client checkpoint, on-chain
- * challenges + defense.
+ * Tests: off-chain challenge, client checkpoint, on-chain challenges. The
+ * provider node answers every challenge against Alice by itself; the tests
+ * wait for its `ChallengeDefended`.
  *
  * Usage: node e2e/05-checkpoint-and-challenges.js [chain_ws] [provider_url]
  */
@@ -14,18 +15,16 @@
 import assert from "node:assert";
 import {
   asHex,
-  cancelChallenge,
   challengeCheckpoint,
   challengeOffchain,
   decodeMultiSignature,
   ensureProviderRegistered,
-  fetchChallengeProof,
   fetchCheckpointSignature,
   makeSigner,
-  respondToChallenge,
   setBucketVisibility,
   submitClientCheckpoint,
   uploadChunk,
+  waitForChallengeDefended,
 } from "@web3-storage/sdk";
 import { ensureSoleAcceptingProvider } from "../support.js";
 import { negotiateAndEstablish, runSuite, submitTxExpectFailure, setupChain } from "./helpers.js";
@@ -70,7 +69,7 @@ async function main() {
   // ── Success ───────────────────────────────────────────────────────────────
 
   tests.push({
-    name: "5.1 Off-chain challenge + defense",
+    name: "5.1 Off-chain challenge, defended by the provider node",
     fn: async () => {
       // Before the checkpoint: challenge_offchain accepts only a leaf past
       // the end of the bucket's snapshot.
@@ -82,10 +81,7 @@ async function main() {
         uploadInfo
       );
       assert.ok(challengeId.deadline, "Challenge should have a deadline");
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
-      const result = await respondToChallenge(api, provider, challengeId, proof);
-      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+      await waitForChallengeDefended(api, challengeId);
     },
   });
 
@@ -101,7 +97,7 @@ async function main() {
   });
 
   tests.push({
-    name: "5.3 On-chain challenge + defense",
+    name: "5.3 On-chain challenge, defended by the provider node",
     fn: async () => {
       const challengeId = await challengeCheckpoint(
         api,
@@ -111,10 +107,7 @@ async function main() {
         uploadInfo.leafIndex
       );
       assert.ok(challengeId.deadline, "Challenge should have a deadline");
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
-      const result = await respondToChallenge(api, provider, challengeId, proof);
-      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+      await waitForChallengeDefended(api, challengeId);
     },
   });
 
@@ -160,18 +153,11 @@ async function main() {
         bucketId,
         uploadInfo.leafIndex
       );
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
-      const result = await respondToChallenge(api, provider, challengeId, proof);
-      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+      const defended = await waitForChallengeDefended(api, challengeId);
       // Public tier: the stranger's deposit reimburses the provider in full;
       // the provider bears nothing and its stake is never touched.
-      assert.strictEqual(
-        events[0].payload.provider_cost,
-        0n,
-        "public defense must cost the provider 0"
-      );
-      assert.ok(events[0].payload.challenger_cost > 0n, "the stranger pays the full deposit");
+      assert.strictEqual(defended.provider_cost, 0n, "public defense must cost the provider 0");
+      assert.ok(defended.challenger_cost > 0n, "the stranger pays the full deposit");
     },
   });
 
@@ -191,27 +177,7 @@ async function main() {
   });
 
   tests.push({
-    name: "5.8 Challenger cancels before the response",
-    fn: async () => {
-      const challengeId = await challengeCheckpoint(
-        api,
-        client,
-        provider,
-        bucketId,
-        uploadInfo.leafIndex
-      );
-      // Only the challenger may withdraw it.
-      const tx = api.tx.StorageProvider.cancel_challenge({ challenge_id: challengeId });
-      await submitTxExpectFailure(tx, provider.signer, "NotChallengeCreator", "5.8");
-      const result = await cancelChallenge(api, client, challengeId);
-      const events = api.event.StorageProvider.ChallengeCancelled.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeCancelled event");
-      assert.ok(events[0].payload.deposit > 0n, "the released deposit is non-zero");
-    },
-  });
-
-  tests.push({
-    name: "5.9 Off-chain challenge on a checkpointed leaf",
+    name: "5.8 Off-chain challenge on a checkpointed leaf",
     fn: async () => {
       // The snapshot covers the uploaded leaf since 5.2, so only
       // challenge_checkpoint can challenge it.
@@ -226,7 +192,7 @@ async function main() {
         target: { leaf_index: BigInt(uploadInfo.leafIndex), chunk_index: 0n },
         provider_signature: decodeMultiSignature(uploadInfo.providerSignature),
       });
-      await submitTxExpectFailure(tx, client.signer, "LeafInSnapshot", "5.9");
+      await submitTxExpectFailure(tx, client.signer, "LeafInSnapshot", "5.8");
     },
   });
 

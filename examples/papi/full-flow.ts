@@ -6,7 +6,7 @@
  * Single-script orchestration of the end-to-end storage flow:
  *  1. Setup provider, bucket, and agreement (on-chain)
  *  2. Upload data to the provider (HTTP) and verify it
- *  3. Submit two challenges and respond to both
+ *  3. Submit two challenges; the provider node answers both
  *  4. Assert exactly 2 ChallengeDefended events
  *  5. Wait for agreement expiry, claim payment, assert provider earned
  *
@@ -28,19 +28,17 @@ import {
   endAgreement,
   ensureProviderRegistered,
   createBucketWithPrimary,
-  fetchChallengeProof,
   fetchCheckpointSignature,
   getAgreementNonce,
   makeSigner,
   negotiateTerms,
   READ_OPTS,
-  requireOneEvent,
-  respondToChallenge,
   submitClientCheckpoint,
   uploadChunk,
   waitForRelayBlock,
   waitForBlockProduction,
   waitForChainReady,
+  waitForChallengeDefended,
   waitForNextBlock,
   type ChainSigner,
   type ParachainApi,
@@ -150,15 +148,12 @@ async function claimPaymentAfterExpiry(api: ParachainApi, papi: PolkadotClient, 
   console.log("PASSED: Provider received payment!");
 }
 
-// Read ChallengeDefended from the respond tx's own in-block events. A
-// background `api.event...watch()` only sees finalized blocks, so a count taken
-// right after responding would read 0.
-function recordDefended(api: ParachainApi, result: { events: unknown[] }, label: string) {
-  const event = requireOneEvent(
-    result.events,
-    api.event.StorageProvider.ChallengeDefended,
-    label
-  );
+// Wait for the provider node to answer `challengeId` and log its event.
+async function recordDefended(
+  api: ParachainApi,
+  challengeId: { deadline: number; index: number },
+) {
+  const event = await waitForChallengeDefended(api, challengeId);
   console.log("  >> ChallengeDefended event:", {
     deadline: event.challenge_id.deadline,
     index: event.challenge_id.index,
@@ -203,17 +198,8 @@ async function main() {
       offchainId.index
     );
 
-    console.log("\n=== Step 4: Respond to off-chain challenge ===");
-    const offchainProof = await fetchChallengeProof(api, PROVIDER_URL, offchainId, provider);
-    const offchainResp = await respondToChallenge(
-      api,
-      provider,
-      offchainId,
-      offchainProof
-    );
-    defendedEvents.push(
-      recordDefended(api, offchainResp, "ChallengeDefended (offchain)")
-    );
+    console.log("\n=== Step 4: Provider node answers the off-chain challenge ===");
+    defendedEvents.push(await recordDefended(api, offchainId));
     console.log("  Challenge defended");
 
     console.log("\n=== Step 5: Submit checkpoint ===");
@@ -237,22 +223,8 @@ async function main() {
       checkpointId.index
     );
 
-    console.log("\n=== Step 7: Respond to checkpoint challenge ===");
-    const checkpointProof = await fetchChallengeProof(
-      api,
-      PROVIDER_URL,
-      checkpointId,
-      provider
-    );
-    const checkpointResp = await respondToChallenge(
-      api,
-      provider,
-      checkpointId,
-      checkpointProof
-    );
-    defendedEvents.push(
-      recordDefended(api, checkpointResp, "ChallengeDefended (checkpoint)")
-    );
+    console.log("\n=== Step 7: Provider node answers the checkpoint challenge ===");
+    defendedEvents.push(await recordDefended(api, checkpointId));
     console.log("  Challenge defended");
 
     console.log("\n=== Verifying challenge results ===");

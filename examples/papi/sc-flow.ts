@@ -33,16 +33,15 @@ import {
   connect,
   downloadChunk,
   ensureProviderRegistered,
-  fetchChallengeProof,
   hexToBytes,
   makeSigner,
   READ_OPTS,
   requireOneEvent,
-  respondToChallenge,
   toHex,
   uploadChunk,
   waitForBlockProduction,
   waitForChainReady,
+  waitForChallengeDefended,
   waitForNextBlock,
 } from "@web3-storage/sdk";
 import {
@@ -189,8 +188,8 @@ async function main() {
       leafIndex: upload.commit.leaf_indices[0],
       providerSignature: upload.commit.provider_signature,
     });
-    const proof = await fetchChallengeProof(api, PROVIDER_URL, offchainId, provider);
-    await respondToChallenge(api, provider, offchainId, proof);
+    // The provider node answers the challenge by itself.
+    await waitForChallengeDefended(api, offchainId);
     console.log("  ChallengeDefended ✓");
 
     // 6) End the agreement *through the contract*. Only the original buyer
