@@ -399,7 +399,7 @@ pub struct ChallengeResponderParams {
         long,
         value_name = "SECONDS",
         default_value_t = provider_challenge::DEFAULT_READ_TIMEOUT.as_secs(),
-        value_parser = clap::value_parser!(u64).range(1..),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
         env = "CHALLENGE_READ_TIMEOUT"
     )]
     pub challenge_read_timeout: u64,
@@ -410,7 +410,7 @@ pub struct ChallengeResponderParams {
         long,
         value_name = "SECONDS",
         default_value_t = provider_challenge::DEFAULT_SCAN_TIMEOUT.as_secs(),
-        value_parser = clap::value_parser!(u64).range(1..),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
         env = "CHALLENGE_SCAN_TIMEOUT"
     )]
     pub challenge_scan_timeout: u64,
@@ -422,18 +422,19 @@ pub struct ChallengeResponderParams {
         long,
         value_name = "SECONDS",
         default_value_t = provider_challenge::DEFAULT_PROOF_TIMEOUT.as_secs(),
-        value_parser = clap::value_parser!(u64).range(1..),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
         env = "CHALLENGE_PROOF_TIMEOUT"
     )]
     pub challenge_proof_timeout: u64,
 
-    /// Seconds before a scan retries a challenge whose read, proof or
-    /// submission failed. Applies also when the safety-net scan is off.
+    /// Seconds before a scan retries a challenge whose read, proof gathering
+    /// or submission failed or timed out. Applies even when
+    /// `--challenge-poll-interval` is 0.
     #[arg(
         long,
         value_name = "SECONDS",
         default_value_t = provider_challenge::DEFAULT_RETRY_INTERVAL.as_secs(),
-        value_parser = clap::value_parser!(u64).range(1..),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
         env = "CHALLENGE_RETRY_INTERVAL"
     )]
     pub challenge_retry_interval: u64,
@@ -551,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn challenge_timeouts_parse_and_reject_zero() {
+    fn challenge_timeouts_parse_and_reject_zero_and_more_than_a_day() {
         let flags = [
             "--challenge-read-timeout",
             "--challenge-scan-timeout",
@@ -577,6 +578,10 @@ mod tests {
             assert!(
                 Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err(),
                 "{flag} 0 must be rejected"
+            );
+            assert!(
+                Cli::try_parse_from(["storage-provider-node", flag, "86401"]).is_err(),
+                "{flag} above one day must be rejected"
             );
         }
     }
