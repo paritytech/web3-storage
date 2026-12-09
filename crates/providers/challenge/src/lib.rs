@@ -113,18 +113,28 @@ pub struct ChallengeResponderConfig {
     /// Safety-net interval between full `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven; zero disables the scan.
     pub poll_interval: Duration,
-    /// Maximum time for one challenge read or for gathering one proof.
+    /// Maximum time for one challenge read from the chain.
+    pub read_timeout: Duration,
+    /// Maximum time for a full `Challenges` scan. A scan over the light
+    /// client takes longer than a single read.
+    pub scan_timeout: Duration,
+    /// Maximum time for gathering one proof from local storage.
     pub proof_timeout: Duration,
+    /// Delay before a scan that retries a failed or timed-out challenge read,
+    /// proof or submission. Applies even when `poll_interval` is zero.
+    pub retry_interval: Duration,
 }
 
 impl ChallengeResponderConfig {
-    /// Config for `provider_account` with the default poll interval and proof
-    /// timeout.
+    /// Config for `provider_account` with the default intervals and timeouts.
     pub fn new(provider_account: AccountId32) -> Self {
         Self {
             provider_account,
             poll_interval: Duration::from_secs(300),
+            read_timeout: Duration::from_secs(30),
+            scan_timeout: Duration::from_secs(300),
             proof_timeout: Duration::from_secs(30),
+            retry_interval: Duration::from_secs(60),
         }
     }
 }
@@ -153,9 +163,9 @@ pub enum ChallengeResponseResult {
         challenge_id: (u32, u16),
         block_hash: H256,
     },
-    /// Gathering proof data failed for a reason other than the data being
-    /// provably absent (e.g. the storage backend itself errored). Retryable -
-    /// the next safety-net scan will try again.
+    /// Gathering proof data failed or timed out for a reason other than the
+    /// data being missing (e.g. the storage backend itself errored).
+    /// Retryable: the responder scans again after `retry_interval`.
     ProofGenerationFailed {
         challenge_id: (u32, u16),
         error: String,
@@ -169,13 +179,25 @@ pub enum ChallengeResponseResult {
     /// an earlier attempt of this responder), cancelled by the challenger or
     /// resolved after its deadline. Nothing is left to submit.
     ChallengeClosed { challenge_id: (u32, u16) },
-    /// The proof data is provably absent from local storage. Unless it is
-    /// restored before the deadline, the provider's stake is slashed.
+    /// The proof data is absent from local storage, or does not match the
+    /// challenged commitment. Unless it is restored before the deadline, the
+    /// provider's stake is slashed.
     DataNotFound {
         challenge_id: (u32, u16),
         bucket_id: BucketId,
         leaf_index: u64,
     },
+}
+
+impl ChallengeResponseResult {
+    /// Whether another attempt can succeed: the proof or the submission
+    /// failed for a reason other than missing data.
+    pub fn is_retryable(&self) -> bool {
+        matches!(
+            self,
+            Self::ProofGenerationFailed { .. } | Self::SubmissionFailed { .. }
+        )
+    }
 }
 
 /// Trait abstracting chain interactions for the challenge responder.
@@ -319,6 +341,13 @@ impl ChallengeResponder {
         } else {
             Duration::from_secs(3600)
         });
+        // When set, a scan retries challenges whose read, proof or
+        // submission failed. Independent of the safety net.
+        let mut retry_at: Option<tokio::time::Instant> = None;
+        let retry_interval = self.config.retry_interval;
+        let schedule_retry = |retry_at: &mut Option<tokio::time::Instant>| {
+            retry_at.get_or_insert_with(|| tokio::time::Instant::now() + retry_interval);
+        };
 
         loop {
             tokio::select! {
@@ -340,7 +369,7 @@ impl ChallengeResponder {
                             if self.config.provider_account != provider {
                                 continue;
                             }
-                            match bounded(self.config.proof_timeout, self.chain_client.fetch_challenge(deadline, index)).await {
+                            match bounded(self.config.read_timeout, self.chain_client.fetch_challenge(deadline, index)).await {
                                 Ok(Some(challenge)) => {
                                     tracing::info!(
                                         "Challenge event for bucket {} (deadline: {}, index: {})",
@@ -349,6 +378,9 @@ impl ChallengeResponder {
                                         index
                                     );
                                     let result = self.respond_to_challenge(&challenge).await;
+                                    if result.is_retryable() {
+                                        schedule_retry(&mut retry_at);
+                                    }
                                     if let Some(ref cb) = callback {
                                         cb(result);
                                     }
@@ -358,35 +390,54 @@ impl ChallengeResponder {
                                     tracing::warn!(
                                         "Failed to fetch challenge {deadline}/{index} after event: {e}"
                                     );
+                                    schedule_retry(&mut retry_at);
                                 }
                             }
                         }
                         Ok(BlockEvent::Resubscribed { .. }) | Err(broadcast::error::RecvError::Lagged(_)) => {
                             // Events may have been missed: reconcile with a scan.
-                            self.scan_and_respond(&callback).await;
+                            retry_at = None;
+                            if !self.scan_and_respond(&callback).await {
+                                schedule_retry(&mut retry_at);
+                            }
                         }
                         Ok(_) | Err(broadcast::error::RecvError::Closed) => {}
+                    }
+                }
+                _ = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
+                    retry_at = None;
+                    if !self.scan_and_respond(&callback).await {
+                        schedule_retry(&mut retry_at);
                     }
                 }
                 _ = interval.tick() => {
                     if !safety_net {
                         continue;
                     }
-                    self.scan_and_respond(&callback).await;
+                    retry_at = None;
+                    if !self.scan_and_respond(&callback).await {
+                        schedule_retry(&mut retry_at);
+                    }
                 }
             }
         }
     }
 
     /// Full `Challenges` scan; respond to everything targeting this provider.
+    /// Returns `false` when the scan or any response failed in a way a retry
+    /// can fix.
     async fn scan_and_respond(
         &self,
         callback: &Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
-    ) {
-        // Longer than `proof_timeout`: a full scan on the light client is slow.
-        const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
-        match bounded(SCAN_TIMEOUT, self.chain_client.poll_challenges()).await {
+    ) -> bool {
+        match bounded(
+            self.config.scan_timeout,
+            self.chain_client.poll_challenges(),
+        )
+        .await
+        {
             Ok(challenges) => {
+                let mut complete = true;
                 for challenge in challenges {
                     tracing::info!(
                         "Detected challenge for bucket {} (deadline: {}, index: {})",
@@ -396,13 +447,16 @@ impl ChallengeResponder {
                     );
 
                     let result = self.respond_to_challenge(&challenge).await;
+                    complete &= !result.is_retryable();
                     if let Some(ref cb) = callback {
                         cb(result);
                     }
                 }
+                complete
             }
             Err(e) => {
                 tracing::warn!("Failed to poll for challenges: {}", e);
+                false
             }
         }
     }
@@ -433,8 +487,9 @@ impl ChallengeResponder {
                 return generation_failed(
                     challenge_id,
                     format!(
-                        "gathering the proof took longer than {:?}",
-                        self.config.proof_timeout
+                        "gathering the proof took longer than {:?}; the stake is slashed \
+                         if no response lands by block {}",
+                        self.config.proof_timeout, challenge.deadline
                     ),
                 )
             }
@@ -463,7 +518,7 @@ impl ChallengeResponder {
                 // does not name the cause. Re-read the challenge to detect a
                 // missing one.
                 if let Ok(None) = bounded(
-                    self.config.proof_timeout,
+                    self.config.read_timeout,
                     self.chain_client
                         .fetch_challenge(challenge.deadline, challenge.index),
                 )
@@ -589,6 +644,7 @@ async fn bounded<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
     use storage_primitives::{MmrLeaf, DEFAULT_CHUNK_SIZE, LEAF_VERSION};
 
@@ -753,6 +809,91 @@ mod tests {
         Err(ChallengeError::Storage {
             reason: "slow".to_string(),
         })
+    }
+
+    /// A chain whose first scan and first read of challenge index 1 never
+    /// return. Later scans find challenge 1; every index reads as open.
+    #[derive(Default)]
+    struct StallingChainClient {
+        inner: MockChainClient,
+        scan_stalled: AtomicBool,
+        read_stalled: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl ChallengeChainClient for StallingChainClient {
+        async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, ChallengeError> {
+            if !self.scan_stalled.swap(true, Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            Ok(vec![challenge(1)])
+        }
+
+        async fn fetch_challenge(
+            &self,
+            _deadline: u32,
+            index: u16,
+        ) -> Result<Option<DetectedChallenge>, ChallengeError> {
+            if index == 1 && !self.read_stalled.swap(true, Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            Ok(Some(challenge(index)))
+        }
+
+        async fn submit_response(
+            &self,
+            challenge_id: (u32, u16),
+            response: ChallengeResponse,
+        ) -> Result<H256, ChallengeError> {
+            self.inner.submit_response(challenge_id, response).await
+        }
+    }
+
+    /// With the safety-net scan off, a stalled scan and a stalled read time
+    /// out, the next challenge is still answered, and a retry scan answers
+    /// the challenge whose read stalled.
+    #[tokio::test(start_paused = true)]
+    async fn stalled_chain_reads_time_out_and_are_retried() {
+        let chain = Arc::new(StallingChainClient::default());
+        let provider = AccountId32::new([1u8; 32]);
+        let responder = ChallengeResponder::new(
+            ChallengeResponderConfig {
+                poll_interval: Duration::ZERO,
+                ..ChallengeResponderConfig::new(provider.clone())
+            },
+            Arc::new(MockProofSource {
+                mmr: Lookup::Found,
+                chunk: Lookup::Found,
+            }),
+            Box::new(chain.clone()),
+        );
+        let (events_tx, events_rx) = broadcast::channel(16);
+        let handle = responder.start(events_rx, None);
+        let created = |index| BlockEvent::ChallengeCreated {
+            deadline: 100,
+            index,
+            bucket_id: 5,
+            provider: provider.clone(),
+        };
+
+        // A scan that never returns, then a challenge read that never returns.
+        events_tx
+            .send(BlockEvent::Resubscribed { at_block: 1 })
+            .expect("send");
+        events_tx.send(created(1)).expect("send");
+        events_tx.send(created(2)).expect("send");
+
+        for _ in 0..1_000 {
+            if chain.inner.submitted.lock().expect("lock").len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(
+            *chain.inner.submitted.lock().expect("lock"),
+            vec![(100, 2), (100, 1)]
+        );
+        handle.stop().await.expect("responder task");
     }
 
     #[tokio::test]
