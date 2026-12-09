@@ -14,7 +14,7 @@ use provider_events::{BlockEvent, BlockEventRx};
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof};
 use tokio::sync::{broadcast, oneshot};
@@ -186,9 +186,10 @@ pub enum ChallengeResponseResult {
         challenge_id: (u32, u16),
         error: String,
     },
-    /// The chain included the response, but its dispatch failed. Not retried:
-    /// the same response fails the same way. Unless the provider answers by
-    /// the deadline some other way, its stake is slashed.
+    /// The chain included the response, but its dispatch failed. It does not
+    /// schedule a retry, but the next scan submits it again while the
+    /// challenge is open. Unless a response is accepted by the deadline, the
+    /// provider's stake is slashed.
     ResponseRejected {
         challenge_id: (u32, u16),
         error: String,
@@ -200,7 +201,7 @@ pub enum ChallengeResponseResult {
     /// The proof data is absent from local storage, or does not match the
     /// challenged commitment. Unless it is restored before the deadline, the
     /// provider's stake is slashed. After a restore, the next scan answers
-    /// the challenge; with `poll_interval` zero, restart the node to scan.
+    /// the challenge; with `poll_interval` zero, no scan runs on a timer.
     DataNotFound {
         challenge_id: (u32, u16),
         bucket_id: BucketId,
@@ -495,7 +496,6 @@ impl ChallengeResponder {
             challenge.bucket_id
         );
 
-        // Storage reads block, so they run on the blocking pool.
         let Some(in_progress) = ProofInProgress::start(&self.proofs_in_progress, challenge_id)
         else {
             return generation_failed(
@@ -503,6 +503,7 @@ impl ChallengeResponder {
                 "the previous attempt to gather the proof is still running".to_string(),
             );
         };
+        // Storage reads block, so they run on the blocking pool.
         let proof_source = Arc::clone(&self.proof_source);
         let detected = challenge.clone();
         let response = match tokio::time::timeout(
@@ -567,15 +568,16 @@ impl ChallengeResponder {
                 }
                 tracing::error!("Failed to submit response: {}", e);
                 let error = e.to_string();
-                match e {
-                    ChallengeError::Rejected { .. } => ChallengeResponseResult::ResponseRejected {
+                if matches!(e, ChallengeError::Rejected { .. }) {
+                    ChallengeResponseResult::ResponseRejected {
                         challenge_id,
                         error,
-                    },
-                    _ => ChallengeResponseResult::SubmissionFailed {
+                    }
+                } else {
+                    ChallengeResponseResult::SubmissionFailed {
                         challenge_id,
                         error,
-                    },
+                    }
                 }
             }
         }
@@ -679,7 +681,11 @@ struct ProofInProgress {
 impl ProofInProgress {
     /// Add `challenge_id` to `set`, or `None` when it is already there.
     fn start(set: &Arc<Mutex<HashSet<(u32, u16)>>>, challenge_id: (u32, u16)) -> Option<Self> {
-        lock(set).insert(challenge_id).then(|| Self {
+        let inserted = set
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(challenge_id);
+        inserted.then(|| Self {
             set: Arc::clone(set),
             challenge_id,
         })
@@ -688,16 +694,11 @@ impl ProofInProgress {
 
 impl Drop for ProofInProgress {
     fn drop(&mut self) {
-        lock(&self.set).remove(&self.challenge_id);
+        self.set
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.challenge_id);
     }
-}
-
-/// Lock `mutex`, also after a panic in another holder: the set it guards
-/// stays valid.
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Run the chain read `fut` under `budget`, mapping expiry to
@@ -1028,7 +1029,8 @@ mod tests {
     }
 
     /// A retry does not start a second proof task while the first one, cut
-    /// off by `proof_timeout`, still runs on the blocking pool.
+    /// off by `proof_timeout`, still runs on the blocking pool, and starts
+    /// one once the first ends.
     #[tokio::test]
     async fn retry_skips_a_proof_that_is_still_being_gathered() {
         let responder = ChallengeResponder::new(
@@ -1053,6 +1055,18 @@ mod tests {
                     if error.contains("still running")
             ),
             "unexpected result: {retry:?}"
+        );
+
+        // `stall()` returns after 200 ms; the entry is gone after that.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let later = responder.respond_to_challenge(&challenge(1)).await;
+        assert!(
+            matches!(
+                &later,
+                ChallengeResponseResult::ProofGenerationFailed { error, .. }
+                    if !error.contains("still running")
+            ),
+            "unexpected result: {later:?}"
         );
     }
 
