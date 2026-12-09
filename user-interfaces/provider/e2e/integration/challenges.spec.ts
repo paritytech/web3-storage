@@ -4,7 +4,7 @@
  * Challenge response spec.
  *
  * Bob creates a bucket on the node's provider (Alice), uploads a chunk and
- * checkpoints it. Bob then challenges Alice off chain. The spec signs in as
+ * checkpoints it. Bob then challenges Alice on the checkpoint. The spec signs in as
  * Alice and answers the challenge from the Challenges page. The provider node
  * does not answer challenges by itself in this setup (the challenge responder
  * is off unless `--enable-challenge-responder` is passed), so the UI is the
@@ -18,7 +18,7 @@ import type { Page } from "@playwright/test";
 import { makeLocalPageFixture, expect } from "@web3-storage/test-helpers/playwright";
 import { Alice, Bob, createBucketViaApi, getApi } from "@web3-storage/test-helpers";
 import {
-  challengeOffchain,
+  challengeCheckpoint,
   fetchCheckpointSignature,
   submitClientCheckpoint,
   uploadChunk,
@@ -40,8 +40,9 @@ type ChallengeId = { deadline: number; index: number };
 
 /**
  * Bob creates a bucket, commits one chunk, checkpoints it and challenges
- * Alice on that chunk off chain. Returns the challenged commitment's
- * `leaf_count` with the ids.
+ * Alice on that chunk with `challenge_checkpoint`: `challenge_offchain`
+ * rejects a leaf that the snapshot covers. Returns the challenged
+ * commitment's `leaf_count` with the ids.
  */
 async function challengeNewBucket(
   label: string,
@@ -51,14 +52,14 @@ async function challengeNewBucket(
   const upload = await uploadChunk(PROVIDER_URL, bucketId, `${label} @ ${Date.now()}`, Bob);
   const checkpoint = await fetchCheckpointSignature(PROVIDER_URL, bucketId, Bob);
   await submitClientCheckpoint(api, Bob, bucketId, [{ provider: Alice, commit: checkpoint }]);
-  const challengeId = await challengeOffchain(api, Bob, Alice, bucketId, {
-    leafIndex: upload.commit.leaf_indices[0],
-    mmrRoot: upload.commit.mmr_root,
-    startSeq: upload.commit.start_seq,
-    leafCount: upload.commit.leaf_count,
-    providerSignature: upload.commit.provider_signature,
-  });
-  return { bucketId, challengeId, leafCount: Number(upload.commit.leaf_count) };
+  const challengeId = await challengeCheckpoint(
+    api,
+    Bob,
+    Alice,
+    bucketId,
+    upload.commit.leaf_indices[0],
+  );
+  return { bucketId, challengeId, leafCount: Number(checkpoint.leaf_count) };
 }
 
 /**

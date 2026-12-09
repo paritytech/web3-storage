@@ -687,7 +687,6 @@ mod tests {
                         leaf_version: LEAF_VERSION,
                         data_root: data_root(),
                         data_size: 4 * u64::from(DEFAULT_CHUNK_SIZE),
-                        total_size: 4 * u64::from(DEFAULT_CHUNK_SIZE),
                     },
                     items: vec![H256::repeat_byte(0x22)],
                 }),

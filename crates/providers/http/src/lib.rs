@@ -34,7 +34,7 @@ pub struct ProviderDeps {
     pub storage: Arc<dyn StorageBackend>,
     /// Verifies signed requests and enforces bucket roles.
     pub auth: Arc<provider_auth::Authenticator>,
-    /// Release version of the node binary, reported by `GET /health`.
+    /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
     pub version: &'static str,
 }
 
@@ -94,7 +94,7 @@ pub struct ProviderState {
     /// Limits on one `/read` response.
     read_limits: ReadLimits,
     chain_state: Arc<ChainState>,
-    /// Release version of the node binary, reported by `GET /health`.
+    /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
     version: &'static str,
     /// Prometheus metrics; `None` disables recording.
     metrics: Option<HttpMetrics>,

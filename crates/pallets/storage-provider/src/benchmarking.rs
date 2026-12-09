@@ -245,6 +245,7 @@ fn add_primary_to_bucket<T: Config>(
 }
 
 /// Insert a single challenge at `deadline = 200` and return its `ChallengeId`.
+/// Its kind is `Offchain`, which every response can answer.
 fn insert_challenge<T: Config>(
     bucket_id: BucketId,
     provider: &T::AccountId,
@@ -258,6 +259,7 @@ fn insert_challenge<T: Config>(
         provider: provider.clone(),
         challenger: challenger.clone(),
         commitment,
+        kind: ChallengeKind::Offchain,
         target,
         deposit: 100u32.into(),
         authorized: true,
@@ -932,6 +934,20 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
+        // A snapshot over seq 0..1, so the call compares the challenged leaf
+        // with the snapshot's range.
+        checkpoint_signed_by::<T>(
+            &admin,
+            bucket_id,
+            &provider,
+            0,
+            Commitment {
+                mmr_root: H256::repeat_byte(0xCD),
+                start_seq: 0,
+                leaf_count: 1,
+            },
+        );
+
         // Generate sr25519 keypair via host functions (works in no_std benchmarks)
         let key_type = sp_core::crypto::KeyTypeId(*b"bnch");
         let public_key = sp_io::crypto::sr25519_generate(key_type, Some(b"//Benchmark".to_vec()));
@@ -941,14 +957,13 @@ mod benchmarks {
             }
         });
 
-        // Sign the commitment payload via host function. leaf_count = 1 (with
-        // leaf_index 0 below) so create_challenge's leaf_index < leaf_count guard
-        // is satisfied.
+        // Sign the commitment payload via host function. The snapshot ends
+        // at seq 1, so `challenge_offchain` accepts leaf 1 of this commitment.
         let mmr_root = H256::repeat_byte(0xAB);
         let commitment = Commitment {
             mmr_root,
             start_seq: 0,
-            leaf_count: 1,
+            leaf_count: 2,
         };
         let payload = storage_primitives::CommitmentPayload::new(bucket_id, commitment);
         let encoded = codec::Encode::encode(&payload);
@@ -963,7 +978,7 @@ mod benchmarks {
             provider,
             commitment,
             ChunkLocation {
-                leaf_index: 0,
+                leaf_index: 1,
                 chunk_index: 0,
             },
             signature,
@@ -1040,7 +1055,6 @@ mod benchmarks {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: H256::zero(),
             data_size,
-            total_size: data_size,
         };
         let depth = size_only.chunk_count().unwrap().ilog2();
         let siblings: alloc::vec::Vec<H256> = (0..depth)
@@ -1093,7 +1107,6 @@ mod benchmarks {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: H256::repeat_byte(0xAA),
             data_size: 1,
-            total_size: 1,
         };
         let chunk_index = leaf.chunk_count().unwrap();
         let (commitment, mmr_proof) = worst_case_mmr_proof(leaf);
@@ -1120,8 +1133,7 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // `verify_signature` looks up the signer (admin) in `Providers`, so admin
-        // must have a provider record with a valid sr25519 public key.
+        // Worst case: the admin's account key fails, then its provider key verifies.
         let _ = Pallet::<T>::register_provider(
             RawOrigin::Signed(admin.clone()).into(),
             b"/ip4/127.0.0.1/tcp/3001".to_vec().try_into().unwrap(),
@@ -1340,6 +1352,7 @@ mod benchmarks {
                 start_seq: 0,
                 leaf_count: 1,
             },
+            kind: ChallengeKind::Checkpoint,
             target: ChunkLocation {
                 leaf_index: 0,
                 chunk_index: 0,
