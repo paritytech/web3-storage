@@ -5,16 +5,19 @@
  *
  * Accounts: //Alice (provider), //Bob (client)
  *
- * Tests: client checkpoints, off-chain/on-chain challenges + defense.
+ * Tests: off-chain challenge + defense, client checkpoint, on-chain
+ * challenges + defense.
  *
  * Usage: node e2e/05-checkpoint-and-challenges.js [chain_ws] [provider_url]
  */
 
 import assert from "node:assert";
 import {
+  asHex,
   cancelChallenge,
   challengeCheckpoint,
   challengeOffchain,
+  decodeMultiSignature,
   ensureProviderRegistered,
   fetchChallengeProof,
   fetchCheckpointSignature,
@@ -67,19 +70,10 @@ async function main() {
   // ── Success ───────────────────────────────────────────────────────────────
 
   tests.push({
-    name: "5.1 Client checkpoint",
+    name: "5.1 Off-chain challenge + defense",
     fn: async () => {
-      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, client);
-      assert.ok(ck.mmr_root, "Checkpoint should have mmr_root");
-      const result = await submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }]);
-      const events = api.event.StorageProvider.BucketCheckpointed.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected BucketCheckpointed event");
-    },
-  });
-
-  tests.push({
-    name: "5.2 Off-chain challenge + defense",
-    fn: async () => {
+      // Before the checkpoint: challenge_offchain accepts only a leaf past
+      // the end of the bucket's snapshot.
       const challengeId = await challengeOffchain(
         api,
         client,
@@ -92,6 +86,17 @@ async function main() {
       const result = await respondToChallenge(api, provider, challengeId, proof);
       const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+    },
+  });
+
+  tests.push({
+    name: "5.2 Client checkpoint",
+    fn: async () => {
+      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, client);
+      assert.ok(ck.mmr_root, "Checkpoint should have mmr_root");
+      const result = await submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }]);
+      const events = api.event.StorageProvider.BucketCheckpointed.filter(result.events as never);
+      assert.strictEqual(events.length, 1, "Expected BucketCheckpointed event");
     },
   });
 
@@ -202,6 +207,26 @@ async function main() {
       const events = api.event.StorageProvider.ChallengeCancelled.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Expected ChallengeCancelled event");
       assert.ok(events[0].payload.deposit > 0n, "the released deposit is non-zero");
+    },
+  });
+
+  tests.push({
+    name: "5.9 Off-chain challenge on a checkpointed leaf",
+    fn: async () => {
+      // The snapshot covers the uploaded leaf since 5.2, so only
+      // challenge_checkpoint can challenge it.
+      const tx = api.tx.StorageProvider.challenge_offchain({
+        bucket_id: bucketId,
+        provider: provider.address,
+        commitment: {
+          mmr_root: asHex(uploadInfo.mmrRoot),
+          start_seq: BigInt(uploadInfo.startSeq),
+          leaf_count: BigInt(uploadInfo.leafCount),
+        },
+        target: { leaf_index: BigInt(uploadInfo.leafIndex), chunk_index: 0n },
+        provider_signature: decodeMultiSignature(uploadInfo.providerSignature),
+      });
+      await submitTxExpectFailure(tx, client.signer, "LeafInSnapshot", "5.9");
     },
   });
 

@@ -3553,7 +3553,7 @@ GET /info
 Response:
 {
   "status": "healthy",
-  "version": "0.1.0",
+  "version": "0.5.2-378804c25e3",  // crate version and build commit
   "leaf_versions": [1]   // MmrLeaf.leaf_version values /commit accepts
 }
 
@@ -3785,7 +3785,11 @@ Health Check
 GET /health
 
 Response (200 OK):
-{ "status": "healthy", "version": "0.1.0" }
+{ "status": "healthy", "version": "0.5.2-378804c25e3" }
+
+`version` is the crate version and the 11-character commit the binary was
+built from, as `--version` prints it. The commit is `unknown` when the build
+could not read it from git.
 
 Storage totals
 ──────────────

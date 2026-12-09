@@ -35,7 +35,6 @@ pub(crate) fn to_runtime_mmr_proof(mmr_proof: storage_primitives::MmrProof) -> R
             leaf_version: mmr_proof.leaf.leaf_version,
             data_root: to_runtime_hash(mmr_proof.leaf.data_root),
             data_size: mmr_proof.leaf.data_size,
-            total_size: mmr_proof.leaf.total_size,
         },
         items: mmr_proof.items.into_iter().map(to_runtime_hash).collect(),
     }
@@ -242,8 +241,11 @@ pub(crate) fn replica_agreements_for_local_buckets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use storage_subxt::api::runtime_types::storage_primitives::{
-        ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+    use storage_subxt::api::runtime_types::{
+        pallet_storage_provider::types::ChallengeKind,
+        storage_primitives::{
+            ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+        },
     };
 
     const OURS: [u8; 32] = [9u8; 32];
@@ -263,6 +265,7 @@ mod tests {
                 start_seq: 100,
                 leaf_count: 9,
             },
+            kind: ChallengeKind::Checkpoint,
             target: RuntimeChunkLocation {
                 leaf_index: 7,
                 chunk_index: 5,
@@ -529,7 +532,6 @@ mod tests {
                 leaf_version: 1,
                 data_root: H256::repeat_byte(2),
                 data_size: 3,
-                total_size: 4,
             },
             items: vec![H256::repeat_byte(5), H256::repeat_byte(6)],
         });
@@ -541,7 +543,6 @@ mod tests {
                     leaf_version: 1,
                     data_root: subxt::utils::H256([2u8; 32]),
                     data_size: 3,
-                    total_size: 4,
                 },
                 items: vec![
                     subxt::utils::H256([5u8; 32]),
