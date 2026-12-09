@@ -380,32 +380,6 @@ mod benchmarks {
     }
 
     #[benchmark]
-    fn complete_deregister() {
-        let provider = create_provider::<T>(0);
-
-        // Announce step.
-        let _ = Pallet::<T>::deregister_provider(RawOrigin::Signed(provider.clone()).into());
-
-        // Advance past `DeregisterAnnouncementPeriod` so completion is allowed.
-        let announce_block = StorageProvider::<T>::current_anchor_block();
-        let complete_after = announce_block.saturating_add(T::DeregisterAnnouncementPeriod::get());
-        set_block_number::<T>(complete_after);
-
-        #[extrinsic_call]
-        complete_deregister(RawOrigin::Signed(provider));
-    }
-
-    /// Single provider mutate: clears `deregister_at` and restores acceptance flags.
-    #[benchmark]
-    fn cancel_deregister() {
-        let provider = create_provider::<T>(0);
-        let _ = Pallet::<T>::deregister_provider(RawOrigin::Signed(provider.clone()).into());
-
-        #[extrinsic_call]
-        cancel_deregister(RawOrigin::Signed(provider));
-    }
-
-    #[benchmark]
     fn update_provider_settings() {
         let provider = create_provider::<T>(0);
         let settings = ProviderSettings {
@@ -1254,14 +1228,17 @@ mod benchmarks {
                 chunk_index: 0,
             },
         );
-        PendingChallenges::<T>::insert(&provider, 1);
+        Providers::<T>::mutate(&provider, |p| p.as_mut().unwrap().pending_challenges = 1);
         PendingChallengesByBucket::<T>::insert(bucket_id, &provider, 1);
 
         #[extrinsic_call]
         cancel_challenge(RawOrigin::Signed(admin.clone()), challenge_id);
 
         assert!(Challenges::<T>::get(challenge_id.deadline, challenge_id.index).is_none());
-        assert!(!PendingChallenges::<T>::contains_key(&provider));
+        assert_eq!(
+            Providers::<T>::get(&provider).unwrap().pending_challenges,
+            0
+        );
         assert!(!PendingChallengesByBucket::<T>::contains_key(
             bucket_id, &provider
         ));
@@ -1362,7 +1339,7 @@ mod benchmarks {
             created_at: deadline.saturating_sub(T::ChallengeTimeout::get()),
         };
         Challenges::<T>::insert(deadline, 0u16, challenge);
-        PendingChallenges::<T>::insert(&provider, 1u32);
+        Providers::<T>::mutate(&provider, |p| p.as_mut().unwrap().pending_challenges = 1);
         PendingChallengesByBucket::<T>::insert(bucket_id, &provider, 1u32);
         NextChallengeIndex::<T>::insert(deadline, 1u16);
         let caller = funded_account::<T>("caller", 0);
