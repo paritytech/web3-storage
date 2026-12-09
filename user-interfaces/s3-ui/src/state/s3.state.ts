@@ -23,7 +23,7 @@ import {
 } from "@/lib/s3-client";
 import { EncryptionKey, hexToBytes } from "@/lib/encryption";
 import { api$$, getApi } from "@/state/chain.state";
-import { signer$$, keypair$$, signerAddress$$, getSignerAddress, refreshBalance } from "@/state/wallet.state";
+import { signer$$, signerAddress$$, getSignerAddress, refreshBalance } from "@/state/wallet.state";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -88,11 +88,9 @@ api$$.subscribe((api) => {
   client.setApi(api);
 });
 
-combineLatest([signer$$, signerAddress$$, keypair$$]).subscribe(
-  ([signer, address, keypair]) => {
-    client.setSigner(signer, address, keypair);
-  },
-);
+combineLatest([signer$$, signerAddress$$]).subscribe(([signer, address]) => {
+  client.setSigner(signer, address);
+});
 
 export function getS3Client(): S3Client {
   return client;

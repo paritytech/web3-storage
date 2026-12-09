@@ -18,7 +18,6 @@ import {
   getBucketVisibility as getBucketVisibilityQuery,
   setBucketVisibility as setBucketVisibilityTx,
   type ChainSigner,
-  type Keypair,
   type NegotiateRequest,
   type SignedTerms,
   type Visibility,
@@ -74,7 +73,6 @@ export class DriveClient {
   private api: ParachainApi | null = null;
   private signer: Signer | null = null;
   private signerAddress: string | null = null;
-  private keypair: Keypair | null = null;
   private w3s: Web3Storage | null = null;
 
   private rebuild(): void {
@@ -88,7 +86,6 @@ export class DriveClient {
         signer: this.signer,
         address: this.signerAddress,
         publicKey: this.signer.publicKey,
-        keypair: this.keypair ?? undefined,
       };
     }
     this.w3s = new Web3Storage({ api: this.api, signer: chainSigner });
@@ -101,14 +98,9 @@ export class DriveClient {
     }
   }
 
-  setSigner(
-    signer: Signer | null,
-    address: string | null,
-    keypair: Keypair | null,
-  ): void {
+  setSigner(signer: Signer | null, address: string | null): void {
     this.signer = signer;
     this.signerAddress = address;
-    this.keypair = keypair;
     this.rebuild();
   }
 
@@ -140,7 +132,6 @@ export class DriveClient {
       signer: this.signer,
       address: this.signerAddress,
       publicKey: this.signer.publicKey,
-      keypair: this.keypair ?? undefined,
     };
   }
 

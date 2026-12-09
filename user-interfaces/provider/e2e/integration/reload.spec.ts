@@ -4,7 +4,7 @@
  * Provider reload-survival specs.
  *
  * Network selection + wallet account persist across reload. The fixture
- * pre-injects `provider-dashboard-wallet-mode: dev` and the local network;
+ * pre-injects `provider-dashboard.wallet.extension` and the local network;
  * these should still be in effect after reload.
  */
 import { test, expect } from "../fixtures";
@@ -19,15 +19,10 @@ test("network selection persists across reload", async ({ localPage }) => {
   await expect(localPage.getByTestId("block-number")).toBeVisible({ timeout: 60_000 });
 });
 
-test("wallet mode (dev) persists across reload", async ({ localPage }) => {
+test("extension account persists across reload", async ({ localPage }) => {
   await localPage.reload();
   await expect(localPage.getByTestId("block-number")).toBeVisible({ timeout: 60_000 });
-  // Wallet-mode dev → account button shows a dev account name.
-  await expect(localPage.getByTestId("provider-account-name")).toBeVisible({
+  await expect(localPage.getByTestId("wallet-account-name")).toHaveText("Eve", {
     timeout: 30_000,
   });
-  const stored = await localPage.evaluate(() =>
-    localStorage.getItem("provider-dashboard-wallet-mode"),
-  );
-  expect(stored).toBe("dev");
 });

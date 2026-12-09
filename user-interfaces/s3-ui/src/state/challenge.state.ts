@@ -111,14 +111,6 @@ function stopEventWatch(key?: string): void {
   }
 }
 
-function setStatus(status: ChallengeStatus): void {
-  challengeStatus$.next(status);
-  const current = activeChallenge$.getValue();
-  if (current) {
-    activeChallenge$.next({ ...current, status });
-  }
-}
-
 // ── Open challenges list ──────────────────────────────────────────────────
 
 export async function refreshOpenChallenges(bucketId: bigint | null): Promise<void> {

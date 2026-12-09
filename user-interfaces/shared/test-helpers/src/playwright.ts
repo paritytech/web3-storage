@@ -17,3 +17,11 @@ export {
   teardownChain,
   type LocalPageFixtureOptions,
 } from "./fixtures";
+
+export {
+  MOCK_EXTENSION_ID,
+  installMockExtension,
+  savedExtensionEntry,
+  type MockExtensionAccount,
+  type MockExtensionOptions,
+} from "./mock-extension";

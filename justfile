@@ -436,7 +436,7 @@ mmr-proof-vectors:
 
 # ─── UI Tests ─────────────────────────────────────────────────────────────────
 #
-# Unit tests + Playwright e2e for drive-ui, provider, and explorer.
+# Unit tests + Playwright e2e for drive-ui, s3-ui, provider, and explorer.
 # Requires a running local chain + provider node.
 
 # Run all UI unit tests (Vitest)
@@ -446,6 +446,10 @@ test-ui-unit: mmr-proof-vectors
 # Run drive-ui Playwright e2e (requires chain + provider running)
 test-ui-drive:
     pnpm run test:e2e:drive-ui
+
+# Run s3-ui Playwright e2e (requires chain + provider running)
+test-ui-s3:
+    pnpm run test:e2e:s3-ui
 
 # Run provider Playwright e2e (requires chain running)
 test-ui-provider:
@@ -482,6 +486,9 @@ test-ui:
 
     echo "=== drive-ui e2e ==="
     just test-ui-drive
+
+    echo "=== s3-ui e2e ==="
+    just test-ui-s3
 
     echo "=== provider e2e ==="
     just test-ui-provider

@@ -5,15 +5,14 @@ import { Outlet } from "react-router-dom";
 import { ArrowLeft, Archive, Wifi, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NetworkPicker } from "@web3-storage/network-picker";
+import { WalletButton } from "@web3-storage/wallet";
 import BucketList from "./BucketList";
 import ConnectDialog from "./ConnectDialog";
-import AccountDialog from "./AccountDialog";
 import {
   useIsConnected,
   useIsConnecting,
   useBlockNumber,
   useSignerAddress,
-  useSignerName,
   useBalance,
   useSelectedNetworkId,
   useSelectedNetwork,
@@ -22,20 +21,18 @@ import {
   useNetworkList,
   getSelectedNetwork,
 } from "@/state";
-import { formatUnits, truncateHash } from "@web3-storage/format";
+import { formatUnits } from "@web3-storage/format";
 
 export default function Layout() {
   const connected = useIsConnected();
   const connecting = useIsConnecting();
   const blockNumber = useBlockNumber();
   const signerAddress = useSignerAddress();
-  const signerName = useSignerName();
   const balance = useBalance();
   const networkId = useSelectedNetworkId();
   const selectedNetwork = useSelectedNetwork();
   const networks = useNetworkList();
   const [showConnect, setShowConnect] = useState(false);
-  const [showAccount, setShowAccount] = useState(false);
 
   const homeUrl = (() => {
     const net = getSelectedNetwork();
@@ -97,27 +94,18 @@ export default function Layout() {
               )}
               {connecting ? "Connecting..." : "Connect"}
             </Button>
-          ) : !signerAddress ? (
-            <Button
-              data-testid="sidebar-account"
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={() => setShowAccount(true)}
-            >
-              Select Account
-            </Button>
           ) : (
-            <button
-              data-testid="sidebar-account-info"
-              onClick={() => setShowAccount(true)}
-              className="w-full text-left rounded-lg p-2 hover:bg-accent transition-colors"
-            >
-              <p className="text-sm font-medium">{signerName ?? truncateHash(signerAddress)}</p>
-              <p className="text-xs text-muted-foreground">
-                {balance ? formatUnits(balance.free) : "..."} tokens
-              </p>
-            </button>
+            <>
+              <WalletButton placement="top-start" />
+              {signerAddress && balance && (
+                <span
+                  data-testid="balance-display"
+                  className="block px-2 text-xs text-muted-foreground"
+                >
+                  {formatUnits(balance.free)} tokens
+                </span>
+              )}
+            </>
           )}
 
           {connected && (
@@ -126,7 +114,7 @@ export default function Layout() {
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 Connected
               </span>
-              {blockNumber !== null && <span>#{blockNumber}</span>}
+              {blockNumber !== null && <span data-testid="block-number">#{blockNumber}</span>}
             </div>
           )}
         </div>
@@ -138,7 +126,6 @@ export default function Layout() {
       </main>
 
       <ConnectDialog open={showConnect} onOpenChange={setShowConnect} />
-      <AccountDialog open={showAccount} onOpenChange={setShowAccount} />
     </div>
   );
 }

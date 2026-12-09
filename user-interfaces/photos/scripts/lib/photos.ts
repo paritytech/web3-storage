@@ -49,7 +49,7 @@ export async function readLibraryOf(
   abi: Abi,
 ): Promise<LibraryState> {
   const inputData = encodeCall(abi, "libraryOf", [userH160]);
-  const res: any = await api.apis.ReviveApi.call(
+  const res = await api.apis.ReviveApi.call(
     origin,
     asHex(contractAddressBytes), // dest: SizedHex<20>
     0n,

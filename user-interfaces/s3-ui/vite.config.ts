@@ -12,7 +12,7 @@ export default defineConfig({
   base: ghBase,
   resolve: {
     alias: {
-      "@": resolve(__dirname, "./src"),
+      "@": resolve(import.meta.dirname, "./src"),
     },
   },
   server: {

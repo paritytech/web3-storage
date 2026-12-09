@@ -16,7 +16,7 @@ import FileBrowser from "@/components/FileBrowser";
 import EmptyState from "@/components/EmptyState";
 import NewDriveDialog from "@/components/NewDriveDialog";
 import ConnectDialog from "@/components/ConnectDialog";
-import AccountDialog from "@/components/AccountDialog";
+import { useWalletMenu } from "@web3-storage/wallet";
 
 export default function DrivePage() {
   const connected = useIsConnected();
@@ -25,7 +25,7 @@ export default function DrivePage() {
   const selectedDrive = useSelectedDrive();
   const creations = useCreations();
   const [showConnect, setShowConnect] = useState(false);
-  const [showAccount, setShowAccount] = useState(false);
+  const walletMenu = useWalletMenu();
   const [showNewDrive, setShowNewDrive] = useState(false);
 
   if (!connected) {
@@ -53,15 +53,14 @@ export default function DrivePage() {
         <EmptyState
           icon={<User className="h-12 w-12" />}
           title="Select an Account"
-          description="Choose a development account to access your drives."
+          description="Connect a browser wallet to access your drives."
           action={
-            <Button data-testid="select-account-empty" onClick={() => setShowAccount(true)}>
+            <Button data-testid="select-account-empty" onClick={walletMenu.open}>
               <User className="mr-2 h-4 w-4" />
               Select Account
             </Button>
           }
         />
-        <AccountDialog open={showAccount} onOpenChange={setShowAccount} />
       </>
     );
   }

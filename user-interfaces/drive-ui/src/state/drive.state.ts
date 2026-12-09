@@ -23,7 +23,7 @@ import {
 } from "@/lib/drive-client";
 import { isSameAddress } from "@web3-storage/sdk";
 import { api$$, getApi } from "@/state/chain.state";
-import { signer$$, keypair$$, signerAddress$$, getSignerAddress, refreshBalance } from "@/state/wallet.state";
+import { signer$$, signerAddress$$, getSignerAddress, refreshBalance } from "@/state/wallet.state";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -89,11 +89,9 @@ api$$.subscribe((api) => {
   client.setApi(api);
 });
 
-combineLatest([signer$$, signerAddress$$, keypair$$]).subscribe(
-  ([signer, address, keypair]) => {
-    client.setSigner(signer, address, keypair);
-  },
-);
+combineLatest([signer$$, signerAddress$$]).subscribe(([signer, address]) => {
+  client.setSigner(signer, address);
+});
 
 export function getDriveClient(): DriveClient {
   return client;

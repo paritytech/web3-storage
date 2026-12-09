@@ -9,7 +9,10 @@
     ".": "./src/index.ts",
     "./playwright": "./src/playwright.ts"
   },
-  "scripts": {},
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run --dir src"
+  },
   "dependencies": {
     "@polkadot-api/descriptors": "workspace:*",
     "@polkadot-api/substrate-bindings": "^0.21.2",
@@ -19,7 +22,9 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.11",
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "@playwright/test": "^1.60.0"

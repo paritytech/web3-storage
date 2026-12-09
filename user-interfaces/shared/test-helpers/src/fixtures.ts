@@ -64,6 +64,7 @@ export async function probeProviderHealth(): Promise<boolean> {
 export interface LocalPageFixtureOptions {
   localStorage: Record<string, string>;
   baseURL?: string;
+  beforeGoto?: (page: Page) => Promise<void>;
 }
 
 /**
@@ -81,6 +82,7 @@ export function makeLocalPageFixture(opts: LocalPageFixtureOptions) {
           localStorage.setItem(k, v);
         }
       }, opts.localStorage);
+      await opts.beforeGoto?.(page);
       await page.goto(opts.baseURL ?? "/");
       await waitForConnection(page);
       await waitForMinBlock(page);

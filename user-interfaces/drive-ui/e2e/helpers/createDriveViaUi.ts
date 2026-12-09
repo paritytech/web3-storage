@@ -3,6 +3,7 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import { isSameAddress } from "@web3-storage/sdk";
 import { Bob, getApi, getBestBlockNumber } from "@web3-storage/test-helpers";
+import { installMockExtension, savedExtensionEntry } from "@web3-storage/test-helpers/playwright";
 
 /**
  * Drive the drive-ui through the real user create-drive flow:
@@ -32,8 +33,8 @@ export async function createDriveViaUi(page: Page): Promise<bigint> {
 
 /**
  * `beforeAll` variant — opens a fresh browser context (with the same
- * localStorage seed as the `localPage` fixture: local network + Bob
- * signer), navigates to the app, drives the UI create flow, and closes
+ * mock extension and localStorage seed as the `localPage` fixture: local
+ * network + Bob signer), navigates to the app, drives the UI create flow, and closes
  * the context. Returns the new bucket id.
  *
  * Use from `test.beforeAll` when you need a drive created via the UI
@@ -41,11 +42,17 @@ export async function createDriveViaUi(page: Page): Promise<bigint> {
  */
 export async function createDriveInFreshContext(browser: Browser): Promise<bigint> {
   const context = await browser.newContext();
+  await installMockExtension(context);
   const page = await context.newPage();
-  await page.addInitScript(() => {
-    localStorage.setItem("web3-storage-selected-network", "local");
-    localStorage.setItem("drive-ui-account-name", "Bob");
-  });
+  await page.addInitScript(
+    (entries: Record<string, string>) => {
+      for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v);
+    },
+    {
+      "web3-storage-selected-network": "local",
+      ...savedExtensionEntry("drive-ui.wallet.", Bob.address),
+    },
+  );
   try {
     await page.goto("/");
     await expect(page.getByTestId("block-number")).toBeVisible({ timeout: 30_000 });

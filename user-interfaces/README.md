@@ -12,6 +12,7 @@ State management:
 - All apps use RxJS `BehaviorSubject` + `@react-rxjs/core` `bind()`. State files live in `src/state/*.state.ts`.
 
 All apps share `@web3-storage/network-config` (in `shared/network-config`) for endpoint selection and persistence.
+drive-ui, s3-ui, provider and photos share `@web3-storage/wallet` (in `shared/wallet`), a connect button that connects browser extensions only, through `polkadot-api/pjs-signer`, and returns a PAPI signer.
 
 ## Local development
 
@@ -32,11 +33,11 @@ The UIs are members of the repo-root **pnpm** workspace (`/pnpm-workspace.yaml`,
 
 ## Tests
 
-The harness is shared across the UIs (drive-ui, provider, and explorer have e2e suites today). Layout:
+The harness is shared across the UIs (drive-ui, s3-ui, provider, and explorer have e2e suites today). Layout:
 
 - **Vitest** for pure-function unit tests (drive-ui's `src/lib/__tests__/multiaddr.test.ts`, provider's `src/state/challengeKey.test.ts`, explorer's `src/lib/explorer-client.test.ts`, and the shared formatters' suite in `shared/format/src/index.test.ts`).
 - **Playwright** for E2E smoke + feature tests against a real local chain + provider. Each UI has its own `playwright.config.ts` and `e2e/` directory.
-- Shared helpers in `shared/test-helpers/` (`makeLocalPageFixture`, `waitForConnection`, `waitForMinBlock`, `probeProviderHealth`).
+- Shared helpers in `shared/test-helpers/` (`makeLocalPageFixture`, `waitForConnection`, `waitForMinBlock`, `probeProviderHealth`, and `installMockExtension`, which installs a fake `window.injectedWeb3` browser extension for wallet specs).
 - Shared display formatters in `shared/format/` (`@web3-storage/format`) — the single home for token/byte/address/time formatting; apps must import from it instead of hand-rolling copies.
 
 ### Running
@@ -59,6 +60,15 @@ just test-ui
 1. **Unit (drive-ui, provider, explorer, or shared/format):** add `src/**/*.test.{ts,tsx}` next to the code. Uses Vitest config in each package.
 2. **E2E (any UI):** add `e2e/integration/<feature>.spec.ts`. Use the local fixture: `import { test, expect } from "../fixtures";`. Reach for `localPage` to get a hydrated, connected page.
 
+### Wallet test ids
+
+`@web3-storage/wallet` sets the same test ids in every app that uses it:
+- `wallet-button`, `wallet-account-name`, `wallet-address`, `wallet-menu`
+- `wallet-extension-{id}`, `wallet-no-extension`, `wallet-extension-account-{address}`
+- `wallet-error`, `wallet-disconnect`
+
+Each of drive-ui, s3-ui and provider has `e2e/integration/wallet-connection.spec.ts`, which connects through the mock extension.
+
 ### Test-id naming convention
 
 Add `data-testid="{area}-{element}"` to interactive elements. `area` is the UI region (`connect`, `account`, `drive-list`, `file-browser`, `manage-access`, `checkpoint`, `commit-strategy`, `s3`, `bucket`, `accounts`, `nav`, `provider`, `registration`, `settings`, …). `element` is the role (`button`, `submit`, `dialog`, `input`, `row-{id}`).
@@ -67,7 +77,7 @@ Examples in use across the UIs:
 
 **drive-ui** (post PR 1):
 - `connect-button`, `connect-dialog`, `connect-endpoint-input`, `connect-submit`
-- `account-button`, `account-dialog`, `account-dialog-alice`, `signer-address`, `balance-display`
+- `wallet-button`, `wallet-menu`, `wallet-extension-account-{address}`, `signer-address`, `balance-display`
 - `block-number` (chain-connection indicator — present in every UI)
 - `drive-list`, `drive-list-item-{id}`, `drive-list-delete-{id}`
 - `new-drive-dialog`, `new-drive-name`, `new-drive-submit`
@@ -76,12 +86,11 @@ Examples in use across the UIs:
 - `manage-access-dialog`, `members-table`, `member-row-{address}`, `add-member-address`, `add-member-role`, `add-member-submit`, `add-member-error`
 - `upload-button`, `upload-cancel`, `view-mode-toggle`, `refresh-button`, `new-folder-button`
 
-**s3-ui** (S3 object store): test-ids follow the same `{area}-{element}` convention (`s3`, `bucket`, `object`, `connect`, `account`, …). Playwright coverage is not yet wired — it's a tracked follow-up.
+**s3-ui** (S3 object store): test-ids follow the same `{area}-{element}` convention (`s3`, `bucket`, `object`, `connect`, `wallet`, …). It has a Playwright smoke test and a wallet connection spec.
 
 **provider**:
 - `nav-{label}` (overview / registration / agreements / buckets / checkpoints / challenges / earnings)
-- `provider-account-button`, `provider-account-name`, `provider-account-select-{name}`, `provider-disconnect`
-- `provider-connect-button`, `provider-connect-dev`, `provider-connect-wallet`
+- `wallet-button`, `wallet-account-name`, `wallet-extension-account-{address}`, `wallet-disconnect`
 - `registration-stake-input`, `registration-stake-continue`, `registration-multiaddr-input`, `registration-priceperbyte-input`, `registration-maxcapacity-input`, `registration-minduration-input`, `registration-maxduration-input`, `registration-settings-continue`, `registration-submit`, `registration-complete`
 - `settings-multiaddr-input`, `settings-multiaddr-update`, `settings-priceperbyte-input`, `settings-maxcapacity-input`, `settings-update`
 - `provider-info`, `stat-card-{slug}`, `stat-value-{slug}`

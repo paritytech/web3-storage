@@ -20,7 +20,7 @@ as the on-chain control plane.
 
 | Decision | Choice | Rationale |
 | --- | --- | --- |
-| Transport / signing | **Substrate-native only** (Polkadot extension + dev accounts) | Off-chain provider auth keeps working; no extra infra. |
+| Transport / signing | **Substrate-native only** (Polkadot extension) | Off-chain provider auth keeps working; no extra infra. |
 | Storage layer | **Bucket + the SDK's file tree (`FsTree`)** | Directories give us **albums for free**, and the SDK's `FsTree` is reusable. |
 | Contract calls | **PAPI `Revive` dispatchables** (`call`, `instantiate_with_code`), **viem for ABI only** | The CI-verified [`sc-coverage.ts`](../../examples/papi/sc-coverage.ts) / [`sc-team-drive.ts`](../../examples/papi/sc-team-drive.ts) pattern. |
 | EVM JSON-RPC / MetaMask | **Out of scope** | Runtime is eth-rpc-ready (`runtimes/web3-storage-local/src/revive.rs`), so a MetaMask UX is a clean future follow-up. |
@@ -49,7 +49,7 @@ Photo blobs and the album/directory tree live off-chain on the chosen provider,
 content-addressed by blake2-256.
 
 ```
-Photos UI (React · dev-account/extension wallet · viem for ABI)
+Photos UI (React · extension wallet · viem for ABI)
    │  PAPI: Revive.call (writes) · ReviveApi.call (unsigned reads)
    │  HTTP: blob routes via FsTree (albums, photos, thumbnails) — direct, bypasses the contract
    ▼
@@ -253,7 +253,7 @@ This app matches the React 19 + Vite + Tailwind + PAPI stack and the shared pack
 | Concern | Choice |
 | --- | --- |
 | Dev port | **5178** (landing 5176, drive 5174, provider 5175, s3 5177, explorer 5179) |
-| Wallet | Dev accounts (zero-setup) **and** Polkadot extension, like the provider UI |
+| Wallet | Polkadot extension, like the provider UI |
 | New dep | `viem` (ABI encode/decode only) |
 | Reads | `ReviveApi.call` dry-run + viem `decodeFunctionResult` (unsigned) |
 | Writes | `Revive.call` / `Revive.instantiate_with_code` via PAPI `createAndSubmit` |
@@ -374,7 +374,7 @@ assert against a local chain+provider. The entire backend is now proven with zer
 ### M4 — UI skeleton (state detection only)
 
 Scaffold `user-interfaces/photos/` mirroring `provider/` (React 19 + Vite + Tailwind + PAPI;
-dev-accounts + extension wallet; `viem` dep; base `/web3-storage/photos/`; port **5178**).
+extension wallet; `viem` dep; base `/web3-storage/photos/`; port **5178**).
 Plumbing: add to `pnpm-workspace.yaml`, `run-local-uis`, landing card + `BASES`, `ui-checks.yml`
 matrix, `deploy-ui.yml` assemble; add `photosContract?: H160` to `NetworkConfig`. App reads
 `libraryOf` unsigned and renders **State A vs State B**. **Done:** runs locally on 5178, connects

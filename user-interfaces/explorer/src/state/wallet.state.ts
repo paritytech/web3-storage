@@ -8,18 +8,15 @@
  * be highlighted. Only account *addresses* are kept — no signers.
  *
  * Modes:
- * - dev: the well-known dev accounts (Alice…Ferdie) — useful on local chains
  * - extension: all accounts from a browser wallet extension
  */
 
 import { BehaviorSubject, map } from 'rxjs'
 import { bind } from '@react-rxjs/core'
 import { connectInjectedExtension, getInjectedExtensions } from 'polkadot-api/pjs-signer'
-import { getSs58Prefix, isSameAddress, makeSigner, setSs58Prefix } from '@web3-storage/sdk'
+import { getSs58Prefix, isSameAddress, setSs58Prefix } from '@web3-storage/sdk'
 
-export type WalletMode = 'none' | 'dev' | 'extension'
-
-const DEV_ACCOUNT_PATHS = ['//Alice', '//Bob', '//Charlie', '//Dave', '//Eve', '//Ferdie']
+export type WalletMode = 'none' | 'extension'
 
 const STORAGE_KEY_MODE = 'explorer-wallet-mode'
 const STORAGE_KEY_EXTENSION = 'explorer-wallet-extension'
@@ -30,8 +27,8 @@ const extensions$ = new BehaviorSubject<string[]>([])
 const walletError$ = new BehaviorSubject<string | undefined>(undefined)
 let extensionDisconnect: (() => void) | null = null
 
-export const [useWalletMode] = bind(mode$, 'none')
-export const [useMyAddresses] = bind(myAddresses$, [])
+export const [useWalletMode, walletMode$] = bind(mode$, 'none')
+export const [useMyAddresses, myAddresses$$] = bind(myAddresses$, [])
 export const [useAvailableExtensions] = bind(extensions$, [])
 export const [useWalletError] = bind(walletError$, undefined)
 
@@ -61,21 +58,12 @@ export const [useIsMine] = bind(
 )
 
 /**
- * Update the SS58 prefix from the runtime and re-derive dev addresses so they
- * compare and display under the chain's encoding. Called from chain.state
- * after the chain connects.
+ * Update the SS58 prefix from the runtime. Called from chain.state after the
+ * chain connects.
  */
 export async function updateSs58Prefix(prefix: number): Promise<void> {
   if (prefix === getSs58Prefix()) return
   setSs58Prefix(prefix)
-  if (mode$.getValue() === 'dev') {
-    myAddresses$.next(deriveDevAddresses())
-  }
-}
-
-// The signers makeSigner creates are discarded — only addresses are kept.
-function deriveDevAddresses(): string[] {
-  return DEV_ACCOUNT_PATHS.map((path) => makeSigner(path).address)
 }
 
 // Tear down any live extension connection so its account subscription can't
@@ -84,19 +72,6 @@ function teardownExtension(): void {
   if (extensionDisconnect) {
     extensionDisconnect()
     extensionDisconnect = null
-  }
-}
-
-/** Highlight the well-known dev accounts (local development). */
-export function connectDevAccounts(): void {
-  teardownExtension()
-  walletError$.next(undefined)
-  try {
-    myAddresses$.next(deriveDevAddresses())
-    mode$.next('dev')
-    localStorage.setItem(STORAGE_KEY_MODE, 'dev')
-  } catch (err) {
-    walletError$.next(err instanceof Error ? err.message : 'Failed to derive dev accounts')
   }
 }
 
@@ -142,12 +117,7 @@ export function disconnectWallet(): void {
 
 /** Restore a persisted highlight choice on page load; default is off. */
 export async function restoreWalletConnection(): Promise<void> {
-  const savedMode = localStorage.getItem(STORAGE_KEY_MODE) as WalletMode | null
-
-  if (savedMode === 'dev') {
-    connectDevAccounts()
-    return
-  }
+  const savedMode = localStorage.getItem(STORAGE_KEY_MODE)
 
   if (savedMode === 'extension') {
     const savedExtension = localStorage.getItem(STORAGE_KEY_EXTENSION)
