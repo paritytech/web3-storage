@@ -415,9 +415,9 @@ pub struct ChallengeResponderParams {
     )]
     pub challenge_scan_timeout: u64,
 
-    /// Seconds gathering one proof from local storage may take. A proof that
-    /// always takes longer is never submitted, so raise this for large
-    /// buckets on slow disks.
+    /// Seconds one attempt waits for a proof from local storage. The proof
+    /// task continues after that, and the next attempt waits for the same
+    /// task and submits its result.
     #[arg(
         long,
         value_name = "SECONDS",

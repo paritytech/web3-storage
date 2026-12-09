@@ -13,8 +13,8 @@
 use provider_events::{BlockEvent, BlockEventRx};
 use sp_core::H256;
 use sp_runtime::AccountId32;
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof};
 use tokio::sync::{broadcast, oneshot};
@@ -136,7 +136,8 @@ pub struct ChallengeResponderConfig {
     /// Maximum time for a full `Challenges` scan. A scan over the light
     /// client takes longer than a single read.
     pub scan_timeout: Duration,
-    /// Maximum time for gathering one proof from local storage.
+    /// Maximum time one attempt waits for a proof from local storage. The
+    /// proof task continues after that, and a later attempt uses its result.
     pub proof_timeout: Duration,
     /// Delay before a scan that retries a failed or timed-out challenge read,
     /// proof or submission. Applies even when `poll_interval` is zero.
@@ -313,14 +314,18 @@ impl ChallengeResponderHandle {
     }
 }
 
+/// A proof-gathering task on the blocking pool.
+type ProofTask = tokio::task::JoinHandle<Result<ChallengeResponse, ChallengeResponseResult>>;
+
 /// Challenge responder service.
 pub struct ChallengeResponder {
     config: ChallengeResponderConfig,
     proof_source: Arc<dyn ChallengeProofSource>,
     chain_client: Box<dyn ChallengeChainClient>,
-    /// Challenges whose proof task is still running on the blocking pool. A
-    /// timeout does not stop that task, so a retry must not start another.
-    proofs_in_progress: Arc<Mutex<HashSet<(u32, u16)>>>,
+    /// Proof tasks that did not finish within `proof_timeout`, by challenge.
+    /// A timeout does not stop the task, so the next attempt waits for the
+    /// same task and uses its result.
+    proof_tasks: HashMap<(u32, u16), ProofTask>,
 }
 
 impl ChallengeResponder {
@@ -334,7 +339,7 @@ impl ChallengeResponder {
             config,
             proof_source,
             chain_client,
-            proofs_in_progress: Arc::default(),
+            proof_tasks: HashMap::new(),
         }
     }
 
@@ -356,7 +361,7 @@ impl ChallengeResponder {
 
     /// Main responder loop.
     async fn run_loop(
-        self,
+        mut self,
         mut stop_rx: oneshot::Receiver<()>,
         mut events_rx: BlockEventRx,
         callback: Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
@@ -460,7 +465,7 @@ impl ChallengeResponder {
     /// Returns `false` when the scan or any response failed in a way a retry
     /// can fix.
     async fn scan_and_respond(
-        &self,
+        &mut self,
         callback: &Option<Arc<dyn Fn(ChallengeResponseResult) + Send + Sync>>,
     ) -> bool {
         match with_timeout(
@@ -471,6 +476,13 @@ impl ChallengeResponder {
         .await
         {
             Ok(challenges) => {
+                let open: HashSet<(u32, u16)> = challenges
+                    .iter()
+                    .map(|challenge| (challenge.deadline, challenge.index))
+                    .collect();
+                self.proof_tasks
+                    .retain(|challenge_id, _| open.contains(challenge_id));
+
                 let mut complete = true;
                 for challenge in challenges {
                     tracing::info!(
@@ -496,7 +508,10 @@ impl ChallengeResponder {
     }
 
     /// Respond to a specific challenge.
-    async fn respond_to_challenge(&self, challenge: &DetectedChallenge) -> ChallengeResponseResult {
+    async fn respond_to_challenge(
+        &mut self,
+        challenge: &DetectedChallenge,
+    ) -> ChallengeResponseResult {
         let challenge_id = (challenge.deadline, challenge.index);
 
         tracing::info!(
@@ -505,37 +520,28 @@ impl ChallengeResponder {
             challenge.bucket_id
         );
 
-        let Some(in_progress) = ProofInProgress::start(&self.proofs_in_progress, challenge_id)
-        else {
-            return generation_failed(
-                challenge_id,
-                "the previous attempt to gather the proof is still running".to_string(),
-            );
-        };
-        // Storage reads block, so they run on the blocking pool.
-        let proof_source = Arc::clone(&self.proof_source);
-        let detected = challenge.clone();
-        let response = match tokio::time::timeout(
-            self.config.proof_timeout,
-            tokio::task::spawn_blocking(move || {
-                let _in_progress = in_progress;
-                build_response(&*proof_source, &detected)
-            }),
-        )
-        .await
-        {
+        let unfinished = self.proof_tasks.remove(&challenge_id);
+        let mut task = unfinished.unwrap_or_else(|| {
+            // Storage reads block, so they run on the blocking pool.
+            let proof_source = Arc::clone(&self.proof_source);
+            let detected = challenge.clone();
+            tokio::task::spawn_blocking(move || build_response(&*proof_source, &detected))
+        });
+        let response = match tokio::time::timeout(self.config.proof_timeout, &mut task).await {
             Ok(Ok(Ok(response))) => response,
             Ok(Ok(Err(failure))) => return failure,
             Ok(Err(join_error)) => return generation_failed(challenge_id, join_error.to_string()),
             Err(_) => {
+                self.proof_tasks.insert(challenge_id, task);
                 return generation_failed(
                     challenge_id,
                     format!(
-                        "gathering the proof took longer than {:?}; the stake is slashed \
-                         unless a response is included by anchor block {}",
+                        "gathering the proof has taken longer than {:?}; the next attempt waits \
+                         for the same proof; the stake is slashed unless a response is included \
+                         by anchor block {}",
                         self.config.proof_timeout, challenge.deadline
                     ),
-                )
+                );
             }
         };
 
@@ -680,36 +686,6 @@ fn proof_failure(
     }
 }
 
-/// Entry of one challenge in [`ChallengeResponder::proofs_in_progress`],
-/// removed on drop, also when the proof task panics.
-struct ProofInProgress {
-    set: Arc<Mutex<HashSet<(u32, u16)>>>,
-    challenge_id: (u32, u16),
-}
-
-impl ProofInProgress {
-    /// Add `challenge_id` to `set`, or `None` when it is already there.
-    fn start(set: &Arc<Mutex<HashSet<(u32, u16)>>>, challenge_id: (u32, u16)) -> Option<Self> {
-        let inserted = set
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(challenge_id);
-        inserted.then(|| Self {
-            set: Arc::clone(set),
-            challenge_id,
-        })
-    }
-}
-
-impl Drop for ProofInProgress {
-    fn drop(&mut self) {
-        self.set
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.challenge_id);
-    }
-}
-
 /// Run the chain read `fut` under `budget`, mapping expiry to
 /// [`ChallengeError::Chain`] naming `what`.
 async fn with_timeout<T>(
@@ -728,6 +704,7 @@ async fn with_timeout<T>(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
     use storage_primitives::{MmrLeaf, DEFAULT_CHUNK_SIZE, LEAF_VERSION};
 
     fn data_root() -> H256 {
@@ -760,8 +737,6 @@ mod tests {
         Missing,
         /// The backend itself failed; the data may well still be there.
         BackendFailed,
-        /// The read blocks for longer than the test's `proof_timeout`.
-        Stalls,
     }
 
     struct MockProofSource {
@@ -794,7 +769,6 @@ mod tests {
                 Lookup::BackendFailed => Err(ChallengeError::Storage {
                     reason: "rocksdb read failed".to_string(),
                 }),
-                Lookup::Stalls => stall(),
             }
         }
 
@@ -813,7 +787,6 @@ mod tests {
                 Lookup::BackendFailed => Err(ChallengeError::Storage {
                     reason: "chunk file unreadable".to_string(),
                 }),
-                Lookup::Stalls => stall(),
             }
         }
     }
@@ -914,6 +887,42 @@ mod tests {
         }
     }
 
+    /// Finds the data once the test sends on `release`, or drops the sender.
+    /// Counts the MMR reads.
+    struct SlowProofSource {
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+        mmr_reads: AtomicUsize,
+    }
+
+    impl ChallengeProofSource for SlowProofSource {
+        fn get_mmr_proof_for_commitment(
+            &self,
+            bucket_id: BucketId,
+            commitment: &Commitment,
+            leaf_index: u64,
+        ) -> Result<MmrProof, ChallengeError> {
+            self.mmr_reads.fetch_add(1, Ordering::SeqCst);
+            self.release.lock().expect("lock").recv().ok();
+            MockProofSource {
+                mmr: Lookup::Found,
+                chunk: Lookup::Found,
+            }
+            .get_mmr_proof_for_commitment(bucket_id, commitment, leaf_index)
+        }
+
+        fn get_chunk_at_index(
+            &self,
+            data_root: H256,
+            chunk_index: u64,
+        ) -> Result<(Vec<u8>, Vec<H256>), ChallengeError> {
+            MockProofSource {
+                mmr: Lookup::Found,
+                chunk: Lookup::Found,
+            }
+            .get_chunk_at_index(data_root, chunk_index)
+        }
+    }
+
     /// Starts a responder for `chain` with `poll_interval` zero (no periodic
     /// scan), sends it a `ChallengeCreated` event for challenge 1, waits
     /// `wait`, and returns the results the responder reported.
@@ -962,7 +971,7 @@ mod tests {
         c: &DetectedChallenge,
     ) -> (ChallengeResponseResult, Vec<(u32, u16)>) {
         let chain = Arc::new(MockChainClient::default());
-        let responder = ChallengeResponder::new(
+        let mut responder = ChallengeResponder::new(
             ChallengeResponderConfig::new(AccountId32::new([1u8; 32])),
             Arc::new(MockProofSource { mmr, chunk }),
             Box::new(chain.clone()),
@@ -990,13 +999,6 @@ mod tests {
             "unexpected result: {result:?}"
         );
         assert!(submitted.is_empty());
-    }
-
-    fn stall<T>() -> Result<T, ChallengeError> {
-        std::thread::sleep(Duration::from_millis(200));
-        Err(ChallengeError::Storage {
-            reason: "slow".to_string(),
-        })
     }
 
     /// A chain whose first scan (unless `scan_stalled` starts true) and
@@ -1133,46 +1135,49 @@ mod tests {
         handle.stop().await.expect("responder task");
     }
 
-    /// A retry does not start a second proof task while the first one, cut
-    /// off by `proof_timeout`, still runs on the blocking pool, and starts
-    /// one once the first ends.
+    /// `proof_timeout` limits how long one attempt waits for a proof, not
+    /// whether the proof is used: a later attempt waits for the same task
+    /// and submits its result. Otherwise a provider whose proof takes longer
+    /// than `proof_timeout` never answers and loses its stake.
     #[tokio::test]
-    async fn retry_skips_a_proof_that_is_still_being_gathered() {
-        let responder = ChallengeResponder::new(
+    async fn proof_slower_than_proof_timeout_is_submitted_by_a_later_attempt() {
+        let (release, gate) = std::sync::mpsc::channel();
+        let source = Arc::new(SlowProofSource {
+            release: Mutex::new(gate),
+            mmr_reads: AtomicUsize::new(0),
+        });
+        let chain = Arc::new(MockChainClient::default());
+        let mut responder = ChallengeResponder::new(
             ChallengeResponderConfig {
                 proof_timeout: Duration::from_millis(10),
                 ..ChallengeResponderConfig::new(AccountId32::new([1u8; 32]))
             },
-            Arc::new(MockProofSource {
-                mmr: Lookup::Stalls,
-                chunk: Lookup::Found,
-            }),
-            Box::new(Arc::new(MockChainClient::default())),
+            source.clone(),
+            Box::new(chain.clone()),
         );
 
-        responder.respond_to_challenge(&challenge(1)).await;
-        let retry = responder.respond_to_challenge(&challenge(1)).await;
-
+        let first = responder.respond_to_challenge(&challenge(1)).await;
         assert!(
-            matches!(
-                &retry,
-                ChallengeResponseResult::ProofGenerationFailed { error, .. }
-                    if error.contains("still running")
-            ),
-            "unexpected result: {retry:?}"
+            matches!(first, ChallengeResponseResult::ProofGenerationFailed { .. }),
+            "unexpected result: {first:?}"
         );
+        assert!(chain.submitted.lock().expect("lock").is_empty());
 
-        // `stall()` returns after 200 ms; the entry is gone after that.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let later = responder.respond_to_challenge(&challenge(1)).await;
+        release.send(()).expect("release");
+        let mut later = responder.respond_to_challenge(&challenge(1)).await;
+        for _ in 0..1_000 {
+            if !later.is_retryable() {
+                break;
+            }
+            later = responder.respond_to_challenge(&challenge(1)).await;
+        }
+
         assert!(
-            matches!(
-                &later,
-                ChallengeResponseResult::ProofGenerationFailed { error, .. }
-                    if !error.contains("still running")
-            ),
+            matches!(later, ChallengeResponseResult::Success { .. }),
             "unexpected result: {later:?}"
         );
+        assert_eq!(*chain.submitted.lock().expect("lock"), vec![(100, 1)]);
+        assert_eq!(source.mmr_reads.load(Ordering::SeqCst), 1);
     }
 
     /// A response that fails at dispatch pays its fee each time, so it does
@@ -1268,33 +1273,6 @@ mod tests {
             ),
             "unexpected results: {results:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn slow_proof_gathering_fails_after_proof_timeout() {
-        let chain = Arc::new(MockChainClient::default());
-        let responder = ChallengeResponder::new(
-            ChallengeResponderConfig {
-                proof_timeout: Duration::from_millis(10),
-                ..ChallengeResponderConfig::new(AccountId32::new([1u8; 32]))
-            },
-            Arc::new(MockProofSource {
-                mmr: Lookup::Stalls,
-                chunk: Lookup::Found,
-            }),
-            Box::new(chain.clone()),
-        );
-
-        let result = responder.respond_to_challenge(&challenge(1)).await;
-
-        assert!(
-            matches!(
-                result,
-                ChallengeResponseResult::ProofGenerationFailed { .. }
-            ),
-            "unexpected result: {result:?}"
-        );
-        assert!(chain.submitted.lock().expect("lock").is_empty());
     }
 
     #[tokio::test]
