@@ -125,7 +125,7 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
     let provider_changed = |provider: subxt::utils::AccountId32| BlockEvent::ProviderChanged {
         provider: AccountId32::new(provider.0),
     };
-    let (event, provider) = match event {
+    let (own_event, refreshed_provider) = match event {
         StorageProviderEvent::ChallengeCreated {
             challenge_id,
             bucket_id,
@@ -201,7 +201,9 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
         // skips that event.
         _ => (None, None),
     };
-    event.into_iter().chain(provider.map(provider_changed))
+    own_event
+        .into_iter()
+        .chain(refreshed_provider.map(provider_changed))
 }
 
 /// A membership event that failed to decode against the static bindings is
