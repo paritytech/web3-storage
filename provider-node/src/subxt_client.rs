@@ -19,6 +19,7 @@ use crate::runtime_conversions::{
     provider_endpoint, replica_agreements_for_local_buckets, subxt_account, to_runtime_hash,
     to_runtime_mmr_proof, to_runtime_signature,
 };
+use crate::signer::{keypair_from_seed, SignerSetupError};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
 use sp_core::crypto::Ss58Codec;
@@ -75,28 +76,13 @@ pub struct SubxtChainClient {
     submit_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-/// Turning the configured seed into a keypair is all [`SubxtChainClient::new`]
-/// can fail at, and it happens once at startup: `command.rs` stops the node
-/// with it. It never reaches a request, so it is deliberately not an HTTP
-/// error.
-#[derive(Debug, thiserror::Error)]
-pub enum SignerSetupError {
-    /// The `--keyfile` contents are not a valid seed URI.
-    #[error("invalid seed URI: {0}")]
-    SecretUri(#[from] subxt_signer::SecretUriError),
-    /// The seed parsed but no sr25519 keypair could be derived from it.
-    #[error("cannot build keypair from seed: {0}")]
-    Keypair(#[from] subxt_signer::sr25519::Error),
-}
-
 impl SubxtChainClient {
     /// Create the signing chain client from the connection watch channel and
     /// the provider's seed URI (e.g. `//Alice` or a mnemonic), which
     /// reproduces the provider's registered account — the identity every
     /// on-chain action must be signed by.
     pub fn new(chain_rx: ChainWatch, seed: &str) -> Result<Self, SignerSetupError> {
-        let uri: subxt_signer::SecretUri = seed.parse()?;
-        let signer = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
+        let signer = keypair_from_seed(seed)?;
 
         tracing::info!(
             "Chain client signing as {}",
@@ -704,35 +690,5 @@ impl ChallengeChainClient for SubxtChainClient {
             })?;
 
         Ok(block_hash.unwrap_or_default())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use provider_http::ProviderState;
-
-    /// The node stops at startup when the chain client and `ProviderState`
-    /// derive different accounts from one seed, so both parsers must agree on
-    /// every seed form an operator can put in a keyfile.
-    #[test]
-    fn chain_client_account_matches_provider_id() {
-        let mnemonic = sp_core::crypto::DEV_PHRASE;
-        let seeds = [
-            "//Alice".to_string(),
-            mnemonic.to_string(),
-            format!("{mnemonic}//Alice"),
-            format!("{mnemonic}///password"),
-            format!("0x{}", "11".repeat(32)),
-        ];
-        for seed in seeds {
-            let (_tx, chain_rx) = tokio::sync::watch::channel(None);
-            let client = SubxtChainClient::new(chain_rx, &seed).unwrap();
-            assert_eq!(
-                client.account().to_ss58check(),
-                ProviderState::provider_id_from_seed(&seed).unwrap(),
-                "seed {seed}"
-            );
-        }
     }
 }
