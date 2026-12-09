@@ -12,7 +12,7 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getSs58Prefix, isSameAddress, submitTx, type ChallengeResponse } from '@web3-storage/sdk'
+import { getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
 import {
   clientReady$,
   connectToChain,
@@ -589,28 +589,7 @@ export async function submitDeregisterProvider(
   await submit(tx, signer, 'Deregister provider', onProgress)
 }
 
-// ── Challenge proof fetching & response submission ──────────────────────────
-
-/**
- * Submit a `respond_to_challenge` extrinsic with the response that
- * `fetchChallengeProof` built.
- */
-export async function submitRespondToChallenge(
-  challengeId: { deadline: number; index: number },
-  response: ChallengeResponse,
-  signer: InjectedPolkadotAccount,
-  onProgress?: TxProgressCallback,
-): Promise<TxFinalizedPayload> {
-  const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing challenge response...' })
-
-  const tx = a.tx.StorageProvider.respond_to_challenge({
-    challenge_id: challengeId,
-    response,
-  })
-
-  return submit(tx, signer, 'Challenge response', onProgress)
-}
+// ── Challenge resolution ────────────────────────────────────────────────────
 
 /**
  * Build and submit a `resolve_expired_challenge` extrinsic. Permissionless; a

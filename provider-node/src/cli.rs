@@ -378,16 +378,10 @@ pub struct AuthParams {
     pub auth_cache_max_entries: u64,
 }
 
-/// Parameters for the challenge responder background service.
+/// Parameters for the challenge responder. It runs whenever `--keyfile` is
+/// set: an unanswered challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Enable the autonomous challenge responder. Without this flag, the
-    /// provider relies on an external orchestrator (e.g. the client SDK
-    /// driving challenges) to surface incoming challenges via HTTP proof
-    /// endpoints. With this flag, the provider polls chain state itself.
-    #[arg(long, env = "ENABLE_CHALLENGE_RESPONDER")]
-    pub enable_challenge_responder: bool,
-
     /// Seconds between safety-net `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
     /// stream; this scan only catches events lost to edge cases. 0 disables it.
@@ -463,7 +457,6 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
-        assert!(!cli.challenge_responder.enable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
     }
