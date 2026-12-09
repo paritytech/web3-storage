@@ -30,9 +30,10 @@ pub struct ServeConfig {
     /// Time a client has to send the headers of each request on a
     /// connection. Also closes an idle keep-alive connection.
     pub header_read_timeout: Duration,
-    /// Time after which a connection is closed, also in the middle of a
-    /// response. Frees the slot of a client that stops reading; clients
-    /// reconnect.
+    /// Time after which a connection stops taking requests: it finishes the
+    /// response in progress, then closes. A client that does not read that
+    /// response within [`CLOSE_GRACE`] loses it. Frees the slot of a client
+    /// that stops reading; clients reconnect.
     pub max_connection_lifetime: Duration,
     /// Reverse proxies. All their clients share the proxy's IP, so the proxy
     /// has to limit connections per client.
@@ -51,7 +52,19 @@ impl Default for ServeConfig {
     }
 }
 
-/// Open connections per client IP.
+/// Time a connection past its lifetime has to finish its response.
+pub const CLOSE_GRACE: Duration = Duration::from_secs(30);
+
+/// The address one client is counted under: an IPv4 address, or the /64 of
+/// an IPv6 address, because one IPv6 client usually holds a whole /64.
+pub(crate) fn client_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(ip) => IpAddr::V6((u128::from(ip) & !u128::from(u64::MAX)).into()),
+        ip => ip,
+    }
+}
+
+/// Open connections per client (see [`client_key`]).
 type PeerCounts = Arc<Mutex<HashMap<IpAddr, usize>>>;
 
 /// One open connection of `ip`; dropping it frees the slot.
@@ -93,6 +106,12 @@ impl Drop for PeerSlot {
 pub async fn serve(listener: TcpListener, app: Router, config: ServeConfig) -> ! {
     let connections = Arc::new(Semaphore::new(config.max_connections));
     let peers = PeerCounts::default();
+    let trusted_proxies: Vec<IpAddr> = config
+        .trusted_proxies
+        .iter()
+        .map(IpAddr::to_canonical)
+        .collect();
+    let mut warned_full = false;
     // HTTP/1 only: the header-read timeout does not apply to HTTP/2.
     let mut builder = Builder::new(TokioExecutor::new()).http1_only();
     builder
@@ -100,12 +119,15 @@ pub async fn serve(listener: TcpListener, app: Router, config: ServeConfig) -> !
         .timer(TokioTimer::new())
         .header_read_timeout(config.header_read_timeout);
     loop {
-        if connections.available_permits() == 0 {
+        // Warn once each time the limit is reached.
+        let full = connections.available_permits() == 0;
+        if full && !warned_full {
             tracing::warn!(
                 "{} connections open, the limit; new clients wait",
                 config.max_connections
             );
         }
+        warned_full = full;
         let permit = Arc::clone(&connections)
             .acquire_owned()
             .await
@@ -122,10 +144,10 @@ pub async fn serve(listener: TcpListener, app: Router, config: ServeConfig) -> !
             }
         };
         let ip = peer.ip().to_canonical();
-        let slot = if config.trusted_proxies.contains(&ip) {
+        let slot = if trusted_proxies.contains(&ip) {
             None
         } else {
-            match PeerSlot::take(&peers, ip, config.max_connections_per_ip) {
+            match PeerSlot::take(&peers, client_key(ip), config.max_connections_per_ip) {
                 Some(slot) => Some(slot),
                 // Over the limit: dropping the stream closes it.
                 None => continue,
@@ -137,12 +159,17 @@ pub async fn serve(listener: TcpListener, app: Router, config: ServeConfig) -> !
         tokio::spawn(async move {
             let _permit = permit;
             let _slot = slot;
+            let connection =
+                builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
+            tokio::pin!(connection);
             // An error means the client closed the connection or timed out.
-            let _ = tokio::time::timeout(
-                lifetime,
-                builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service)),
-            )
-            .await;
+            if tokio::time::timeout(lifetime, connection.as_mut())
+                .await
+                .is_err()
+            {
+                connection.as_mut().graceful_shutdown();
+                let _ = tokio::time::timeout(CLOSE_GRACE, connection).await;
+            }
         });
     }
 }
@@ -231,9 +258,15 @@ mod tests {
         assert!(!closed_within_a_second(&mut first).await);
         // The slot is free again once the first connection closes.
         drop(first);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let mut third = TcpStream::connect(addr).await.unwrap();
-        assert!(!closed_within_a_second(&mut third).await);
+        let mut accepted = false;
+        for _ in 0..20 {
+            let mut third = TcpStream::connect(addr).await.unwrap();
+            if !closed_within_a_second(&mut third).await {
+                accepted = true;
+                break;
+            }
+        }
+        assert!(accepted, "the slot was not freed");
     }
 
     #[tokio::test]

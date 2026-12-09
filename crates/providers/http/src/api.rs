@@ -95,7 +95,7 @@ pub fn create_router(
             NEGOTIATE_RATE_LIMIT_PER_SEC,
             NEGOTIATE_RATE_LIMIT_IDLE_TTL,
         )),
-        trusted_proxies: trusted_proxies.to_vec(),
+        trusted_proxies: trusted_proxies.iter().map(IpAddr::to_canonical).collect(),
     });
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
@@ -215,16 +215,9 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpAddr]) -> I
     peer
 }
 
-/// Rate-limit key of `ip`: the address for IPv4, the /64 prefix for IPv6,
-/// because one IPv6 client usually holds a whole /64.
+/// Rate-limit key of `ip`; see [`crate::server::client_key`].
 fn rate_limit_key(ip: IpAddr) -> String {
-    match ip {
-        IpAddr::V4(ip) => ip.to_string(),
-        IpAddr::V6(ip) => {
-            let [a, b, c, d, ..] = ip.segments();
-            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
-        }
-    }
+    crate::server::client_key(ip).to_string()
 }
 
 async fn rate_limit_by_ip_middleware(
