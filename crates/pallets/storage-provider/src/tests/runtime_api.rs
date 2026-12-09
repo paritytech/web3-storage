@@ -398,26 +398,13 @@ fn query_challenges_at_returns_data() {
         assert_eq!(c1.challenger, 5u64.encode());
         assert_eq!(c1.deadline, 101);
 
-        // Supersede the challenged root, then resolve sibling index 0.
-        Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
-            let bucket = maybe_bucket.as_mut().unwrap();
-            bucket.snapshot = Some(BucketSnapshot {
-                commitment: Commitment {
-                    mmr_root: H256::repeat_byte(0xCD),
-                    start_seq: 0,
-                    leaf_count: 10,
-                },
-                checkpoint_block: 1,
-                primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
-            });
-        });
-        assert_ok!(StorageProvider::respond_to_challenge(
-            RuntimeOrigin::signed(2),
+        // Resolve sibling index 0: its challenger cancels it.
+        assert_ok!(StorageProvider::cancel_challenge(
+            RuntimeOrigin::signed(3),
             ChallengeId {
                 deadline: 101,
                 index: 0,
             },
-            crate::ChallengeResponse::Superseded,
         ));
 
         // After removing sibling index 0, the survivor is still reported at its

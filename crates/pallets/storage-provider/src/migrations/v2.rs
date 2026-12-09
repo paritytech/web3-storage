@@ -1,17 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Migrates storage version 1, written by release v0.5.3-paseo (spec 5003),
-//! to version 2, which ends two-step provider deregistration.
+//! to version 2, which ends two-step provider deregistration and adds `kind`
+//! to [`Challenge`].
 //!
 //! - `ProviderInfo.deregister_at` is dropped. A provider that announced
 //!   deregistration keeps `accepting_primary` and `accepting_extensions` as
 //!   they are, so it does not accept agreements it has not agreed to again.
 //! - The `PendingChallenges` map moves into `ProviderInfo.pending_challenges`
 //!   and the map is cleared. `PendingChallengesByBucket` is unchanged.
+//! - Every open challenge gets a [`ChallengeKind`].
+//!
+//! Version 1 did not record which call created a challenge. It accepted the
+//! `Deleted` and `Superseded` responses from a provider with a primary
+//! agreement on the bucket and rejected both from any other provider. The
+//! migration keeps these rules for the open challenges: a challenge against a
+//! provider with a primary agreement on the bucket becomes
+//! [`ChallengeKind::Offchain`], and every other challenge becomes
+//! [`ChallengeKind::Replica`].
+//!
+//! A challenge that `challenge_checkpoint` created before the upgrade
+//! therefore still accepts `Superseded` until its deadline. The migration
+//! cannot tell it from an off-chain challenge. With the kind `Checkpoint` for
+//! both, a primary that pruned a superseded off-chain commitment could not
+//! answer a challenge on it.
 
 use crate::{
-    BalanceOf, BlockNumberFor, Config, Pallet, ProviderInfo, ProviderSettings, ProviderStats,
-    Providers, TicketOf,
+    BalanceOf, BlockNumberFor, Challenge, ChallengeKind, Challenges, Config, Pallet, ProviderInfo,
+    ProviderRole, ProviderSettings, ProviderStats, Providers, StorageAgreements, TicketOf,
 };
 #[cfg(feature = "try-runtime")]
 use alloc::vec::Vec;
@@ -19,6 +35,7 @@ use core::marker::PhantomData;
 use frame_support::{
     migrations::VersionedMigration, pallet_prelude::*, traits::UncheckedOnRuntimeUpgrade,
 };
+use storage_primitives::{BucketId, ChunkLocation, Commitment};
 
 /// The version 1 layouts, decoded from what spec 5003 stored.
 pub(crate) mod v1 {
@@ -34,6 +51,19 @@ pub(crate) mod v1 {
         pub stats: ProviderStats<T>,
         pub deregister_at: Option<BlockNumberFor<T>>,
         pub deposit: TicketOf<T>,
+    }
+
+    /// `Challenge` of storage version 1.
+    #[derive(Encode, Decode)]
+    pub struct Challenge<T: Config> {
+        pub bucket_id: BucketId,
+        pub provider: T::AccountId,
+        pub challenger: T::AccountId,
+        pub commitment: Commitment,
+        pub target: ChunkLocation,
+        pub deposit: BalanceOf<T>,
+        pub authorized: bool,
+        pub created_at: BlockNumberFor<T>,
     }
 
     #[frame_support::storage_alias]
@@ -76,11 +106,39 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         });
         let cleared = v1::PendingChallenges::<T>::clear(u32::MAX, None);
 
+        let mut challenges: u64 = 0;
+        Challenges::<T>::translate::<v1::Challenge<T>, _>(|_, _, old| {
+            challenges += 1;
+            let primary = StorageAgreements::<T>::get(old.bucket_id, &old.provider)
+                .is_some_and(|agreement| matches!(agreement.role, ProviderRole::Primary));
+            Some(Challenge {
+                bucket_id: old.bucket_id,
+                provider: old.provider,
+                challenger: old.challenger,
+                commitment: old.commitment,
+                kind: if primary {
+                    ChallengeKind::Offchain
+                } else {
+                    ChallengeKind::Replica
+                },
+                target: old.target,
+                deposit: old.deposit,
+                authorized: old.authorized,
+                created_at: old.created_at,
+            })
+        });
+
+        // Each provider costs two reads (the provider and its old
+        // `PendingChallenges` entry) and one write. Each challenge costs two
+        // reads (the challenge and its agreement) and one write.
         T::DbWeight::get().reads_writes(
             providers
                 .saturating_mul(2)
-                .saturating_add(u64::from(cleared.loops)),
-            providers.saturating_add(u64::from(cleared.unique)),
+                .saturating_add(u64::from(cleared.loops))
+                .saturating_add(challenges.saturating_mul(2)),
+            providers
+                .saturating_add(u64::from(cleared.unique))
+                .saturating_add(challenges),
         )
     }
 
@@ -96,12 +154,13 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 (who, count)
             })
             .collect();
-        Ok(pending.encode())
+        let challenges = Challenges::<T>::iter_keys().count() as u64;
+        Ok((pending, challenges).encode())
     }
 
     #[cfg(feature = "try-runtime")]
     fn post_upgrade(state: Vec<u8>) -> Result<(), sp_runtime::TryRuntimeError> {
-        let pending: Vec<(T::AccountId, u32)> =
+        let (pending, challenges): (Vec<(T::AccountId, u32)>, u64) =
             Decode::decode(&mut &state[..]).map_err(|_| "pre_upgrade state does not decode")?;
         ensure!(
             Providers::<T>::iter_keys().count() == Providers::<T>::iter_values().count(),
@@ -121,6 +180,10 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         ensure!(
             v1::PendingChallenges::<T>::iter_keys().next().is_none(),
             "the old PendingChallenges map is not empty"
+        );
+        ensure!(
+            Challenges::<T>::iter_values().count() as u64 == challenges,
+            "a Challenges entry does not decode"
         );
         Ok(())
     }

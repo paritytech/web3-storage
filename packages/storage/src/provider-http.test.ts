@@ -206,7 +206,7 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
 
   it("sends the commitment parameters", async () => {
     const fetchMock = stubFetch(() => ({
-      leaf: { leaf_version: LEAF_VERSION, data_root: toHex(new Uint8Array(32)), data_size: 1, total_size: 1 },
+      leaf: { leaf_version: LEAF_VERSION, data_root: toHex(new Uint8Array(32)), data_size: 1 },
       items: [],
     }));
     const mmrRoot = new Uint8Array(32).fill(7);
@@ -220,7 +220,7 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
   });
 
   it("rejects an /mmr_proof leaf without leaf_version", async () => {
-    stubFetch(() => ({ leaf: { data_root: toHex(new Uint8Array(32)), data_size: 1, total_size: 1 }, items: [] }));
+    stubFetch(() => ({ leaf: { data_root: toHex(new Uint8Array(32)), data_size: 1 }, items: [] }));
     const commitment = { mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 1n };
     await expect(getMmrProof(PROVIDER, BUCKET, commitment, 0)).rejects.toThrow(/no `leaf_version`/);
   });
@@ -446,7 +446,6 @@ describe("fetchChallengeProof", () => {
     leaf_version: LEAF_VERSION,
     data_root: toHex(new Uint8Array(32).fill(1)),
     data_size: 5,
-    total_size: 5,
   };
   const item = toHex(new Uint8Array(32).fill(2));
   /**
@@ -459,7 +458,6 @@ describe("fetchChallengeProof", () => {
         Uint8Array.of(l.leaf_version),
         hexToBytes(l.data_root),
         u64le(BigInt(l.data_size)),
-        u64le(BigInt(l.total_size)),
       ),
     );
     return {
@@ -492,7 +490,7 @@ describe("fetchChallengeProof", () => {
       value: {
         chunk_data: enc.encode("chunk"),
         mmr_proof: {
-          leaf: { ...leaf, data_size: 5n, total_size: 5n },
+          leaf: { ...leaf, data_size: 5n },
           items: [item],
         },
         chunk_proof: [item],
@@ -524,7 +522,7 @@ describe("fetchChallengeProof", () => {
       type: "ChunkOutOfRange",
       value: {
         mmr_proof: {
-          leaf: { ...leaf, data_size: 5n, total_size: 5n },
+          leaf: { ...leaf, data_size: 5n },
           items: [item],
         },
       },
@@ -533,7 +531,7 @@ describe("fetchChallengeProof", () => {
   });
 
   it("answers chunk index 0 of an empty leaf with ChunkOutOfRange", async () => {
-    const empty = { ...leaf, data_size: 0, total_size: 0 };
+    const empty = { ...leaf, data_size: 0 };
     getValue.mockResolvedValueOnce({
       bucket_id: 1n,
       target: { leaf_index: 0n, chunk_index: 0n },
@@ -544,7 +542,7 @@ describe("fetchChallengeProof", () => {
     expect(response).toEqual({
       type: "ChunkOutOfRange",
       value: {
-        mmr_proof: { leaf: { ...empty, data_size: 0n, total_size: 0n }, items: [item] },
+        mmr_proof: { leaf: { ...empty, data_size: 0n }, items: [item] },
       },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);

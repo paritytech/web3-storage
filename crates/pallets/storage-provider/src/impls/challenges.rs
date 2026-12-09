@@ -31,14 +31,6 @@ impl<T: Config> Pallet<T> {
         Ok((data_root, chunk_count))
     }
 
-    /// Whether the challenged provider has a primary agreement on the
-    /// bucket. `Deleted` and `Superseded` defend only primaries: a replica is
-    /// liable for exactly the root it confirmed.
-    pub(crate) fn responder_is_primary(challenge: &Challenge<T>) -> bool {
-        StorageAgreements::<T>::get(challenge.bucket_id, &challenge.provider)
-            .is_some_and(|agreement| matches!(agreement.role, ProviderRole::Primary))
-    }
-
     /// Open a challenge against `provider`'s signature on the bucket's current
     /// snapshot and return the new challenge's id. Shared by the
     /// `challenge_checkpoint` call and the precompile, which hands the id back
@@ -82,6 +74,7 @@ impl<T: Config> Pallet<T> {
             provider,
             &agreement.role,
             snapshot.commitment,
+            ChallengeKind::Checkpoint,
             target,
         )
     }
@@ -89,6 +82,7 @@ impl<T: Config> Pallet<T> {
     /// Common entry for the three `challenge_*` extrinsics: validates
     /// the target, reserves the challenger's deposit, and stores the challenge
     /// under a stable `(deadline, index)` id.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn create_challenge(
         challenger: T::AccountId,
         bucket_id: BucketId,
@@ -96,6 +90,7 @@ impl<T: Config> Pallet<T> {
         provider: T::AccountId,
         provider_role: &ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
         commitment: Commitment,
+        kind: ChallengeKind,
         target: ChunkLocation,
     ) -> Result<ChallengeId<BlockNumberFor<T>>, DispatchError> {
         ensure!(challenger != provider, Error::<T>::SelfChallenge);
@@ -141,6 +136,7 @@ impl<T: Config> Pallet<T> {
             provider: provider.clone(),
             challenger: challenger.clone(),
             commitment,
+            kind,
             target,
             deposit,
             authorized,
