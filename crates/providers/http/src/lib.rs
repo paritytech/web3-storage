@@ -337,6 +337,52 @@ mod tests {
         assert!(matches!(result, Err(crate::error::Error::StorageBusy)));
     }
 
+    /// A client that disconnects drops the caller, but the storage call keeps
+    /// its blocking thread until it returns. The permit must stay with the
+    /// call, or disconnecting clients could start more calls than the limit.
+    #[tokio::test]
+    async fn a_storage_call_keeps_its_permit_after_the_caller_is_dropped() {
+        let (deps, _dir) = test_deps();
+        let state = Arc::new(ProviderState::with_provider_id(
+            deps,
+            "provider".to_string(),
+        ));
+        let (start_sender, start_receiver) = tokio::sync::oneshot::channel();
+        let (finish_sender, finish_receiver) = std::sync::mpsc::channel::<()>();
+        let caller = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move {
+                state
+                    .blocking_storage(move |_| {
+                        start_sender.send(()).unwrap();
+                        finish_receiver.recv().unwrap();
+                    })
+                    .await
+            }
+        });
+        start_receiver.await.unwrap();
+
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert_eq!(
+            state.blocking_permits.available_permits(),
+            MAX_BLOCKING_STORAGE_CALLS - 1
+        );
+
+        finish_sender.send(()).unwrap();
+        let every_permit = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            state
+                .blocking_permits
+                .acquire_many(MAX_BLOCKING_STORAGE_CALLS as u32),
+        )
+        .await;
+        assert!(
+            every_permit.is_ok(),
+            "the finished call did not return its permit"
+        );
+    }
+
     /// The getters return what the constructor stored.
     #[test]
     fn getters_return_the_constructed_parts() {
