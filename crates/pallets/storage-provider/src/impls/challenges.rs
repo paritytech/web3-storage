@@ -166,8 +166,8 @@ impl<T: Config> Pallet<T> {
         // exactly once per resolution (defended in `respond_to_challenge`,
         // withdrawn in `cancel_challenge`, or timed out in
         // `resolve_expired_challenge`). The per-provider count gates
-        // `deregister_provider`; the per-bucket count gates agreement teardown.
-        // Both stop a provider from escaping a live challenge.
+        // `deregister_provider`, which keeps the stake locked; the per-bucket
+        // count gates `delete_bucket`, because a response reads the bucket.
         Providers::<T>::mutate(&provider, |maybe_provider| {
             if let Some(info) = maybe_provider {
                 info.pending_challenges = info.pending_challenges.saturating_add(1);

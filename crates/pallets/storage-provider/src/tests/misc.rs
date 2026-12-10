@@ -454,13 +454,13 @@ fn end_agreement_emits_event() {
     });
 }
 
-/// Answering a challenge reads the responder's agreement, so `remove_slashed`
-/// keeps the agreement while a challenge on it is open.
+/// An open challenge does not block `remove_slashed`. A slashed provider
+/// cannot keep its agreement, and later claim the escrow, by keeping a
+/// challenge from a second account open.
 #[test]
-fn remove_slashed_waits_for_open_challenge() {
+fn remove_slashed_succeeds_with_an_open_challenge() {
     new_test_ext().execute_with(|| {
-        frame_system::Pallet::<Test>::set_block_number(1);
-        let bucket_id = super::challenge::setup_with_snapshot(2, 1);
+        let bucket_id = super::challenge::setup_priced_with_snapshot();
         assert_ok!(StorageProvider::challenge_checkpoint(
             RuntimeOrigin::signed(3),
             bucket_id,
@@ -471,14 +471,26 @@ fn remove_slashed_waits_for_open_challenge() {
             },
         ));
         super::slash_provider_stake(2);
+        let owner_free = Balances::free_balance(1);
+        let owner_deposits = super::held(HoldReason::StorageDeposit, 1);
+        assert_eq!(super::held(HoldReason::AgreementPayment, 1), 1_000);
 
-        assert_noop!(
-            StorageProvider::remove_slashed(RuntimeOrigin::signed(3), bucket_id, 2),
-            Error::<Test>::AgreementHasPendingChallenge
+        assert_ok!(StorageProvider::remove_slashed(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2
+        ));
+        assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
+        assert_eq!(super::held(HoldReason::AgreementPayment, 1), 0);
+        // The owner receives the escrow and the agreement's storage deposit.
+        let released_deposit = owner_deposits - super::held(HoldReason::StorageDeposit, 1);
+        assert_eq!(
+            Balances::free_balance(1),
+            owner_free + 1_000 + released_deposit
         );
-        assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_some());
 
-        // Once the challenge is resolved, the cleanup goes through.
+        // The challenge is still open and resolves without the agreement.
+        assert_eq!(super::pending_challenges(2), 1);
         run_to_block(102);
         assert_ok!(StorageProvider::resolve_expired_challenge(
             RuntimeOrigin::signed(3),
@@ -487,12 +499,8 @@ fn remove_slashed_waits_for_open_challenge() {
                 index: 0,
             },
         ));
-        assert_ok!(StorageProvider::remove_slashed(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2
-        ));
-        assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
+        assert_eq!(super::pending_challenges(2), 0);
+        assert_eq!(super::held(HoldReason::ChallengeDeposit, 3), 0);
     });
 }
 

@@ -316,11 +316,9 @@ pub mod pallet {
 
     /// Number of unresolved challenges outstanding against a specific
     /// `(bucket, provider)` pair. Maintained in lockstep with
-    /// `ProviderInfo.pending_challenges` and gates that bucket's agreement teardown
-    /// (`end_agreement`, `claim_expired_agreement`, `remove_slashed`) and
-    /// bucket removal (`delete_bucket`). An entry exists only while the count
-    /// is positive, so a bucket with no entry under its prefix has no open
-    /// challenge.
+    /// `ProviderInfo.pending_challenges`. `delete_bucket` fails while the
+    /// bucket has an entry. An entry exists only while the count is positive,
+    /// so a bucket with no entry under its prefix has no open challenge.
     #[pallet::storage]
     pub type PendingChallengesByBucket<T: Config> = StorageDoubleMap<
         _,
@@ -900,10 +898,6 @@ pub mod pallet {
         /// cannot deregister — they are still slashable. Resolve them with
         /// `resolve_expired_challenge` once their deadline passes.
         ProviderHasPendingChallenges,
-        /// An agreement with an unresolved challenge against this
-        /// `(bucket, provider)` cannot be torn down until the challenge
-        /// resolves (defended or timed out).
-        AgreementHasPendingChallenge,
         /// `MaxChallengesPerDeadline` challenges have already been allocated
         /// for the deadline this challenge would land on.
         TooManyChallengesThisBlock,
@@ -1433,9 +1427,8 @@ pub mod pallet {
         /// to its depositor, and removes the provider from the bucket. The
         /// provider's own deposit is on its provider record and is released
         /// by `deregister_provider`; slashing takes the stake only.
-        /// Fails with `AgreementHasPendingChallenge` while a challenge against
-        /// this provider on this bucket is open: the agreement remains until
-        /// every challenge on it resolves.
+        /// A challenge that is still open against the provider on this bucket
+        /// does not block the call and stays open.
         #[pallet::call_index(15)]
         #[pallet::weight(T::WeightInfo::remove_slashed())]
         pub fn remove_slashed(
@@ -1451,14 +1444,6 @@ pub mod pallet {
             ensure!(
                 provider_info.stake.is_zero(),
                 Error::<T>::ProviderNotSlashed
-            );
-
-            // Answering a challenge reads the agreement (the responder's role
-            // decides which defenses it may use), so the agreement remains
-            // until every challenge on it resolves.
-            ensure!(
-                PendingChallengesByBucket::<T>::get(bucket_id, &provider) == 0,
-                Error::<T>::AgreementHasPendingChallenge
             );
 
             let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
@@ -1537,8 +1522,9 @@ pub mod pallet {
         ///   `SettlementWindowPassed` and the provider calls
         ///   `claim_expired_agreement`.
         ///
-        /// Fails with `AgreementHasPendingChallenge` while a challenge against
-        /// the agreement is pending.
+        /// An open challenge against the provider does not block settlement.
+        /// The challenge stays open and keeps the provider's stake locked
+        /// until it is resolved.
         #[pallet::call_index(25)]
         #[pallet::weight(match action {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
@@ -1554,14 +1540,6 @@ pub mod pallet {
 
             let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
-
-            // Block teardown while a challenge is pending against this
-            // `(bucket, provider)` — settling/paying out the agreement now
-            // would let the provider escape a live slashable challenge.
-            ensure!(
-                PendingChallengesByBucket::<T>::get(bucket_id, &provider) == 0,
-                Error::<T>::AgreementHasPendingChallenge
-            );
 
             let anchor_block = Self::current_anchor_block();
 
@@ -1600,7 +1578,8 @@ pub mod pallet {
 
         /// Provider only. Collect the escrow of an expired agreement once the
         /// owner's `SettlementTimeout` window has passed without settlement.
-        /// Blocked while a challenge against the agreement is pending.
+        /// An open challenge against the provider does not block the claim;
+        /// it keeps the provider's stake locked until it is resolved.
         #[pallet::call_index(26)]
         #[pallet::weight(T::WeightInfo::claim_expired_agreement())]
         pub fn claim_expired_agreement(
@@ -1611,14 +1590,6 @@ pub mod pallet {
 
             let agreement = StorageAgreements::<T>::get(bucket_id, &who)
                 .ok_or(Error::<T>::AgreementNotFound)?;
-
-            // Block payout while a challenge is pending against this provider
-            // for this bucket — the provider must not claim and exit while
-            // still slashable.
-            ensure!(
-                PendingChallengesByBucket::<T>::get(bucket_id, &who) == 0,
-                Error::<T>::AgreementHasPendingChallenge
-            );
 
             let anchor_block = Self::current_anchor_block();
 
@@ -2530,9 +2501,8 @@ pub mod pallet {
         ///
         /// Anyone may call this; it is free on success. Slashes the provider's
         /// whole stake to the Treasury, refunds the challenger's deposit and
-        /// clears the pending-challenge counters that block the provider's
-        /// exits. A provider may call it against itself to unblock
-        /// `deregister_provider`.
+        /// decrements the pending-challenge counters. A provider may call it
+        /// against itself to unblock `deregister_provider`.
         ///
         /// Errors: `ChallengeNotExpired` while the provider may still respond
         /// (`anchor <= deadline`); `ChallengeNotFound` once resolved.
