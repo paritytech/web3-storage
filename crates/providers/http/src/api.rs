@@ -78,6 +78,34 @@ async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode>
         .await)
 }
 
+/// Every route except `/negotiate`. [`create_router`] reads the request body
+/// of each one through [`read_body`]. Add new routes to this list.
+fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
+    Router::new()
+        // Health and info
+        .route("/health", get(health))
+        .route("/info", get(info))
+        // Node operations
+        .route("/node", get(get_node).put(upload_node))
+        .route("/exists", post(check_exists))
+        // Commit and read
+        .route("/commit", post(commit))
+        .route("/read", get(read_chunks))
+        // Commitment and proofs
+        .route("/commitment", get(get_commitment))
+        .route("/checkpoint-signature", get(get_checkpoint_signature))
+        .route("/mmr_proof", get(get_mmr_proof))
+        .route("/chunk_proof", get(get_chunk_proof))
+        // Bucket operations
+        .route("/delete", post(delete_data))
+        // Replica sync
+        .route("/mmr_peaks", get(get_mmr_peaks))
+        .route("/fetch_nodes", post(fetch_nodes))
+        // Replica sync status
+        .route("/replica/historical_roots", get(get_historical_roots))
+        .route("/replica/sync_status", get(get_replica_sync_status))
+}
+
 /// Create the API router with all endpoints.
 ///
 /// `cors_allowed_origins` lists the browser origins allowed via CORS. `None`
@@ -120,30 +148,7 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         _ => CorsLayer::permissive(),
     };
 
-    Router::new()
-        // Health and info
-        .route("/health", get(health))
-        .route("/info", get(info))
-        // Node operations
-        .route("/node", get(get_node).put(upload_node))
-        .route("/exists", post(check_exists))
-        // Commit and read
-        .route("/commit", post(commit))
-        .route("/read", get(read_chunks))
-        // Commitment and proofs
-        .route("/commitment", get(get_commitment))
-        .route("/checkpoint-signature", get(get_checkpoint_signature))
-        .route("/mmr_proof", get(get_mmr_proof))
-        .route("/chunk_proof", get(get_chunk_proof))
-        // Bucket operations
-        .route("/delete", post(delete_data))
-        // Replica sync
-        .route("/mmr_peaks", get(get_mmr_peaks))
-        .route("/fetch_nodes", post(fetch_nodes))
-        // Replica sync status
-        .route("/replica/historical_roots", get(get_historical_roots))
-        .route("/replica/sync_status", get(get_replica_sync_status))
-        // Applies only to the routes above: add new routes above this line.
+    routes_without_rate_limit()
         .layer(from_fn(read_body))
         // Off-chain term negotiation: signed AgreementTerms the caller redeems
         // on-chain (create_bucket_with_primary / add_primary_provider /
