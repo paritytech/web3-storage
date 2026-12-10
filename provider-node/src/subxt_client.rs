@@ -15,7 +15,7 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, claimable_buckets, detected_challenge,
+    bind_addr_to_multiaddr, bucket_snapshot, claim_batch, claimable_buckets, detected_challenge,
     detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
     subxt_keypair, to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature,
     AgreementFromRuntimeApi, SignerSetupError,
@@ -32,10 +32,6 @@ use storage_subxt::api::runtime_types::bounded_collections::bounded_vec::Bounded
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
     Bucket as OnChainBucket, ChallengeId as RuntimeChallengeId,
     ChallengeResponse as RuntimeChallengeResponse, ProviderRole,
-};
-use storage_subxt::api::runtime_types::{
-    pallet_storage_provider::pallet::Call as StorageProviderCall,
-    storage_paseo_runtime::RuntimeCall,
 };
 use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSuccessError};
 
@@ -329,15 +325,8 @@ impl SubxtChainClient {
         }
 
         for batch in claims.chunks(MAX_CLAIMS_PER_BATCH) {
-            let calls = batch
-                .iter()
-                .map(|&bucket_id| {
-                    RuntimeCall::StorageProvider(StorageProviderCall::claim_expired_agreement {
-                        bucket_id,
-                    })
-                })
-                .collect();
-            let tx = storage_subxt::api::tx().utility().force_batch(calls);
+            let tx = claim_batch(&at, batch)
+                .map_err(|e| ChainClientError::tx_submit("claim_expired_agreement batch", e))?;
             // A failed batch does not stop the later ones; the next pass
             // retries it.
             match self
