@@ -251,6 +251,39 @@ mod tests {
         )
     }
 
+    const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nhost: localhost\r\n\r\n";
+
+    /// Whether `stream` receives a 200 response within `wait`.
+    async fn responds_within(stream: &mut TcpStream, wait: Duration) -> bool {
+        let mut status_line = [0u8; 12];
+        let read = tokio::time::timeout(wait, stream.read_exact(&mut status_line)).await;
+        matches!(read, Ok(Ok(_))) && &status_line == b"HTTP/1.1 200"
+    }
+
+    /// The limit bounds the file descriptors the server takes from the
+    /// process: a connection over it waits in the kernel queue, where it has
+    /// no descriptor, until another connection closes.
+    #[tokio::test]
+    async fn a_connection_over_the_global_limit_waits_for_a_free_slot() {
+        let config = ServeConfig {
+            max_connections: 1,
+            ..ServeConfig::default()
+        };
+        let app = Router::new().route("/", get(|| async {}));
+        let addr = start(app, config).await;
+
+        let mut first = TcpStream::connect(addr).await.unwrap();
+        first.write_all(REQUEST).await.unwrap();
+        assert!(responds_within(&mut first, Duration::from_secs(5)).await);
+
+        let mut second = TcpStream::connect(addr).await.unwrap();
+        second.write_all(REQUEST).await.unwrap();
+        assert!(!responds_within(&mut second, Duration::from_millis(300)).await);
+
+        drop(first);
+        assert!(responds_within(&mut second, Duration::from_secs(5)).await);
+    }
+
     #[tokio::test]
     async fn handlers_see_the_peer_address() {
         let app = Router::new().route(
