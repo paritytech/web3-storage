@@ -16,7 +16,7 @@ use reqwest::Client;
 use serde_json::Value;
 use sp_core::{sr25519, Pair};
 use sp_runtime::{AccountId32, MultiSignature};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use storage_primitives::{BucketTarget, ReplicaTerms};
 use tokio::net::TcpListener;
@@ -47,6 +47,12 @@ impl TestServer {
     /// `//Alice`-signed server whose state advertises `info` on-chain, i.e.
     /// every `/negotiate` prerequisite satisfied.
     async fn ready(info: ProviderInfo) -> Self {
+        Self::ready_trusting(info, Vec::new()).await
+    }
+
+    /// [`Self::ready`], with `trusted_proxies` as the server's reverse
+    /// proxies.
+    async fn ready_trusting(info: ProviderInfo, trusted_proxies: Vec<IpAddr>) -> Self {
         let (deps, dir) = test_deps();
         let state = ProviderState::with_seed(deps, PROVIDER_SEED).expect("//Alice is a valid SURI");
         // Simulate what the coordinator does once registration lands: publish
@@ -60,10 +66,18 @@ impl TestServer {
             request_timeout: 200,
         });
         *state.chain_state().provider_info.write() = Some(info);
-        Self::serve(Arc::new(state), dir).await
+        Self::serve_trusting(Arc::new(state), dir, trusted_proxies).await
     }
 
     async fn serve(state: Arc<ProviderState>, dir: tempfile::TempDir) -> Self {
+        Self::serve_trusting(state, dir, Vec::new()).await
+    }
+
+    async fn serve_trusting(
+        state: Arc<ProviderState>,
+        dir: tempfile::TempDir,
+        trusted_proxies: Vec<IpAddr>,
+    ) -> Self {
         let app = create_router(state, None);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -73,6 +87,7 @@ impl TestServer {
             // The burst test opens 40 connections from loopback at once.
             provider_http::server::ServeConfig {
                 max_connections_per_ip: 64,
+                trusted_proxies,
                 ..Default::default()
             },
         ));
@@ -560,4 +575,48 @@ async fn negotiate_rate_limited_after_burst() {
         limited > 0,
         "expected the per-IP rate limiter to reject part of a 40-request burst"
     );
+}
+
+/// Statuses of `count` concurrent `/negotiate` requests. Request `index`
+/// sends `forwarded_for(index)` as its `X-Forwarded-For`.
+async fn negotiate_burst(
+    server: &TestServer,
+    count: usize,
+    forwarded_for: impl Fn(usize) -> String,
+) -> Vec<StatusCode> {
+    let requests = (0..count).map(|index| {
+        let request = server
+            .client
+            .post(server.url("/negotiate"))
+            .header("x-forwarded-for", forwarded_for(index))
+            .json(&primary_request());
+        async move { request.send().await.unwrap().status() }
+    });
+    futures::future::join_all(requests).await
+}
+
+/// Behind a reverse proxy every request comes from the proxy's address. A
+/// client that uses up its own bucket must not use up the bucket of the
+/// proxy's other clients.
+#[tokio::test]
+async fn negotiate_rate_limits_each_client_of_a_trusted_proxy() {
+    let loopback = IpAddr::from([127, 0, 0, 1]);
+    let server = TestServer::ready_trusting(provider_info(), vec![loopback]).await;
+
+    let one_client = negotiate_burst(&server, 40, |_| "1.1.1.1".to_string()).await;
+    assert!(one_client.contains(&StatusCode::TOO_MANY_REQUESTS));
+
+    let other_clients = negotiate_burst(&server, 10, |index| format!("2.2.2.{index}")).await;
+    assert_eq!(other_clients, vec![StatusCode::OK; 10]);
+}
+
+/// A client that connects to the node directly chooses its own
+/// `X-Forwarded-For`. It must not get a new bucket for each header value.
+#[tokio::test]
+async fn negotiate_ignores_forwarded_for_from_an_untrusted_peer() {
+    let server = TestServer::ready(provider_info()).await;
+
+    let statuses = negotiate_burst(&server, 40, |index| format!("1.1.1.{index}")).await;
+
+    assert!(statuses.contains(&StatusCode::TOO_MANY_REQUESTS));
 }
