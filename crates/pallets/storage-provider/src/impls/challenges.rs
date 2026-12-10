@@ -212,9 +212,7 @@ impl<T: Config> Pallet<T> {
             provider_info.stats.challenges_failed =
                 provider_info.stats.challenges_failed.saturating_add(1);
             // BestEffort slash: record what actually moved, so a residual hold
-            // can never go unaccounted. An under-slash (ruled out by
-            // `try_state`) would keep `remove_slashed` gated on purpose —
-            // bookkeeping honesty over guaranteed cleanup.
+            // can never go unaccounted.
             provider_info.stake = provider_info.stake.saturating_sub(actually_slashed);
             actually_slashed
         });

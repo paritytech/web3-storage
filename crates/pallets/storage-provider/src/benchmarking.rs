@@ -509,23 +509,6 @@ mod benchmarks {
         remove_member(RawOrigin::Signed(admin), bucket_id, member);
     }
 
-    #[benchmark]
-    fn remove_slashed() {
-        let admin = funded_account::<T>("admin", 0);
-        let provider = create_provider::<T>(0);
-        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
-
-        // Simulate slashing: set provider stake to zero
-        Providers::<T>::mutate(&provider, |maybe_provider| {
-            if let Some(p) = maybe_provider {
-                p.stake = 0u32.into();
-            }
-        });
-
-        #[extrinsic_call]
-        remove_slashed(RawOrigin::Signed(admin), bucket_id, provider);
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
     // Agreement Management
     // ─────────────────────────────────────────────────────────────────────────

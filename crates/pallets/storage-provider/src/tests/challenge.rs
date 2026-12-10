@@ -1039,11 +1039,10 @@ fn respond_to_challenge_superseded_emits_defended_event() {
 // bitfield must be re-indexed to match — otherwise `primary_signers[i]` is
 // the wrong bit for every surviving provider after the removed one.
 //
-// Both removal paths (`finalize_agreement` via admin early-termination, and
-// `remove_slashed`) build a bucket with primaries [A, B, C] = [2, 3, 4] where
-// only A and C signed (bits {0, 2}). After A is removed the ordering becomes
-// [B, C] and the bitfield must report B (now index 0) as not-signed and C (now
-// index 1) as signed.
+// The test builds a bucket with primaries [A, B, C] = [2, 3, 4] where only A
+// and C signed (bits {0, 2}). After A is removed the ordering becomes [B, C]
+// and the bitfield must report B (now index 0) as not-signed and C (now index
+// 1) as signed.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Build a bucket whose primaries are [2, 3, 4] with a snapshot in which 2 and
@@ -1131,25 +1130,6 @@ fn finalize_agreement_reindexes_snapshot_bitfield() {
             bucket_id,
             2,
             EndAction::Pay,
-        ));
-
-        assert_reindexed_after_removing_lead(bucket_id);
-    });
-}
-
-#[test]
-fn remove_slashed_reindexes_snapshot_bitfield() {
-    new_test_ext().execute_with(|| {
-        frame_system::Pallet::<Test>::set_block_number(1);
-        let bucket_id = setup_three_primaries_snapshot();
-
-        // Slash provider 2's entire held stake to zero, then remove it.
-        super::slash_provider_stake(2);
-
-        assert_ok!(StorageProvider::remove_slashed(
-            RuntimeOrigin::signed(5),
-            bucket_id,
-            2
         ));
 
         assert_reindexed_after_removing_lead(bucket_id);

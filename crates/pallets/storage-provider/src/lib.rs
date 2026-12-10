@@ -73,7 +73,7 @@ pub mod pallet {
     pub use frame_system::pallet_prelude::BlockNumberFor as SystemBlockNumberFor;
     use frame_system::pallet_prelude::*;
     use sp_core::H256;
-    use sp_runtime::traits::{CheckedAdd, Saturating, Zero};
+    use sp_runtime::traits::{CheckedAdd, Saturating};
     use sp_runtime::Percent;
     #[cfg(feature = "try-runtime")]
     use sp_runtime::TryRuntimeError;
@@ -531,16 +531,6 @@ pub mod pallet {
             /// Why it left.
             reason: RemovalReason,
         },
-        /// A slashed provider was cleaned out of a bucket and the owner's
-        /// escrow released.
-        SlashedProviderRemoved {
-            /// The bucket.
-            bucket_id: BucketId,
-            /// The slashed provider.
-            provider: T::AccountId,
-            /// Locked payment plus, for a replica, the unspent sync balance.
-            payment_returned_to_owner: BalanceOf<T>,
-        },
 
         // Replica events
         /// A replica confirmed it holds the bucket's data at `mmr_root` and
@@ -736,9 +726,6 @@ pub mod pallet {
         ProviderNotAcceptingReplicas,
         /// The provider is not accepting agreement extensions.
         ProviderNotAcceptingExtensions,
-        /// `remove_slashed` only applies to a provider whose stake was slashed
-        /// to zero.
-        ProviderNotSlashed,
         /// Cannot set max_capacity below current committed_bytes.
         CapacityBelowCommitted,
         /// A new agreement or a top-up would raise the provider's
@@ -1403,71 +1390,6 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
             Self::remove_member_internal(&who, bucket_id, member)
-        }
-
-        /// Remove a slashed provider from a bucket (permissionless).
-        ///
-        /// Anyone can call this to clean up slashed providers.
-        /// The provider must have zero stake (indicating they were slashed).
-        /// Returns the escrow to the agreement owner and the storage deposit
-        /// to its depositor, and removes the provider from the bucket. The
-        /// provider's own deposit is on its provider record and is released
-        /// by `deregister_provider`; slashing takes the stake only.
-        /// A challenge that is still open against the provider on this bucket
-        /// does not block the call and stays open.
-        #[pallet::call_index(15)]
-        #[pallet::weight(T::WeightInfo::remove_slashed())]
-        pub fn remove_slashed(
-            origin: OriginFor<T>,
-            bucket_id: BucketId,
-            provider: T::AccountId,
-        ) -> DispatchResult {
-            let _who = ensure_signed(origin)?;
-
-            // Verify provider is slashed (zero stake)
-            let provider_info =
-                Providers::<T>::get(&provider).ok_or(Error::<T>::ProviderNotFound)?;
-            ensure!(
-                provider_info.stake.is_zero(),
-                Error::<T>::ProviderNotSlashed
-            );
-
-            let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
-                .ok_or(Error::<T>::AgreementNotFound)?;
-
-            // The provider failed their duty, so the whole escrow returns to
-            // the owner.
-            let returned = agreement.escrow();
-            Self::release_payment(&agreement.owner, returned)?;
-
-            // Update provider committed_bytes
-            Providers::<T>::mutate(&provider, |maybe_provider| {
-                if let Some(info) = maybe_provider {
-                    Self::subtract_committed_bytes(info, agreement.max_bytes);
-                }
-            });
-
-            // Remove from bucket's primary providers if primary
-            // TODO(no-primary-provider-left)
-            if matches!(agreement.role, ProviderRole::Primary) {
-                Self::remove_primary_from_bucket(bucket_id, &provider);
-
-                Self::deposit_event(Event::PrimaryProviderRemoved {
-                    bucket_id,
-                    provider: provider.clone(),
-                    reason: RemovalReason::Slashed,
-                });
-            }
-
-            Self::remove_agreement(bucket_id, &provider, agreement)?;
-
-            Self::deposit_event(Event::SlashedProviderRemoved {
-                bucket_id,
-                provider,
-                payment_returned_to_owner: returned,
-            });
-
-            Ok(())
         }
 
         // ─────────────────────────────────────────────────────────────────────

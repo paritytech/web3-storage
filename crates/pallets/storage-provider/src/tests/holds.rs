@@ -304,33 +304,6 @@ fn claiming_a_replica_agreement_pays_the_fee_and_releases_the_sync_balance() {
 }
 
 #[test]
-fn remove_slashed_releases_the_replica_escrow_and_sync_balance() {
-    new_test_ext().execute_with(|| {
-        let (bucket_id, fee) = setup_replica_escrow();
-        let owner_free = Balances::free_balance(1);
-        let owner_deposits = held(HoldReason::StorageDeposit, 1);
-        slash_provider_stake(2);
-
-        assert_ok!(StorageProvider::remove_slashed(
-            RuntimeOrigin::signed(5),
-            bucket_id,
-            2,
-        ));
-
-        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
-        // The provider failed their duty: fee, sync balance and the
-        // agreement's storage deposit all return.
-        let released_deposit = owner_deposits - held(HoldReason::StorageDeposit, 1);
-        assert_eq!(released_deposit, 10);
-        assert_eq!(
-            Balances::free_balance(1),
-            owner_free + fee + 100 + released_deposit
-        );
-        assert_ok!(StorageProvider::do_try_state());
-    });
-}
-
-#[test]
 fn extend_after_top_up_keeps_other_agreements_escrow() {
     new_test_ext().execute_with(|| {
         // Owner 1's two escrows share one AgreementPayment hold.

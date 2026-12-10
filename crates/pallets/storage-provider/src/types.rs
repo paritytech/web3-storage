@@ -337,8 +337,6 @@ pub struct ChallengeId<BlockNumber> {
     Debug,
 )]
 pub enum RemovalReason {
-    /// A failed challenge slashed the provider.
-    Slashed,
     /// The bucket admin ended the agreement early.
     AdminTerminated,
     /// The agreement reached `expires_at`.
@@ -352,13 +350,13 @@ pub enum RemovalReason {
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProviderRole<Balance, BlockNumber> {
     /// Receives data directly from writers. Only a bucket admin can add a
-    /// primary provider. Before `expires_at`, only a bucket admin or
-    /// `remove_slashed` can end its agreement.
+    /// primary provider. Before `expires_at`, only a bucket admin can end
+    /// its agreement.
     Primary,
     /// Syncs data from other providers. Anyone can add a replica. Replicas
-    /// do not count toward `min_providers`. Before `expires_at`, only
-    /// `remove_slashed` can end a replica agreement. The pallet pays `sync_price`
-    /// from `sync_balance` for each confirmed sync.
+    /// do not count toward `min_providers`. No call ends a replica agreement
+    /// before `expires_at`. The pallet pays `sync_price` from `sync_balance`
+    /// for each confirmed sync.
     Replica {
         /// Balance for per-sync payments, reduced on each confirmed sync.
         sync_balance: Balance,
