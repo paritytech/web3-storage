@@ -795,6 +795,24 @@ This design has several important properties:
 - **Natural cooling off**: An angry client without liquid funds can't burn impulsively—they're forced to pay, which may
   be the right outcome anyway
 
+**After a slash**
+
+A slash does not end the provider's agreements, and the owner decides on payment as usual: pay or burn. The design
+rejects two alternatives:
+
+- Ending the agreement on a slash (the removed `remove_slashed`): a provider that lost some data may still serve
+  the rest. Ending the agreement takes that service from the owner. It also removes an incentive: while the agreement
+  continues, the slashed provider serves as well as it can, because the owner can still burn the payment on top of the
+  slash. After a slash of its whole stake, the payment is the only thing the provider still has to lose.
+- Returning the remaining payment to the owner on a slash: the slash is the deterrent against losing data. An owner
+  that needs a stronger deterrent picks a provider with more stake. A provider that cannot serve the rest can refund
+  (see "Refund" in "Storage Agreements").
+
+Possible extension: a burn after the provider failed a challenge on the same agreement costs no premium. The premium
+protects providers against spite burns and blackmail, and the failed challenge already gives the owner a reason to burn.
+Cost: a burn then costs the owner the same as paying, so a slashed provider may expect a burn whatever it does and has less
+reason to keep serving.
+
 ### Freeloading Prevention
 
 What stops a provider from storing nothing and fetching from other providers when challenged?
