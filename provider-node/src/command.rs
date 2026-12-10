@@ -352,8 +352,13 @@ fn start_challenge_responder(
 ) -> Option<ChallengeResponderHandle> {
     let chain_client = chain_client?;
 
+    let params = &cli.challenge_responder;
     let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_secs(cli.challenge_responder.challenge_poll_interval),
+        poll_interval: Duration::from_secs(params.challenge_poll_interval),
+        read_timeout: Duration::from_secs(params.challenge_read_timeout),
+        scan_timeout: Duration::from_secs(params.challenge_scan_timeout),
+        proof_timeout: Duration::from_secs(params.challenge_proof_timeout),
+        retry_interval: Duration::from_secs(params.challenge_retry_interval),
         ..ChallengeResponderConfig::new(chain_client.account())
     };
 

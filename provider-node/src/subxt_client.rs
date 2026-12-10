@@ -21,7 +21,8 @@ use crate::runtime_conversions::{
     AgreementFromRuntimeApi, SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
-use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
+use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
+use provider_types::ChainClientError;
 use sp_core::crypto::Ss58Codec;
 use sp_core::H256;
 use std::str::FromStr;
@@ -781,12 +782,22 @@ impl ChallengeChainClient for SubxtChainClient {
         let inclusion = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await
-            .map_err(|e| ChallengeError::Chain {
-                reason: e.to_string(),
-            })?;
+            .map_err(response_submission_error)?;
 
         Ok(inclusion
             .map(|inclusion| inclusion.block_hash)
             .unwrap_or_default())
+    }
+}
+
+/// Map a [`ChainClientError`] to a [`ChallengeError`].
+fn response_submission_error(e: ChainClientError) -> ChallengeError {
+    match e {
+        ChainClientError::TxRejected { .. } => ChallengeError::Rejected {
+            reason: e.to_string(),
+        },
+        e => ChallengeError::Chain {
+            reason: e.to_string(),
+        },
     }
 }

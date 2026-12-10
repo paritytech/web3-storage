@@ -11,10 +11,10 @@ pub use coordinator::{
     ReplicaSyncChainClient, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,
     ReplicaSyncCoordinatorHandle, SyncCommand, SyncCoordinatorStatus, SyncDuty, SyncResult,
 };
-pub use provider_types::ChainClientError;
 pub use sync::ReplicaSync;
 pub use sync_roots::{SignedSyncRoots, SyncRoots, SyncRootsSigner};
 
+use provider_types::ChainClientError;
 use sp_core::H256;
 use std::fmt;
 use thiserror::Error;

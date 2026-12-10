@@ -382,7 +382,7 @@ pub struct AuthParams {
 /// set: an unanswered challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Seconds between safety-net `Challenges` reconciliation scans.
+    /// Seconds between periodic `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
     /// stream; this scan only catches events lost to edge cases. 0 disables it.
     #[arg(
@@ -392,6 +392,52 @@ pub struct ChallengeResponderParams {
         env = "CHALLENGE_POLL_INTERVAL"
     )]
     pub challenge_poll_interval: u64,
+
+    /// Seconds one challenge read from the chain may take before it counts
+    /// as failed and is retried.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_READ_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_READ_TIMEOUT"
+    )]
+    pub challenge_read_timeout: u64,
+
+    /// Seconds a full `Challenges` scan may take before it counts as failed
+    /// and is retried.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_SCAN_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_SCAN_TIMEOUT"
+    )]
+    pub challenge_scan_timeout: u64,
+
+    /// Seconds one attempt waits for a proof from local storage. The proof
+    /// task continues after that, and the next attempt waits for the same
+    /// task and submits its result.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_PROOF_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_PROOF_TIMEOUT"
+    )]
+    pub challenge_proof_timeout: u64,
+
+    /// Seconds before a scan retries a challenge whose read, proof gathering
+    /// or submission failed or timed out. Applies even when
+    /// `--challenge-poll-interval` is 0.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_RETRY_INTERVAL.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_RETRY_INTERVAL"
+    )]
+    pub challenge_retry_interval: u64,
 }
 
 /// Parameters for replica synchronization.
@@ -401,7 +447,7 @@ pub struct ReplicaSyncParams {
     #[arg(long, env = "ENABLE_REPLICA_SYNC")]
     pub enable_replica_sync: bool,
 
-    /// Seconds between safety-net replica duty reconciliation passes.
+    /// Seconds between periodic replica duty reconciliation passes.
     /// Duties are normally discovered event-driven from the finalized-block
     /// stream; this pass only catches events lost to edge cases. 0 disables it.
     #[arg(
@@ -458,6 +504,10 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
+        assert_eq!(cli.challenge_responder.challenge_read_timeout, 30);
+        assert_eq!(cli.challenge_responder.challenge_scan_timeout, 300);
+        assert_eq!(cli.challenge_responder.challenge_proof_timeout, 30);
+        assert_eq!(cli.challenge_responder.challenge_retry_interval, 60);
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
     }
 
@@ -498,6 +548,41 @@ mod tests {
         );
         for flag in ["--read-max-bytes", "--read-max-chunks"] {
             assert!(Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err());
+        }
+    }
+
+    #[test]
+    fn challenge_timeouts_parse_and_reject_zero_and_more_than_a_day() {
+        let flags = [
+            "--challenge-read-timeout",
+            "--challenge-scan-timeout",
+            "--challenge-proof-timeout",
+            "--challenge-retry-interval",
+        ];
+        let cli = Cli::try_parse_from(
+            std::iter::once("storage-provider-node")
+                .chain(flags.iter().flat_map(|flag| [*flag, "7"])),
+        )
+        .unwrap();
+        let params = &cli.challenge_responder;
+        assert_eq!(
+            [
+                params.challenge_read_timeout,
+                params.challenge_scan_timeout,
+                params.challenge_proof_timeout,
+                params.challenge_retry_interval,
+            ],
+            [7; 4]
+        );
+        for flag in flags {
+            assert!(
+                Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err(),
+                "{flag} 0 must be rejected"
+            );
+            assert!(
+                Cli::try_parse_from(["storage-provider-node", flag, "86401"]).is_err(),
+                "{flag} above one day must be rejected"
+            );
         }
     }
 
