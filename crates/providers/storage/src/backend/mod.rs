@@ -38,8 +38,9 @@ pub struct ChunkRead {
 ///
 /// Deduplication lets many parents reference one stored subtree, so the
 /// logical node count of a tree is not bounded by the bytes stored under it.
-/// This bound caps the work of `commit`. At the default
-/// chunk size it admits roughly 512 GiB under one data root.
+/// This bound caps the work of one `commit`, across all its roots, and of
+/// each other tree walk. At the default chunk size it admits roughly 512 GiB
+/// per commit.
 pub const MAX_TREE_WALK_VISITS: u64 = 1 << 22;
 
 /// Deepest chunk tree a read follows. A tree of depth `d` spans up to `2^d`
@@ -250,23 +251,29 @@ pub trait StorageBackend: Send + Sync {
     /// Commit data roots to the bucket's MMR.
     fn commit(&self, bucket_id: BucketId, data_roots: Vec<H256>) -> Result<CommitOutcome, Error>;
 
-    /// Node budget for one content-tree traversal; see [`MAX_TREE_WALK_VISITS`].
+    /// Node budget for one tree walk, or for all tree walks of one commit; see
+    /// [`MAX_TREE_WALK_VISITS`].
     fn max_tree_walk_visits(&self) -> u64 {
         MAX_TREE_WALK_VISITS
     }
 
     /// Visit every node under `root` in DFS order, once per path that reaches
-    /// it. Fails with [`Error::NodeNotFound`] on a missing node and with
-    /// [`Error::TreeTooLarge`] once the visit count passes
+    /// it. `visited` is a running visit count the caller shares across walks;
+    /// the walk increments it. Fails with [`Error::NodeNotFound`] on a missing
+    /// node and with [`Error::TreeTooLarge`] once `visited` passes
     /// [`Self::max_tree_walk_visits`]. A chunk is visited by its size and is
     /// not read.
-    fn walk_tree(&self, root: H256, visit: &mut dyn FnMut(H256, &NodeShape)) -> Result<(), Error> {
+    fn walk_tree(
+        &self,
+        root: H256,
+        visited: &mut u64,
+        visit: &mut dyn FnMut(H256, &NodeShape),
+    ) -> Result<(), Error> {
         let max_nodes = self.max_tree_walk_visits();
-        let mut visited = 0u64;
         let mut stack = vec![root];
         while let Some(hash) = stack.pop() {
-            visited += 1;
-            if visited > max_nodes {
+            *visited += 1;
+            if *visited > max_nodes {
                 return Err(Error::TreeTooLarge { max_nodes });
             }
             let shape = self.node_shape(&hash)?.ok_or(Error::NodeNotFound(hash))?;
@@ -324,7 +331,7 @@ pub trait StorageBackend: Send + Sync {
     /// indistinguishable from the chunk actually being missing.
     fn collect_leaves(&self, root: H256) -> Result<Vec<(H256, usize)>, Error> {
         let mut leaves = Vec::new();
-        self.walk_tree(root, &mut |hash, shape| {
+        self.walk_tree(root, &mut 0, &mut |hash, shape| {
             if let NodeShape::Chunk { size } = shape {
                 leaves.push((hash, *size as usize));
             }
@@ -509,7 +516,7 @@ fn shape_at<B: StorageBackend + ?Sized>(backend: &B, hash: &H256) -> Result<Node
 /// In the chunk tree the left child of a node spans a power of two of chunks,
 /// so each node on the right edge adds the size of its left child, and the
 /// last chunk adds one. An edge deeper than [`MAX_TREE_DEPTH`] is not a chunk
-/// tree. Reads no chunk data.
+/// tree. Reads no chunk data and at most about `(MAX_TREE_DEPTH + 1)²` shapes.
 fn chunk_count<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u64, Error> {
     let mut count = 0u64;
     let mut hash = root;
