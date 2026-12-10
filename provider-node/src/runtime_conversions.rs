@@ -7,6 +7,7 @@
 
 use crate::challenge_responder::DetectedChallenge;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
+use provider_replica::ChainClientError;
 use sp_core::H256;
 use std::collections::HashSet;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
@@ -19,8 +20,11 @@ use storage_subxt::api::runtime_types::storage_primitives::{
     ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
 };
 use storage_subxt::api::utility::calls::ForceBatch;
+use storage_subxt::api::utility::events::{ItemCompleted, ItemFailed};
 use subxt::client::{ClientAtBlock, OfflineClientAtBlockT};
-use subxt::error::ExtrinsicError;
+use subxt::error::{DispatchError, EventsError, ExtrinsicError};
+use subxt::events::Event;
+use subxt::metadata::ArcMetadata;
 use subxt::transactions::StaticPayload;
 use subxt::PolkadotConfig;
 
@@ -331,13 +335,46 @@ where
         .unvalidated())
 }
 
+/// The buckets of `batch` whose claim the chain rejected, each with its
+/// dispatch error. `events` are the events of the batch transaction:
+/// `force_batch` emits one `ItemCompleted` or `ItemFailed` per call, in call
+/// order.
+pub(crate) fn failed_claims<'events>(
+    batch: &[BucketId],
+    events: impl Iterator<Item = Result<Event<'events, PolkadotConfig>, EventsError>>,
+    metadata: &ArcMetadata,
+) -> Result<Vec<(BucketId, String)>, ChainClientError> {
+    let mut buckets = batch.iter().copied();
+    let mut failures = Vec::new();
+    for event in events {
+        let event = event.map_err(|e| ChainClientError::decode("claim batch events", e))?;
+        if event.is::<ItemCompleted>() {
+            buckets.next();
+        } else if event.is::<ItemFailed>() {
+            if let Some(bucket_id) = buckets.next() {
+                let error = DispatchError::decode_from(event.field_bytes(), metadata.clone())
+                    .map_or_else(|error| error.to_string(), |error| error.to_string());
+                failures.push((bucket_id, error));
+            }
+        }
+    }
+    Ok(failures)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use codec::Decode;
     use std::sync::Arc;
-    use storage_subxt::api::runtime_types::pallet_utility::pallet::Call as UtilityCall;
+    use storage_subxt::api::runtime_types::frame_system::{EventRecord, Phase};
+    use storage_subxt::api::runtime_types::pallet_utility::pallet::{
+        Call as UtilityCall, Event as UtilityEvent,
+    };
+    use storage_subxt::api::runtime_types::sp_runtime::{
+        DispatchError as RuntimeDispatchError, ModuleError,
+    };
+    use storage_subxt::api::runtime_types::storage_paseo_runtime::RuntimeEvent;
     use storage_subxt::api::runtime_types::{
         pallet_storage_provider::types::ChallengeKind,
         storage_primitives::{
@@ -350,6 +387,7 @@ mod tests {
         v16::RuntimeMetadataV16, RuntimeMetadata, RuntimeMetadataPrefixed,
     };
     use subxt::ext::scale_decode::DecodeAsType;
+    use subxt::ext::scale_encode::EncodeAsType;
 
     /// The chain client and `ProviderState` parse the seed with different
     /// libraries; the node stops if their accounts differ.
@@ -615,6 +653,59 @@ mod tests {
             claim_batch(&at, &[7]),
             Err(ExtrinsicError::IncompatibleCodegen)
         ));
+    }
+
+    /// A claim that the chain rejects inside a `force_batch` does not fail
+    /// the batch. The operator needs the bucket and the error to act on it.
+    #[test]
+    fn failed_claims_lists_each_rejected_claim_with_its_error() {
+        let at = chain_with_metadata(|_| {});
+        let metadata = at.metadata();
+        let storage_provider = metadata
+            .pallet_by_name("StorageProvider")
+            .expect("no StorageProvider pallet");
+        let agreement_not_expired = storage_provider
+            .error_variants()
+            .expect("no errors in the pallet")
+            .iter()
+            .find(|error| error.name == "AgreementNotExpired")
+            .expect("no such error")
+            .index;
+        let record = |event| EventRecord {
+            phase: Phase::ApplyExtrinsic(1),
+            event: RuntimeEvent::Utility(event),
+            topics: Vec::<subxt::utils::H256>::new(),
+        };
+        let records = vec![
+            record(UtilityEvent::ItemCompleted),
+            record(UtilityEvent::ItemFailed {
+                error: RuntimeDispatchError::Module(ModuleError {
+                    index: storage_provider.error_index(),
+                    error: [agreement_not_expired, 0, 0, 0],
+                }),
+            }),
+            record(UtilityEvent::ItemCompleted),
+            record(UtilityEvent::BatchCompletedWithErrors),
+        ];
+        let records_type = metadata
+            .pallet_by_name("System")
+            .and_then(|system| system.storage())
+            .and_then(|storage| storage.entry_by_name("Events"))
+            .expect("no System::Events storage")
+            .value_ty();
+        let events = at.events().from_bytes(
+            records
+                .encode_as_type(records_type, metadata.types())
+                .expect("records do not encode"),
+        );
+
+        let failures =
+            failed_claims(&[7, 9, 11], events.iter(), &metadata).expect("events do not decode");
+
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        let (bucket_id, error) = &failures[0];
+        assert_eq!(*bucket_id, 9);
+        assert!(error.contains("AgreementNotExpired"), "{error}");
     }
 
     #[test]
