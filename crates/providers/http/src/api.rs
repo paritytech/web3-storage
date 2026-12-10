@@ -5,6 +5,7 @@
 use crate::auth::{require_agreement, require_bucket, require_role};
 use crate::error::Error;
 use crate::negotiate::{self, AgreementTermsOf, NegotiateRequest, SignedTerms};
+use crate::server::TrustedProxies;
 use crate::types::*;
 use crate::ProviderState;
 use axum::{
@@ -14,7 +15,7 @@ use axum::{
     middleware::{from_fn, from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use codec::Encode;
@@ -80,23 +81,18 @@ async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode>
 /// Create the API router with all endpoints.
 ///
 /// `cors_allowed_origins` lists the browser origins allowed via CORS. `None`
-/// or an empty list keeps the permissive policy. On requests from
-/// `trusted_proxies`, the `/negotiate` rate limit keys on the client named in
-/// `X-Forwarded-For`.
-pub fn create_router(
-    state: Arc<ProviderState>,
-    cors_allowed_origins: Option<&[String]>,
-    trusted_proxies: &[IpAddr],
-) -> Router {
+/// or an empty list keeps the permissive policy.
+///
+/// Serve the router with [`crate::server::serve`]: the `/negotiate` rate
+/// limit reads the peer address and the trusted proxies that `serve` adds to
+/// each request.
+pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
-    let negotiate_limiter = Arc::new(NegotiateLimiter {
-        limiter: RateLimiter::from_algorithm(TokenBucket::with_ttl(
-            NEGOTIATE_RATE_LIMIT_BURST,
-            NEGOTIATE_RATE_LIMIT_PER_SEC,
-            NEGOTIATE_RATE_LIMIT_IDLE_TTL,
-        )),
-        trusted_proxies: trusted_proxies.iter().map(IpAddr::to_canonical).collect(),
-    });
+    let negotiate_limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
+        NEGOTIATE_RATE_LIMIT_BURST,
+        NEGOTIATE_RATE_LIMIT_PER_SEC,
+        NEGOTIATE_RATE_LIMIT_IDLE_TTL,
+    )));
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match cors_allowed_origins {
@@ -182,19 +178,13 @@ pub fn create_router(
         .with_state(state)
 }
 
-/// The `/negotiate` rate limiter and the proxies whose client IP it trusts.
-struct NegotiateLimiter {
-    limiter: RateLimiter,
-    trusted_proxies: Vec<IpAddr>,
-}
-
 /// The client's IP. When `peer` is a trusted proxy, this is the last
 /// `X-Forwarded-For` entry that is not a trusted proxy: each proxy appends
 /// the address it saw, and the client writes the entries before those.
 /// Falls back to `peer` on an entry that is not an IP address.
-fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpAddr]) -> IpAddr {
+fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> IpAddr {
     let peer = peer.to_canonical();
-    if !trusted_proxies.contains(&peer) {
+    if !trusted_proxies.contains(peer) {
         return peer;
     }
     let entries: Vec<&str> = headers
@@ -208,7 +198,7 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpAddr]) -> I
             return peer;
         };
         let ip = ip.to_canonical();
-        if !trusted_proxies.contains(&ip) {
+        if !trusted_proxies.contains(ip) {
             return ip;
         }
     }
@@ -221,17 +211,14 @@ fn rate_limit_key(ip: IpAddr) -> String {
 }
 
 async fn rate_limit_by_ip_middleware(
-    State(negotiate): State<Arc<NegotiateLimiter>>,
+    State(limiter): State<Arc<RateLimiter>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(trusted_proxies): Extension<TrustedProxies>,
     request: Request,
     next: Next,
 ) -> Result<Response, Error> {
-    let ip = rate_limit_key(client_ip(
-        addr.ip(),
-        request.headers(),
-        &negotiate.trusted_proxies,
-    ));
-    match negotiate.limiter.check(&ip).await {
+    let ip = rate_limit_key(client_ip(addr.ip(), request.headers(), &trusted_proxies));
+    match limiter.check(&ip).await {
         Ok(decision) if decision.permitted => Ok(next.run(request).await),
         Ok(_) => Err(Error::RateLimited),
         // Fail closed: a limiter-internal error rejects the request rather than
@@ -831,11 +818,14 @@ mod tests {
 
         // The proxy appends the address it saw; earlier entries are the client's.
         assert_eq!(
-            client_ip(proxy, &headers, &[proxy]),
+            client_ip(proxy, &headers, &TrustedProxies::new(&[proxy])),
             "2.2.2.2".parse::<IpAddr>().unwrap()
         );
-        assert_eq!(client_ip(proxy, &headers, &[]), proxy);
-        assert_eq!(client_ip(proxy, &HeaderMap::new(), &[proxy]), proxy);
+        assert_eq!(client_ip(proxy, &headers, &TrustedProxies::new(&[])), proxy);
+        assert_eq!(
+            client_ip(proxy, &HeaderMap::new(), &TrustedProxies::new(&[proxy])),
+            proxy
+        );
     }
 
     #[test]
@@ -849,18 +839,21 @@ mod tests {
         );
 
         assert_eq!(
-            client_ip(nginx, &headers, &[cdn, nginx]),
+            client_ip(nginx, &headers, &TrustedProxies::new(&[cdn, nginx])),
             "1.1.1.1".parse::<IpAddr>().unwrap()
         );
         // An IPv4-mapped peer matches the IPv4 entry.
         let mapped: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
         assert_eq!(
-            client_ip(mapped, &headers, &[cdn, nginx]),
+            client_ip(mapped, &headers, &TrustedProxies::new(&[cdn, nginx])),
             "1.1.1.1".parse::<IpAddr>().unwrap()
         );
         // An entry that is not an IP address falls back to the peer.
         headers.insert("x-forwarded-for", "1.1.1.1:80".parse().unwrap());
-        assert_eq!(client_ip(nginx, &headers, &[nginx]), nginx);
+        assert_eq!(
+            client_ip(nginx, &headers, &TrustedProxies::new(&[nginx])),
+            nginx
+        );
     }
 
     #[test]
