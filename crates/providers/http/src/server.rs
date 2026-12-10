@@ -11,6 +11,7 @@ use hyper_util::{
 };
 use std::{
     collections::HashMap,
+    convert::Infallible,
     io,
     net::IpAddr,
     sync::{Arc, Mutex, PoisonError},
@@ -102,8 +103,13 @@ impl Drop for PeerSlot {
 }
 
 /// Serve `app` on `listener` until the task is dropped. Handlers can extract
-/// `ConnectInfo<SocketAddr>`.
-pub async fn serve(listener: TcpListener, app: Router, config: ServeConfig) -> ! {
+/// `ConnectInfo<SocketAddr>`. Returns only if the connection semaphore
+/// closes, which this function never does.
+pub async fn serve(
+    listener: TcpListener,
+    app: Router,
+    config: ServeConfig,
+) -> io::Result<Infallible> {
     let connections = Arc::new(Semaphore::new(config.max_connections));
     let peers = PeerCounts::default();
     let trusted_proxies: Vec<IpAddr> = config
@@ -131,7 +137,9 @@ pub async fn serve(listener: TcpListener, app: Router, config: ServeConfig) -> !
         let permit = Arc::clone(&connections)
             .acquire_owned()
             .await
-            .expect("the semaphore is never closed");
+            .map_err(|error| {
+                io::Error::other(format!("HTTP server cannot accept connections: {error}"))
+            })?;
         let (stream, peer) = match listener.accept().await {
             Ok(connection) => connection,
             Err(error) if is_connection_error(&error) => continue,
