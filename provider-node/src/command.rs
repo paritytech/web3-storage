@@ -140,7 +140,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     .with_read_limits(cli.read_limits)
-    .with_metrics(http_metrics);
+    .with_metrics(http_metrics.clone());
 
     let state = Arc::new(state);
 
@@ -196,6 +196,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
     let serve_config = provider_http::server::ServeConfig {
         trusted_proxies: cli.rpc.trusted_proxies.clone(),
+        metrics: http_metrics,
         ..Default::default()
     };
     // The chain-state coordinator stops only on a chain mismatch or a panic,

@@ -154,7 +154,10 @@ pub struct RpcParams {
     /// `/negotiate` rate limit keys on the last `X-Forwarded-For` entry that
     /// is not one of these IPs. Each proxy must append to or overwrite
     /// `X-Forwarded-For`. The per-IP connection limit does not apply to these
-    /// IPs, so the proxy must limit connections per client.
+    /// IPs, so the proxy must limit connections per client. All clients of a
+    /// proxy that is not in this list share the connection limit of one
+    /// client; the `provider_http_connections_over_client_limit_total` metric
+    /// counts the connections the node closes at that limit.
     #[arg(
         long,
         value_name = "IP",

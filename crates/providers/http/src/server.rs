@@ -3,6 +3,7 @@
 //! Accept loop for the API router: `axum::serve` with connection limits and
 //! timeouts, which `axum::serve` 0.7 does not offer.
 
+use crate::HttpMetrics;
 use axum::{extract::ConnectInfo, Extension, Router};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
@@ -40,6 +41,9 @@ pub struct ServeConfig {
     /// has to limit connections per client. On their requests the
     /// `/negotiate` rate limit keys on the client in `X-Forwarded-For`.
     pub trusted_proxies: Vec<IpAddr>,
+    /// Counts the connections closed by `max_connections_per_ip`; `None`
+    /// disables recording.
+    pub metrics: Option<HttpMetrics>,
 }
 
 impl Default for ServeConfig {
@@ -50,6 +54,7 @@ impl Default for ServeConfig {
             header_read_timeout: Duration::from_secs(30),
             max_connection_lifetime: Duration::from_secs(600),
             trusted_proxies: Vec::new(),
+            metrics: None,
         }
     }
 }
@@ -173,7 +178,12 @@ pub async fn serve(
             match PeerSlot::take(&peers, client_key(peer.ip()), config.max_connections_per_ip) {
                 Some(slot) => Some(slot),
                 // Over the limit: dropping the stream closes it.
-                None => continue,
+                None => {
+                    if let Some(metrics) = &config.metrics {
+                        metrics.count_connection_over_client_limit();
+                    }
+                    continue;
+                }
             }
         };
         let service = AddExtension::new(app.clone(), ConnectInfo(peer));
@@ -212,6 +222,7 @@ mod tests {
     use super::*;
     use axum::routing::get;
     use std::net::SocketAddr;
+    use substrate_prometheus_endpoint::{prometheus::TextEncoder, Registry};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpStream,
@@ -290,6 +301,32 @@ mod tests {
             }
         }
         assert!(accepted, "the slot was not freed");
+    }
+
+    /// The client gets no response and the node logs nothing, so this counter
+    /// is the operator's only sign of a proxy missing from `trusted_proxies`
+    /// or of many clients behind one address.
+    #[tokio::test]
+    async fn a_connection_over_the_per_ip_limit_is_counted() {
+        let registry = Registry::new();
+        let config = ServeConfig {
+            max_connections_per_ip: 1,
+            metrics: Some(HttpMetrics::register(&registry).unwrap()),
+            ..ServeConfig::default()
+        };
+        let addr = start(Router::new(), config).await;
+
+        let _first = TcpStream::connect(addr).await.unwrap();
+        let mut second = TcpStream::connect(addr).await.unwrap();
+        assert!(closed_within_a_second(&mut second).await);
+
+        let scrape = TextEncoder::new()
+            .encode_to_string(&registry.gather())
+            .unwrap();
+        assert!(
+            scrape.contains("http_connections_over_client_limit_total 1\n"),
+            "{scrape}"
+        );
     }
 
     #[tokio::test]
