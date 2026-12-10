@@ -818,8 +818,9 @@ pub mod pallet {
         PaymentExceedsMax,
         /// Replica agreements cannot be ended early; they run to expiry.
         CannotTerminateReplica,
-        /// More than `SettlementTimeout` has passed since expiry; only the
-        /// provider can settle now, via `claim_expired_agreement`.
+        /// More than `SettlementTimeout` has passed since expiry. Settle with
+        /// `claim_expired_agreement`, which anyone can call and which pays
+        /// the provider.
         SettlementWindowPassed,
 
         // Replica errors
@@ -1504,7 +1505,7 @@ pub mod pallet {
         ///   have to be the agreement owner.
         /// - After expiry: the agreement owner (`NotAgreementOwner`), within
         ///   `SettlementTimeout`; later the call fails with
-        ///   `SettlementWindowPassed` and the provider calls
+        ///   `SettlementWindowPassed` and anyone can call
         ///   `claim_expired_agreement`.
         ///
         /// An open challenge against the provider does not block settlement.
@@ -1561,8 +1562,14 @@ pub mod pallet {
             )
         }
 
-        /// Provider only. Collect the escrow of an expired agreement once the
-        /// owner's `SettlementTimeout` window has passed without settlement.
+        /// Anyone. Settle the expired agreement of `provider` once the owner's
+        /// `SettlementTimeout` window has passed without settlement
+        /// (`AgreementNotExpired` before that). The prepaid fee
+        /// (`payment_locked`) goes to `provider`. A replica's unspent sync
+        /// balance returns to the owner. The storage deposit returns to its
+        /// depositor. The caller receives nothing. The call removes the
+        /// agreement and frees the slot of a primary, so the owner or a
+        /// bucket admin can call it when the provider does not.
         /// An open challenge against the provider does not block the claim;
         /// it keeps the provider's stake locked until it is resolved.
         #[pallet::call_index(26)]
@@ -1570,10 +1577,11 @@ pub mod pallet {
         pub fn claim_expired_agreement(
             origin: OriginFor<T>,
             bucket_id: BucketId,
+            provider: T::AccountId,
         ) -> DispatchResult {
-            let who = ensure_signed(origin)?;
+            ensure_signed(origin)?;
 
-            let agreement = StorageAgreements::<T>::get(bucket_id, &who)
+            let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
 
             let anchor_block = Self::current_anchor_block();
@@ -1591,8 +1599,8 @@ pub mod pallet {
                 Error::<T>::AgreementNotExpired
             );
 
-            // Provider claims - treat as Pay
-            Self::finalize_agreement(bucket_id, &who, agreement, EndAction::Pay, false)
+            // The owner did not settle in time, so the outcome is `Pay`.
+            Self::finalize_agreement(bucket_id, &provider, agreement, EndAction::Pay, false)
         }
 
         /// Top up quota for an existing agreement (owner only).

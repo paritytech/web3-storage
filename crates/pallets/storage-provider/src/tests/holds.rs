@@ -266,6 +266,43 @@ fn ending_a_replica_agreement_releases_the_unspent_sync_balance() {
     });
 }
 
+/// After the settlement window any account settles a replica agreement with
+/// `claim_expired_agreement`: the fee goes to the provider, the unspent sync
+/// balance and the storage deposit return to the owner, and the caller
+/// receives nothing.
+#[test]
+fn claiming_a_replica_agreement_pays_the_fee_and_releases_the_sync_balance() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, fee) = setup_replica_escrow();
+        let owner_free = Balances::free_balance(1);
+        let owner_deposits = held(HoldReason::StorageDeposit, 1);
+        let provider_free = Balances::free_balance(2);
+        let caller_free = Balances::free_balance(5);
+
+        let expires_at = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .expires_at;
+        // SettlementTimeout is 50.
+        run_to_block(expires_at + 51);
+        assert_ok!(StorageProvider::claim_expired_agreement(
+            RuntimeOrigin::signed(5),
+            bucket_id,
+            2,
+        ));
+
+        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
+        assert_eq!(Balances::free_balance(2), provider_free + fee);
+        let released_deposit = owner_deposits - held(HoldReason::StorageDeposit, 1);
+        assert_eq!(released_deposit, 10);
+        assert_eq!(
+            Balances::free_balance(1),
+            owner_free + 100 + released_deposit
+        );
+        assert_eq!(Balances::free_balance(5), caller_free);
+        assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
 #[test]
 fn remove_slashed_releases_the_replica_escrow_and_sync_balance() {
     new_test_ext().execute_with(|| {

@@ -635,12 +635,16 @@ export async function setMinProviders(
 export async function claimExpiredAgreement(
   api: ParachainApi,
   caller: ChainSigner,
+  provider: ChainSigner | { address: string },
   bucketId: bigint,
   opts: SubmitOpts = {},
 ) {
   return submitTx(
-    // The runtime derives the provider from the signed origin.
-    api.tx.StorageProvider.claim_expired_agreement({ bucket_id: bucketId }),
+    // Any account can call; the runtime pays `provider`.
+    api.tx.StorageProvider.claim_expired_agreement({
+      bucket_id: bucketId,
+      provider: provider.address,
+    }),
     caller.signer,
     { label: "claim_expired_agreement", ...opts },
   );

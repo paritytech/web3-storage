@@ -1250,7 +1250,7 @@ fn owner_burns_in_settlement_window_with_an_open_challenge() {
         // Nothing remains for the provider to claim after the window.
         run_to_block(152);
         assert_noop!(
-            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), bucket_id),
+            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), bucket_id, 2),
             Error::<Test>::AgreementNotFound
         );
 
@@ -3562,7 +3562,8 @@ mod challenge_tests {
             let provider_free = Balances::free_balance(2);
             assert_ok!(StorageProvider::claim_expired_agreement(
                 RuntimeOrigin::signed(2),
-                bucket_id
+                bucket_id,
+                2
             ));
             assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
             assert_eq!(held(HoldReason::AgreementPayment, 1), 0);

@@ -751,8 +751,10 @@ mod benchmarks {
             .saturating_add(1u32.into());
         set_block_number::<T>(target_block);
 
+        let caller = funded_account::<T>("caller", 0);
+
         #[extrinsic_call]
-        claim_expired_agreement(RawOrigin::Signed(provider), bucket_id);
+        claim_expired_agreement(RawOrigin::Signed(caller), bucket_id, provider);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
