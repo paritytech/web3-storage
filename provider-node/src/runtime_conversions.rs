@@ -7,7 +7,7 @@
 
 use crate::challenge_responder::{ChallengeError, DetectedChallenge};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
-use provider_replica::ChainClientError;
+use provider_types::ChainClientError;
 use sp_core::H256;
 use std::collections::HashSet;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};

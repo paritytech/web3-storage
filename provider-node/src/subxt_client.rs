@@ -21,7 +21,8 @@ use crate::runtime_conversions::{
     SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
-use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
+use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
+use provider_types::ChainClientError;
 use sp_core::crypto::Ss58Codec;
 use sp_core::H256;
 use std::str::FromStr;
