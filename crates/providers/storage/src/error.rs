@@ -69,20 +69,14 @@ pub enum Error {
     #[error("Bucket {0} is busy")]
     BucketBusy(u64),
 
-    /// The trees of a commit's data roots have more than `max_nodes` nodes in
-    /// total, counting each shared subtree once per path that reaches it and
-    /// a repeated root again. Deduplication lets a few stored nodes span such
-    /// a tree. Commit fewer roots per request.
+    /// A tree walk visited more than `max_nodes` nodes.
     #[error("Content tree exceeds {max_nodes} nodes")]
     TreeTooLarge { max_nodes: u64 },
 
     #[error("Invalid hash: expected {expected:?}, got {actual:?}")]
     InvalidHash { expected: H256, actual: H256 },
 
-    /// The tree under a data root is not `merkle_tree` over chunks of
-    /// `DEFAULT_CHUNK_SIZE` bytes, with only the last chunk shorter. Split the
-    /// data into such chunks and upload the nodes of
-    /// `storage_primitives::merkle_tree`.
+    /// A tree is not a canonical chunk tree.
     #[error("Non-canonical tree: {0}")]
     NonCanonicalTree(String),
 
