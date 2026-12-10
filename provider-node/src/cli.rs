@@ -382,7 +382,7 @@ pub struct AuthParams {
 /// set: an unanswered challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Seconds between safety-net `Challenges` reconciliation scans.
+    /// Seconds between periodic `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
     /// stream; this scan only catches events lost to edge cases. 0 disables it.
     #[arg(
@@ -447,7 +447,7 @@ pub struct ReplicaSyncParams {
     #[arg(long, env = "ENABLE_REPLICA_SYNC")]
     pub enable_replica_sync: bool,
 
-    /// Seconds between safety-net replica duty reconciliation passes.
+    /// Seconds between periodic replica duty reconciliation passes.
     /// Duties are normally discovered event-driven from the finalized-block
     /// stream; this pass only catches events lost to edge cases. 0 disables it.
     #[arg(

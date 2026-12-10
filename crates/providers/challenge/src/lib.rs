@@ -6,9 +6,9 @@
 //! `ChallengeCreated` events (fanned out by the chain-state coordinator)
 //! against this provider and automatically responds with the required proof
 //! data. A full `Challenges` scan runs at startup and on every stream
-//! (re)subscription to catch challenges raised while the node was down, plus
-//! on a slow safety-net interval — a missed challenge means getting slashed,
-//! so the event path is backstopped rather than trusted blindly.
+//! (re)subscription to catch challenges raised while the node was down. A
+//! periodic scan also runs every `poll_interval`: a missed `ChallengeCreated`
+//! event means an unanswered challenge, and the provider is slashed for it.
 
 use provider_events::{BlockEvent, BlockEventRx};
 use sp_core::H256;
@@ -129,7 +129,7 @@ pub struct ChallengeResponderConfig {
     /// events down to our own challenges. Validated by the caller before the
     /// responder starts.
     pub provider_account: AccountId32,
-    /// Safety-net interval between full `Challenges` reconciliation scans.
+    /// Interval between periodic full `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven; zero disables the scan.
     pub poll_interval: Duration,
     /// Maximum time for one challenge read from the chain.
@@ -353,8 +353,8 @@ impl ChallengeResponder {
     ///
     /// `events_rx` is a subscription to the chain-state coordinator's block
     /// event fan-out; the responder reacts to `ChallengeCreated` events and
-    /// reconciles with a full scan on `Resubscribed` / lag / the safety-net
-    /// interval.
+    /// reconciles with a full scan on `Resubscribed`, on lag, and every
+    /// `poll_interval`.
     pub fn start(
         self,
         events_rx: BlockEventRx,
@@ -1077,9 +1077,9 @@ mod tests {
         }
     }
 
-    /// With the safety-net scan off, a stalled scan and a stalled read time
-    /// out, the next challenge is still answered, and a retry scan answers
-    /// the challenge whose read stalled.
+    /// With the periodic scan off (`poll_interval` zero), a stalled scan and
+    /// a stalled read time out, the next challenge is still answered, and a
+    /// retry scan answers the challenge whose read stalled.
     #[tokio::test(start_paused = true)]
     async fn stalled_chain_reads_time_out_and_are_retried() {
         let chain = Arc::new(StallingChainClient::default());
@@ -1124,8 +1124,9 @@ mod tests {
         handle.stop().await.expect("responder task");
     }
 
-    /// With the safety-net scan off and no other failure, a read that
-    /// stalls is retried by one scan, and no scan follows the success.
+    /// With the periodic scan off (`poll_interval` zero) and no other
+    /// failure, a read that stalls is retried by one scan, and no scan
+    /// follows the success.
     #[tokio::test(start_paused = true)]
     async fn stalled_event_read_is_retried_by_one_scan() {
         let chain = Arc::new(StallingChainClient {

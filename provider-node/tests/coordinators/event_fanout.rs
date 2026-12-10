@@ -72,7 +72,7 @@ impl ChallengeChainClient for MockChallengeClient {
     }
 }
 
-/// Config with the safety net disabled: only the event path may act.
+/// Config with the periodic scan disabled: only the event path may act.
 fn event_only_config() -> ChallengeResponderConfig {
     ChallengeResponderConfig {
         poll_interval: Duration::ZERO,
@@ -288,7 +288,7 @@ async fn replica_agreement_event_triggers_duty_pass() {
         snapshot_root: H256::zero(),
     });
     let config = ReplicaSyncCoordinatorConfig {
-        // Safety net disabled: only the event path may trigger duty passes.
+        // Periodic pass disabled: only the event path may trigger duty passes.
         poll_interval: Duration::ZERO,
         ..Default::default()
     };
