@@ -181,7 +181,7 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
 /// The client's IP. When `peer` is a trusted proxy, this is the last
 /// `X-Forwarded-For` entry that is not a trusted proxy: each proxy appends
 /// the address it saw, and the client writes the entries before those.
-/// Falls back to `peer` on an entry that is not an IP address.
+/// Falls back to `peer` on an entry that [`forwarded_ip`] cannot read.
 fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> IpAddr {
     let peer = peer.to_canonical();
     if !trusted_proxies.contains(peer) {
@@ -194,7 +194,7 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies
         .flat_map(|value| value.split(','))
         .collect();
     for entry in entries.into_iter().rev() {
-        let Ok(ip) = entry.trim().parse::<IpAddr>() else {
+        let Some(ip) = forwarded_ip(entry) else {
             return peer;
         };
         let ip = ip.to_canonical();
@@ -203,6 +203,16 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies
         }
     }
     peer
+}
+
+/// The IP address of one `X-Forwarded-For` entry. Some proxies write the
+/// entry as `ip:port`.
+fn forwarded_ip(entry: &str) -> Option<IpAddr> {
+    let entry = entry.trim();
+    entry
+        .parse()
+        .or_else(|_| entry.parse::<SocketAddr>().map(|address| address.ip()))
+        .ok()
 }
 
 /// Rate-limit key of `ip`; see [`crate::server::client_key`].
@@ -848,12 +858,29 @@ mod tests {
             client_ip(mapped, &headers, &TrustedProxies::new(&[cdn, nginx])),
             "1.1.1.1".parse::<IpAddr>().unwrap()
         );
-        // An entry that is not an IP address falls back to the peer.
-        headers.insert("x-forwarded-for", "1.1.1.1:80".parse().unwrap());
+    }
+
+    /// Some proxies write the client's port into the entry. Such a client
+    /// must still get its own rate-limit bucket, not the proxy's.
+    #[test]
+    fn client_ip_reads_an_entry_with_a_port() {
+        let proxy: IpAddr = "10.0.0.1".parse().unwrap();
+        let trusted_proxies = TrustedProxies::new(&[proxy]);
+        let forwarded = |entry: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-for", entry.parse().unwrap());
+            client_ip(proxy, &headers, &trusted_proxies)
+        };
+
         assert_eq!(
-            client_ip(nginx, &headers, &TrustedProxies::new(&[nginx])),
-            nginx
+            forwarded("1.1.1.1:80"),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
         );
+        assert_eq!(
+            forwarded("[2001:db8::1]:443"),
+            "2001:db8::1".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(forwarded("unknown"), proxy);
     }
 
     #[test]
