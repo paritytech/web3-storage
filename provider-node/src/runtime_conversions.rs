@@ -5,8 +5,9 @@
 //! Nothing here calls the chain. [`crate::subxt_client`] makes the calls and
 //! passes the values through these functions.
 
-use crate::challenge_responder::DetectedChallenge;
+use crate::challenge_responder::{ChallengeError, DetectedChallenge};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
+use provider_replica::ChainClientError;
 use sp_core::H256;
 use std::collections::HashSet;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
@@ -275,6 +276,21 @@ pub(crate) fn replica_agreements_for_local_buckets(
         .filter(|agreement| local_buckets.contains(&agreement.bucket_id))
         .filter_map(replica_agreement_info)
         .collect()
+}
+
+/// Map a failed `respond_to_challenge` submission. A dispatch failure is
+/// [`ChallengeError::Rejected`]: the same response fails the same way again.
+/// Any other failure is [`ChallengeError::Chain`], which the responder
+/// retries.
+pub(crate) fn response_submission_error(e: ChainClientError) -> ChallengeError {
+    match e {
+        ChainClientError::TxRejected { .. } => ChallengeError::Rejected {
+            reason: e.to_string(),
+        },
+        e => ChallengeError::Chain {
+            reason: e.to_string(),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -632,6 +648,31 @@ mod tests {
                 ],
             },
             "the pallet recomputes the MMR root from these fields, so a swapped field fails the challenge response"
+        );
+    }
+
+    /// The responder pays a fee each time it resubmits a response that
+    /// failed at dispatch, and the stake is slashed when it stops
+    /// resubmitting one that failed in transport. The mapping must keep the
+    /// two apart.
+    #[test]
+    fn only_a_dispatch_failure_is_reported_as_a_rejected_response() {
+        let dispatch = response_submission_error(ChainClientError::tx_rejected(
+            "respond_to_challenge",
+            "InvalidProof",
+        ));
+        let transport = response_submission_error(ChainClientError::tx_submit(
+            "respond_to_challenge",
+            "tx watch failed",
+        ));
+
+        assert!(
+            matches!(dispatch, ChallengeError::Rejected { .. }),
+            "unexpected error: {dispatch:?}"
+        );
+        assert!(
+            matches!(transport, ChallengeError::Chain { .. }),
+            "unexpected error: {transport:?}"
         );
     }
 }
