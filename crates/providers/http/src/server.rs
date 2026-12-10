@@ -46,10 +46,16 @@ pub struct ServeConfig {
     pub metrics: Option<HttpMetrics>,
 }
 
+impl ServeConfig {
+    /// Default for [`Self::max_connections`]. Each connection takes one file
+    /// descriptor from the limit that the process shares with the store.
+    pub const DEFAULT_MAX_CONNECTIONS: usize = 512;
+}
+
 impl Default for ServeConfig {
     fn default() -> Self {
         Self {
-            max_connections: 512,
+            max_connections: Self::DEFAULT_MAX_CONNECTIONS,
             max_connections_per_ip: 32,
             header_read_timeout: Duration::from_secs(30),
             max_connection_lifetime: Duration::from_secs(600),

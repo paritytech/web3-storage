@@ -18,7 +18,8 @@ use crate::{
 use clap::Parser;
 use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
-use provider_http::{create_router, ProviderDeps, ProviderState};
+use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
+use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
 use provider_types::ChainClientError;
 use sp_core::crypto::{AccountId32, Ss58Codec};
 use sp_core::H256;
@@ -28,6 +29,20 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Soft limit on open file descriptors (`RLIMIT_NOFILE`) under default
+/// systemd and shell settings.
+const DEFAULT_DESCRIPTOR_LIMIT: usize = 1024;
+
+/// Descriptors for the chain connection, replica fetches, the metrics
+/// endpoint and the standard streams.
+const DESCRIPTOR_RESERVE: usize = 128;
+
+const _: () = assert!(
+    ServeConfig::DEFAULT_MAX_CONNECTIONS + MAX_OPEN_FILES as usize + DESCRIPTOR_RESERVE
+        <= DEFAULT_DESCRIPTOR_LIMIT,
+    "HTTP connections and RocksDB files exceed the default descriptor limit"
+);
 
 /// Parse CLI arguments, initialize the node, and run the server.
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -194,7 +209,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
     let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
-    let serve_config = provider_http::server::ServeConfig {
+    let serve_config = ServeConfig {
         trusted_proxies: cli.rpc.trusted_proxies.clone(),
         metrics: http_metrics,
         ..Default::default()
