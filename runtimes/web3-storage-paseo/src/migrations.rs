@@ -3,13 +3,16 @@
 //! Single-block storage migrations for the Paseo Web3 Storage runtime.
 //!
 //! Wired into the runtime via `frame_system::Config::SingleBlockMigrations`.
-//! Each entry is gated on an on-chain storage version, so the tuple is safe to
-//! leave in place across releases.
+//! Each entry is gated on an on-chain storage version or clears a storage
+//! prefix that stays empty afterwards, so the tuple is safe to leave in place
+//! across releases.
 
 use crate::{Runtime, StorageProvider};
 use frame_support::{
+    migrations::RemoveStorage,
+    parameter_types,
     storage::unhashed,
-    traits::{GetStorageVersion, OnRuntimeUpgrade},
+    traits::{GetStorageVersion, OnRuntimeUpgrade, PalletInfoAccess},
     weights::Weight,
     StorageHasher, Twox128,
 };
@@ -38,6 +41,19 @@ impl OnRuntimeUpgrade for RemoveDeregisterAnnouncementPeriodKey {
     }
 }
 
+parameter_types! {
+    pub StorageProviderName: &'static str = <StorageProvider as PalletInfoAccess>::name();
+    pub const PendingChallengesByBucketName: &'static str = "PendingChallengesByBucket";
+}
+
+/// Clears the entries of the `PendingChallengesByBucket` map, which the
+/// pallet no longer has.
+pub type RemovePendingChallengesByBucket = RemoveStorage<
+    StorageProviderName,
+    PendingChallengesByBucketName,
+    <Runtime as frame_system::Config>::DbWeight,
+>;
+
 /// Storage migrations run on runtime upgrade, in order.
 pub type Migrations = (
     // SDK `polkadot-stable2606` bumped both pallets' in-code storage versions.
@@ -48,4 +64,5 @@ pub type Migrations = (
     cumulus_pallet_parachain_system::migration::MigrateV3ToV4<Runtime>,
     RemoveDeregisterAnnouncementPeriodKey,
     pallet_storage_provider::migrations::v2::MigrateV1ToV2<Runtime>,
+    RemovePendingChallengesByBucket,
 );

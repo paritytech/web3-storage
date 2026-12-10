@@ -68,10 +68,6 @@ fn v1_provider(
     }
 }
 
-fn by_bucket_key(bucket: u64, provider: u64) -> Vec<u8> {
-    PendingChallengesByBucket::<Test>::hashed_key_for(bucket, provider)
-}
-
 fn put_v1_state() {
     StorageVersion::new(1).put::<StorageProvider>();
     for (who, deregister_at) in [(1, Some(500)), (2, None), (3, None)] {
@@ -79,7 +75,6 @@ fn put_v1_state() {
     }
     v1::PendingChallenges::<Test>::insert(1, 2);
     v1::PendingChallenges::<Test>::insert(2, 5);
-    PendingChallengesByBucket::<Test>::insert(9, 1, 4);
 }
 
 /// Every field distinct, so a mapping that swaps two of them fails.
@@ -141,7 +136,7 @@ fn announced_provider_keeps_its_accepting_flags() {
 }
 
 #[test]
-fn old_map_is_emptied_and_the_bucket_map_is_untouched() {
+fn old_map_is_emptied() {
     new_test_ext().execute_with(|| {
         put_v1_state();
         let old_prefix = storage_prefix(b"StorageProvider", b"PendingChallenges");
@@ -149,8 +144,6 @@ fn old_map_is_emptied_and_the_bucket_map_is_untouched() {
         Migration::on_runtime_upgrade();
 
         assert!(!unhashed::contains_prefixed_key(&old_prefix));
-        assert_eq!(PendingChallengesByBucket::<Test>::get(9, 1), 4);
-        assert!(unhashed::exists(&by_bucket_key(9, 1)));
     });
 }
 

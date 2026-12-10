@@ -533,6 +533,8 @@ pub enum ChallengeResponse<T: Config> {
     /// sequence number.
     /// Not valid for a `challenge_replica` challenge
     /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
+    /// Not valid after `delete_bucket`; a challenge on a deleted bucket needs
+    /// no response.
     Deleted {
         /// Root of the newer commitment that no longer contains the
         /// challenged sequence number.

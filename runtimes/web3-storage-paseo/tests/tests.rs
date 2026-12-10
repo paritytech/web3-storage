@@ -522,6 +522,23 @@ fn should_remove_orphaned_deregister_announcement_period_key_once() {
     });
 }
 
+/// The upgrade clears the entries that the removed
+/// `PendingChallengesByBucket` map left in storage.
+#[test]
+fn should_remove_pending_challenges_by_bucket_entries() {
+    use frame_support::{storage::storage_prefix, traits::OnRuntimeUpgrade};
+    use storage_paseo_runtime::migrations::RemovePendingChallengesByBucket;
+
+    new_test_ext().execute_with(|| {
+        let mut key = storage_prefix(b"StorageProvider", b"PendingChallengesByBucket").to_vec();
+        key.extend_from_slice(b"entry");
+        sp_io::storage::set(&key, &1u32.encode());
+
+        RemovePendingChallengesByBucket::on_runtime_upgrade();
+        assert!(!sp_io::storage::exists(&key));
+    });
+}
+
 #[test]
 fn should_update_provider_settings() {
     new_test_ext().execute_with(|| {

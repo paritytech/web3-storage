@@ -162,18 +162,16 @@ impl<T: Config> Pallet<T> {
         });
         Challenges::<T>::insert(deadline, index, &challenge);
 
-        // Bump the pending-challenge counters. These are decremented
+        // Count the open challenge on the provider. The count is decremented
         // exactly once per resolution (defended in `respond_to_challenge`,
         // withdrawn in `cancel_challenge`, or timed out in
-        // `resolve_expired_challenge`). The per-provider count gates
-        // `deregister_provider`, which keeps the stake locked; the per-bucket
-        // count gates `delete_bucket`, because a response reads the bucket.
+        // `resolve_expired_challenge`). While it is above 0,
+        // `deregister_provider` fails, so the stake stays locked.
         Providers::<T>::mutate(&provider, |maybe_provider| {
             if let Some(info) = maybe_provider {
                 info.pending_challenges = info.pending_challenges.saturating_add(1);
             }
         });
-        PendingChallengesByBucket::<T>::mutate(bucket_id, &provider, |n| *n = n.saturating_add(1));
 
         let challenge_id = ChallengeId { deadline, index };
 
@@ -193,7 +191,7 @@ impl<T: Config> Pallet<T> {
     /// full (no reward), `challenges_failed` is bumped and `ChallengeSlashed`
     /// is emitted. If the provider has no record, the deposit is still
     /// released and the event reports a slashed amount of 0. Does not touch
-    /// the pending counters; the caller does.
+    /// the pending counter; the caller does.
     pub(crate) fn slash_provider_for_failed_challenge(
         challenge: &Challenge<T>,
         challenge_id: ChallengeId<BlockNumberFor<T>>,
@@ -228,34 +226,29 @@ impl<T: Config> Pallet<T> {
         });
     }
 
-    /// Marks one challenge against `provider` on `bucket_id` as resolved.
-    /// A per-bucket counter that reaches 0 is deleted, so the map only
-    /// contains providers with an open challenge on the bucket.
-    pub(crate) fn decrement_pending(bucket_id: BucketId, provider: &T::AccountId) {
+    /// Marks one challenge against `provider` as resolved.
+    pub(crate) fn decrement_pending(provider: &T::AccountId) {
         Providers::<T>::mutate(provider, |maybe_provider| {
             if let Some(info) = maybe_provider {
                 info.pending_challenges = info.pending_challenges.saturating_sub(1);
             }
         });
-        PendingChallengesByBucket::<T>::mutate_exists(
-            bucket_id,
-            provider,
-            Self::decrement_or_delete,
-        );
     }
 
-    fn decrement_or_delete(count: &mut Option<u32>) {
-        *count = count.and_then(|n| n.checked_sub(1)).filter(|n| *n > 0);
-    }
-
-    /// Fails while any provider has an open challenge on `bucket_id`.
-    pub(crate) fn ensure_no_pending_challenge(bucket_id: BucketId) -> DispatchResult {
-        ensure!(
-            PendingChallengesByBucket::<T>::iter_key_prefix(bucket_id)
-                .next()
-                .is_none(),
-            Error::<T>::BucketHasPendingChallenge
-        );
-        Ok(())
+    /// End a challenge without a response and without a slash: release the
+    /// whole deposit to the challenger and emit `ChallengeCancelled`. Does
+    /// not touch the pending counter; the caller does.
+    pub(crate) fn refund_cancelled_challenge(
+        challenge: Challenge<T>,
+        challenge_id: ChallengeId<BlockNumberFor<T>>,
+    ) {
+        Self::release_challenge_deposit(&challenge.challenger, challenge.deposit);
+        Self::deposit_event(Event::ChallengeCancelled {
+            challenge_id,
+            bucket_id: challenge.bucket_id,
+            provider: challenge.provider,
+            challenger: challenge.challenger,
+            deposit: challenge.deposit,
+        });
     }
 }

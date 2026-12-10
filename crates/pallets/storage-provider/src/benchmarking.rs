@@ -1229,7 +1229,6 @@ mod benchmarks {
             },
         );
         Providers::<T>::mutate(&provider, |p| p.as_mut().unwrap().pending_challenges = 1);
-        PendingChallengesByBucket::<T>::insert(bucket_id, &provider, 1);
 
         #[extrinsic_call]
         cancel_challenge(RawOrigin::Signed(admin.clone()), challenge_id);
@@ -1239,9 +1238,6 @@ mod benchmarks {
             Providers::<T>::get(&provider).unwrap().pending_challenges,
             0
         );
-        assert!(!PendingChallengesByBucket::<T>::contains_key(
-            bucket_id, &provider
-        ));
         let still_held = <T::Currency as frame_support::traits::fungible::InspectHold<
             T::AccountId,
         >>::balance_on_hold(&HoldReason::ChallengeDeposit.into(), &admin);
@@ -1319,7 +1315,10 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let challenger = funded_account::<T>("challenger", 0);
         let _ = StorageProvider::<T>::hold_challenge_deposit(&challenger, deposit);
-        let bucket_id: BucketId = 0;
+        // The bucket exists, so the call slashes. The refund for a deleted
+        // bucket writes less.
+        let admin = funded_account::<T>("admin", 0);
+        let bucket_id = setup_bucket::<T>(&admin);
         let challenge = Challenge::<T> {
             bucket_id,
             provider: provider.clone(),
@@ -1340,7 +1339,6 @@ mod benchmarks {
         };
         Challenges::<T>::insert(deadline, 0u16, challenge);
         Providers::<T>::mutate(&provider, |p| p.as_mut().unwrap().pending_challenges = 1);
-        PendingChallengesByBucket::<T>::insert(bucket_id, &provider, 1u32);
         NextChallengeIndex::<T>::insert(deadline, 1u16);
         let caller = funded_account::<T>("caller", 0);
         set_block_number::<T>(deadline.saturating_add(1u32.into()));
@@ -1352,6 +1350,10 @@ mod benchmarks {
         );
 
         assert!(Challenges::<T>::get(deadline, 0).is_none());
+        assert_eq!(
+            Providers::<T>::get(&provider).unwrap().stake,
+            BalanceOf::<T>::default()
+        );
     }
 
     impl_benchmark_test_suite!(Pallet, crate::mock::new_test_ext(), crate::mock::Test);

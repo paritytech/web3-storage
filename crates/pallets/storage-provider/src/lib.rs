@@ -314,22 +314,6 @@ pub mod pallet {
     pub type NextChallengeIndex<T: Config> =
         StorageMap<_, Blake2_128Concat, BlockNumberFor<T>, u16, ValueQuery>;
 
-    /// Number of unresolved challenges outstanding against a specific
-    /// `(bucket, provider)` pair. Maintained in lockstep with
-    /// `ProviderInfo.pending_challenges`. `delete_bucket` fails while the
-    /// bucket has an entry. An entry exists only while the count is positive,
-    /// so a bucket with no entry under its prefix has no open challenge.
-    #[pallet::storage]
-    pub type PendingChallengesByBucket<T: Config> = StorageDoubleMap<
-        _,
-        Blake2_128Concat,
-        BucketId,
-        Blake2_128Concat,
-        T::AccountId,
-        u32,
-        ValueQuery,
-    >;
-
     /// Reverse index: account → bucket IDs they are a member of.
     #[pallet::storage]
     pub type MemberBuckets<T: Config> = StorageMap<
@@ -708,9 +692,10 @@ pub mod pallet {
             /// left or no provider record.
             slashed_amount: BalanceOf<T>,
         },
-        /// The challenger withdrew the challenge before the provider
-        /// responded. The deposit was released to the challenger in full.
-        /// The provider's stats did not change.
+        /// The challenge ended without a response and without a slash: the
+        /// challenger cancelled it, or it expired on a deleted bucket. The
+        /// deposit was released to the challenger in full. The provider's
+        /// stats did not change.
         ChallengeCancelled {
             /// The challenge.
             challenge_id: ChallengeId<BlockNumberFor<T>>,
@@ -872,15 +857,19 @@ pub mod pallet {
         /// The challenge stays open; respond again before the deadline.
         InvalidProof,
         /// `new_start_seq` does not cover the challenged leaf, the admin
-        /// signature does not verify, or `challenge_replica` created the
-        /// challenge. The challenge stays open; answer a `challenge_replica`
-        /// challenge with `Proof`.
+        /// signature does not verify, `challenge_replica` created the
+        /// challenge, or the bucket was deleted. The challenge stays open;
+        /// answer a `challenge_replica` challenge with `Proof`. A challenge on
+        /// a deleted bucket needs no response: `resolve_expired_challenge`
+        /// slashes nothing.
         InvalidDeletionClaim,
         /// `challenge_offchain` did not create the challenge, or no canonical
         /// snapshot replaces the challenged root and covers the challenged
-        /// leaf. The challenge stays open; answer with `Proof`, or with
-        /// `Deleted` if a deletion removed the leaf and `challenge_replica`
-        /// did not create the challenge.
+        /// leaf. A deleted bucket has no snapshot. The challenge stays open;
+        /// answer with `Proof`, or with `Deleted` if a deletion removed the
+        /// leaf and `challenge_replica` did not create the challenge. A
+        /// challenge on a deleted bucket needs no response:
+        /// `resolve_expired_challenge` slashes nothing.
         InvalidSupersededClaim,
         /// Only the account that created the challenge may cancel it.
         NotChallengeCreator,
@@ -961,10 +950,6 @@ pub mod pallet {
         /// The terms' `max_bytes` is below the provider's `min_agreement_bytes`.
         /// Negotiate a quote with at least that many bytes.
         MaxBytesBelowMinimum,
-        /// A challenge against a provider on this bucket is still open.
-        /// Resolve it with `respond_to_challenge` or
-        /// `resolve_expired_challenge`, then retry.
-        BucketHasPendingChallenge,
         /// The bucket still has a storage agreement. End or claim every
         /// agreement before deleting the bucket.
         BucketNotEmpty,
@@ -1216,11 +1201,12 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)
-        /// and no open challenges (`BucketHasPendingChallenge`). Releases the
-        /// bucket deposit to its creator and each member deposit to the admin
-        /// that added the member, and removes the bucket from each member's
-        /// reverse index.
+        /// Admin only. Delete a bucket with no agreements (`BucketNotEmpty`).
+        /// Releases the bucket deposit to its creator and each member deposit
+        /// to the admin that added the member, and removes the bucket from
+        /// each member's reverse index. Open challenges do not block the
+        /// call: a challenge on a deleted bucket slashes nothing
+        /// (`resolve_expired_challenge`).
         #[pallet::call_index(19)]
         #[pallet::weight(T::WeightInfo::delete_bucket(T::MaxMembers::get()))]
         pub fn delete_bucket(
@@ -1236,7 +1222,6 @@ pub mod pallet {
                     .is_none(),
                 Error::<T>::BucketNotEmpty
             );
-            Self::ensure_no_pending_challenge(bucket_id)?;
             let member_count = bucket.members.len() as u32;
             Self::remove_bucket_internal(bucket_id, bucket)?;
             Ok(Some(T::WeightInfo::delete_bucket(member_count)).into())
@@ -2256,6 +2241,10 @@ pub mod pallet {
         /// `InvalidDeletionClaim`, `InvalidSupersededClaim`): the fee is paid
         /// and the challenge stays open until the deadline. An unanswered
         /// challenge is slashed by `resolve_expired_challenge`.
+        ///
+        /// After `delete_bucket`, only `Proof` and `ChunkOutOfRange` are
+        /// valid. No response is needed: `resolve_expired_challenge` slashes
+        /// nothing for a deleted bucket.
         #[pallet::call_index(41)]
         #[pallet::weight(match response {
             ChallengeResponse::Proof { .. } => T::WeightInfo::respond_to_challenge_proof(),
@@ -2272,12 +2261,12 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            // Consume the challenge and its pending counters up front. Every
+            // Consume the challenge and its pending counter up front. Every
             // error below rolls both back (the call runs in a storage layer),
             // so a rejected response leaves the challenge pending.
             let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
                 .ok_or(Error::<T>::ChallengeNotFound)?;
-            Self::decrement_pending(challenge.bucket_id, &challenge.provider);
+            Self::decrement_pending(&challenge.provider);
 
             ensure!(challenge.provider == who, Error::<T>::NotChallengeProvider);
 
@@ -2287,8 +2276,9 @@ pub mod pallet {
                 Error::<T>::ChallengeExpired
             );
 
-            let bucket =
-                Buckets::<T>::get(challenge.bucket_id).ok_or(Error::<T>::BucketNotFound)?;
+            // `None` when the bucket was deleted. A chunk proof needs only the
+            // challenge; `Deleted` and `Superseded` need the bucket.
+            let bucket = Buckets::<T>::get(challenge.bucket_id);
 
             match response {
                 ChallengeResponse::Proof {
@@ -2320,7 +2310,8 @@ pub mod pallet {
                     admin,
                     admin_signature,
                 } => {
-                    Self::ensure_admin(&admin, &bucket)?;
+                    let bucket = bucket.as_ref().ok_or(Error::<T>::InvalidDeletionClaim)?;
+                    Self::ensure_admin(&admin, bucket)?;
 
                     ensure!(
                         challenge.kind != ChallengeKind::Replica,
@@ -2369,8 +2360,8 @@ pub mod pallet {
                     // and needs a `Proof`; a seq below `start_seq` needs the
                     // admin-signed `Deleted` path.
                     let snapshot = bucket
-                        .snapshot
                         .as_ref()
+                        .and_then(|bucket| bucket.snapshot.as_ref())
                         .ok_or(Error::<T>::InvalidSupersededClaim)?;
                     let challenged_seq = challenge
                         .commitment
@@ -2478,21 +2469,10 @@ pub mod pallet {
 
             ensure!(challenge.challenger == who, Error::<T>::NotChallengeCreator);
 
-            // Cancellation is a resolution: decrement the pending counters
+            // Cancellation is a resolution: decrement the pending counter
             // exactly once, mirroring the increment in `create_challenge`.
-            Self::decrement_pending(challenge.bucket_id, &challenge.provider);
-
-            // Nobody posted a response, so there is no cost to split: the
-            // whole deposit goes back.
-            Self::release_challenge_deposit(&who, challenge.deposit);
-
-            Self::deposit_event(Event::ChallengeCancelled {
-                challenge_id,
-                bucket_id: challenge.bucket_id,
-                provider: challenge.provider,
-                challenger: who,
-                deposit: challenge.deposit,
-            });
+            Self::decrement_pending(&challenge.provider);
+            Self::refund_cancelled_challenge(challenge, challenge_id);
 
             Ok(())
         }
@@ -2501,8 +2481,12 @@ pub mod pallet {
         ///
         /// Anyone may call this; it is free on success. Slashes the provider's
         /// whole stake to the Treasury, refunds the challenger's deposit and
-        /// decrements the pending-challenge counters. A provider may call it
-        /// against itself to unblock `deregister_provider`.
+        /// decrements the provider's `pending_challenges`. A provider may call
+        /// it against itself to unblock `deregister_provider`.
+        ///
+        /// If the bucket was deleted, the call slashes nothing, refunds the
+        /// deposit and emits `ChallengeCancelled`: nobody relies on the data
+        /// of a deleted bucket.
         ///
         /// Errors: `ChallengeNotExpired` while the provider may still respond
         /// (`anchor <= deadline`); `ChallengeNotFound` once resolved.
@@ -2520,8 +2504,12 @@ pub mod pallet {
             let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
                 .ok_or(Error::<T>::ChallengeNotFound)?;
             NextChallengeIndex::<T>::remove(challenge_id.deadline);
-            Self::decrement_pending(challenge.bucket_id, &challenge.provider);
-            Self::slash_provider_for_failed_challenge(&challenge, challenge_id);
+            Self::decrement_pending(&challenge.provider);
+            if Buckets::<T>::contains_key(challenge.bucket_id) {
+                Self::slash_provider_for_failed_challenge(&challenge, challenge_id);
+            } else {
+                Self::refund_cancelled_challenge(challenge, challenge_id);
+            }
             Ok(Pays::No.into())
         }
 
