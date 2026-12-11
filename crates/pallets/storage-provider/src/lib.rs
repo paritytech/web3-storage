@@ -757,6 +757,12 @@ pub mod pallet {
         /// The bucket must keep at least one admin; promote another member
         /// first.
         LastAdminCannotBeRemoved,
+        /// The admin owns a primary agreement on the bucket and cannot step
+        /// down. Transfer the agreement to another admin
+        /// (`transfer_agreement_ownership`), or settle it after its expiry
+        /// (`end_agreement`, or `claim_expired_agreement` after
+        /// `SettlementTimeout`), then retry.
+        OwnsPrimaryAgreement,
         /// The bucket already has `MaxMembers` members.
         MaxMembersReached,
         /// The bucket already has `MaxPrimaryProviders` primary providers.
@@ -793,6 +799,9 @@ pub mod pallet {
         NotAgreementOwner,
         /// The new owner is the current owner.
         TransferToSelf,
+        /// The owner of a primary agreement must be an admin of the bucket.
+        /// Make the new owner an admin first (`set_member`).
+        NewOwnerNotAdmin,
         /// The duration is below the provider's `min_duration`. For an
         /// extension the duration is `additional_duration`: extend by more
         /// blocks.
@@ -1364,9 +1373,14 @@ pub mod pallet {
         /// Admin only. Add a member or change their role. Adding a member
         /// holds a storage deposit on the caller; a role change holds nothing.
         /// An admin may step down themselves but cannot demote another admin,
-        /// and the last admin cannot step down.
+        /// and the last admin cannot step down. An admin that owns a primary
+        /// agreement on the bucket cannot step down (`OwnsPrimaryAgreement`).
         #[pallet::call_index(13)]
-        #[pallet::weight(T::WeightInfo::set_bucket_member())]
+        // An admin that steps down reads the same primary agreements as an
+        // admin that removes itself, which `remove_bucket_member` measures.
+        #[pallet::weight(
+            T::WeightInfo::set_bucket_member().max(T::WeightInfo::remove_bucket_member())
+        )]
         pub fn set_member(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1379,7 +1393,8 @@ pub mod pallet {
 
         /// Admin only. Remove a member and release the entry's storage
         /// deposit to the admin that added them. Same admin protections as
-        /// `set_member`.
+        /// `set_member` (`CannotDemoteAdmin`, `LastAdminCannotBeRemoved`,
+        /// `OwnsPrimaryAgreement`).
         #[pallet::call_index(14)]
         #[pallet::weight(T::WeightInfo::remove_bucket_member())]
         pub fn remove_member(
@@ -1590,6 +1605,10 @@ pub mod pallet {
         /// Transfer the agreement to `new_owner` (current owner only). The
         /// new owner can top up, extend, settle, or transfer it again.
         ///
+        /// The owner of a primary agreement is always an admin of the bucket:
+        /// for a primary agreement `new_owner` must be an admin
+        /// (`NewOwnerNotAdmin`). A replica agreement can go to any account.
+        ///
         /// The escrow — the prepaid fee plus, for a replica, the unspent sync
         /// balance — moves to `new_owner` and stays on hold; every later
         /// settlement and refund uses the new owner.
@@ -1598,10 +1617,11 @@ pub mod pallet {
         /// the agreement until the agreement is removed; `new_owner` pays
         /// nothing and decides when to settle.
         ///
-        /// Bucket membership does not move: the new owner cannot write to or
-        /// administer the bucket, and a bucket admin that does not own the
-        /// agreement cannot settle it. Challenge rights follow the owner;
-        /// open challenges keep the authorization they were created with.
+        /// Bucket membership does not change: the transfer adds or removes no
+        /// member, and the new owner of a replica agreement gets no access to
+        /// the bucket. A bucket admin that does not own the agreement cannot
+        /// settle it. Challenge rights follow the owner; open challenges keep
+        /// the authorization they were created with.
         #[pallet::call_index(29)]
         #[pallet::weight(T::WeightInfo::transfer_agreement_ownership())]
         pub fn transfer_agreement_ownership(
@@ -1616,6 +1636,11 @@ pub mod pallet {
             let mut agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
             ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+            if matches!(agreement.role, ProviderRole::Primary) {
+                let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
+                Self::ensure_admin(&new_owner, &bucket)
+                    .map_err(|_| Error::<T>::NewOwnerNotAdmin)?;
+            }
 
             let escrow = agreement.escrow();
             Self::transfer_payment_on_hold(&who, &new_owner, escrow)?;

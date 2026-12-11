@@ -250,10 +250,16 @@ impl<T: Config> Pallet<T> {
                 declared.len() == bucket.primary_providers.len(),
                 "duplicate entry in bucket primary_providers"
             );
-            let primaries: BTreeSet<T::AccountId> = StorageAgreements::<T>::iter_prefix(bucket_id)
-                .filter(|(_p, a)| matches!(a.role, ProviderRole::Primary))
-                .map(|(p, _a)| p)
-                .collect();
+            let mut primaries = BTreeSet::new();
+            for (provider, agreement) in StorageAgreements::<T>::iter_prefix(bucket_id) {
+                if matches!(agreement.role, ProviderRole::Primary) {
+                    ensure!(
+                        Self::ensure_admin(&agreement.owner, &bucket).is_ok(),
+                        "owner of a primary agreement is not a bucket admin"
+                    );
+                    primaries.insert(provider);
+                }
+            }
             ensure!(
                 declared == primaries,
                 "primary_providers does not match Primary-role agreements for bucket"

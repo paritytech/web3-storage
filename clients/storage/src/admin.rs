@@ -332,7 +332,8 @@ impl AdminClient {
         Ok(())
     }
 
-    /// Hand an agreement to a new owner; the escrow moves with it.
+    /// Hand an agreement to a new owner; the escrow moves with it. The new
+    /// owner of a primary agreement must be an admin of the bucket.
     pub async fn transfer_agreement_ownership(
         &self,
         bucket_id: BucketId,

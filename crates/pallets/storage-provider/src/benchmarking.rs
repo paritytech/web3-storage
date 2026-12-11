@@ -497,16 +497,24 @@ mod benchmarks {
         let member = funded_account::<T>("member", 1);
         let bucket_id = setup_bucket::<T>(&admin);
 
-        // Add member first
-        let _ = Pallet::<T>::set_member(
-            RawOrigin::Signed(admin.clone()).into(),
+        // Worst case: the caller is an admin that owns no primary agreement,
+        // so the call reads all `MaxPrimaryProviders` agreements and then
+        // removes the member.
+        for i in 0..T::MaxPrimaryProviders::get() {
+            let filler = funded_account::<T>("filler", i);
+            add_primary_to_bucket::<T>(&admin, &filler, bucket_id, 1_000u64);
+        }
+        Pallet::<T>::set_member(
+            RawOrigin::Signed(admin).into(),
             bucket_id,
             member.clone(),
-            storage_primitives::Role::Writer,
-        );
+            storage_primitives::Role::Admin,
+        )
+        .expect("the admin adds a second admin");
 
+        let caller = member.clone();
         #[extrinsic_call]
-        remove_member(RawOrigin::Signed(admin), bucket_id, member);
+        remove_member(RawOrigin::Signed(caller), bucket_id, member);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -656,6 +664,14 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
         let new_owner = funded_account::<T>("new_owner", 0);
+        // A primary agreement goes only to an admin of the bucket.
+        Pallet::<T>::set_member(
+            RawOrigin::Signed(admin.clone()).into(),
+            bucket_id,
+            new_owner.clone(),
+            storage_primitives::Role::Admin,
+        )
+        .expect("the admin adds the new owner as an admin");
 
         #[extrinsic_call]
         transfer_agreement_ownership(
