@@ -60,6 +60,9 @@ pub struct Cli {
 
     #[clap(flatten)]
     pub auth: AuthParams,
+
+    #[clap(flatten)]
+    pub agreement_claims: AgreementClaimParams,
 }
 
 /// Parameters for the storage backend.
@@ -440,6 +443,25 @@ pub struct ChallengeResponderParams {
     pub challenge_retry_interval: u64,
 }
 
+/// Parameters for the claim of expired agreements. It needs `--keyfile`.
+#[derive(Debug, clap::Args)]
+pub struct AgreementClaimParams {
+    /// Seconds between passes that call `claim_expired_agreement` for this
+    /// provider's agreements past the settlement window. A claim pays the
+    /// provider and releases its committed capacity, and has no deadline.
+    /// Each claim transaction spends fees from the provider account.
+    /// The first pass runs at node start. After a failed pass the node
+    /// retries after 10 minutes and doubles that delay on each further
+    /// failure, up to this interval. 0 disables the passes.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 43_200,
+        env = "CLAIM_INTERVAL"
+    )]
+    pub claim_interval: u64,
+}
+
 /// Parameters for replica synchronization.
 #[derive(Debug, clap::Args)]
 pub struct ReplicaSyncParams {
@@ -508,6 +530,7 @@ mod tests {
         assert_eq!(cli.challenge_responder.challenge_scan_timeout, 300);
         assert_eq!(cli.challenge_responder.challenge_proof_timeout, 30);
         assert_eq!(cli.challenge_responder.challenge_retry_interval, 60);
+        assert_eq!(cli.agreement_claims.claim_interval, 12 * 60 * 60);
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
     }
 
@@ -631,6 +654,8 @@ mod tests {
             "600",
             "--replica-max-concurrent",
             "5",
+            "--claim-interval",
+            "0",
         ])
         .unwrap();
 
@@ -653,6 +678,7 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_poll_interval, 30);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 600);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 5);
+        assert_eq!(cli.agreement_claims.claim_interval, 0);
     }
 
     /// Values are the engine names, and each maps to the matching spec.

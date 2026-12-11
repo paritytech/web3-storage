@@ -302,6 +302,19 @@ pub(crate) fn claimable_buckets(
         .collect()
 }
 
+/// The buckets without a pending challenge. `entries` pairs each bucket with
+/// its `PendingChallengesByBucket` entry. The pallet keeps an entry only
+/// while the count is above zero.
+pub(crate) fn buckets_without_pending_challenge<Entry>(
+    entries: Vec<(BucketId, Option<Entry>)>,
+) -> Vec<BucketId> {
+    entries
+        .into_iter()
+        .filter(|(_, entry)| entry.is_none())
+        .map(|(bucket_id, _)| bucket_id)
+        .collect()
+}
+
 /// One `force_batch` that claims the agreement of each bucket in `buckets`.
 ///
 /// Validates each `claim_expired_agreement` against the metadata of `at`,
@@ -553,6 +566,15 @@ mod tests {
     ));
 
     /// A chain whose metadata is [`METADATA`] after `edit`.
+    #[test]
+    fn buckets_with_a_pending_challenge_are_filtered_out() {
+        assert_eq!(
+            buckets_without_pending_challenge(vec![(7, None), (9, Some(1u32)), (11, None)]),
+            vec![7, 11]
+        );
+        assert!(buckets_without_pending_challenge(vec![(9, Some(1u32))]).is_empty());
+    }
+
     fn chain_with_metadata(
         edit: impl FnOnce(&mut RuntimeMetadataV16),
     ) -> OfflineClientAtBlock<PolkadotConfig> {

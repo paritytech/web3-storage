@@ -3,6 +3,7 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
+    agreement_claims,
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -189,8 +190,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.rpc.public_multiaddr.as_deref(),
             )
             .await;
-        tokio::spawn(claim_expired_agreements(chain_client.clone()));
     }
+    start_agreement_claims(&cli, chain_client.as_ref());
 
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
@@ -232,19 +233,22 @@ async fn chain_state_fatal_error(
     }
 }
 
-/// How often the node claims its agreements past the settlement window.
-const CLAIM_INTERVAL: Duration = Duration::from_secs(600);
-
-/// Claim this provider's agreements past the settlement window every
-/// [`CLAIM_INTERVAL`].
-async fn claim_expired_agreements(chain_client: SubxtChainClient) {
-    let mut interval = tokio::time::interval(CLAIM_INTERVAL);
-    loop {
-        interval.tick().await;
-        if let Err(e) = chain_client.claim_expired_agreements().await {
-            tracing::warn!("claiming expired agreements failed: {e}");
-        }
+/// Start the periodic claim of this provider's agreements past the
+/// settlement window. Needs a signing key; `--claim-interval 0` disables it.
+fn start_agreement_claims(cli: &Cli, chain_client: Option<&SubxtChainClient>) {
+    let Some(chain_client) = chain_client else {
+        return;
+    };
+    let interval = cli.agreement_claims.claim_interval;
+    if interval == 0 {
+        tracing::info!("Expired agreement claims disabled (--claim-interval 0)");
+        return;
     }
+    tokio::spawn(agreement_claims::run(
+        chain_client.clone(),
+        Duration::from_secs(interval),
+    ));
+    tracing::info!("Expired agreement claims started, one pass every {interval}s");
 }
 
 /// Resolves when the challenge responder ends; never without a responder.
