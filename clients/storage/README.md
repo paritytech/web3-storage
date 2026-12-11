@@ -38,8 +38,6 @@ client.connect().await?;
 // Now ready for on-chain operations
 ```
 
-See [INTEGRATION.md](INTEGRATION.md) for detailed substrate integration guide.
-
 ### For Storage Users
 
 Upload, download, and verify data:
