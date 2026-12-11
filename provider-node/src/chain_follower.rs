@@ -7,7 +7,7 @@
 //! new connection to the other chain consumers through a watch channel.
 
 use crate::chain_connection::{self, ChainHandle, ChainTransport};
-use crate::event_decoding::decode_block_contents;
+use crate::event_decoding::decode_block_events;
 use crate::runtime_conversions::subxt_account;
 use crate::subxt_client::fetch_current_anchor_block;
 use provider_coordinator::{
@@ -58,7 +58,6 @@ fn provider_info_from_runtime(info: RuntimeProviderInfo) -> ProviderInfo {
             challenges_received_public: info.stats.challenges_received_public,
             challenges_failed: info.stats.challenges_failed,
         },
-        deregister_at: info.deregister_at,
     }
 }
 
@@ -236,7 +235,7 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
                 return Some(FinalizedBlock {
                     number,
                     anchor_block: None,
-                    contents: None,
+                    events: None,
                 });
             }
         };
@@ -256,8 +255,8 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
             }
         };
 
-        let contents = match at.events().fetch().await {
-            Ok(events) => decode_block_contents(&events, number),
+        let events = match at.events().fetch().await {
+            Ok(events) => decode_block_events(&events, number),
             Err(e) => {
                 tracing::warn!(
                     "chain-state coordinator: failed to fetch events for block {number}: {e}"
@@ -269,7 +268,7 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
         Some(FinalizedBlock {
             number,
             anchor_block,
-            contents,
+            events,
         })
     }
 }
@@ -342,10 +341,7 @@ mod tests {
     /// A `Providers` storage value built from the generated runtime type, so a
     /// field added to `ProviderInfo` fails to compile here instead of failing
     /// to encode at test time.
-    fn runtime_provider_info(
-        replica_sync_price: Option<u128>,
-        deregister_at: Option<u32>,
-    ) -> RuntimeProviderInfo {
+    fn runtime_provider_info(replica_sync_price: Option<u128>) -> RuntimeProviderInfo {
         use storage_subxt::api::runtime_types::{
             bounded_collections::bounded_vec::BoundedVec,
             frame_support::traits::tokens::fungible::HoldConsideration,
@@ -380,7 +376,7 @@ mod tests {
                 challenges_failed: 1,
                 lifetime_revenue: 0,
             },
-            deregister_at,
+            pending_challenges: 0,
             deposit: HoldConsideration(100),
         }
     }
@@ -398,7 +394,7 @@ mod tests {
     }
 
     /// `System::Events` bytes holding a `ProviderRegistered` (exercising the
-    /// lifecycle decoding) and a `ChallengeCreated` (exercising the fan-out
+    /// provider-lifecycle decoding) and a `ChallengeCreated` (exercising the fan-out
     /// decoding) for `provider`, encoded against the real runtime types.
     fn encoded_events(md: &subxt::Metadata, provider: &AccountId32) -> Vec<u8> {
         let provider_bytes = <AccountId32 as AsRef<[u8]>>::as_ref(provider);
@@ -488,12 +484,11 @@ mod tests {
         )
     }
 
-    /// The `BucketMembershipChanged` bucket ids [`decode_block_contents`]
+    /// The `BucketMembershipChanged` bucket ids [`decode_block_events`]
     /// produces from `events`, in encounter order.
     fn membership_changed_bucket_ids(events: &subxt::events::Events<PolkadotConfig>) -> Vec<u64> {
-        decode_block_contents(events, 0)
+        decode_block_events(events, 0)
             .expect("events decode")
-            .events
             .into_iter()
             .filter_map(|event| match event {
                 BlockEvent::BucketMembershipChanged { bucket_id } => Some(bucket_id),
@@ -682,7 +677,7 @@ mod tests {
     /// A `Providers` entry whose bytes don't match the runtime type must
     /// error, not decode to a half-populated `ProviderInfo`. The dynamic
     /// decoder this replaced silently defaulted `multiaddr`,
-    /// `replica_sync_price`, `deregister_at` and the two stats counters on a
+    /// `replica_sync_price` and the two stats counters on a
     /// field miss, which let a runtime mismatch degrade quietly.
     #[tokio::test]
     async fn provider_info_decode_failure_is_an_error() {
@@ -709,7 +704,7 @@ mod tests {
     async fn provider_info_round_trips_through_runtime_types() {
         let md = metadata();
         let ty = storage_value_type(&md, PALLET_NAME, "Providers");
-        let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7), Some(42)));
+        let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7)));
 
         let client = SubxtChainStateClient {
             api: mock_api(vec![(
@@ -735,13 +730,12 @@ mod tests {
         assert_eq!(info.stats.total_bytes_committed, 500);
         assert_eq!(info.stats.challenges_received_authorized, 2);
         assert_eq!(info.stats.challenges_failed, 1);
-        assert_eq!(info.deregister_at, Some(42));
     }
 
-    /// A block carrying two different lifecycle events - a settings update
-    /// and a deregistration - decodes to the provider account of each.
+    /// A block with two different provider-lifecycle events, a settings
+    /// update and a deregistration, decodes to one `ProviderChanged` for each.
     #[tokio::test]
-    async fn lifecycle_events_decode_to_their_provider_accounts() {
+    async fn lifecycle_events_decode_to_provider_changed() {
         let md = metadata();
         let account = provider_account();
         let account_bytes = <AccountId32 as AsRef<[u8]>>::as_ref(&account);
@@ -790,12 +784,14 @@ mod tests {
         let at = api.at_current_block().await.expect("block handle");
         let events = at.events().fetch().await.expect("events fetch");
 
-        assert_eq!(
-            decode_block_contents(&events, 0)
-                .expect("events decode")
-                .lifecycle,
-            vec![account.clone(), account]
-        );
+        let decoded = decode_block_events(&events, 0).expect("events decode");
+        assert!(matches!(
+            decoded.as_slice(),
+            [
+                BlockEvent::ProviderChanged { provider: first },
+                BlockEvent::ProviderChanged { provider: second },
+            ] if *first == account && *second == account
+        ));
     }
 
     /// A block that stored a new runtime yields `RuntimeUpgraded`, so the
@@ -826,9 +822,8 @@ mod tests {
         let events = at.events().fetch().await.expect("events fetch");
 
         assert!(matches!(
-            decode_block_contents(&events, 7)
+            decode_block_events(&events, 7)
                 .expect("events decode")
-                .events
                 .as_slice(),
             [BlockEvent::RuntimeUpgraded { at_block: 7 }]
         ));
@@ -838,7 +833,7 @@ mod tests {
     /// block, so the block counts as unreadable even though an earlier event
     /// decoded.
     #[tokio::test]
-    async fn event_list_that_stops_decoding_yields_no_contents() {
+    async fn event_list_that_stops_decoding_yields_no_events() {
         use storage_subxt::api::runtime_types::{
             frame_system::{pallet::Event as SystemEvent, EventRecord, Phase},
             storage_paseo_runtime::RuntimeEvent,
@@ -867,7 +862,7 @@ mod tests {
         let events = at.events().fetch().await.expect("events fetch");
 
         assert!(events.iter().next().expect("first event").is_ok());
-        assert!(decode_block_contents(&events, 7).is_none());
+        assert!(decode_block_events(&events, 7).is_none());
     }
 
     #[tokio::test]
@@ -1060,17 +1055,16 @@ mod tests {
             vec![member_set],
         )
         .await;
-        let contents = decode_block_contents(&events, 42).expect("events decode");
+        let decoded = decode_block_events(&events, 42).expect("events decode");
 
         assert!(matches!(
-            contents.events.as_slice(),
+            decoded.as_slice(),
             [BlockEvent::MembershipScopeUnknown { at_block: 42 }]
         ));
-        assert!(contents.lifecycle.is_empty());
     }
 
     /// A lifecycle event whose fields do not match the static bindings reaches
-    /// the decode, fails it and adds no lifecycle account; the other events of
+    /// the decode, fails it and adds no `ProviderChanged`; the other events of
     /// the block still decode.
     #[tokio::test]
     async fn undecodable_lifecycle_event_is_skipped() {
@@ -1092,7 +1086,7 @@ mod tests {
         .await;
 
         // The event passes the relevance check and then fails to decode, so
-        // `decode_block_contents` takes its decode-failure branch, not the
+        // `decode_block_events` takes its decode-failure branch, not the
         // skip.
         let registered = events
             .iter()
@@ -1102,10 +1096,9 @@ mod tests {
         assert!(crate::event_decoding::is_other_relevant_event(&registered));
         assert!(registered.decode_as::<storage_subxt::api::Event>().is_err());
 
-        let contents = decode_block_contents(&events, 42).expect("events decode");
-        assert!(contents.lifecycle.is_empty());
+        let decoded = decode_block_events(&events, 42).expect("events decode");
         assert!(matches!(
-            contents.events.as_slice(),
+            decoded.as_slice(),
             [BlockEvent::BucketMembershipChanged { bucket_id: 8 }]
         ));
     }
@@ -1113,7 +1106,7 @@ mod tests {
     /// End-to-end through [`SubxtFinalizedBlocks::next`]: the anchor block
     /// must come from the `StorageProviderApi::current_anchor_block` runtime
     /// API (`4242` in this mock), never the mocked header number (`42`), and
-    /// the block's events and lifecycle events must both come through.
+    /// `FinalizedBlock::events` must contain the block's decoded events.
     #[tokio::test]
     async fn finalized_blocks_reports_the_anchor_block_and_decoded_updates() {
         let md = metadata();
@@ -1135,22 +1128,24 @@ mod tests {
             .next()
             .await
             .expect("the mock serves exactly one finalized block");
-        let contents = block.contents.expect("block should have decoded");
+        let events = block.events.expect("block should have decoded");
 
         assert_eq!(
             block.anchor_block,
             Some(4242),
             "anchor must come from the runtime API, not the header number (42)"
         );
-        assert_eq!(contents.lifecycle, vec![account.clone()]);
         assert!(matches!(
-            contents.events.as_slice(),
-            [BlockEvent::ChallengeCreated {
-                deadline: 777,
-                index: 3,
-                bucket_id: 9,
-                ref provider,
-            }] if *provider == account
+            events.as_slice(),
+            [
+                BlockEvent::ProviderChanged { provider: registered },
+                BlockEvent::ChallengeCreated {
+                    deadline: 777,
+                    index: 3,
+                    bucket_id: 9,
+                    provider,
+                },
+            ] if *registered == account && *provider == account
         ));
     }
 

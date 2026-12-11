@@ -15,22 +15,29 @@ pub mod cli;
 pub mod command;
 pub(crate) mod event_decoding;
 pub mod membership;
+pub(crate) mod metrics;
 pub(crate) mod runtime_conversions;
 pub(crate) mod storage;
 pub(crate) mod subxt_client;
+
+/// Version that `--version`, `GET /health` and `GET /info` report: the crate
+/// version and the HEAD commit of the checkout that the build used, for
+/// example `0.5.2-26d15f5f0ab`. The commit is `unknown` when the build could
+/// not read it from git.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-", env!("PROVIDER_NODE_COMMIT"));
 
 pub use challenge_proofs::StorageProofSource;
 pub use provider_challenge::{
     self as challenge_responder, ChallengeChainClient, ChallengeError, ChallengeProofSource,
     ChallengeResponder, ChallengeResponderConfig, ChallengeResponderHandle, ChallengeResponse,
-    ChallengeResponseResult, DetectedChallenge, ProofTarget, ResponderCommand,
+    ChallengeResponseResult, DetectedChallenge, ProofTarget,
 };
 /// The chain-state coordinator lives in the `provider-coordinator` crate; keep
 /// the old module path working for existing consumers.
 pub use provider_coordinator as chain_state_coordinator;
 pub use provider_coordinator::{
-    refresh_if_relevant_event, refresh_provider_state, sync_constants, ChainState,
-    ChainStateChainClient, ChainStateCoordinator, ChainStateCoordinatorHandle, PalletConstants,
+    refresh_provider_state, sync_constants, ChainState, ChainStateChainClient,
+    ChainStateCoordinator, ChainStateCoordinatorHandle, PalletConstants,
 };
 pub use provider_replica::{
     ReplicaSync, ReplicaSyncChainClient, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,

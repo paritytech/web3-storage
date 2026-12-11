@@ -82,42 +82,6 @@ fn add_replica_provider_fails_no_replica_sync_price() {
 }
 
 #[test]
-fn add_replica_provider_fails_deregister_announced() {
-    new_test_ext().execute_with(|| {
-        setup_provider_with_replicas(2, 200);
-        let bucket_id = create_bucket(1, 1);
-
-        // Announce deregistration
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            2
-        )));
-
-        let (terms, sig) = signed_replica_terms(
-            2,
-            1,
-            bucket_id,
-            50,
-            100,
-            ReplicaTerms {
-                sync_balance: 100,
-                min_sync_interval: 10,
-                sync_price: 10,
-            },
-        );
-        assert_err!(
-            StorageProvider::add_replica_provider(
-                RuntimeOrigin::signed(1),
-                bucket_id,
-                2,
-                terms,
-                sig
-            ),
-            Error::<Test>::DeregisterAnnounced
-        );
-    });
-}
-
-#[test]
 fn add_replica_provider_fails_duplicate() {
     new_test_ext().execute_with(|| {
         setup_provider_with_replicas(2, 200);
@@ -980,9 +944,8 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
     });
 }
 
-/// `Superseded` is a primary-only defense. A replica is liable for exactly
-/// the root it confirmed, so a newer canonical root does not defend it, while
-/// the primary challenged on the same old root is defended by it.
+/// A replica is liable for exactly the root it confirmed, so a newer
+/// canonical root does not answer a `challenge_replica` challenge.
 #[test]
 fn replica_cannot_answer_with_superseded() {
     use sp_core::H256;
@@ -1012,27 +975,15 @@ fn replica_cannot_answer_with_superseded() {
             2,
             target,
         ));
-        // (101, 1): the primary, bound to the snapshot root 0xAB.
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(4),
-            bucket_id,
-            3,
-            target,
-        ));
+        assert_eq!(
+            Challenges::<Test>::get(101, 0).unwrap().kind,
+            ChallengeKind::Replica
+        );
 
-        // A new checkpoint replaces 0xAB with 0xCD over the same range.
+        // A new checkpoint replaces 0xAB with 0xCD and covers the leaf.
         super::challenge::advance_snapshot_root(bucket_id);
 
-        // The primary is defended by the newer canonical root.
-        assert_ok!(StorageProvider::respond_to_challenge(
-            RuntimeOrigin::signed(3),
-            ChallengeId {
-                deadline: 101,
-                index: 1,
-            },
-            ChallengeResponse::<Test>::Superseded,
-        ));
-        // The replica is not; its challenge stays open.
+        // The challenge stays open.
         assert_noop!(
             StorageProvider::respond_to_challenge(
                 RuntimeOrigin::signed(2),
@@ -1048,8 +999,115 @@ fn replica_cannot_answer_with_superseded() {
     });
 }
 
-/// `Deleted` is a primary-only defense: the same admin-signed deletion that
-/// defends the primary is rejected from a replica.
+/// The kind of a challenge decides the valid responses, not the provider's
+/// role. A replica that signed an off-chain commitment answers a challenge on
+/// it with `Superseded`, as a primary does.
+#[test]
+fn offchain_challenge_against_a_replica_accepts_superseded() {
+    new_test_ext().execute_with(|| {
+        frame_system::Pallet::<Test>::set_block_number(1);
+        let bucket_id = setup_replica_with_snapshot();
+
+        assert_ok!(super::challenge::challenge_offchain_past_snapshot(
+            4, bucket_id, 2
+        ));
+        assert_eq!(
+            Challenges::<Test>::get(101, 0).unwrap().kind,
+            ChallengeKind::Offchain
+        );
+
+        super::challenge::advance_snapshot_root(bucket_id);
+        assert_ok!(StorageProvider::respond_to_challenge(
+            RuntimeOrigin::signed(2),
+            ChallengeId {
+                deadline: 101,
+                index: 0,
+            },
+            ChallengeResponse::<Test>::Superseded,
+        ));
+    });
+}
+
+/// An off-chain challenge against a replica also accepts an admin-signed
+/// `Deleted`.
+#[test]
+fn offchain_challenge_against_a_replica_accepts_deleted() {
+    use codec::Encode;
+    use sp_core::{Pair, H256};
+    use storage_primitives::{Commitment, CommitmentPayload};
+    new_test_ext().execute_with(|| {
+        frame_system::Pallet::<Test>::set_block_number(1);
+        let bucket_id = setup_replica_with_snapshot();
+        // Signatures verify against a registered key, so the admin (account 1)
+        // registers one.
+        register_provider(1, 200);
+
+        // The challenge is on seq 10.
+        assert_ok!(super::challenge::challenge_offchain_past_snapshot(
+            4, bucket_id, 2
+        ));
+
+        // The admin signs a deletion of every seq below 11.
+        let deletion = Commitment {
+            mmr_root: H256::repeat_byte(0x77),
+            start_seq: 11,
+            leaf_count: 0,
+        };
+        let payload = CommitmentPayload::new(bucket_id, deletion);
+        assert_ok!(StorageProvider::respond_to_challenge(
+            RuntimeOrigin::signed(2),
+            ChallengeId {
+                deadline: 101,
+                index: 0,
+            },
+            ChallengeResponse::<Test>::Deleted {
+                new_mmr_root: deletion.mmr_root,
+                new_start_seq: deletion.start_seq,
+                admin: 1,
+                admin_signature: sp_runtime::MultiSignature::Sr25519(
+                    provider_signer(1).sign(&payload.encode()),
+                ),
+            },
+        ));
+    });
+}
+
+/// The snapshot rule of `challenge_offchain` does not depend on the provider's
+/// role: a leaf that the snapshot covers is rejected for a replica too.
+#[test]
+fn challenge_offchain_rejects_a_covered_leaf_for_a_replica() {
+    use storage_primitives::ChunkLocation;
+    new_test_ext().execute_with(|| {
+        frame_system::Pallet::<Test>::set_block_number(1);
+        let bucket_id = setup_replica_with_snapshot();
+
+        // The snapshot covers seq 0..10. The replica signed a commitment over
+        // seq 0..11, and its leaf 3 is in the snapshot's range.
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xEE),
+            start_seq: 0,
+            leaf_count: 11,
+        };
+        assert_noop!(
+            StorageProvider::challenge_offchain(
+                RuntimeOrigin::signed(4),
+                bucket_id,
+                2,
+                commitment,
+                ChunkLocation {
+                    leaf_index: 3,
+                    chunk_index: 0,
+                },
+                sign_commitment_by(2, bucket_id, commitment),
+            ),
+            Error::<Test>::LeafInSnapshot
+        );
+    });
+}
+
+/// `Deleted` is not valid for a `challenge_replica` challenge: the same
+/// admin-signed deletion that answers the primary's challenge is rejected for
+/// the replica's.
 #[test]
 fn replica_cannot_answer_with_deleted() {
     use codec::Encode;

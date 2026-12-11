@@ -128,7 +128,9 @@ impl ChallengerClient {
 
     /// Challenge a provider using their off-chain commitment signature.
     ///
-    /// Use this for "hot" buckets where the checkpoint changes frequently.
+    /// Use this for a leaf past the end of the bucket's snapshot, or for a
+    /// bucket without a snapshot. The chain rejects a leaf that the snapshot
+    /// covers (`LeafInSnapshot`): use the checkpoint challenge for it.
     /// You need to have obtained a signed commitment from the provider off-chain.
     ///
     /// # Parameters

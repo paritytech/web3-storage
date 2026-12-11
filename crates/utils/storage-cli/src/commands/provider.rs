@@ -57,8 +57,8 @@ pub enum ProviderAction {
     /// other setting keeps its on-chain value.
     UpdateSettings(UpdateSettingsArgs),
 
-    /// Announce deregistration. The chain releases the stake once
-    /// `complete_deregister` is called after the announcement period.
+    /// Deregister the provider. The chain releases the stake in the same
+    /// call.
     Deregister {
         #[command(flatten)]
         provider: ProviderKey,
@@ -246,7 +246,7 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
         ProviderAction::Deregister { .. } => {
             let block_hash = manager.deregister().await?;
             println!(
-                "Announced deregistration of provider {account}{}. Call complete_deregister after the announcement period to release the stake.",
+                "Deregistered provider {account}{}; the stake is released.",
                 included_in(&block_hash)
             );
         }

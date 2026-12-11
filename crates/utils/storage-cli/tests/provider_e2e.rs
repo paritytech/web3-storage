@@ -183,10 +183,6 @@ async fn provider(
 /// Print the provider record the runtime stores, one field per line.
 fn print_provider(record: &ProviderInfo) {
     let settings = &record.settings;
-    let deregister_at = match record.deregister_at {
-        Some(block) => block.to_string(),
-        None => "none".to_string(),
-    };
     let replica_sync_price = match settings.replica_sync_price {
         Some(price) => price.to_string(),
         None => "none".to_string(),
@@ -203,7 +199,6 @@ fn print_provider(record: &ProviderInfo) {
     println!("  stake: {}", record.stake);
     println!("  committed_bytes: {}", record.committed_bytes);
     println!("  registered_at: {}", record.stats.registered_at);
-    println!("  deregister_at: {deregister_at}");
     println!("  settings.min_duration: {}", settings.min_duration);
     println!("  settings.max_duration: {}", settings.max_duration);
     println!("  settings.price_per_byte: {}", settings.price_per_byte);
@@ -322,7 +317,6 @@ async fn manages_a_generated_provider_account() {
     assert_eq!(record.public_key.0, public_key);
     assert_eq!(record.stake, stake);
     assert_eq!(record.committed_bytes, 0);
-    assert_eq!(record.deregister_at, None);
 
     cli.run(&[
         "register",
@@ -388,25 +382,26 @@ async fn manages_a_generated_provider_account() {
         "a rejected update changed the chain"
     );
 
-    // deregister: announced once; afterwards neither settings nor a second
-    // announcement are accepted.
+    // deregister: one call removes the provider; afterwards neither settings
+    // nor a second deregister are accepted.
     let run = cli.run(&["deregister"]);
     run.assert_ok("deregister").assert_prints(
         "deregister",
-        &format!("Announced deregistration of provider {ss58_address}"),
+        &format!("Deregistered provider {ss58_address}"),
     );
-    let record = provider(&api, Some(run.finalized_in()), &account)
-        .await
-        .expect("still registered");
-    assert!(record.deregister_at.is_some(), "deregister_at unset");
-    assert!(!record.settings.accepting_primary);
+    assert!(
+        provider(&api, Some(run.finalized_in()), &account)
+            .await
+            .is_none(),
+        "provider still registered after deregister"
+    );
 
     cli.run(&["deregister"])
-        .assert_rejected("second deregister", "has announced deregistration");
+        .assert_rejected("second deregister", "is not a registered provider");
     cli.run(&["update-settings", "--price-per-byte", "8"])
         .assert_rejected(
             "update-settings after deregister",
-            "has announced deregistration",
+            "is not a registered provider",
         );
 }
 

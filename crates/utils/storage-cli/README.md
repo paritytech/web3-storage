@@ -45,7 +45,7 @@ storage-cli provider deregister --provider-keyfile ./provider.json
 | `generate-key`    | Create a new secret in `--provider-keyfile` and print, as JSON, the account it derives. Never overwrites an existing file. |
 | `register`        | Register the account as a provider with `--multiaddr` and `--stake` (default: the 1000-token minimum stake of the bundled runtimes). |
 | `update-settings` | Change the given settings; every other setting keeps its on-chain value. A no-op submits nothing.            |
-| `deregister`      | Announce deregistration. The stake is released by `complete_deregister` after the announcement period.        |
+| `deregister`      | Deregister the provider and release its stake. The chain rejects it while the provider has agreements or pending challenges. |
 
 `register --key-scheme <SCHEME>` names the scheme of the key `register` puts on chain: `sr25519`, `ed25519`, `ecdsa` or `eth`.
 It must match the node's `--key-scheme`.

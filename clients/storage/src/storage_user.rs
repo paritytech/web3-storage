@@ -1042,9 +1042,7 @@ struct ChunkWithProof {
 }
 
 #[derive(serde::Deserialize)]
-#[allow(dead_code)]
 struct NodeResponse {
-    hash: String,
     data: Option<String>,
     children: Option<Vec<String>>,
 }

@@ -12,7 +12,7 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getSs58Prefix, isSameAddress, submitTx, type ChallengeResponse } from '@web3-storage/sdk'
+import { getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
 import {
   clientReady$,
   connectToChain,
@@ -35,7 +35,7 @@ export { clientReady$, connectToChain, getClient, requireApi, subscribeToBlocks 
 
 /**
  * The pallet's anchor block — the clock every on-chain duration (agreement
- * expiry, challenge deadlines, checkpoint windows, deregister cooldown) is
+ * expiry, challenge deadlines, checkpoint windows) is
  * measured against. NOT the parachain height: on live networks the two clocks
  * differ by millions of blocks, so pallet-clock comparisons must read this.
  */
@@ -216,11 +216,10 @@ async function submit(
 export interface OnChainProviderInfo {
   stake: bigint
   capacity?: bigint
-  usedCapacity?: bigint
+  committedBytes?: bigint
   activeBuckets: number
   registeredAt: number
   multiaddr?: string
-  deregisterAt?: number
   /** Chain's `lifetime_revenue` for the current registration. */
   lifetimeRevenue: bigint
 }
@@ -328,11 +327,10 @@ export async function getProviderData(
   const info: OnChainProviderInfo = {
     stake: provider.stake,
     capacity: provider.settings.max_capacity,
-    usedCapacity: provider.committed_bytes,
+    committedBytes: provider.committed_bytes,
     activeBuckets: provider.stats.agreements_total,
     registeredAt: provider.stats.registered_at,
     multiaddr: new TextDecoder().decode(provider.multiaddr),
-    deregisterAt: provider.deregister_at ?? undefined,
     lifetimeRevenue: provider.stats.lifetime_revenue,
   }
   const s = provider.settings
@@ -586,43 +584,12 @@ export async function submitDeregisterProvider(
   onProgress?: TxProgressCallback,
 ): Promise<void> {
   const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration announcement...' })
+  onProgress?.({ type: 'signing', message: 'Signing de-registration...' })
   const tx = a.tx.StorageProvider.deregister_provider()
   await submit(tx, signer, 'Deregister provider', onProgress)
 }
 
-export async function submitCompleteDeregister(
-  signer: InjectedPolkadotAccount,
-  onProgress?: TxProgressCallback,
-): Promise<void> {
-  const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration completion...' })
-  const tx = a.tx.StorageProvider.complete_deregister()
-  await submit(tx, signer, 'Complete deregister', onProgress)
-}
-
-// ── Challenge proof fetching & response submission ──────────────────────────
-
-/**
- * Submit a `respond_to_challenge` extrinsic with the response that
- * `fetchChallengeProof` built.
- */
-export async function submitRespondToChallenge(
-  challengeId: { deadline: number; index: number },
-  response: ChallengeResponse,
-  signer: InjectedPolkadotAccount,
-  onProgress?: TxProgressCallback,
-): Promise<TxFinalizedPayload> {
-  const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing challenge response...' })
-
-  const tx = a.tx.StorageProvider.respond_to_challenge({
-    challenge_id: challengeId,
-    response,
-  })
-
-  return submit(tx, signer, 'Challenge response', onProgress)
-}
+// ── Challenge resolution ────────────────────────────────────────────────────
 
 /**
  * Build and submit a `resolve_expired_challenge` extrinsic. Permissionless; a

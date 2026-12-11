@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Provider management operations for operator tooling: generate a
-//! keyfile, register a provider, update its settings, and announce its
-//! deregistration.
+//! keyfile, register a provider, update its settings, and deregister it.
 //!
 //! [`ProviderManager`] contains the operation logic: it validates the input
 //! and the provider's current on-chain state before it submits a

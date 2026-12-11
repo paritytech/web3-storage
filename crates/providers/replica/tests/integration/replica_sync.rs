@@ -2,16 +2,16 @@
 
 //! Integration tests for the replica sync coordinator.
 
-mod common;
+use crate::common;
 
 use common::{hex_hash, peaks_body, spawn_primary};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{
-    ChainClientError, Error, ReplicaSyncChainClient, ReplicaSyncCoordinator,
-    ReplicaSyncCoordinatorConfig, SignedSyncRoots, SyncDuty, SyncResult, SyncRoots,
-    SyncRootsSigner,
+    Error, ReplicaSyncChainClient, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,
+    SignedSyncRoots, SyncDuty, SyncResult, SyncRoots, SyncRootsSigner,
 };
 use provider_storage::{temp_rocksdb, ChunkTreeNode, StorageBackend};
+use provider_types::ChainClientError;
 use sp_core::H256;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

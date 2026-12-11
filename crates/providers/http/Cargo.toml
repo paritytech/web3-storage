@@ -21,6 +21,7 @@ serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
 sp-core = { workspace = true, features = ["std"] }
 storage-primitives = { workspace = true, features = ["serde", "std"] }
+substrate-prometheus-endpoint = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-rate-limit = { workspace = true }

@@ -8,6 +8,7 @@ use super::{alice_account, proof_source, test_storage_with_data, wait_for, ALICE
 use provider_events::BlockEvent;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_storage::temp_rocksdb;
+use provider_types::ChainClientError;
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -72,7 +73,7 @@ impl ChallengeChainClient for MockChallengeClient {
     }
 }
 
-/// Config with the safety net disabled: only the event path may act.
+/// Config with the periodic scan disabled: only the event path may act.
 fn event_only_config() -> ChallengeResponderConfig {
     ChallengeResponderConfig {
         poll_interval: Duration::ZERO,
@@ -93,7 +94,7 @@ async fn challenge_event_triggers_point_read_and_response() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::ChallengeCreated {
@@ -137,7 +138,7 @@ async fn foreign_challenge_event_is_ignored() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::ChallengeCreated {
@@ -170,7 +171,7 @@ async fn resubscribe_triggers_bootstrap_scan() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::Resubscribed { at_block: 42 })
@@ -204,7 +205,7 @@ async fn membership_scope_unknown_does_not_trigger_bootstrap_scan() {
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
+    let handle = responder.start(events_rx, None);
 
     events_tx
         .send(BlockEvent::MembershipScopeUnknown { at_block: 42 })
@@ -216,55 +217,6 @@ async fn membership_scope_unknown_does_not_trigger_bootstrap_scan() {
         0,
         "a membership-only escalation must not trigger a reconciliation scan"
     );
-
-    handle.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn event_sent_while_paused_survives_until_resume() {
-    // The safety net is off here, so a dropped event would be unrecoverable:
-    // the queued event is the only thing that can produce a response.
-    let (storage, challenge, _dir) = test_storage_with_data();
-    let (deadline, index) = (challenge.deadline, challenge.index);
-    let bucket_id = challenge.bucket_id;
-    let mock = MockChallengeClient::new(challenge);
-    let responder = ChallengeResponder::new(
-        event_only_config(),
-        proof_source(&storage),
-        Box::new(Arc::clone(&mock)),
-    );
-
-    let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
-    let handle = responder.start(events_rx, None).await.unwrap();
-
-    handle.pause().await.unwrap();
-    events_tx
-        .send(BlockEvent::ChallengeCreated {
-            deadline,
-            index,
-            bucket_id,
-            provider: alice_account(),
-        })
-        .unwrap();
-
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(
-        mock.submitted.lock().unwrap().is_empty(),
-        "a paused responder must not act on events"
-    );
-
-    handle.resume().await.unwrap();
-
-    let mock_ref = Arc::clone(&mock);
-    assert!(
-        wait_for(5, 10, || {
-            let m = Arc::clone(&mock_ref);
-            async move { !m.submitted.lock().unwrap().is_empty() }
-        })
-        .await,
-        "the event queued during the pause should be handled on resume"
-    );
-    assert_eq!(mock.submitted.lock().unwrap()[0], (deadline, index));
 
     handle.stop().await.unwrap();
 }
@@ -283,7 +235,7 @@ struct MockReplicaClient {
 
 #[async_trait::async_trait]
 impl ReplicaSyncChainClient for MockReplicaClient {
-    async fn get_current_block(&self) -> Result<u64, provider_replica::ChainClientError> {
+    async fn get_current_block(&self) -> Result<u64, ChainClientError> {
         Ok(100)
     }
 
@@ -291,7 +243,7 @@ impl ReplicaSyncChainClient for MockReplicaClient {
         &self,
         _provider_account: &str,
         _local_buckets: Vec<BucketId>,
-    ) -> Result<Vec<ReplicaAgreementInfo>, provider_replica::ChainClientError> {
+    ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
         self.duty_passes.fetch_add(1, Ordering::SeqCst);
         Ok(self.agreement.clone().into_iter().collect())
     }
@@ -299,7 +251,7 @@ impl ReplicaSyncChainClient for MockReplicaClient {
     async fn fetch_bucket_snapshot(
         &self,
         _bucket_id: BucketId,
-    ) -> Result<BucketSnapshot, provider_replica::ChainClientError> {
+    ) -> Result<BucketSnapshot, ChainClientError> {
         Ok(BucketSnapshot {
             mmr_root: self.snapshot_root,
             leaf_count: 1,
@@ -309,14 +261,14 @@ impl ReplicaSyncChainClient for MockReplicaClient {
     async fn fetch_primary_endpoints(
         &self,
         _bucket_id: BucketId,
-    ) -> Result<Vec<String>, provider_replica::ChainClientError> {
+    ) -> Result<Vec<String>, ChainClientError> {
         Ok(vec![])
     }
 
     async fn fetch_replica_endpoints(
         &self,
         _bucket_id: BucketId,
-    ) -> Result<Vec<String>, provider_replica::ChainClientError> {
+    ) -> Result<Vec<String>, ChainClientError> {
         Ok(vec![])
     }
 
@@ -324,7 +276,7 @@ impl ReplicaSyncChainClient for MockReplicaClient {
         &self,
         _bucket_id: BucketId,
         _attestation: provider_replica::SignedSyncRoots,
-    ) -> Result<(u8, u128), provider_replica::ChainClientError> {
+    ) -> Result<(u8, u128), ChainClientError> {
         Ok((0, 0))
     }
 }
@@ -337,7 +289,7 @@ async fn replica_agreement_event_triggers_duty_pass() {
         snapshot_root: H256::zero(),
     });
     let config = ReplicaSyncCoordinatorConfig {
-        // Safety net disabled: only the event path may trigger duty passes.
+        // Periodic pass disabled: only the event path may trigger duty passes.
         poll_interval: Duration::ZERO,
         ..Default::default()
     };

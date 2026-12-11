@@ -10,11 +10,13 @@
 pub mod api;
 mod auth;
 pub mod error;
+pub mod metrics;
 pub mod negotiate;
 pub mod types;
 
 pub use api::create_router;
 pub use error::Error;
+pub use metrics::HttpMetrics;
 pub use negotiate::{AgreementTermsOf, NegotiateRequest, SignedTerms};
 pub use provider_types::ChainState;
 pub use types::*;
@@ -32,7 +34,7 @@ pub struct ProviderDeps {
     pub storage: Arc<dyn StorageBackend>,
     /// Verifies signed requests and enforces bucket roles.
     pub auth: Arc<provider_auth::Authenticator>,
-    /// Release version of the node binary, reported by `GET /health`.
+    /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
     pub version: &'static str,
 }
 
@@ -89,14 +91,13 @@ pub struct ProviderState {
     signer: Option<Arc<ProviderSigner>>,
     /// Verifies signed requests and enforces bucket roles.
     auth: Arc<provider_auth::Authenticator>,
-    /// Browser origins allowed via CORS. `None` (the default) keeps the
-    /// permissive policy; `Some(list)` restricts to exactly those origins.
-    cors_allowed_origins: Option<Vec<String>>,
     /// Limits on one `/read` response.
     read_limits: ReadLimits,
     chain_state: Arc<ChainState>,
-    /// Release version of the node binary, reported by `GET /health`.
+    /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
     version: &'static str,
+    /// Prometheus metrics; `None` disables recording.
+    metrics: Option<HttpMetrics>,
 }
 
 impl ProviderState {
@@ -119,10 +120,10 @@ impl ProviderState {
             signer: keypair
                 .map(|keypair| Arc::new(ProviderSigner::new(keypair, Arc::clone(&chain_state)))),
             auth,
-            cors_allowed_origins: None,
             read_limits: ReadLimits::default(),
             chain_state,
             version,
+            metrics: None,
         }
     }
 
@@ -187,19 +188,18 @@ impl ProviderState {
         &self.chain_state
     }
 
-    /// Restrict the browser origins allowed via CORS. `None` (the default) keeps
-    /// the permissive policy; `Some(list)` restricts to exactly those origins.
-    pub fn with_cors_origins(mut self, origins: Option<Vec<String>>) -> Self {
-        self.cors_allowed_origins = origins;
-        self
-    }
-
     /// Set the limits on one `/read` response. A limit of 0 counts as 1.
     pub fn with_read_limits(mut self, limits: ReadLimits) -> Self {
         self.read_limits = ReadLimits {
             max_bytes: limits.max_bytes.max(1),
             max_chunks: limits.max_chunks.max(1),
         };
+        self
+    }
+
+    /// Record HTTP metrics. Without them (the default) nothing is recorded.
+    pub fn with_metrics(mut self, metrics: Option<HttpMetrics>) -> Self {
+        self.metrics = metrics;
         self
     }
 
@@ -274,7 +274,6 @@ mod tests {
                 min_agreement_bytes: 0,
             },
             stats: Default::default(),
-            deregister_at: None,
         }
     }
 

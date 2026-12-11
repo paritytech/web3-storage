@@ -25,6 +25,16 @@ fn try_state_holds_on_real_state() {
     });
 }
 
+/// P0: an invalid config is caught.
+#[test]
+fn try_state_detects_config_violation() {
+    new_test_ext().execute_with(|| {
+        assert_ok!(StorageProvider::do_try_state());
+        SettlementTimeout::set(0);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
 /// P1.1: a `committed_bytes` that no longer matches the sum of agreement
 /// `max_bytes` is caught.
 #[test]
@@ -130,17 +140,12 @@ fn try_state_detects_a_storage_deposit_hold_without_a_record() {
     });
 }
 
-/// A pending-challenge counter or a reverse-index entry left at zero is
-/// caught.
+/// A reverse-index entry left at zero is caught.
 #[test]
 fn try_state_detects_leftover_empty_entries() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
         assert_ok!(StorageProvider::do_try_state());
-
-        PendingChallenges::<Test>::insert(2, 0);
-        assert!(StorageProvider::do_try_state().is_err());
-        PendingChallenges::<Test>::remove(2);
 
         PendingChallengesByBucket::<Test>::insert(0, 2, 0);
         assert!(StorageProvider::do_try_state().is_err());
@@ -169,6 +174,19 @@ fn try_state_detects_agreement_nonce_of_missing_account() {
 
         // An entry for an account that does not exist is caught.
         AgreementNonces::<Test>::insert(1, 1);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
+/// A provider's `pending_challenges` must equal the number of challenges
+/// naming it.
+#[test]
+fn try_state_detects_pending_challenges_mismatch() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Providers::<Test>::mutate(2, |p| p.as_mut().unwrap().pending_challenges = 1);
         assert!(StorageProvider::do_try_state().is_err());
     });
 }

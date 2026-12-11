@@ -15,6 +15,7 @@ use crate::error::Error;
 use sp_core::H256;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use storage_primitives::{merkle_root, BucketId, Commitment, DEFAULT_CHUNK_SIZE};
 
@@ -37,8 +38,9 @@ pub struct ChunkRead {
 ///
 /// Deduplication lets many parents reference one stored subtree, so the
 /// logical node count of a tree is not bounded by the bytes stored under it.
-/// This bound caps the work of `commit`. At the default
-/// chunk size it admits roughly 512 GiB under one data root.
+/// This bound caps the work of one `commit`, across all its roots, and of
+/// each other tree walk. At the default chunk size it admits roughly 512 GiB
+/// per commit.
 pub const MAX_TREE_WALK_VISITS: u64 = 1 << 22;
 
 /// Deepest chunk tree a read follows. A tree of depth `d` spans up to `2^d`
@@ -124,6 +126,49 @@ pub struct StorageStats {
     pub bytes: u64,
 }
 
+/// [`StorageStats`] kept in memory, so that a backend's `stats` reads no
+/// storage. The backend sets the totals when it opens and applies each change
+/// after the write commits. Two writes may apply their changes in either
+/// order: the arithmetic wraps, so the result is the same, and a total below
+/// zero reads as 0.
+#[derive(Default)]
+pub(crate) struct StatsTotals {
+    buckets: AtomicU64,
+    nodes: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl StatsTotals {
+    pub(crate) fn add(&self, buckets: u64, nodes: u64, bytes: u64) {
+        self.buckets.fetch_add(buckets, Ordering::Relaxed);
+        self.nodes.fetch_add(nodes, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn sub(&self, buckets: u64, nodes: u64, bytes: u64) {
+        self.buckets.fetch_sub(buckets, Ordering::Relaxed);
+        self.nodes.fetch_sub(nodes, Ordering::Relaxed);
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn get(&self) -> StorageStats {
+        // A wrapped value above i64::MAX is a total below zero.
+        let read = |total: &AtomicU64| {
+            let value = total.load(Ordering::Relaxed);
+            if value > i64::MAX as u64 {
+                0
+            } else {
+                value
+            }
+        };
+        StorageStats {
+            buckets: read(&self.buckets),
+            nodes: read(&self.nodes),
+            bytes: read(&self.bytes),
+        }
+    }
+}
+
 /// View of one pruned-but-not-yet-erased leaf range (the GC work queue).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrunedRangeInfo {
@@ -162,7 +207,8 @@ pub trait StorageBackend: Send + Sync {
     /// Ids of every locally-held bucket.
     fn bucket_ids(&self) -> Vec<BucketId>;
 
-    /// Totals across all buckets, read from the per-bucket counters.
+    /// Totals across all buckets: the sum of the per-bucket counters. Cheap
+    /// enough to call on every metrics scrape.
     fn stats(&self) -> StorageStats;
 
     /// Store a node under the hash the caller claims for it.
@@ -196,23 +242,29 @@ pub trait StorageBackend: Send + Sync {
     /// Commit data roots to the bucket's MMR.
     fn commit(&self, bucket_id: BucketId, data_roots: Vec<H256>) -> Result<CommitOutcome, Error>;
 
-    /// Node budget for one content-tree traversal; see [`MAX_TREE_WALK_VISITS`].
+    /// Node budget for one tree walk, or for all tree walks of one commit; see
+    /// [`MAX_TREE_WALK_VISITS`].
     fn max_tree_walk_visits(&self) -> u64 {
         MAX_TREE_WALK_VISITS
     }
 
     /// Visit every node under `root` in DFS order, once per path that reaches
-    /// it. Fails with [`Error::NodeNotFound`] on a missing node and with
-    /// [`Error::TreeTooLarge`] once the visit count passes
+    /// it. `visited` is a running visit count the caller shares across walks;
+    /// the walk increments it. Fails with [`Error::NodeNotFound`] on a missing
+    /// node and with [`Error::TreeTooLarge`] once `visited` passes
     /// [`Self::max_tree_walk_visits`]. A chunk is visited by its size and is
     /// not read.
-    fn walk_tree(&self, root: H256, visit: &mut dyn FnMut(H256, &NodeShape)) -> Result<(), Error> {
+    fn walk_tree(
+        &self,
+        root: H256,
+        visited: &mut u64,
+        visit: &mut dyn FnMut(H256, &NodeShape),
+    ) -> Result<(), Error> {
         let max_nodes = self.max_tree_walk_visits();
-        let mut visited = 0u64;
         let mut stack = vec![root];
         while let Some(hash) = stack.pop() {
-            visited += 1;
-            if visited > max_nodes {
+            *visited += 1;
+            if *visited > max_nodes {
                 return Err(Error::TreeTooLarge { max_nodes });
             }
             let shape = self.node_shape(&hash)?.ok_or(Error::NodeNotFound(hash))?;
@@ -270,7 +322,7 @@ pub trait StorageBackend: Send + Sync {
     /// indistinguishable from the chunk actually being missing.
     fn collect_leaves(&self, root: H256) -> Result<Vec<(H256, usize)>, Error> {
         let mut leaves = Vec::new();
-        self.walk_tree(root, &mut |hash, shape| {
+        self.walk_tree(root, &mut 0, &mut |hash, shape| {
             if let NodeShape::Chunk { size } = shape {
                 leaves.push((hash, *size as usize));
             }
@@ -455,7 +507,7 @@ fn shape_at<B: StorageBackend + ?Sized>(backend: &B, hash: &H256) -> Result<Node
 /// In the chunk tree the left child of a node spans a power of two of chunks,
 /// so each node on the right edge adds the size of its left child, and the
 /// last chunk adds one. An edge deeper than [`MAX_TREE_DEPTH`] is not a chunk
-/// tree. Reads no chunk data.
+/// tree. Reads no chunk data and at most about `(MAX_TREE_DEPTH + 1)²` shapes.
 fn chunk_count<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u64, Error> {
     let mut count = 0u64;
     let mut hash = root;
@@ -663,6 +715,18 @@ mod tests {
     use super::*;
     use storage_primitives::{build_merkle_proofs, hash_leaf, verify_merkle_proof};
     use tempfile::TempDir;
+
+    #[test]
+    fn totals_do_not_depend_on_the_order_changes_arrive_in() {
+        // A bucket is created, stores a node and is condemned, and the three
+        // changes arrive in reverse order.
+        let totals = StatsTotals::default();
+        totals.sub(1, 1, 16);
+        assert_eq!(totals.get(), StorageStats::default(), "below zero reads 0");
+        totals.add(0, 1, 16);
+        totals.add(1, 0, 0);
+        assert_eq!(totals.get(), StorageStats::default());
+    }
 
     /// A database with bucket 1 of `quota` bytes that stores `chunks`, and the
     /// chunk hashes.

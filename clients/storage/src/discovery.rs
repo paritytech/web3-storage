@@ -119,8 +119,6 @@ pub struct ProviderInfo {
     /// Total payment ever received for storage service. Never resets, not
     /// even on a slash.
     pub lifetime_revenue: u128,
-    /// Block at which deregistration becomes finalisable (`None` = not deregistering).
-    pub deregister_at: Option<u32>,
     /// Reputation 0-100, computed on-chain by `ProviderStats::reputation`.
     pub reputation: u8,
 }
@@ -141,19 +139,6 @@ pub enum ProviderInfoError {
     NotRegistered {
         /// The signing account.
         account: String,
-    },
-
-    /// The provider has announced its deregistration. The pallet rejects
-    /// settings updates and a second announcement until it is cancelled or
-    /// completed.
-    #[error(
-        "provider {account} has announced deregistration, completable at anchor block {deregister_at}"
-    )]
-    DeregisterAnnounced {
-        /// The signing account.
-        account: String,
-        /// Anchor block at which `complete_deregister` becomes callable.
-        deregister_at: u32,
     },
 
     /// The provider still has committed bytes. The pallet rejects a
@@ -195,24 +180,17 @@ impl ProviderInfo {
         }
     }
 
-    /// The record of a registered provider with no announced deregistration.
+    /// The record of a registered provider.
     pub fn active_provider(
         account: &str,
         provider: Option<ProviderInfo>,
     ) -> Result<ProviderInfo, ProviderInfoError> {
-        let provider = provider.ok_or_else(|| ProviderInfoError::NotRegistered {
+        provider.ok_or_else(|| ProviderInfoError::NotRegistered {
             account: account.to_string(),
-        })?;
-        match provider.deregister_at {
-            Some(deregister_at) => Err(ProviderInfoError::DeregisterAnnounced {
-                account: account.to_string(),
-                deregister_at,
-            }),
-            None => Ok(provider),
-        }
+        })
     }
 
-    /// A provider can announce deregistration only with no committed bytes.
+    /// A provider can deregister only with no committed bytes.
     pub fn check_deregister(&self, account: &str) -> Result<(), ProviderInfoError> {
         if self.committed_bytes > 0 {
             return Err(ProviderInfoError::HasActiveAgreements {
@@ -246,7 +224,6 @@ impl From<rt_api::ProviderInfoResponse> for ProviderInfo {
             challenges_received_public: p.stats.challenges_received_public,
             challenges_failed: p.stats.challenges_failed,
             lifetime_revenue: p.stats.lifetime_revenue,
-            deregister_at: p.deregister_at,
             reputation: p.stats.reputation,
         }
     }

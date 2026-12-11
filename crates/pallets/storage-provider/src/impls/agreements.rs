@@ -6,8 +6,9 @@ use frame_support::{
     traits::{Consideration, DefensiveSaturating},
 };
 use sp_runtime::{
+    helpers_128bit::multiply_by_rational_with_rounding,
     traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero},
-    Percent,
+    Percent, Rounding,
 };
 use storage_primitives::{BucketId, BucketTarget, EndAction, Visibility};
 
@@ -42,6 +43,30 @@ impl<T: Config> Pallet<T> {
             .checked_mul(&bytes_balance)
             .and_then(|p| p.checked_mul(&duration_balance))
             .ok_or(Error::<T>::ArithmeticOverflow.into())
+    }
+
+    /// The part of `payment_locked` for the blocks from `started_at` to `now`:
+    /// `payment_locked × (now − started_at) / (expires_at − started_at)`,
+    /// rounded down. The escrow can contain blocks paid at different prices,
+    /// so the payment is a share of `payment_locked`. The caller must ensure
+    /// `now < expires_at`; otherwise the result exceeds `payment_locked`.
+    pub(crate) fn elapsed_payment(
+        agreement: &StorageAgreement<T>,
+        now: BlockNumberFor<T>,
+    ) -> Result<BalanceOf<T>, DispatchError> {
+        let term = agreement.expires_at.saturating_sub(agreement.started_at);
+        let elapsed = now.saturating_sub(agreement.started_at);
+        // Defensive: the error cannot occur when `started_at <= now <
+        // expires_at`, because `term` is not zero and the result is at most
+        // `payment_locked`.
+        multiply_by_rational_with_rounding(
+            agreement.payment_locked.saturated_into(),
+            elapsed.saturated_into(),
+            term.saturated_into(),
+            Rounding::Down,
+        )
+        .map(SaturatedConversion::saturated_into)
+        .ok_or(Error::<T>::ArithmeticOverflow.into())
     }
 
     pub(crate) fn finalize_agreement(
@@ -313,7 +338,6 @@ impl<T: Config> Pallet<T> {
             Ok(())
         })?;
 
-        Self::ensure_provider_active(&provider_info)?;
         match kind {
             QuoteKind::Primary => ensure!(
                 provider_info.settings.accepting_primary,

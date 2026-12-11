@@ -23,6 +23,8 @@
 set -euo pipefail
 
 PROVIDER_PORT="${PROVIDER_PORT:-3433}"
+# Not 9620: the RPC provider's exporter uses it.
+PROMETHEUS_PORT="${PROMETHEUS_PORT:-9621}"
 TIMEOUT="${1:-300}"
 BIN="${BIN:-$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)/release/storage-provider-node}"
 RELAY_RPC="${RELAY_RPC:-ws://127.0.0.1:9900}"
@@ -46,6 +48,7 @@ echo "Specs fetched from: relay $RELAY_RPC, para $PARA_RPC"
 RUST_LOG=info "$BIN" \
     --keyfile "$KEYFILE" --storage-path "$STORAGE_DIR" \
     --bind-addr "0.0.0.0:$PROVIDER_PORT" \
+    --prometheus-port "$PROMETHEUS_PORT" \
     --chain-rpc "$PARA_RPC" \
     --chain-transport light \
     --relay-chain-spec "$RELAY_RPC" > "$LOG" 2>&1 &
@@ -61,6 +64,13 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     fi
     if curl -sf "http://127.0.0.1:$PROVIDER_PORT/info" 2>/dev/null \
             | grep -q '"provider_registration_info":{'; then
+        # The node signs commitments, so its challenge responder must run by
+        # default.
+        if ! grep -q "Challenge responder started" "$LOG"; then
+            echo "FAILED: the challenge responder did not start. Last log lines:"
+            tail -30 "$LOG"
+            exit 1
+        fi
         echo "PASSED: provider synced its on-chain registration via the light client."
         grep -E "light client|following finalized" "$LOG" | tail -3
         exit 0

@@ -71,8 +71,7 @@ impl ProviderManager {
     /// Apply `update` to the signing account's current settings and submit
     /// the result.
     ///
-    /// Rejects an unregistered account, a provider with an announced
-    /// deregistration, and merged settings the chain would reject (see
+    /// Rejects an unregistered account and merged settings the chain would reject (see
     /// [`ProviderSettings::validate`]). Submits nothing when the merged settings
     /// equal the current ones.
     pub async fn update_settings(
@@ -106,12 +105,10 @@ impl ProviderManager {
         })
     }
 
-    /// Announce the signing account's deregistration.
+    /// Deregister the signing account and release its stake.
     ///
-    /// Rejects an unregistered account, a provider with an announced
-    /// deregistration, and a provider with committed bytes. The pallet's
-    /// `complete_deregister` releases the stake after the announcement
-    /// period.
+    /// Rejects an unregistered account and a provider with committed bytes.
+    /// The pallet also rejects a provider with pending challenges.
     pub async fn deregister(&self) -> Result<H256, ProviderInfoError> {
         let provider = ProviderInfo::active_provider(
             &self.display_account,
