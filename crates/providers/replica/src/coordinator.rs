@@ -19,7 +19,6 @@ use provider_storage::StorageBackend;
 use provider_types::ChainClientError;
 use sp_core::H256;
 use sp_runtime::AccountId32;
-use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -132,8 +131,6 @@ pub struct SyncCoordinatorStatus {
     pub running: bool,
     /// Whether coordinator is paused.
     pub paused: bool,
-    /// Number of active sync operations.
-    pub active_syncs: usize,
     /// Buckets being tracked as replica.
     pub tracked_buckets: Vec<BucketId>,
 }
@@ -315,8 +312,6 @@ pub struct ReplicaSyncCoordinator {
     replica_sync: ReplicaSync,
     /// Signs sync-roots attestations.
     signer: Arc<dyn SyncRootsSigner>,
-    /// Track active sync operations by bucket.
-    active_syncs: HashMap<BucketId, tokio::task::JoinHandle<SyncResult>>,
 }
 
 impl ReplicaSyncCoordinator {
@@ -340,7 +335,6 @@ impl ReplicaSyncCoordinator {
             chain_client,
             replica_sync,
             signer,
-            active_syncs: HashMap::new(),
         }
     }
 
@@ -447,7 +441,6 @@ impl ReplicaSyncCoordinator {
                             let status = SyncCoordinatorStatus {
                                 running: running.load(Ordering::SeqCst),
                                 paused,
-                                active_syncs: self.active_syncs.len(),
                                 tracked_buckets: self.storage.bucket_ids(),
                             };
                             let _ = response_tx.send(status);
@@ -498,18 +491,10 @@ impl ReplicaSyncCoordinator {
     /// a held bucket), so this stays off the hot path while keeping exactly
     /// one duty-discovery code path.
     async fn run_duty_pass(&mut self, callback: &Option<Arc<dyn Fn(SyncResult) + Send + Sync>>) {
-        // Clean up completed syncs
-        self.cleanup_completed_syncs();
-
         // Get active replica duties
         match self.get_active_replica_duties().await {
             Ok(duties) => {
                 for duty in duties {
-                    // Skip if already syncing this bucket
-                    if self.active_syncs.contains_key(&duty.bucket_id) {
-                        continue;
-                    }
-
                     tracing::info!(
                         "Starting sync for bucket {} (target root: {:#x})",
                         duty.bucket_id,
@@ -526,11 +511,6 @@ impl ReplicaSyncCoordinator {
                 tracing::warn!("Failed to get replica duties: {e}");
             }
         }
-    }
-
-    /// Clean up completed sync tasks.
-    fn cleanup_completed_syncs(&mut self) {
-        self.active_syncs.retain(|_, handle| !handle.is_finished());
     }
 
     /// Get replica duties for buckets where this provider is a replica.

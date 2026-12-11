@@ -829,7 +829,6 @@ async fn test_status_command() {
     let status = handle.status().await.unwrap();
     assert!(status.running);
     assert!(!status.paused);
-    assert_eq!(status.active_syncs, 0);
 
     handle.stop().await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;

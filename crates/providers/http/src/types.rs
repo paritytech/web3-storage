@@ -367,19 +367,6 @@ pub struct ForceSyncResponse {
     pub message: String,
 }
 
-/// Response with overall replica sync coordinator status.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReplicaSyncCoordinatorStatusResponse {
-    /// Whether coordinator is running.
-    pub running: bool,
-    /// Whether coordinator is paused.
-    pub paused: bool,
-    /// Number of active sync operations.
-    pub active_syncs: usize,
-    /// Buckets being tracked as replica.
-    pub tracked_buckets: Vec<BucketId>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
