@@ -56,6 +56,11 @@ const KEY_CHAIN_GENESIS_HASH: &[u8] = b"chain_genesis_hash";
 /// can retry.
 const BUCKET_LOCK_TIMEOUT_MS: i64 = 30_000;
 
+/// Most files RocksDB keeps open. Its default keeps every table file open, so
+/// a large store could use all of the process's file descriptors. A store
+/// with more table files than this reopens them when it reads them.
+pub const MAX_OPEN_FILES: i32 = 256;
+
 /// Disk-based storage backend using RocksDB.
 ///
 /// The read-modify-write paths (`init_bucket`, `store_node`, `commit`,
@@ -205,6 +210,7 @@ impl DiskStorage {
         let mut opts = Options::default();
         opts.create_if_missing(true);
         opts.create_missing_column_families(true);
+        opts.set_max_open_files(MAX_OPEN_FILES);
         opts
     }
 
@@ -1312,6 +1318,29 @@ mod tests {
         fn get_mmr_peaks(&self, _: BucketId) -> Result<(H256, Vec<H256>), Error> {
             unreachable!("read-only")
         }
+    }
+
+    /// RocksDB keeps every table file open unless the store sets a limit, and
+    /// the node sizes its HTTP connection limit against this one.
+    #[test]
+    fn the_store_limits_the_files_rocksdb_keeps_open() {
+        let dir = TempDir::new().unwrap();
+        let _storage = DiskStorage::open(dir.path(), None).unwrap();
+
+        let options_file = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                name.starts_with("OPTIONS-")
+            })
+            .expect("RocksDB wrote no OPTIONS file");
+        let options = std::fs::read_to_string(options_file).unwrap();
+
+        assert!(
+            options.contains(&format!("max_open_files={MAX_OPEN_FILES}\n")),
+            "{options}"
+        );
     }
 
     /// A database with bucket 1 of `quota` bytes.

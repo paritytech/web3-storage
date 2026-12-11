@@ -150,6 +150,22 @@ pub struct RpcParams {
     #[arg(long, value_name = "MULTIADDR", env = "PUBLIC_MULTIADDR")]
     pub public_multiaddr: Option<String>,
 
+    /// Comma-separated reverse-proxy IPs. On requests from these, the
+    /// `/negotiate` rate limit keys on the last `X-Forwarded-For` entry that
+    /// is not one of these IPs. Each proxy must append to or overwrite
+    /// `X-Forwarded-For`. The per-IP connection limit does not apply to these
+    /// IPs, so the proxy must limit connections per client. All clients of a
+    /// proxy that is not in this list share the connection limit of one
+    /// client; the `provider_http_connections_over_client_limit_total` metric
+    /// counts the connections the node closes at that limit.
+    #[arg(
+        long,
+        value_name = "IP",
+        env = "TRUSTED_PROXIES",
+        value_delimiter = ','
+    )]
+    pub trusted_proxies: Vec<std::net::IpAddr>,
+
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
     /// A `*` entry allows any origin. When unset, all origins are allowed
