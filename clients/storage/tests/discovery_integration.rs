@@ -15,7 +15,7 @@
 //! Tests are skipped (not failed) when the chain is unreachable.
 
 use client_test_support::{chain_guard, chain_setup, dev_discovery};
-use storage_client::discovery::PartialMatchReason;
+use storage_client::discovery::IneligibleReason;
 use storage_client::StorageRequirements;
 
 // ─── list_providers ───────────────────────────────────────────────────────────
@@ -250,15 +250,16 @@ async fn test_providers_with_capacity() {
 
 // ─── find_providers ───────────────────────────────────────────────────────────
 
-/// Results are sorted by score descending, and Alice appears with loose requirements.
+/// Results list eligible providers first, then price ascending, and Alice
+/// appears with loose requirements.
 #[tokio::test]
-async fn test_find_providers_sorted_by_score() {
+async fn test_find_providers_ranked() {
     let _guard = chain_guard().await;
 
     let setup = match chain_setup().await {
         Some(s) => s,
         None => {
-            eprintln!("Chain not reachable — skipping test_find_providers_sorted_by_score");
+            eprintln!("Chain not reachable — skipping test_find_providers_ranked");
             return;
         }
     };
@@ -285,35 +286,36 @@ async fn test_find_providers_sorted_by_score() {
         "Alice should be in find_providers results"
     );
 
-    let scores: Vec<u8> = matched.iter().map(|m| m.match_score).collect();
-    let mut sorted = scores.clone();
-    sorted.sort_by(|a, b| b.cmp(a));
+    let keys: Vec<(bool, u128)> = matched
+        .iter()
+        .map(|m| (!m.ineligible_reasons.is_empty(), m.info.price_per_byte))
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
     assert_eq!(
-        scores, sorted,
-        "find_providers results must be sorted by score descending"
+        keys, sorted,
+        "find_providers results must list eligible providers first, then price ascending"
     );
 
-    println!("find_providers returned {} match(es)", matched.len());
+    println!("find_providers returned {} provider(s)", matched.len());
     for m in &matched {
         println!(
-            "  account={} score={} price={}",
-            m.account, m.match_score, m.info.price_per_byte
+            "  account={} ineligible={:?} price={}",
+            m.account, m.ineligible_reasons, m.info.price_per_byte
         );
     }
 }
 
-/// Alice charges `1_000_000` price_per_byte (set in chain_setup), so she must
-/// NOT appear when `max_price_per_byte = 0`.
+/// Alice charges a non-zero price_per_byte (set in chain_setup), so with
+/// `max_price_per_byte = 0` she is returned with `PriceTooHigh`.
 #[tokio::test]
-async fn test_find_providers_price_filter_excludes_alice() {
+async fn test_find_providers_flags_price_too_high() {
     let _guard = chain_guard().await;
 
     let setup = match chain_setup().await {
         Some(s) => s,
         None => {
-            eprintln!(
-                "Chain not reachable — skipping test_find_providers_price_filter_excludes_alice"
-            );
+            eprintln!("Chain not reachable — skipping test_find_providers_flags_price_too_high");
             return;
         }
     };
@@ -330,32 +332,71 @@ async fn test_find_providers_price_filter_excludes_alice() {
     };
 
     let matched = discovery
-        .find_providers(requirements, 100)
+        .find_providers(requirements.clone(), 100)
         .await
         .expect("find_providers with price=0 should not error");
 
-    // `max_price_per_byte` ranks, it does not filter: an over-budget provider
-    // is still returned, scored down and flagged. Callers needing a budget
-    // guarantee check `price_per_byte` themselves.
     let alice = matched
         .iter()
         .find(|m| m.account == setup.alice_ss58)
-        .expect("Alice is over budget but must still be returned, scored down");
+        .expect("Alice is over budget but must still be returned");
 
     assert!(
         alice.info.price_per_byte > 0,
-        "Alice's price should exceed the zero ceiling this test asks for"
+        "Alice's price should exceed the zero ceiling this test requests"
     );
     assert!(
-        alice.match_score < 100,
-        "an over-budget provider must not score a perfect match, got {}",
-        alice.match_score
+        alice
+            .ineligible_reasons
+            .contains(&IneligibleReason::PriceTooHigh),
+        "an over-budget provider must report PriceTooHigh, got {:?}",
+        alice.ineligible_reasons
     );
-    assert_eq!(
-        alice.partial_reason,
-        Some(PartialMatchReason::PriceTooHigh),
-        "the reason an over-budget provider lost points must be surfaced"
+
+    let best = discovery
+        .find_best_provider(requirements)
+        .await
+        .expect("find_best_provider should not error");
+    assert!(
+        best.as_ref().is_none_or(|b| b.account != setup.alice_ss58),
+        "find_best_provider must not return an over-budget provider"
     );
 
     println!("matched providers: {}", matched.len());
+}
+
+/// With requirements inside Alice's settings (duration 1..=1_000_000, set in
+/// chain_setup) `find_best_provider` returns an eligible provider.
+#[tokio::test]
+async fn test_find_best_provider_returns_eligible() {
+    let _guard = chain_guard().await;
+
+    let _setup = match chain_setup().await {
+        Some(s) => s,
+        None => {
+            eprintln!("Chain not reachable — skipping test_find_best_provider_returns_eligible");
+            return;
+        }
+    };
+
+    let discovery = dev_discovery()
+        .await
+        .expect("chain was already reachable in chain_setup");
+
+    let best = discovery
+        .find_best_provider(StorageRequirements {
+            bytes_needed: 0,
+            min_duration: 100,
+            max_price_per_byte: u128::MAX,
+            primary_only: true,
+        })
+        .await
+        .expect("find_best_provider should not error")
+        .expect("Alice is eligible, so a best provider exists");
+
+    assert!(
+        best.is_eligible(),
+        "find_best_provider returned an ineligible provider: {:?}",
+        best.ineligible_reasons
+    );
 }
