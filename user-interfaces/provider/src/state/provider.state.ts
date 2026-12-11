@@ -7,9 +7,10 @@
  * challenges, and earnings from the blockchain.
  */
 
-import { BehaviorSubject, map } from 'rxjs'
+import { BehaviorSubject, combineLatest, map } from 'rxjs'
 import { bind } from '@react-rxjs/core'
 import {
+  anchorBlock$,
   getProviderData,
   getProviderAgreements,
   getAgreementRequests,
@@ -26,6 +27,7 @@ import {
 } from '@/lib/chain-client'
 import { isSameAddress } from '@web3-storage/sdk'
 import { challengeKey } from '@/state/challengeKey'
+import { isAgreementActive } from '@/state/agreementActive'
 
 // Types (matching chain types with some UI additions)
 export interface ProviderInfo {
@@ -196,8 +198,10 @@ challenges$.subscribe(persistChallenges)
 // Derived state
 const isRegistered$ = providerInfo$.pipe(map((info) => info !== null))
 
-const activeAgreements$ = agreements$.pipe(
-  map((agreements) => agreements.filter((a) => a.status === 'active'))
+const activeAgreements$ = combineLatest([agreements$, anchorBlock$]).pipe(
+  map(([agreements, anchorBlock]) =>
+    agreements.filter((a) => isAgreementActive(a, anchorBlock ?? 0))
+  )
 )
 
 const pendingChallenges$ = challenges$.pipe(

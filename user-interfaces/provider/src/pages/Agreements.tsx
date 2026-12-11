@@ -16,12 +16,13 @@ import {
 } from '@/components/ui/Table'
 import {
   claimExpiredAgreement,
+  useActiveAgreements,
   useAgreements,
   useAgreementRequests,
-  useChallenges,
   type Agreement,
 } from '@/state/provider.state'
 import { useAnchorBlock, useSettlementTimeout } from '@/state/chain.state'
+import { isAgreementActive } from '@/state/agreementActive'
 import { useSelectedAccount } from '@/state/wallet.state'
 import type { TxStatus } from '@/lib/chain-client'
 import { isAgreementClaimable } from '@web3-storage/sdk'
@@ -39,23 +40,11 @@ export function Agreements() {
 function AgreementsContent() {
   const agreements = useAgreements()
   const agreementRequests = useAgreementRequests()
-  const challenges = useChallenges()
   const selectedAccount = useSelectedAccount()
   const anchorBlock = useAnchorBlock()
   const settlementTimeout = useSettlementTimeout()
-  // `status` is computed when the agreements load. Compare with the current
-  // anchor block too, so an agreement that expires later moves to the
-  // historical table without a reload.
-  const isActive = (a: Agreement) => a.status === 'active' && anchorBlock <= a.endBlock
-  const activeAgreements = agreements.filter(isActive)
-  const expiredAgreements = agreements.filter((a) => !isActive(a))
-  // The chain rejects a claim while the bucket has a challenge in storage.
-  const claimBlockedBy = (a: Agreement) =>
-    challenges.some(
-      (c) => c.bucketId === a.bucketId && (c.status === 'pending' || c.status === 'expired')
-    )
-      ? 'The bucket has an open challenge'
-      : undefined
+  const activeAgreements = useActiveAgreements()
+  const expiredAgreements = agreements.filter((a) => !isAgreementActive(a, anchorBlock))
   const isClaimable = (a: Agreement) =>
     settlementTimeout !== undefined &&
     isAgreementClaimable(a.endBlock, anchorBlock, settlementTimeout)
@@ -281,8 +270,7 @@ function AgreementsContent() {
                           <Button
                             size="sm"
                             onClick={() => handleClaim(agreement)}
-                            disabled={inFlight !== null || !selectedAccount || !!claimBlockedBy(agreement)}
-                            title={claimBlockedBy(agreement)}
+                            disabled={inFlight !== null || !selectedAccount}
                           >
                             {inFlight?.bucketId === agreement.bucketId ? (
                               <>
