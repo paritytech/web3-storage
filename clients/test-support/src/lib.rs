@@ -321,11 +321,7 @@ fn publish_anchor_block(state: &ProviderState) {
 /// signing key, as the chain-state coordinator would once the provider is
 /// registered on chain. Signing endpoints refuse without one.
 fn publish_matching_registration(state: &ProviderState) {
-    let public_key = state
-        .signer()
-        .expect("test provider signs with //Alice")
-        .public_key_bytes()
-        .to_vec();
+    let public_key = state.signer().public_key_bytes().to_vec();
     state
         .chain_state()
         .provider_info

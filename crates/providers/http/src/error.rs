@@ -381,18 +381,11 @@ impl IntoResponse for Error {
                     details: Some(serde_json::json!({ "message": err.to_string() })),
                 },
             ),
-            // One variant, but each reason keeps the code and message it had
-            // when these were three: a client tells "configure a key" from
-            // "wait for the registration" by the `error` field.
+            // One variant with a code per reason: a client tells "wait for the
+            // registration" from "fix the key" by the `error` field.
             Error::Signing(refusal) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 match refusal {
-                    SigningRefused::NoKey => ErrorResponse {
-                        error: "signing_unavailable".to_string(),
-                        details: Some(serde_json::json!({
-                            "message": "provider node signer is not available."
-                        })),
-                    },
                     SigningRefused::Unregistered => ErrorResponse {
                         error: "provider_info_unavailable".to_string(),
                         details: Some(serde_json::json!({
@@ -687,10 +680,6 @@ mod tests {
             ),
             StatusCode::INTERNAL_SERVER_ERROR
         );
-        assert_eq!(
-            status_of(SigningRefused::NoKey.into()),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
     }
 
     #[test]
@@ -731,28 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn test_signing_unavailable_503() {
-        let resp = Error::from(SigningRefused::NoKey).into_response();
-        let (parts, body) = resp.into_parts();
-        assert_eq!(parts.status, StatusCode::SERVICE_UNAVAILABLE);
-
-        let body_bytes = tokio::runtime::Runtime::new()
-            .unwrap()
-            .block_on(async { axum::body::to_bytes(body, usize::MAX).await.unwrap() });
-        let json: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-        assert_eq!(json["error"], "signing_unavailable");
-        assert!(json["details"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("signer is not available."));
-    }
-
-    #[test]
     fn signing_refusals_keep_the_statuses_they_had() {
-        assert_eq!(
-            status_of(SigningRefused::NoKey.into()),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
         assert_eq!(
             status_of(SigningRefused::Unregistered.into()),
             StatusCode::SERVICE_UNAVAILABLE

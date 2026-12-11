@@ -601,7 +601,6 @@ async fn get_historical_roots(
 /// TODO: requests are accepted automatically; let providers vet them later.
 ///
 /// Returns one of several `503`s when a prerequisite is missing:
-/// - `signing_unavailable` — no `--keyfile`.
 /// - `chain_state_not_ready` — `current_anchor_block` and `request_timeout` are
 ///   not both known from the chain yet.
 /// - `provider_info_unavailable` — provider not registered on chain yet; the
@@ -616,8 +615,6 @@ async fn negotiate_terms(
     State(state): State<Arc<ProviderState>>,
     Json(req): Json<NegotiateRequest>,
 ) -> Result<Json<SignedTerms>, Error> {
-    let signer = state.signer.as_ref().ok_or(SigningRefused::NoKey)?;
-
     // Both the anchor block and RequestTimeout must be known before we can sign
     // — otherwise we'd emit unbounded or already-expired terms.
     let anchor_block = state
@@ -648,7 +645,7 @@ async fn negotiate_terms(
     // never be redeemed — fail fast instead. Checked against the snapshot this
     // request is already using, so a re-registration heals it on the next
     // refresh without a restart.
-    signer.ensure_key_matches(&info)?;
+    state.signer.ensure_key_matches(&info)?;
 
     negotiate::validate_request(&req, &info)?;
 
@@ -662,7 +659,7 @@ async fn negotiate_terms(
         bucket: req.bucket.into(),
         replica_params: req.replica_params,
     };
-    Ok(Json(signer.sign_terms(&info, terms)?))
+    Ok(Json(state.signer.sign_terms(&info, terms)?))
 }
 
 /// Get replica sync status for a bucket.
