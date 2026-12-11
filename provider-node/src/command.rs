@@ -3,7 +3,6 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
-    agreement_claims,
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -190,8 +189,15 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.rpc.public_multiaddr.as_deref(),
             )
             .await;
+        // `--claim-interval 0` disables the claim passes.
+        let claim_interval = cli.agreement_claims.claim_interval;
+        if claim_interval > 0 {
+            tokio::spawn(claim_expired_agreements(
+                chain_client.clone(),
+                Duration::from_secs(claim_interval),
+            ));
+        }
     }
-    start_agreement_claims(&cli, chain_client.as_ref());
 
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
@@ -233,22 +239,27 @@ async fn chain_state_fatal_error(
     }
 }
 
-/// Start the periodic claim of this provider's agreements past the
-/// settlement window. Needs a signing key; `--claim-interval 0` disables it.
-fn start_agreement_claims(cli: &Cli, chain_client: Option<&SubxtChainClient>) {
-    let Some(chain_client) = chain_client else {
-        return;
-    };
-    let interval = cli.agreement_claims.claim_interval;
-    if interval == 0 {
-        tracing::info!("Expired agreement claims disabled (--claim-interval 0)");
-        return;
+/// Delay before the next claim pass after a failed pass, when
+/// `--claim-interval` is longer.
+const CLAIM_RETRY_INTERVAL: Duration = Duration::from_secs(600);
+
+/// Claim this provider's agreements past the settlement window: one pass at
+/// start, then one pass every `interval`.
+async fn claim_expired_agreements(chain_client: SubxtChainClient, interval: Duration) {
+    loop {
+        let delay = match chain_client.claim_expired_agreements().await {
+            Ok(()) => interval,
+            Err(e) => {
+                let delay = interval.min(CLAIM_RETRY_INTERVAL);
+                tracing::warn!(
+                    "claiming expired agreements failed, next attempt in {}s: {e}",
+                    delay.as_secs()
+                );
+                delay
+            }
+        };
+        tokio::time::sleep(delay).await;
     }
-    tokio::spawn(agreement_claims::run(
-        chain_client.clone(),
-        Duration::from_secs(interval),
-    ));
-    tracing::info!("Expired agreement claims started, one pass every {interval}s");
 }
 
 /// Resolves when the challenge responder ends; never without a responder.
