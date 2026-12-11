@@ -319,9 +319,8 @@ pub struct ReplicaSyncCoordinator {
     provider_id: String,
     chain_client: Box<dyn ReplicaSyncChainClient>,
     replica_sync: ReplicaSync,
-    /// Signs sync-roots attestations. `None` in provider-id-only setups, where
-    /// the coordinator syncs data but cannot confirm on-chain.
-    signer: Option<Arc<dyn SyncRootsSigner>>,
+    /// Signs sync-roots attestations.
+    signer: Arc<dyn SyncRootsSigner>,
     /// Track active sync operations by bucket.
     active_syncs: HashMap<BucketId, tokio::task::JoinHandle<SyncResult>>,
 }
@@ -329,15 +328,14 @@ pub struct ReplicaSyncCoordinator {
 impl ReplicaSyncCoordinator {
     /// Create a new replica sync coordinator.
     ///
-    /// `signer` attests sync roots. Without one the coordinator still syncs
-    /// data but refuses to submit confirmations, since the pallet verifies
-    /// the attestation against the registered key.
+    /// `signer` attests sync roots; the pallet verifies the attestation
+    /// against the registered key.
     pub fn new(
         config: ReplicaSyncCoordinatorConfig,
         storage: Arc<dyn StorageBackend>,
         provider_id: String,
         chain_client: Box<dyn ReplicaSyncChainClient>,
-        signer: Option<Arc<dyn SyncRootsSigner>>,
+        signer: Arc<dyn SyncRootsSigner>,
     ) -> Self {
         let replica_sync = ReplicaSync::new(storage.clone());
 
@@ -792,16 +790,10 @@ impl ReplicaSyncCoordinator {
 
     /// Attest the synced roots and submit `confirm_replica_sync`. The pallet
     /// verifies the signature over the SCALE-encoded `roots` array against
-    /// our registered public key, so a node without a signing key must not
-    /// submit at all.
+    /// our registered public key, so a node whose signer returns an error
+    /// must not submit at all.
     pub async fn confirm_on_chain(&self, duty: &SyncDuty) -> SyncResult {
-        let Some(signer) = self.signer.as_deref() else {
-            return SyncResult::SubmissionFailed {
-                bucket_id: duty.bucket_id,
-                error: "no signing key configured; cannot attest sync roots".to_string(),
-            };
-        };
-        let attestation = match SignedSyncRoots::sign(signer, duty.target_mmr_root) {
+        let attestation = match SignedSyncRoots::sign(&*self.signer, duty.target_mmr_root) {
             Ok(attestation) => attestation,
             Err(e) => {
                 return SyncResult::SubmissionFailed {

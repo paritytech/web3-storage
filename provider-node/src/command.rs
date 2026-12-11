@@ -267,7 +267,7 @@ async fn start_replica_sync_coordinator(
         state.storage().clone(),
         state.provider_id().to_string(),
         Box::new(chain_client.clone()),
-        Some(state.signer().clone()),
+        state.signer().clone(),
     );
 
     match coordinator.start(events_rx, None).await {
