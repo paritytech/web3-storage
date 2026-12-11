@@ -20,29 +20,61 @@ const SIGNED = {
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
-interface ProviderMatch {
-  account: Uint8Array;
-  info: { multiaddr: Uint8Array };
-  partial_reason: { type: string } | undefined;
+type ProviderEntry = [string, Record<string, unknown>];
+
+/** An SS58 account id filled with `seed`. */
+const account = (seed: number) => toSs58(new Uint8Array(32).fill(seed));
+
+/** Provider settings and the change that makes each listed requirement fail. */
+const FAILING: Record<string, Record<string, unknown>> = {
+  NotAccepting: { accepting_primary: false },
+  BelowMinAgreementBytes: { min_agreement_bytes: 1n << 40n },
+  DurationMismatch: { max_duration: 1 },
+};
+
+/** A `providers` runtime API entry; pass a reason to make it ineligible. */
+function entry(seed: number, port: number, reason?: string): ProviderEntry {
+  return [
+    account(seed),
+    {
+      multiaddr: utf8(`/ip4/127.0.0.1/tcp/${port}`),
+      stake: 1n << 64n,
+      committed_bytes: 0n,
+      min_duration: 1,
+      max_duration: 1000,
+      price_per_byte: 1n,
+      accepting_primary: true,
+      replica_sync_price: undefined,
+      accepting_extensions: true,
+      max_capacity: 0n,
+      min_agreement_bytes: 0n,
+      available_capacity: undefined,
+      stats: {
+        registered_at: 0,
+        agreements_total: 0,
+        agreements_extended: 0,
+        agreements_not_extended: 0,
+        agreements_burned: 0,
+        challenges_received_authorized: 0,
+        challenges_received_public: 0,
+        challenges_failed: 0,
+        reputation: 0,
+      },
+      ...(reason === undefined ? {} : FAILING[reason]),
+    },
+  ];
 }
 
-/** A 32-byte account id filled with `seed`. */
-const accountId = (seed: number) => new Uint8Array(32).fill(seed);
-
-/** A `find_matching_providers` result; pass a reason to mark it a partial match. */
-function match(seed: number, port: number, reason?: string): ProviderMatch {
-  return {
-    account: accountId(seed),
-    info: { multiaddr: utf8(`/ip4/127.0.0.1/tcp/${port}`) },
-    partial_reason: reason === undefined ? undefined : { type: reason },
-  };
-}
-
-function fakeApi(opts: { matches?: ProviderMatch[]; byAddress?: Record<string, unknown> } = {}) {
+function fakeApi(opts: { providers?: ProviderEntry[]; byAddress?: Record<string, unknown> } = {}) {
   return {
     apis: {
       StorageProviderApi: {
-        find_matching_providers: vi.fn(async () => opts.matches ?? []),
+        providers: vi.fn(async () => opts.providers ?? []),
+      },
+    },
+    constants: {
+      StorageProvider: {
+        MinStakePerByte: vi.fn(async () => 1n),
       },
     },
     query: {
@@ -116,14 +148,14 @@ describe("resolveCreationTerms", () => {
 
   it("discovers a provider that fits the requested size and duration", async () => {
     const { calls, fetchImpl } = jsonFetch();
-    const api = fakeApi({ matches: [match(1, 1, "BelowMinAgreementBytes"), match(2, 2)] });
+    const api = fakeApi({ providers: [entry(1, 1, "BelowMinAgreementBytes"), entry(2, 2)] });
     const res = await resolveCreationTerms(api, {
       owner: "5own",
       maxBytes: 1024n,
       duration: 100,
       fetchOpts: { fetchImpl: fetchImpl as never },
     });
-    expect(res.provider.address).toBe(toSs58(accountId(2)));
+    expect(res.provider.address).toBe(account((2)));
     expect(calls[0].url).toBe("http://127.0.0.1:2/negotiate");
   });
 
@@ -156,43 +188,38 @@ describe("resolveCreationTerms", () => {
 describe("discoverAcceptingProvider", () => {
   const want = { maxBytes: 1024n, duration: 100 };
 
-  it("requests a primary agreement of the given size and duration with no price cap", async () => {
-    const api = fakeApi({ matches: [match(1, 3333)] });
+  it("reads every provider at the given block", async () => {
+    const api = fakeApi({ providers: [entry(1, 3333)] });
     await discoverAcceptingProvider(api, { ...want, readOpts: { at: "best" } });
-    const call = (api as { apis: { StorageProviderApi: { find_matching_providers: { mock: { calls: unknown[][] } } } } })
-      .apis.StorageProviderApi.find_matching_providers.mock.calls[0];
-    expect(call[0]).toEqual({
-      bytes_needed: 1024n,
-      min_duration: 100,
-      max_price_per_byte: (1n << 128n) - 1n,
-      primary_only: true,
-    });
-    expect(call[2]).toEqual({ at: "best" });
+    const call = (api as { apis: { StorageProviderApi: { providers: { mock: { calls: unknown[][] } } } } })
+      .apis.StorageProviderApi.providers.mock.calls[0];
+    expect(call).toEqual([0, 0xffff_ffff, { at: "best" }]);
   });
 
-  it("skips partial matches and applies the URL override", async () => {
-    const matches = [match(1, 1, "NotAccepting"), match(2, 3333)];
-    const choice = await discoverAcceptingProvider(fakeApi({ matches }), {
+  it("skips ineligible providers and applies the URL override", async () => {
+    const providers = [entry(1, 1, "NotAccepting"), entry(2, 3333)];
+    const choice = await discoverAcceptingProvider(fakeApi({ providers }), {
       ...want,
       urlOverride: "http://dev.test",
     });
-    expect(choice).toEqual({ address: toSs58(accountId(2)), url: "http://dev.test" });
+    expect(choice).toEqual({ address: account(2), url: "http://dev.test" });
   });
 
   it("resolves the URL from the registered multiaddr when no override is given", async () => {
-    const choice = await discoverAcceptingProvider(fakeApi({ matches: [match(1, 3333)] }), want);
-    expect(choice).toEqual({ address: toSs58(accountId(1)), url: "http://127.0.0.1:3333" });
+    const choice = await discoverAcceptingProvider(fakeApi({ providers: [entry(1, 3333)] }), want);
+    expect(choice).toEqual({ address: account(1), url: "http://127.0.0.1:3333" });
   });
 
-  it("skips a full match without a resolvable HTTP endpoint", async () => {
-    const noHttp = { ...match(1, 1), info: { multiaddr: utf8("/dns4/example/udp/1") } };
-    const choice = await discoverAcceptingProvider(fakeApi({ matches: [noHttp, match(2, 2)] }), want);
-    expect(choice.address).toBe(toSs58(accountId(2)));
+  it("skips an eligible provider without a resolvable HTTP endpoint", async () => {
+    const [address, info] = entry(1, 1);
+    const noHttp: ProviderEntry = [address, { ...info, multiaddr: utf8("/dns4/example/udp/1") }];
+    const choice = await discoverAcceptingProvider(fakeApi({ providers: [noHttp, entry(2, 2)] }), want);
+    expect(choice.address).toBe(account(2));
   });
 
   it("throws naming the requested size and duration when none qualifies", async () => {
     await expect(
-      discoverAcceptingProvider(fakeApi({ matches: [match(1, 1, "DurationMismatch")] }), want),
+      discoverAcceptingProvider(fakeApi({ providers: [entry(1, 1, "DurationMismatch")] }), want),
     ).rejects.toThrow(/1024 bytes for 100 blocks/);
   });
 });

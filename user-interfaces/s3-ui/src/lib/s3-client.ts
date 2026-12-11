@@ -7,8 +7,7 @@
  * request signing, the negotiate→establish flow, MultiSignature encoding)
  * lives in @web3-storage/sdk. What stays here is app-shaped: the mutable
  * api/signer lifecycle the RxJS state layer drives, the UI view types, and the
- * reads/subscriptions the SDK does not model (provider discovery via the
- * `find_matching_providers` runtime API, checkpoint/challenge state).
+ * reads/subscriptions the SDK does not model (checkpoint/challenge state).
  */
 
 import { Subscription } from "rxjs";
@@ -41,11 +40,11 @@ import {
   listProviders,
   type AvailableProvider,
   type CheckpointInfo,
-  type MatchingProviders,
+  type RankedProvider,
   type QueryMatchingProvidersParams,
 } from "@web3-storage/sdk";
 
-export type { AvailableProvider, CheckpointInfo, MatchingProviders, QueryMatchingProvidersParams };
+export type { AvailableProvider, CheckpointInfo, RankedProvider, QueryMatchingProvidersParams };
 import type { ParachainApi } from "@/state/chain.state";
 
 export type Signer = ChainSigner["signer"];
@@ -296,19 +295,18 @@ export class S3Client {
     await setBucketVisibilityTx(this.requireApi(), this.requireOwner(), bucketId, visibility);
   }
 
-  // ── Provider discovery (UI-side; the `providers` and
-  // `find_matching_providers` runtime APIs — not modelled by the SDK) ─────────
+  // ── Provider discovery ───────────────────────────────────────────────────────
 
   /** Every registered provider, most free capacity first. */
   listAvailableProviders(): Promise<AvailableProvider[]> {
     return listProviders(this.requireApi());
   }
 
-  /** Providers scored against storage requirements, best match first. */
+  /** Providers ranked against storage requirements, eligible first. */
   queryMatchingProviders(
     query: QueryMatchingProvidersParams["query"],
     limit: QueryMatchingProvidersParams["limit"],
-  ): Promise<MatchingProviders[]> {
+  ): Promise<RankedProvider[]> {
     return findMatchingProviders(this.requireApi(), query, limit);
   }
 

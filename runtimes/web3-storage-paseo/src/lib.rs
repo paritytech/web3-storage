@@ -838,32 +838,6 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_challenger_challenges(&challenger)
         }
 
-        fn can_accept_bytes(provider: AccountId, additional_bytes: u64) -> bool {
-            StorageProvider::query_can_accept_bytes(&provider, additional_bytes)
-        }
-
-        fn find_matching_providers(
-            requirements: pallet_storage_provider::runtime_api::StorageRequirements,
-            limit: u32,
-        ) -> Vec<pallet_storage_provider::runtime_api::MatchedProvider> {
-            StorageProvider::query_find_matching_providers(requirements, limit)
-        }
-
-        fn providers_with_capacity(
-            bytes_needed: u64,
-            offset: u32,
-            limit: u32,
-        ) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse)> {
-            StorageProvider::query_providers_with_capacity(bytes_needed, offset, limit)
-        }
-
-        fn challenge_candidates(
-            max_reputation: u8,
-            limit: u32,
-        ) -> Vec<pallet_storage_provider::runtime_api::ChallengeCandidate> {
-            StorageProvider::query_challenge_candidates(max_reputation, limit)
-        }
-
         fn current_anchor_block() -> pallet_storage_provider::BlockNumberFor<Runtime> {
             StorageProvider::current_anchor_block()
         }

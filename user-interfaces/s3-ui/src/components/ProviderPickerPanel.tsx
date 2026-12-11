@@ -5,7 +5,7 @@ import { RefreshCw, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { queryMatchingProviders } from "@/state";
-import type { MatchingProviders, AvailableProvider } from "@/lib/s3-client";
+import type { RankedProvider, AvailableProvider } from "@/lib/s3-client";
 import { formatBytes, providerDisabledReason, truncateHash } from "@web3-storage/format";
 
 interface ProviderPickerPanelProps {
@@ -23,12 +23,12 @@ export default function ProviderPickerPanel({
   requiredPricePerByte,
   disabled,
 }: ProviderPickerPanelProps) {
-  const [providers, setProviders] = useState<MatchingProviders[]>([]);
+  const [providers, setProviders] = useState<RankedProvider[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [refreshKey, setRefreshKey] = useState(0);
 
-  // Re-score when the requirements change so the Score column follows the form.
+  // Re-rank when the requirements change so the rows follow the form.
   // `stale` drops the result of a query that a newer one has replaced.
   useEffect(() => {
     let stale = false;
@@ -89,7 +89,6 @@ export default function ProviderPickerPanel({
             <thead>
               <tr className="border-b bg-muted/50">
                 <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">Provider</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground w-16">Score</th>
                 <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground w-36">Available</th>
                 <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground w-24">Price/byte</th>
                 <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground w-24">Duration</th>
@@ -116,11 +115,6 @@ export default function ProviderPickerPanel({
                   >
                     <td className="px-3 py-2 font-mono text-xs">
                       {truncateHash(p.account, 6, 4)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className={`font-medium ${p.matchScore >= 80 ? "text-emerald-600" : p.matchScore >= 50 ? "text-amber-600" : "text-red-600"}`}>
-                        {p.matchScore}
-                      </span>
                     </td>
                     <td className="px-3 py-2">
                       {free === undefined ? (

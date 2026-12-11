@@ -38,8 +38,6 @@ client.connect().await?;
 // Now ready for on-chain operations
 ```
 
-See [INTEGRATION.md](INTEGRATION.md) for detailed substrate integration guide.
-
 ### For Storage Users
 
 Upload, download, and verify data:
@@ -189,20 +187,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         primary_only: true,
     };
 
-    // Find matching providers (sorted by score 0-100)
+    // Find providers: eligible first, then cheapest, then most free capacity
     let providers = client.find_providers(requirements.clone(), 10).await?;
 
     for provider in &providers {
-        println!("Provider {}: score={}, available={:?} bytes",
+        println!("Provider {}: ineligible={:?}, available={:?} bytes",
             provider.account,
-            provider.match_score,
+            provider.ineligible_reasons,
             provider.available_capacity
         );
     }
 
-    // Or get the best match directly
+    // Or get the best eligible provider directly
     if let Some(best) = client.find_best_provider(requirements).await? {
-        println!("Best provider: {} (score={})", best.account, best.match_score);
+        println!("Best provider: {}", best.account);
     }
 
     // Or get recommendations with cost estimates
@@ -223,8 +221,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
-
-## Architecture
 
 ### Client Configuration
 
@@ -257,65 +253,6 @@ match client.upload(1, data, Default::default()).await {
     Err(e) => eprintln!("Error: {}", e),
 }
 ```
-
-## Features
-
-### StorageUserClient
-
-- ✅ Upload data with chunking and Merkle tree building
-- ✅ Download data with integrity verification
-- ✅ Commit data roots to on-chain MMR
-- ✅ Spot-check providers for data availability
-- ✅ Monitor provider performance
-- ✅ Replicated uploads to multiple providers
-
-### ProviderClient
-
-- ✅ Register as storage provider with stake
-- ✅ Update provider settings (pricing, capacity, minimum agreement size)
-- ✅ Accept storage agreements
-- ✅ Respond to challenges with proofs
-- ✅ Confirm replica syncs for payment
-- ✅ Monitor earnings and reputation
-
-### AdminClient
-
-- ✅ Create and configure buckets
-- ✅ Manage bucket members and permissions
-- ✅ Request storage agreements
-- ✅ Extend or terminate agreements
-- ✅ Freeze buckets for permanent archival
-- ✅ Delete old data to reduce costs
-
-### ChallengerClient
-
-- ✅ Three challenge modes (checkpoint, offchain, replica)
-- ✅ Provider analysis and recommendations
-- ✅ Automated challenge strategies
-- ✅ Earnings tracking and analytics
-- ✅ Find profitable challenge targets
-
-### DiscoveryClient
-
-- ✅ Find providers matching storage requirements
-- ✅ Capacity-aware provider search
-- ✅ Match scoring (0-100 based on requirements fit)
-- ✅ Provider recommendations with cost estimates
-- ✅ Paginated provider listing
-
-### CheckpointManager
-
-- ✅ Multi-provider checkpoint coordination
-- ✅ Consensus verification (configurable threshold)
-- ✅ Automatic background checkpointing
-- ✅ Provider health tracking and metrics
-
-### EventStream
-
-- ✅ Real-time typed event streaming (`storage_subxt::api::Event`)
-- ✅ Two-stage filtering: pallet gate before decoding, predicate after (`EventFilter`)
-- ✅ Automatic reconnection with capped exponential backoff
-- ✅ Best-effort backfill of blocks missed during connection gaps
 
 ## Examples
 
@@ -503,39 +440,6 @@ let mut stream = EventStream::connect("ws://127.0.0.1:2222", filter).await?;
 ## Storage Formats
 
 [Storage Formats](../storage-formats/README.md) stores files, directories and S3-style objects in a bucket, on top of this SDK. Use this SDK directly to store your own data structures as blobs, or to manage buckets, members and agreements.
-
-## Status
-
-This SDK is under active development.
-
-### ✅ Implemented
-
-- Substrate API integration with subxt
-- Five specialized client types (user, provider, admin, challenger, discovery)
-- Core extrinsic submission (register, agreements, challenges)
-- Off-chain provider communication (HTTP)
-- Client-side verification and monitoring
-- Comprehensive error handling
-- Provider discovery and matching with scoring
-- Provider capacity declaration and enforcement
-- Multi-provider checkpoint coordination
-- Checkpoint state persistence with backups
-- Real-time event subscription and filtering
-- Provider health tracking and metrics
-
-### 🚧 In Progress
-
-- Runtime API call integration for discovery
-- Geographic provider matching (multiaddr parsing)
-
-### 📋 Planned
-
-- Automatic retry and failover
-- Batch operations for efficiency
-- Streaming upload/download
-- Content-defined chunking
-- Local caching
-- Reputation-based provider scoring
 
 ## License
 

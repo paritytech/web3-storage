@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Storage providers for the create-library picker, from the
-// `find_matching_providers` runtime API, and a check of each against the
+// Storage providers for the create-library picker, from the SDK's
+// `findMatchingProviders`, and a check of each against the
 // user's requested size/duration.
 
 import {
@@ -9,12 +9,12 @@ import {
   byFreeCapacityDesc,
   findMatchingProviders,
   NO_PRICE_CAP,
-  type MatchingProviders,
+  type RankedProvider,
 } from '@web3-storage/sdk'
 import { parseMultiaddrToUrl, type ParachainApi } from '@web3-storage/papi'
 import { formatBytesBinary } from '@web3-storage/format'
 
-export interface PhotosProvider extends MatchingProviders {
+export interface PhotosProvider extends RankedProvider {
   /** HTTP(S) base URL parsed from the multiaddr, or `null` if not addressable. */
   url: string | null
 }

@@ -298,8 +298,6 @@ fn update_provider_settings_fails_when_min_duration_above_max() {
             200
         ));
 
-        // min_duration > max_duration would silently brick the provider
-        // out of `find_matching_provider`; reject it at the entry point.
         let bad_settings = ProviderSettings {
             min_duration: 1000u64,
             max_duration: 10u64,

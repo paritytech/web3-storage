@@ -2,26 +2,28 @@
 
 import { formatBytes } from './index'
 
-/** A provider as scored by the `find_matching_providers` runtime API. */
+/** A provider as ranked by the SDK's `findMatchingProviders`. */
 export interface ProviderEligibilityInput {
-  /** The chain's `PartialMatchReason` variant name; `''` when the provider matches. */
-  partialReason: string
+  /** Every requirement the provider fails; empty when the provider is eligible. */
+  ineligibleReasons: readonly string[]
   minAgreementBytes: bigint
 }
 
 /**
  * Why a provider cannot take the requested agreement, or `null` when it can.
- * The chain sets `partialReason` for every requirement the provider fails, so
- * pickers disable a row exactly when this returns text.
+ * Pickers disable a row exactly when this returns text.
  */
 export function providerDisabledReason(p: ProviderEligibilityInput): string | null {
-  switch (p.partialReason) {
-    case '':
+  const reason = p.ineligibleReasons[0]
+  switch (reason) {
+    case undefined:
       return null
     case 'NotAccepting':
       return 'Not accepting'
     case 'InsufficientCapacity':
       return 'Capacity full'
+    case 'InsufficientStake':
+      return 'Stake too low'
     case 'BelowMinAgreementBytes':
       return `Below minimum size (min ${formatBytes(p.minAgreementBytes)})`
     case 'PriceTooHigh':
@@ -29,6 +31,6 @@ export function providerDisabledReason(p: ProviderEligibilityInput): string | nu
     case 'DurationMismatch':
       return 'Duration out of range'
     default:
-      return p.partialReason
+      return reason
   }
 }

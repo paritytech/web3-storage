@@ -3,7 +3,7 @@
 use super::*;
 use codec::Encode;
 use sp_core::H256;
-use storage_primitives::{ChunkLocation, Commitment};
+use storage_primitives::{ChunkLocation, Commitment, ReplicaTerms};
 
 #[test]
 fn query_provider_info_returns_data() {
@@ -149,9 +149,8 @@ fn query_provider_agreements_empty_for_unknown() {
 }
 
 #[test]
-fn can_accept_bytes_checks_capacity() {
+fn ensure_can_commit_bytes_checks_capacity() {
     new_test_ext().execute_with(|| {
-        // Provider with max_capacity set
         register_provider_with_settings(
             2,
             200,
@@ -161,42 +160,46 @@ fn can_accept_bytes_checks_capacity() {
                 ..Default::default()
             },
         );
+        let provider = Providers::<Test>::get(2).unwrap();
 
-        // Can accept 50 bytes (well within capacity and stake covers it)
-        assert!(StorageProvider::query_can_accept_bytes(&2, 50));
-
-        // Can accept 100 bytes (at capacity limit)
-        assert!(StorageProvider::query_can_accept_bytes(&2, 100));
-
-        // Cannot accept 101 bytes (exceeds capacity)
-        assert!(!StorageProvider::query_can_accept_bytes(&2, 101));
-
-        // Non-existent provider
-        assert!(!StorageProvider::query_can_accept_bytes(&99, 10));
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, 50),
+            Ok(50)
+        );
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, 100),
+            Ok(100)
+        );
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, 101),
+            Err(Error::<Test>::CapacityExceeded.into())
+        );
     });
 }
 
 #[test]
-fn can_accept_bytes_unlimited_capacity() {
+fn ensure_can_commit_bytes_unlimited_capacity_checks_stake() {
     new_test_ext().execute_with(|| {
-        // Provider with max_capacity = 0 (unlimited)
         register_provider(2, 200);
+        let provider = Providers::<Test>::get(2).unwrap();
 
-        // Unlimited capacity — only stake constraint matters
-        // stake = 200, MinStakePerByte = 1, so can accept up to 200 bytes
-        assert!(StorageProvider::query_can_accept_bytes(&2, 100));
-        assert!(StorageProvider::query_can_accept_bytes(&2, 200));
-        assert!(!StorageProvider::query_can_accept_bytes(&2, 201));
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, 200),
+            Ok(200)
+        );
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, 201),
+            Err(Error::<Test>::InsufficientStakeForBytes.into())
+        );
     });
 }
 
 #[test]
-fn can_accept_bytes_rejects_a_sum_that_overflows() {
+fn ensure_can_commit_bytes_rejects_a_sum_that_overflows() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
         setup_agreement(2, 1, 50, 100);
 
-        assert!(!StorageProvider::query_can_accept_bytes(&2, u64::MAX));
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(
             StorageProvider::ensure_can_commit_bytes(&provider, u64::MAX),
@@ -206,116 +209,25 @@ fn can_accept_bytes_rejects_a_sum_that_overflows() {
 }
 
 #[test]
-fn capacity_queries_reject_zero_bytes_for_a_provider_above_capacity() {
+fn ensure_can_commit_bytes_rejects_zero_bytes_for_a_provider_above_capacity() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
         setup_agreement(2, 1, 50, 100);
+        let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(
-            StorageProvider::query_providers_with_capacity(0, 0, 10).len(),
-            1
+            StorageProvider::ensure_can_commit_bytes(&provider, 0),
+            Ok(50)
         );
-        assert!(StorageProvider::query_can_accept_bytes(&2, 0));
 
-        // Lower the capacity below the bytes already committed.
         Providers::<Test>::mutate(2, |provider| {
             provider.as_mut().unwrap().settings.max_capacity = 40;
         });
 
-        assert!(!StorageProvider::query_can_accept_bytes(&2, 0));
-        assert!(StorageProvider::query_providers_with_capacity(0, 0, 10).is_empty());
-    });
-}
-
-#[test]
-fn find_matching_providers_scores() {
-    new_test_ext().execute_with(|| {
-        // Register a provider that matches requirements
-        // stake >= max_capacity * MinStakePerByte(1) → need stake >= 1000
-        register_provider_with_settings(
-            2,
-            1000,
-            ProviderSettings {
-                accepting_primary: true,
-                max_capacity: 1000,
-                price_per_byte: 5,
-                min_duration: 10,
-                max_duration: 500,
-                ..Default::default()
-            },
-        );
-
-        let requirements = crate::runtime_api::StorageRequirements {
-            bytes_needed: 100,
-            min_duration: 50,
-            max_price_per_byte: 10,
-            primary_only: true,
-        };
-
-        let results = StorageProvider::query_find_matching_providers(requirements, 10);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].match_score, 100); // Perfect match
-        assert!(results[0].partial_reason.is_none());
-    });
-}
-
-#[test]
-fn find_matching_providers_partial_score() {
-    new_test_ext().execute_with(|| {
-        // Register a provider with price too high
-        // stake >= max_capacity * MinStakePerByte(1) → need stake >= 1000
-        register_provider_with_settings(
-            2,
-            1000,
-            ProviderSettings {
-                accepting_primary: true,
-                max_capacity: 1000,
-                price_per_byte: 20,
-                min_duration: 10,
-                max_duration: 500,
-                ..Default::default()
-            },
-        );
-
-        let requirements = crate::runtime_api::StorageRequirements {
-            bytes_needed: 100,
-            min_duration: 50,
-            max_price_per_byte: 10, // Provider price is 20, exceeds this
-            primary_only: true,
-        };
-
-        let results = StorageProvider::query_find_matching_providers(requirements, 10);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].match_score, 70); // 100 - 30 for price
+        let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(
-            results[0].partial_reason,
-            Some(crate::runtime_api::PartialMatchReason::PriceTooHigh)
+            StorageProvider::ensure_can_commit_bytes(&provider, 0),
+            Err(Error::<Test>::CapacityExceeded.into())
         );
-    });
-}
-
-#[test]
-fn find_matching_providers_not_accepting() {
-    new_test_ext().execute_with(|| {
-        // Register a provider that is NOT accepting primary
-        register_provider_with_settings(
-            2,
-            200,
-            ProviderSettings {
-                accepting_primary: false,
-                ..Default::default()
-            },
-        );
-
-        let requirements = crate::runtime_api::StorageRequirements {
-            bytes_needed: 10,
-            min_duration: 10,
-            max_price_per_byte: 100,
-            primary_only: true,
-        };
-
-        let results = StorageProvider::query_find_matching_providers(requirements, 10);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].match_score, 0); // Not accepting = score 0
     });
 }
 
@@ -327,6 +239,46 @@ fn query_bucket_providers_returns_list() {
 
         let providers = StorageProvider::query_bucket_providers(bucket_id);
         assert_eq!(providers, vec![2]);
+    });
+}
+
+#[test]
+fn query_bucket_providers_includes_replicas() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        register_provider_with_settings(
+            3,
+            200,
+            ProviderSettings {
+                accepting_primary: true,
+                replica_sync_price: Some(10),
+                ..Default::default()
+            },
+        );
+        let bucket_id = setup_agreement(2, 1, 50, 200);
+        setup_replica_agreement(
+            3,
+            1,
+            bucket_id,
+            50,
+            100,
+            ReplicaTerms {
+                sync_balance: 100,
+                min_sync_interval: 10,
+                sync_price: 10,
+            },
+        );
+
+        let mut providers = StorageProvider::query_bucket_providers(bucket_id);
+        providers.sort();
+        assert_eq!(providers, vec![2, 3]);
+    });
+}
+
+#[test]
+fn query_bucket_providers_empty_for_unknown_bucket() {
+    new_test_ext().execute_with(|| {
+        assert!(StorageProvider::query_bucket_providers(99).is_empty());
     });
 }
 
@@ -549,20 +501,6 @@ fn query_challenger_challenges_empty_for_unknown() {
     });
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// challenge_candidates
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Give a registered provider a challenge record without running the full
-/// challenge flow, so reputation can be set precisely.
-fn set_challenge_stats(who: u64, defended: u32, failed: u32) {
-    Providers::<Test>::mutate(who, |maybe| {
-        let info = maybe.as_mut().expect("provider registered");
-        info.stats.challenges_received_public = defended;
-        info.stats.challenges_failed = failed;
-    });
-}
-
 #[test]
 fn reputation_score_matches_client_cases() {
     let stats = |defended: u32, failed: u32| ProviderStats::<Test> {
@@ -649,97 +587,6 @@ fn query_providers_reports_lifetime_revenue() {
         assert_eq!(
             listed[0].1.stats.lifetime_revenue,
             Providers::<Test>::get(2).unwrap().stats.lifetime_revenue as u128,
-        );
-    });
-}
-
-#[test]
-fn challenge_candidates_filters_by_reputation() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        register_provider(3, 200);
-        setup_agreement(2, 1, 50, 200);
-        setup_agreement(3, 1, 50, 200);
-
-        // Provider 2 defends everything; provider 3 fails half.
-        set_challenge_stats(2, 10, 0);
-        set_challenge_stats(3, 5, 5);
-
-        let candidates = StorageProvider::query_challenge_candidates(90, 10);
-        assert_eq!(candidates.len(), 1, "only the sub-threshold provider");
-        assert_eq!(candidates[0].provider, 3u64.encode());
-        assert_eq!(candidates[0].reputation, 50);
-        assert_eq!(candidates[0].challenges_received_authorized, 0);
-        assert_eq!(candidates[0].challenges_received_public, 5);
-        assert_eq!(candidates[0].challenges_failed, 5);
-        assert_eq!(candidates[0].stake, 200);
-    });
-}
-
-#[test]
-fn challenge_candidates_orders_worst_first() {
-    new_test_ext().execute_with(|| {
-        for who in [2u64, 3, 4] {
-            register_provider(who, 200);
-            setup_agreement(who, 1, 50, 200);
-        }
-        set_challenge_stats(2, 7, 3); // 70
-        set_challenge_stats(3, 1, 9); // 10
-        set_challenge_stats(4, 4, 6); // 40
-
-        let candidates = StorageProvider::query_challenge_candidates(100, 10);
-        let order: Vec<u8> = candidates.iter().map(|c| c.reputation).collect();
-        assert_eq!(order, vec![10, 40, 70], "worst reputation first");
-    });
-}
-
-#[test]
-fn challenge_candidates_dedups_provider_across_buckets() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        setup_agreement(2, 1, 50, 200);
-        setup_agreement(2, 1, 50, 200);
-        set_challenge_stats(2, 10, 10);
-
-        let candidates = StorageProvider::query_challenge_candidates(100, 10);
-        assert_eq!(
-            candidates.len(),
-            1,
-            "a provider storing for several buckets is one candidate"
-        );
-        assert_eq!(candidates[0].provider, 2u64.encode());
-    });
-}
-
-#[test]
-fn challenge_candidates_skips_providers_without_agreements() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        set_challenge_stats(2, 10, 10); // reputation 0, but no agreement
-
-        assert!(
-            StorageProvider::query_challenge_candidates(100, 10).is_empty(),
-            "nothing to challenge without an agreement"
-        );
-    });
-}
-
-#[test]
-fn challenge_candidates_respects_limit() {
-    new_test_ext().execute_with(|| {
-        for who in [2u64, 3, 4] {
-            register_provider(who, 200);
-            setup_agreement(who, 1, 50, 200);
-            set_challenge_stats(who, 10, 10);
-        }
-
-        assert_eq!(StorageProvider::query_challenge_candidates(100, 2).len(), 2);
-        // An oversized limit is harmless: it yields everything available, and
-        // the MAX_CHALLENGE_CANDIDATES clamp only binds beyond 256 candidates,
-        // which is not worth registering 257 providers to exercise.
-        assert_eq!(
-            StorageProvider::query_challenge_candidates(100, u32::MAX).len(),
-            3,
         );
     });
 }

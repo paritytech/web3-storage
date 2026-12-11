@@ -182,14 +182,9 @@ impl<T: Config> Pallet<T> {
         })
     }
 
-    /// Query bucket providers.
-    ///
-    /// Returns every primary, including one just added by
-    /// `add_primary_provider` that has not received the bucket's data yet.
+    /// Query all providers of a bucket.
     pub fn query_bucket_providers(bucket_id: BucketId) -> Vec<T::AccountId> {
-        Buckets::<T>::get(bucket_id)
-            .map(|bucket| bucket.primary_providers.to_vec())
-            .unwrap_or_default()
+        StorageAgreements::<T>::iter_key_prefix(bucket_id).collect()
     }
 
     /// Query agreement information.
@@ -273,11 +268,5 @@ impl<T: Config> Pallet<T> {
             .filter(|(_, _, c)| &c.challenger == challenger)
             .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
             .collect()
-    }
-
-    /// Check if provider can accept additional bytes.
-    pub fn query_can_accept_bytes(provider: &T::AccountId, additional_bytes: u64) -> bool {
-        Providers::<T>::get(provider)
-            .is_some_and(|info| Self::ensure_can_commit_bytes(&info, additional_bytes).is_ok())
     }
 }

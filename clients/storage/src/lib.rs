@@ -148,7 +148,7 @@ pub use checkpoint_persistence::{
     PersistedMetrics, PersistenceConfig, StateBuilder,
 };
 pub use discovery::{
-    DiscoveryClient, MatchedProvider, ProviderRecommendation, StorageRequirements,
+    DiscoveryClient, IneligibleReason, MatchedProvider, ProviderRecommendation, StorageRequirements,
 };
 pub use provider::{ProviderClient, ProviderSettings};
 pub use signer::Signer;
