@@ -44,6 +44,12 @@ use subxt::extrinsics::ExtrinsicEvents;
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Maximum number of claims in one batch.
+///
+/// A rough estimate from the benchmarked weights, not a measurement: one
+/// `claim_expired_agreement` costs about 1 ms of ref time and 6 KB of proof
+/// size, and a block accepts about 1.5 s and 7.5 MiB of normal transactions,
+/// so about 1,200 claims fit in one transaction. 16 claims use about 1% of a
+/// block. A larger backlog takes more batches.
 const MAX_CLAIMS_PER_BATCH: usize = 16;
 
 /// The finalized block of a transaction and the events of the transaction.
