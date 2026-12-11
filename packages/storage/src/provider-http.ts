@@ -100,8 +100,6 @@ export async function providerFetch(
 }
 
 export interface ProviderNodeReadiness {
-  /** The node holds a signing keypair (from --keyfile). */
-  signing_configured: boolean;
   /** The node has synced its on-chain registration from a finalized block. */
   provider_info_loaded: boolean;
 }

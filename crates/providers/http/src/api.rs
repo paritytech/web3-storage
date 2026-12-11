@@ -189,7 +189,6 @@ async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
         leaf_versions: storage_primitives::SUPPORTED_LEAF_VERSIONS.to_vec(),
         provider_id: state.provider_id.clone(),
         readiness: ProviderReadiness {
-            signing_configured: state.signer.is_some(),
             provider_info_loaded: provider_registration_info.is_some(),
         },
         provider_registration_info,

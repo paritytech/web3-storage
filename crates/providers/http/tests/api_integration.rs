@@ -95,9 +95,8 @@ async fn test_info_endpoint() {
     );
     assert_eq!(body["provider_id"], expect_provider_id);
 
-    // `TestServer::new` seeds a signing key and a matching on-chain
-    // registration, so readiness must reflect "can sign and negotiate".
-    assert_eq!(body["readiness"]["signing_configured"], true);
+    // `TestServer::new` publishes an on-chain registration that matches the
+    // signing key, so readiness must reflect "can sign and negotiate".
     assert_eq!(body["readiness"]["provider_info_loaded"], true);
 }
 
