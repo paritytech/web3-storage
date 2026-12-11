@@ -257,8 +257,6 @@ async fn start_replica_sync_coordinator(
 
     let config = ReplicaSyncCoordinatorConfig {
         poll_interval: Duration::from_secs(cli.replica_sync.replica_poll_interval),
-        sync_timeout: Duration::from_secs(cli.replica_sync.replica_sync_timeout),
-        max_concurrent_syncs: cli.replica_sync.replica_max_concurrent,
         auto_confirm: true,
     };
 

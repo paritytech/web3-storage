@@ -33,10 +33,6 @@ pub struct ReplicaSyncCoordinatorConfig {
     /// Interval between periodic duty reconciliation passes. Duties are
     /// normally discovered event-driven; zero disables the periodic pass.
     pub poll_interval: Duration,
-    /// Timeout for a sync operation (default: 5 minutes).
-    pub sync_timeout: Duration,
-    /// Maximum concurrent bucket syncs (default: 3).
-    pub max_concurrent_syncs: usize,
     /// Whether to automatically submit confirm_replica_sync.
     pub auto_confirm: bool,
 }
@@ -45,8 +41,6 @@ impl Default for ReplicaSyncCoordinatorConfig {
     fn default() -> Self {
         Self {
             poll_interval: Duration::from_secs(600),
-            sync_timeout: Duration::from_secs(300),
-            max_concurrent_syncs: 3,
             auto_confirm: true,
         }
     }
@@ -496,9 +490,8 @@ impl ReplicaSyncCoordinator {
         }
     }
 
-    /// One duty pass: reconcile agreements against local state and start
-    /// syncs for every bucket that needs one (bounded by
-    /// `max_concurrent_syncs`).
+    /// One duty pass: reconcile agreements against local state and sync
+    /// every bucket that needs it, one bucket at a time.
     ///
     /// Runs the full agreement fetch even when triggered by a single-bucket
     /// event: relevant events are rare (new replica agreement, checkpoint on
@@ -515,11 +508,6 @@ impl ReplicaSyncCoordinator {
                     // Skip if already syncing this bucket
                     if self.active_syncs.contains_key(&duty.bucket_id) {
                         continue;
-                    }
-
-                    // Skip if at max concurrent syncs
-                    if self.active_syncs.len() >= self.config.max_concurrent_syncs {
-                        break;
                     }
 
                     tracing::info!(

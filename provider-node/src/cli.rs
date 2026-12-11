@@ -444,24 +444,6 @@ pub struct ReplicaSyncParams {
         env = "REPLICA_POLL_INTERVAL"
     )]
     pub replica_poll_interval: u64,
-
-    /// Seconds before a replica sync operation times out.
-    #[arg(
-        long,
-        value_name = "SECONDS",
-        default_value_t = 300,
-        env = "REPLICA_SYNC_TIMEOUT"
-    )]
-    pub replica_sync_timeout: u64,
-
-    /// Maximum number of concurrent bucket syncs.
-    #[arg(
-        long,
-        value_name = "COUNT",
-        default_value_t = 3,
-        env = "REPLICA_MAX_CONCURRENT"
-    )]
-    pub replica_max_concurrent: usize,
 }
 
 #[cfg(test)]
@@ -511,8 +493,6 @@ mod tests {
         assert_eq!(cli.key.keyfile, PathBuf::from(KEYFILE));
         assert!(!cli.replica_sync.enable_replica_sync);
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
-        assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
-        assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
         assert_eq!(cli.challenge_responder.challenge_read_timeout, 30);
         assert_eq!(cli.challenge_responder.challenge_scan_timeout, 300);
@@ -648,10 +628,6 @@ mod tests {
             "--enable-replica-sync",
             "--replica-poll-interval",
             "30",
-            "--replica-sync-timeout",
-            "600",
-            "--replica-max-concurrent",
-            "5",
         ])
         .unwrap();
 
@@ -669,8 +645,6 @@ mod tests {
         assert_eq!(cli.key.keyfile, PathBuf::from("/tmp/test-key"));
         assert!(cli.replica_sync.enable_replica_sync);
         assert_eq!(cli.replica_sync.replica_poll_interval, 30);
-        assert_eq!(cli.replica_sync.replica_sync_timeout, 600);
-        assert_eq!(cli.replica_sync.replica_max_concurrent, 5);
     }
 
     /// Values are the engine names, and each maps to the matching spec.

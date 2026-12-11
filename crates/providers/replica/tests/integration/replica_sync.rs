@@ -210,7 +210,6 @@ impl ReplicaSyncChainClient for MockReplicaSyncChainClient {
 fn test_config_default() {
     let config = ReplicaSyncCoordinatorConfig::default();
     assert_eq!(config.poll_interval, Duration::from_secs(600));
-    assert_eq!(config.max_concurrent_syncs, 3);
     assert!(config.auto_confirm);
 }
 
