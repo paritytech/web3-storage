@@ -3,7 +3,8 @@
 /**
  * E2E Workflow 07 — Agreement Extensions & Top-up
  *
- * Accounts: //Alice (provider), //Bob (client), //Charlie (non-party)
+ * Accounts: //Alice (provider), //Bob (client), //Charlie (non-party; the
+ * second admin and agreement owner from 7.6)
  *
  * Tests: extend duration, top up bytes, block extensions, failure cases.
  *
@@ -18,6 +19,7 @@ import {
   READ_OPTS,
   sameAddress,
   setExtensionsBlocked,
+  setMember,
   topUpAgreement,
   transferAgreementOwnership,
   updateProviderSettings,
@@ -185,6 +187,15 @@ async function main() {
   tests.push({
     name: "7.6 Transfer agreement ownership",
     fn: async () => {
+      // The owner of a primary agreement is always a bucket admin.
+      const transfer = api.tx.StorageProvider.transfer_agreement_ownership({
+        bucket_id: bucketId,
+        provider: provider.address,
+        new_owner: charlie.address,
+      });
+      await submitTxExpectFailure(transfer, client.signer, "NewOwnerNotAdmin", "7.6");
+      await setMember(api, client, bucketId, charlie, "Admin");
+
       const result = await transferAgreementOwnership(api, client, bucketId, provider, charlie);
       const events = api.event.StorageProvider.AgreementOwnershipTransferred.filter(
         result.events as never

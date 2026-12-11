@@ -107,10 +107,12 @@ interface IWeb3Storage {
 
     // --- Membership ---------------------------------------------------------
 
-    /// Add or update a bucket member.
+    /// Add or update a bucket member. Reverts when an admin that owns a
+    /// primary agreement on the bucket demotes itself.
     function setMember(uint64 bucketId, bytes32 member, Role role) external;
 
-    /// Remove a member from a bucket.
+    /// Remove a member from a bucket. Reverts when an admin that owns a
+    /// primary agreement on the bucket removes itself.
     function removeMember(uint64 bucketId, bytes32 member) external;
 
     // --- Agreement lifecycle ------------------------------------------------
