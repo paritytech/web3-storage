@@ -1653,7 +1653,8 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Extend agreement duration (immediate, no provider approval needed).
+        /// Agreement owner only (`NotAgreementOwner`). Extend agreement
+        /// duration (immediate, no provider approval needed).
         /// Only while the agreement is live — an expired one settles via
         /// `end_agreement` / `claim_expired_agreement`.
         ///
@@ -1668,14 +1669,10 @@ pub mod pallet {
         /// Fails with `DurationTooShort` or `DurationTooLong` if the extension is
         /// outside the provider's duration limits.
         ///
-        /// Price change rules:
-        /// - If provider's current price <= agreement's locked price: anyone can extend
-        /// - If provider's current price > agreement's locked price: only owner can extend
-        ///   (`NotAgreementOwner`)
-        /// - For a replica the same rule also applies to the sync price
-        ///
-        /// This enables permissionless persistence for frozen buckets while protecting
-        /// owners from unwanted price increases.
+        /// Only the owner extends, because step 1 pays the provider out of
+        /// the owner's escrow and step 3 moves the block from which the
+        /// owner can settle with `end_agreement`. To keep a bucket stored
+        /// without its owner, add a replica (`add_replica_provider`).
         #[pallet::call_index(27)]
         #[pallet::weight(T::WeightInfo::extend_agreement())]
         pub fn extend_agreement(
@@ -1704,6 +1701,8 @@ pub mod pallet {
                         .as_mut()
                         .ok_or(Error::<T>::AgreementNotFound)?;
 
+                    ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+
                     // Check per-agreement extension block
                     ensure!(
                         !agreement.extensions_blocked,
@@ -1711,22 +1710,6 @@ pub mod pallet {
                     );
 
                     let anchor_block = Self::current_anchor_block();
-
-                    // Check if price increased. For a replica, the extension
-                    // also applies the provider's current sync price.
-                    let sync_price_increased = matches!(
-                        &agreement.role,
-                        ProviderRole::Replica { sync_price, .. }
-                            if provider_info.settings.replica_sync_price > Some(*sync_price)
-                    );
-                    let price_increased = sync_price_increased
-                        || provider_info.settings.price_per_byte > agreement.price_per_byte;
-
-                    // If price increased, only owner can extend
-                    if price_increased {
-                        ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
-                    }
-                    // If price same or decreased, anyone can extend (permissionless persistence)
 
                     // An expired agreement settles via `end_agreement` /
                     // `claim_expired_agreement`; extending it here would pay
@@ -1771,8 +1754,6 @@ pub mod pallet {
                         Error::<T>::PaymentExceedsMax
                     );
 
-                    // Lock new payment from the caller (not necessarily the
-                    // owner); it is escrowed on the owner regardless.
                     Self::hold_payment_from(&who, &agreement.owner, extension_payment)?;
 
                     // Update agreement

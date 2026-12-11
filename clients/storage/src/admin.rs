@@ -243,8 +243,7 @@ impl AdminClient {
 
     /// Freeze a bucket using the current snapshot's start sequence.
     ///
-    /// After freezing, no data before the snapshot's `start_seq` can be deleted,
-    /// and anyone can extend agreements (permissionless persistence).
+    /// After freezing, no data before the snapshot's `start_seq` can be deleted.
     /// The `frozen_start_seq` parameter is informational — the chain derives it
     /// from the bucket's latest checkpoint.
     pub async fn freeze_bucket(
@@ -279,8 +278,7 @@ impl AdminClient {
 
     /// Extend an existing agreement with a provider.
     ///
-    /// Anyone can extend if price hasn't increased (permissionless persistence).
-    /// Only owner can extend if price increased.
+    /// Only the agreement owner can extend.
     pub async fn extend_agreement(
         &self,
         bucket_id: BucketId,

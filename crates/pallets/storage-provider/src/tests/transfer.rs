@@ -163,6 +163,24 @@ fn owner_only_calls_follow_the_transfer() {
             10_000
         ));
 
+        assert_noop!(
+            StorageProvider::extend_agreement(
+                RuntimeOrigin::signed(OWNER),
+                bucket_id,
+                PROVIDER,
+                50,
+                10_000
+            ),
+            Error::<Test>::NotAgreementOwner
+        );
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(NEW_OWNER),
+            bucket_id,
+            PROVIDER,
+            50,
+            10_000
+        ));
+
         // The new owner can hand it on again.
         assert_ok!(transfer(NEW_OWNER, bucket_id, PROVIDER, 5));
         assert_eq!(

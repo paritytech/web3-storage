@@ -673,12 +673,11 @@ mod benchmarks {
 
     #[benchmark]
     fn extend_agreement() {
-        let admin = funded_account::<T>("admin", 0);
+        let owner = funded_account::<T>("owner", 0);
         let provider = create_provider::<T>(0);
-        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
+        let bucket_id = setup_primary_agreement::<T>(&owner, &provider, 0);
 
-        // Worst case: a third-party payer after some elapsed blocks.
-        let payer = funded_account::<T>("payer", 0);
+        // Some blocks have elapsed, so the call pays the provider.
         let elapsed_at = StorageProvider::<T>::current_anchor_block().saturating_add(10u32.into());
         set_block_number::<T>(elapsed_at);
 
@@ -687,7 +686,7 @@ mod benchmarks {
 
         #[extrinsic_call]
         extend_agreement(
-            RawOrigin::Signed(payer),
+            RawOrigin::Signed(owner),
             bucket_id,
             provider,
             additional_duration,
