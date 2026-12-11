@@ -8,6 +8,7 @@ use super::{alice_account, proof_source, test_storage_with_data, wait_for, ALICE
 use provider_events::BlockEvent;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_storage::temp_rocksdb;
+use provider_types::ChainClientError;
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -72,7 +73,7 @@ impl ChallengeChainClient for MockChallengeClient {
     }
 }
 
-/// Config with the safety net disabled: only the event path may act.
+/// Config with the periodic scan disabled: only the event path may act.
 fn event_only_config() -> ChallengeResponderConfig {
     ChallengeResponderConfig {
         poll_interval: Duration::ZERO,
@@ -234,7 +235,7 @@ struct MockReplicaClient {
 
 #[async_trait::async_trait]
 impl ReplicaSyncChainClient for MockReplicaClient {
-    async fn get_current_block(&self) -> Result<u64, provider_replica::ChainClientError> {
+    async fn get_current_block(&self) -> Result<u64, ChainClientError> {
         Ok(100)
     }
 
@@ -242,7 +243,7 @@ impl ReplicaSyncChainClient for MockReplicaClient {
         &self,
         _provider_account: &str,
         _local_buckets: Vec<BucketId>,
-    ) -> Result<Vec<ReplicaAgreementInfo>, provider_replica::ChainClientError> {
+    ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
         self.duty_passes.fetch_add(1, Ordering::SeqCst);
         Ok(self.agreement.clone().into_iter().collect())
     }
@@ -250,7 +251,7 @@ impl ReplicaSyncChainClient for MockReplicaClient {
     async fn fetch_bucket_snapshot(
         &self,
         _bucket_id: BucketId,
-    ) -> Result<BucketSnapshot, provider_replica::ChainClientError> {
+    ) -> Result<BucketSnapshot, ChainClientError> {
         Ok(BucketSnapshot {
             mmr_root: self.snapshot_root,
             leaf_count: 1,
@@ -260,14 +261,14 @@ impl ReplicaSyncChainClient for MockReplicaClient {
     async fn fetch_primary_endpoints(
         &self,
         _bucket_id: BucketId,
-    ) -> Result<Vec<String>, provider_replica::ChainClientError> {
+    ) -> Result<Vec<String>, ChainClientError> {
         Ok(vec![])
     }
 
     async fn fetch_replica_endpoints(
         &self,
         _bucket_id: BucketId,
-    ) -> Result<Vec<String>, provider_replica::ChainClientError> {
+    ) -> Result<Vec<String>, ChainClientError> {
         Ok(vec![])
     }
 
@@ -275,7 +276,7 @@ impl ReplicaSyncChainClient for MockReplicaClient {
         &self,
         _bucket_id: BucketId,
         _attestation: provider_replica::SignedSyncRoots,
-    ) -> Result<(u8, u128), provider_replica::ChainClientError> {
+    ) -> Result<(u8, u128), ChainClientError> {
         Ok((0, 0))
     }
 }
@@ -288,7 +289,7 @@ async fn replica_agreement_event_triggers_duty_pass() {
         snapshot_root: H256::zero(),
     });
     let config = ReplicaSyncCoordinatorConfig {
-        // Safety net disabled: only the event path may trigger duty passes.
+        // Periodic pass disabled: only the event path may trigger duty passes.
         poll_interval: Duration::ZERO,
         ..Default::default()
     };

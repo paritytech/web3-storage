@@ -189,6 +189,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.rpc.public_multiaddr.as_deref(),
             )
             .await;
+        tokio::spawn(claim_expired_agreements(chain_client.clone()));
     }
 
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
@@ -228,6 +229,21 @@ async fn chain_state_fatal_error(
             Err(e) => e.into(),
         },
         None => std::future::pending().await,
+    }
+}
+
+/// How often the node claims its agreements past the settlement window.
+const CLAIM_INTERVAL: Duration = Duration::from_secs(600);
+
+/// Claim this provider's agreements past the settlement window every
+/// [`CLAIM_INTERVAL`].
+async fn claim_expired_agreements(chain_client: SubxtChainClient) {
+    let mut interval = tokio::time::interval(CLAIM_INTERVAL);
+    loop {
+        interval.tick().await;
+        if let Err(e) = chain_client.claim_expired_agreements().await {
+            tracing::warn!("claiming expired agreements failed: {e}");
+        }
     }
 }
 
@@ -336,8 +352,13 @@ fn start_challenge_responder(
 ) -> Option<ChallengeResponderHandle> {
     let chain_client = chain_client?;
 
+    let params = &cli.challenge_responder;
     let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_secs(cli.challenge_responder.challenge_poll_interval),
+        poll_interval: Duration::from_secs(params.challenge_poll_interval),
+        read_timeout: Duration::from_secs(params.challenge_read_timeout),
+        scan_timeout: Duration::from_secs(params.challenge_scan_timeout),
+        proof_timeout: Duration::from_secs(params.challenge_proof_timeout),
+        retry_interval: Duration::from_secs(params.challenge_retry_interval),
         ..ChallengeResponderConfig::new(chain_client.account())
     };
 

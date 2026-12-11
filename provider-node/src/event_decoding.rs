@@ -55,7 +55,7 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
 /// means a revocation is never applied and survives for the full
 /// `--auth-cache-ttl` on a node that is otherwise connected and healthy. Any
 /// other relevant event that fails to decode is logged and skipped:
-/// - a missed [`BlockEvent`] is covered by the coordinators' safety-net scans;
+/// - a missed [`BlockEvent`] is covered by the coordinators' periodic scans;
 /// - after a missed [`BlockEvent::ProviderChanged`], the next one for the
 ///   provider corrects the state, except after `ProviderDeregistered`: then
 ///   only the

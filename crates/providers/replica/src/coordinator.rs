@@ -4,8 +4,8 @@
 //!
 //! This module provides a background service that:
 //! 1. Reacts to agreement/checkpoint events fanned out by the chain-state
-//!    coordinator (with a bootstrap scan on every (re)subscribe and a slow
-//!    safety-net interval as backstop)
+//!    coordinator (with a bootstrap scan on every (re)subscribe and a
+//!    periodic duty pass for missed events)
 //! 2. Detects when new data is available to sync
 //! 3. Performs top-down MMR traversal to fetch missing data from primaries
 //! 4. Submits `confirm_replica_sync` transactions to receive payment
@@ -30,8 +30,8 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 /// Configuration for the replica sync coordinator.
 #[derive(Clone, Debug)]
 pub struct ReplicaSyncCoordinatorConfig {
-    /// Safety-net interval between duty reconciliation passes. Duties are
-    /// normally discovered event-driven; zero disables the safety net.
+    /// Interval between periodic duty reconciliation passes. Duties are
+    /// normally discovered event-driven; zero disables the periodic pass.
     pub poll_interval: Duration,
     /// Timeout for a sync operation (default: 5 minutes).
     pub sync_timeout: Duration,
@@ -356,7 +356,7 @@ impl ReplicaSyncCoordinator {
     ///
     /// `events_rx` is a subscription to the chain-state coordinator's block
     /// event fan-out; duty passes run on relevant agreement/checkpoint
-    /// events, on `Resubscribed` / lag, and on the safety-net interval.
+    /// events, on `Resubscribed` / lag, and every `poll_interval`.
     pub async fn start(
         self,
         events_rx: BlockEventRx,
@@ -407,12 +407,13 @@ impl ReplicaSyncCoordinator {
         // poll; disarm the events select arm then, or the loop busy-spins.
         let mut events_open = true;
         let our_account = AccountId32::from_str(&self.provider_id).ok();
-        // The safety-net interval's first tick fires immediately, doubling as
+        // The periodic pass's first tick fires immediately, doubling as
         // the startup bootstrap pass (duties accrued while the node was
-        // down). With the safety net disabled, the bootstrap pass comes from
-        // the follower's `Resubscribed` event on its first connect instead.
-        let safety_net = !self.config.poll_interval.is_zero();
-        let mut interval = tokio::time::interval(if safety_net {
+        // down). With the periodic pass disabled, the bootstrap pass comes
+        // from the follower's `Resubscribed` event on its first connect
+        // instead.
+        let periodic_pass = !self.config.poll_interval.is_zero();
+        let mut interval = tokio::time::interval(if periodic_pass {
             self.config.poll_interval
         } else {
             Duration::from_secs(3600)
@@ -488,7 +489,7 @@ impl ReplicaSyncCoordinator {
                     }
                 }
                 _ = interval.tick() => {
-                    if paused || !self.config.auto_confirm || !safety_net {
+                    if paused || !self.config.auto_confirm || !periodic_pass {
                         continue;
                     }
                     self.run_duty_pass(&callback).await;

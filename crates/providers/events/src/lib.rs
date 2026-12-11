@@ -5,7 +5,7 @@
 //! The chain-state coordinator follows finalized blocks on the single chain
 //! connection, decodes each block's events once, and broadcasts the
 //! coordinator-relevant subset as [`BlockEvent`]s. Coordinators react to
-//! events instead of polling storage maps; a slow safety-net scan (and a
+//! events instead of polling storage maps; a periodic scan (and a
 //! bootstrap scan on every (re)subscribe) covers anything missed.
 //!
 //! The chain-state coordinator uses [`BlockEvent::ProviderChanged`] itself and
