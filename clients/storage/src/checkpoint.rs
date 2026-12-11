@@ -32,7 +32,7 @@ use crate::checkpoint_persistence::{
     CheckpointPersistence, PersistedCheckpointState, PersistenceConfig, StateBuilder,
 };
 use crate::convert;
-use crate::substrate::{extrinsics, fetch_bucket, SubstrateClient};
+use crate::substrate::{extrinsics, fetch_bucket, parse_multiaddr_to_http, SubstrateClient};
 use crate::{ClientError, CommitmentResponse};
 use sp_core::H256;
 use sp_runtime::AccountId32;
@@ -725,8 +725,7 @@ impl CheckpointManager {
                 .await
             {
                 if let Ok(registration) = value.decode() {
-                    match Self::parse_multiaddr_to_http(&convert::unbounded(registration.multiaddr))
-                    {
+                    match parse_multiaddr_to_http(&convert::unbounded(registration.multiaddr)) {
                         Ok(endpoint) => {
                             info.endpoint = endpoint;
                             info.public_key = convert::unbounded(registration.public_key);
@@ -742,97 +741,6 @@ impl CheckpointManager {
         }
 
         Ok(providers)
-    }
-
-    /// Parse a libp2p multiaddr to an HTTP(S) base URL.
-    ///
-    /// Handles the two forms the provider node registers on chain:
-    /// - `/ip4/<host>/tcp/<port>` (also `ip6`/`dns4`/`dns6`/`dns`)
-    ///   → `http://<host>:<port>`
-    /// - `/dns4/<host>/tcp/443/tls/http/http-path/<path>`
-    ///   → `https://<host>/<path>`
-    ///
-    /// A `tls` (or `https`/`wss`) segment selects `https`; the default port for
-    /// the scheme (`443` https, `80` http) is elided; an `http-path/<segment>`
-    /// appends a percent-decoded path; `ip6` hosts are bracketed.
-    ///
-    /// Deliberately narrow: it covers the addresses this system writes, not the
-    /// full multiaddr grammar (a bare `tcp/443` stays http, a trailing
-    /// `/p2p/...` is ignored), so it is not a drop-in match for the TS side.
-    fn parse_multiaddr_to_http(multiaddr_bytes: &[u8]) -> Result<String, ClientError> {
-        /// Minimal percent-decoder for `http-path` segments (`%XX`).
-        fn percent_decode(s: &str) -> String {
-            let bytes = s.as_bytes();
-            let mut out = Vec::with_capacity(bytes.len());
-            let mut i = 0;
-            while i < bytes.len() {
-                if bytes[i] == b'%' && i + 2 < bytes.len() {
-                    if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                        out.push(b);
-                        i += 3;
-                        continue;
-                    }
-                }
-                out.push(bytes[i]);
-                i += 1;
-            }
-            String::from_utf8_lossy(&out).into_owned()
-        }
-
-        let multiaddr_str = String::from_utf8(multiaddr_bytes.to_vec())
-            .map_err(|e| ClientError::Chain(format!("Invalid multiaddr encoding: {e}")))?;
-
-        let parts: Vec<&str> = multiaddr_str.split('/').filter(|s| !s.is_empty()).collect();
-
-        // Minimum shape is `<proto>/<host>/tcp/<port>`.
-        if parts.len() < 4 {
-            return Err(ClientError::Chain(format!(
-                "Invalid multiaddr format: {multiaddr_str}"
-            )));
-        }
-
-        let host = match parts[0] {
-            "ip4" | "dns4" | "dns6" | "dns" => parts[1].to_string(),
-            "ip6" => format!("[{}]", parts[1]),
-            other => {
-                return Err(ClientError::Chain(format!(
-                    "Unsupported multiaddr protocol: {other}"
-                )));
-            }
-        };
-
-        if parts[2] != "tcp" {
-            return Err(ClientError::Chain(format!(
-                "Unsupported multiaddr transport: {}",
-                parts[2]
-            )));
-        }
-        let port: u16 = parts[3]
-            .parse()
-            .map_err(|_| ClientError::Chain(format!("Invalid multiaddr port: {}", parts[3])))?;
-
-        // Segments after `tcp/<port>` select the scheme and an optional path.
-        let rest = &parts[4..];
-        let tls = rest.iter().any(|p| matches!(*p, "tls" | "https" | "wss"));
-        let scheme = if tls { "https" } else { "http" };
-
-        let path = match rest.iter().position(|p| *p == "http-path") {
-            Some(idx) => {
-                let raw = rest.get(idx + 1).ok_or_else(|| {
-                    ClientError::Chain("Missing value for http-path in multiaddr".to_string())
-                })?;
-                format!("/{}", percent_decode(raw).trim_start_matches('/'))
-            }
-            None => String::new(),
-        };
-
-        let default_port = if tls { 443 } else { 80 };
-        let port_suffix = if port == default_port {
-            String::new()
-        } else {
-            format!(":{port}")
-        };
-        Ok(format!("{scheme}://{host}{port_suffix}{path}"))
     }
 
     /// Update the provider cache.
@@ -2156,11 +2064,11 @@ mod tests {
     }
 
     // ========================================================================
-    // Multiaddr Parsing Tests (via CheckpointManager helper)
+    // Multiaddr Parsing Tests
     // ========================================================================
 
     fn parse_ma(s: &str) -> Result<String, ClientError> {
-        CheckpointManager::parse_multiaddr_to_http(s.as_bytes())
+        parse_multiaddr_to_http(s.as_bytes())
     }
 
     #[test]
