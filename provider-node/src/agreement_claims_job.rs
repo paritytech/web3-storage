@@ -9,6 +9,7 @@
 
 use crate::runtime_conversions::{claimable_buckets, subxt_account};
 use crate::subxt_client::{fetch_current_anchor_block, SubxtChainClient};
+use codec::Decode;
 use provider_types::ChainClientError;
 use std::time::Duration;
 use storage_primitives::BucketId;
@@ -45,7 +46,8 @@ pub(crate) fn start(chain_client: SubxtChainClient, interval: Duration) {
 ///
 /// The client resubmits once after a lost transaction watch. If the first
 /// submission was on the chain, the chain rejects the second one with
-/// `AgreementNotFound`: the agreement is claimed.
+/// `AgreementNotFound` and the job logs it as a rejected claim, although the
+/// agreement is claimed.
 async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientError> {
     let buckets = tokio::time::timeout(READ_TIMEOUT, buckets_to_claim(chain_client))
         .await
@@ -64,11 +66,6 @@ async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientEr
             .await
         {
             Ok(_) => tracing::info!(bucket_id, "claimed expired agreement"),
-            Err(ChainClientError::TxRejected { reason, .. })
-                if reason.contains("AgreementNotFound") =>
-            {
-                tracing::info!(bucket_id, "expired agreement is already claimed")
-            }
             Err(e @ (ChainClientError::TxRejected { .. } | ChainClientError::TxSubmit { .. })) => {
                 tracing::warn!(bucket_id, "{e}")
             }
@@ -94,14 +91,37 @@ async fn buckets_to_claim(
         .await
         .map_err(|e| ChainClientError::query("provider agreements", e))?;
     let now = fetch_current_anchor_block(&at).await?;
-    let settlement_timeout = at
-        .constants()
-        .entry(
-            storage_subxt::api::constants()
-                .storage_provider()
-                .settlement_timeout()
-                .unvalidated(),
-        )
-        .map_err(|e| ChainClientError::decode("SettlementTimeout", e))?;
+    let settlement_timeout = settlement_timeout(&at).await?;
     Ok(claimable_buckets(agreements, now, settlement_timeout))
+}
+
+/// `SettlementTimeout` at this block.
+///
+/// A runtime can declare the parameter as `pub storage`. An override then
+/// exists in storage under `twox_128(":SettlementTimeout:")`, and the
+/// constant in the metadata, which the client reads once per runtime version,
+/// does not show a later change. Without an override the constant applies.
+async fn settlement_timeout<C>(
+    at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
+) -> Result<u32, ChainClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
+{
+    let constant = || {
+        at.constants()
+            .entry(
+                storage_subxt::api::constants()
+                    .storage_provider()
+                    .settlement_timeout()
+                    .unvalidated(),
+            )
+            .map_err(|e| ChainClientError::decode("SettlementTimeout", e))
+    };
+    let key = sp_crypto_hashing::twox_128(b":SettlementTimeout:").to_vec();
+    match at.storage().fetch_raw(key).await {
+        // The runtime uses the default for a value that does not decode.
+        Ok(bytes) => u32::decode(&mut &bytes[..]).or_else(|_| constant()),
+        Err(subxt::error::StorageError::NoValueFound) => constant(),
+        Err(e) => Err(ChainClientError::query("SettlementTimeout override", e)),
+    }
 }
