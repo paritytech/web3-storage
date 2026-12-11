@@ -122,7 +122,7 @@ interface IWeb3Storage {
         uint128 maxPayment
     ) external;
 
-    /// Extend an existing agreement's duration.
+    /// Extend an existing agreement's duration (agreement owner only).
     function extendAgreement(
         uint64 bucketId,
         bytes32 provider,
@@ -130,10 +130,12 @@ interface IWeb3Storage {
         uint128 maxPayment
     ) external;
 
-    /// End an agreement, paying the provider in full.
+    /// End an expired agreement, paying the provider in full (agreement
+    /// owner only). Reverts before the agreement's expiry.
     function endAgreementPay(uint64 bucketId, bytes32 provider) external;
 
-    /// End an agreement, burning `burnPercent` (0-100) and paying the rest.
+    /// End an expired agreement, burning `burnPercent` (0-100) and paying the
+    /// rest (agreement owner only). Reverts before the agreement's expiry.
     function endAgreementBurn(uint64 bucketId, bytes32 provider, uint8 burnPercent) external;
 
     // --- Challenges ---------------------------------------------------------

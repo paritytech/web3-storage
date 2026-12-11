@@ -9,8 +9,8 @@
  * Needs two provider nodes (`just start-second-provider`). The provider keeps
  * its own agreement on a bucket in the cached bucket access, so an
  * `AgreementEnded` event has to drop that cache entry. Tests cover:
- * - 16.1-16.2: a primary agreement ended by its admin. //Alice then refuses
- *   the first upload to the bucket with `no_agreement`;
+ * - 16.1-16.2: a primary agreement ended by its owner after expiry. //Alice
+ *   then refuses the first upload to the bucket with `no_agreement`;
  * - 16.3-16.4: a replica agreement ended by its owner after expiry. //Alice
  *   served the private bucket to everyone as a replica and then asks for a
  *   signature;
@@ -19,8 +19,9 @@
  * - 16.6: a primary agreement that reaches `expires_at` without being ended.
  *   //Alice refuses writes with `agreement_expired` and still serves reads.
  *
- * Each check follows the same steps. Read the bucket so the provider caches
- * its access. End the agreement. Wait until the provider has applied a later
+ * Each check follows the same steps. Wait for the agreement to expire: only
+ * then can its owner end it. Read the bucket so the provider caches its
+ * access. End the agreement. Wait until the provider has applied a later
  * block, using a membership change on a sentinel bucket (the provider applies
  * chain events in block order). Then probe once, so the probe cannot pass by
  * racing the provider's event feed.
@@ -154,7 +155,8 @@ async function main() {
 
   const maxBytes = 1_048_576n;
 
-  // A bucket whose agreement stays active. //Ferdie's membership on it is
+  // A bucket whose agreement stays active for the whole workflow, which
+  // waits for four agreements to expire. //Ferdie's membership on it is
   // toggled to learn that //Alice has applied a block.
   let sentinel: bigint;
   let sentinelHasMember = false;
@@ -190,6 +192,17 @@ async function main() {
     );
   }
 
+  /** Waits until //Alice's agreement on `bucketId` has expired. */
+  async function waitForExpiry(bucketId: bigint): Promise<void> {
+    const agreement = (await api.query.StorageProvider.StorageAgreements.getValue(
+      bucketId,
+      first.address,
+      READ_OPTS,
+    ))!;
+    console.log("    Waiting for expiry at block %d...", Number(agreement.expires_at));
+    await waitForRelayBlock(papi, api, Number(agreement.expires_at));
+  }
+
   let primaryBucket: bigint;
   let replicaBucket: bigint;
   let dataBucket: bigint;
@@ -209,7 +222,7 @@ async function main() {
         PROVIDER_URL,
         owner,
         first,
-        { maxBytes, duration: 100 },
+        { maxBytes, duration: 1000 },
         true,
       ));
     },
@@ -225,9 +238,10 @@ async function main() {
         PROVIDER_URL,
         owner,
         first,
-        { maxBytes, duration: 100 },
+        { maxBytes, duration: 20 },
         true,
       ));
+      await waitForExpiry(primaryBucket);
 
       // Reading the bucket caches its access without creating local data.
       const read = await readCommitment(primaryBucket, owner);
@@ -317,18 +331,11 @@ async function main() {
     name: "16.4 Ended replica agreement: the private bucket asks for a signature",
     fn: async () => {
       assert.ok(replicaBucket !== undefined, "16.3 must pass first");
-      const agreement = (await api.query.StorageProvider.StorageAgreements.getValue(
-        replicaBucket,
-        first.address,
-        READ_OPTS,
-      ))!;
-      console.log("    Waiting for expiry at block %d...", Number(agreement.expires_at));
-      await waitForRelayBlock(papi, api, Number(agreement.expires_at));
+      await waitForExpiry(replicaBucket);
 
       // Cached again just before the end, so the change has to arrive as an event.
       assert.notStrictEqual((await readCommitment(replicaBucket)).status, 401);
 
-      // A replica agreement can only end after expiry, by its owner.
       await endAgreement(api, owner, first, replicaBucket, "Pay", undefined, {
         mode: "finalized",
       });
@@ -356,10 +363,13 @@ async function main() {
         PROVIDER_URL,
         owner,
         first,
-        { maxBytes, duration: 100 },
+        { maxBytes, duration: 30 },
         true,
       ));
       await storeAndCommit(owner, dataBucket, "kept after the agreement ended");
+      await waitForExpiry(dataBucket);
+
+      // Cached just before the end, so the change has to arrive as an event.
       assert.strictEqual((await readCommitment(dataBucket, owner)).status, 200);
 
       await endAgreement(api, owner, first, dataBucket, "Pay", undefined, {
@@ -384,13 +394,7 @@ async function main() {
         true,
       ));
       await storeAndCommit(owner, expiringBucket, "stored before expiry");
-      const agreement = (await api.query.StorageProvider.StorageAgreements.getValue(
-        expiringBucket,
-        first.address,
-        READ_OPTS,
-      ))!;
-      console.log("    Waiting for expiry at block %d...", Number(agreement.expires_at));
-      await waitForRelayBlock(papi, api, Number(agreement.expires_at));
+      await waitForExpiry(expiringBucket);
 
       // The agreement is not ended: only its term has passed.
       await waitForReply(
