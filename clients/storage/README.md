@@ -189,20 +189,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         primary_only: true,
     };
 
-    // Find matching providers (sorted by score 0-100)
+    // Find providers: eligible first, then cheapest, then most free capacity
     let providers = client.find_providers(requirements.clone(), 10).await?;
 
     for provider in &providers {
-        println!("Provider {}: score={}, available={:?} bytes",
+        println!("Provider {}: ineligible={:?}, available={:?} bytes",
             provider.account,
-            provider.match_score,
+            provider.ineligible_reasons,
             provider.available_capacity
         );
     }
 
-    // Or get the best match directly
+    // Or get the best eligible provider directly
     if let Some(best) = client.find_best_provider(requirements).await? {
-        println!("Best provider: {} (score={})", best.account, best.match_score);
+        println!("Best provider: {}", best.account);
     }
 
     // Or get recommendations with cost estimates
