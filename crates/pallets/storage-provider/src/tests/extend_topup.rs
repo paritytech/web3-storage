@@ -27,6 +27,42 @@ fn extend_agreement_adds_the_duration_to_the_expiry() {
     });
 }
 
+/// Only the owner extends. The provider, a bucket admin and an account with
+/// no role are rejected at an unchanged price, and nothing is paid out of the
+/// owner's escrow.
+#[test]
+fn extend_agreement_fails_for_an_account_that_is_not_the_owner() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            3,
+            Role::Admin
+        ));
+        let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+
+        run_to_block(before.started_at + 40);
+        for caller in [2, 3, 5] {
+            assert_noop!(
+                StorageProvider::extend_agreement(
+                    RuntimeOrigin::signed(caller),
+                    bucket_id,
+                    2,
+                    50,
+                    10_000
+                ),
+                Error::<Test>::NotAgreementOwner
+            );
+        }
+        assert_eq!(
+            StorageAgreements::<Test>::get(bucket_id, 2).unwrap(),
+            before
+        );
+    });
+}
+
 #[test]
 fn zero_length_extension_pays_the_elapsed_period_and_keeps_the_expiry() {
     new_test_ext().execute_with(|| {
@@ -34,13 +70,12 @@ fn zero_length_extension_pays_the_elapsed_period_and_keeps_the_expiry() {
         let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
         let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         let provider_free_before = Balances::free_balance(2);
-        let caller_free_before = Balances::free_balance(4);
+        let owner_free_before = Balances::free_balance(1);
 
-        // Account 4 has no role on the bucket. The default `min_duration`
-        // is 0.
+        // The default `min_duration` is 0.
         run_to_block(before.started_at + 40);
         assert_ok!(StorageProvider::extend_agreement(
-            RuntimeOrigin::signed(4),
+            RuntimeOrigin::signed(1),
             bucket_id,
             2,
             0,
@@ -53,7 +88,7 @@ fn zero_length_extension_pays_the_elapsed_period_and_keeps_the_expiry() {
         assert_eq!(after.started_at, before.started_at + 40);
         assert_eq!(after.payment_locked, 600);
         assert_eq!(Balances::free_balance(2), provider_free_before + 400);
-        assert_eq!(Balances::free_balance(4), caller_free_before);
+        assert_eq!(Balances::free_balance(1), owner_free_before);
         System::assert_last_event(
             Event::<Test>::AgreementExtended {
                 bucket_id,
@@ -177,12 +212,7 @@ fn extension_at_a_higher_price_pays_later_periods_by_share_of_the_escrow() {
             }
         ));
 
-        // At the higher price only the owner extends.
         run_to_block(started_at + 10);
-        assert_noop!(
-            StorageProvider::extend_agreement(RuntimeOrigin::signed(5), bucket_id, 2, 10, 10_000),
-            Error::<Test>::NotAgreementOwner
-        );
         assert_ok!(StorageProvider::extend_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -196,13 +226,13 @@ fn extension_at_a_higher_price_pays_later_periods_by_share_of_the_escrow() {
             .payment_locked;
         assert_eq!(locked, 900 + 1000);
 
-        // The agreement now records price 10, so any account extends. The
-        // provider receives 19/100 of `payment_locked`: 19 of the 100 blocks
-        // of the term elapsed. It does not receive 19 blocks at price 10.
+        // The provider receives 19/100 of `payment_locked`: 19 of the 100
+        // blocks of the term elapsed. It does not receive 19 blocks at price
+        // 10.
         run_to_block(started_at + 29);
         let provider_free_before = Balances::free_balance(2);
         assert_ok!(StorageProvider::extend_agreement(
-            RuntimeOrigin::signed(5),
+            RuntimeOrigin::signed(1),
             bucket_id,
             2,
             1,
@@ -548,7 +578,7 @@ fn top_up_agreement_overflow_keeps_committed_bytes() {
         // Price 0, so the top-up costs nothing and only the byte checks apply.
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
-        setup_agreement(2, 3, 50, 100);
+        setup_agreement(2, 3, 50, 200);
 
         // `agreement.max_bytes` reaches `u64::MAX` without overflow; the
         // provider's `committed_bytes` (100) plus the same amount overflows `u64`.
@@ -563,8 +593,13 @@ fn top_up_agreement_overflow_keeps_committed_bytes() {
             Error::<Test>::ArithmeticOverflow
         );
 
-        // Ending the first agreement leaves the second one counted, so the
-        // provider cannot deregister.
+        // Settling the first agreement at its expiry leaves the second one
+        // counted, so the provider cannot deregister.
+        run_to_block(
+            StorageAgreements::<Test>::get(bucket_id, 2)
+                .unwrap()
+                .expires_at,
+        );
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,

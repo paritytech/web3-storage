@@ -5,7 +5,7 @@
 //! This client provides operations for:
 //! - Establish storage agreement
 //! - Managing bucket members and permissions
-//! - Extending / topping up / terminating agreements
+//! - Extending / topping up / settling agreements
 //! - Freezing buckets
 //! - Deleting old data
 
@@ -243,8 +243,7 @@ impl AdminClient {
 
     /// Freeze a bucket using the current snapshot's start sequence.
     ///
-    /// After freezing, no data before the snapshot's `start_seq` can be deleted,
-    /// and anyone can extend agreements (permissionless persistence).
+    /// After freezing, no data before the snapshot's `start_seq` can be deleted.
     /// The `frozen_start_seq` parameter is informational — the chain derives it
     /// from the bucket's latest checkpoint.
     pub async fn freeze_bucket(
@@ -279,8 +278,7 @@ impl AdminClient {
 
     /// Extend an existing agreement with a provider.
     ///
-    /// Anyone can extend if price hasn't increased (permissionless persistence).
-    /// Only owner can extend if price increased.
+    /// Only the agreement owner can extend.
     pub async fn extend_agreement(
         &self,
         bucket_id: BucketId,
@@ -334,7 +332,8 @@ impl AdminClient {
         Ok(())
     }
 
-    /// Hand an agreement to a new owner; the escrow moves with it.
+    /// Hand an agreement to a new owner; the escrow moves with it. The new
+    /// owner of a primary agreement must be an admin of the bucket.
     pub async fn transfer_agreement_ownership(
         &self,
         bucket_id: BucketId,
@@ -360,10 +359,11 @@ impl AdminClient {
         Ok(())
     }
 
-    /// Terminate an agreement early (admin only for primaries).
+    /// Settle an expired agreement (agreement owner only, within
+    /// `SettlementTimeout` after expiry).
     ///
     /// You can choose to pay the provider in full or burn a percentage.
-    pub async fn terminate_agreement(
+    pub async fn end_agreement(
         &self,
         bucket_id: BucketId,
         provider: String,
@@ -375,7 +375,7 @@ impl AdminClient {
         self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
-            "Terminated agreement with {} for bucket {} with action {:?}",
+            "Ended agreement with {} for bucket {} with action {:?}",
             provider,
             bucket_id,
             action

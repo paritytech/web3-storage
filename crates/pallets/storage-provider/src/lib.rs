@@ -757,6 +757,12 @@ pub mod pallet {
         /// The bucket must keep at least one admin; promote another member
         /// first.
         LastAdminCannotBeRemoved,
+        /// The admin owns a primary agreement on the bucket and cannot step
+        /// down. Transfer the agreement to another admin
+        /// (`transfer_agreement_ownership`), or settle it after its expiry
+        /// (`end_agreement`, or `claim_expired_agreement` after
+        /// `SettlementTimeout`), then retry.
+        OwnsPrimaryAgreement,
         /// The bucket already has `MaxMembers` members.
         MaxMembersReached,
         /// The bucket already has `MaxPrimaryProviders` primary providers.
@@ -782,8 +788,9 @@ pub mod pallet {
         /// The agreement has expired; settle it with `end_agreement` or
         /// `claim_expired_agreement`.
         AgreementExpired,
-        /// The agreement is still live, or the owner's settlement window has
-        /// not passed yet.
+        /// The call is too early. `end_agreement` works from the agreement's
+        /// `expires_at`. `claim_expired_agreement` works after `expires_at`
+        /// plus `SettlementTimeout`.
         AgreementNotExpired,
         /// The provider blocked extensions of this agreement
         /// (`set_extensions_blocked`).
@@ -792,6 +799,9 @@ pub mod pallet {
         NotAgreementOwner,
         /// The new owner is the current owner.
         TransferToSelf,
+        /// The owner of a primary agreement must be an admin of the bucket.
+        /// Make the new owner an admin first (`set_member`).
+        NewOwnerNotAdmin,
         /// The duration is below the provider's `min_duration`. For an
         /// extension the duration is `additional_duration`: extend by more
         /// blocks.
@@ -803,8 +813,6 @@ pub mod pallet {
         /// `price_per_byte × bytes × duration` exceeds the caller's
         /// `max_payment`.
         PaymentExceedsMax,
-        /// Replica agreements cannot be ended early; they run to expiry.
-        CannotTerminateReplica,
         /// More than `SettlementTimeout` has passed since expiry. Settle with
         /// `claim_expired_agreement`, which anyone can call and which pays
         /// the provider.
@@ -1365,9 +1373,14 @@ pub mod pallet {
         /// Admin only. Add a member or change their role. Adding a member
         /// holds a storage deposit on the caller; a role change holds nothing.
         /// An admin may step down themselves but cannot demote another admin,
-        /// and the last admin cannot step down.
+        /// and the last admin cannot step down. An admin that owns a primary
+        /// agreement on the bucket cannot step down (`OwnsPrimaryAgreement`).
         #[pallet::call_index(13)]
-        #[pallet::weight(T::WeightInfo::set_bucket_member())]
+        // An admin that steps down reads the same primary agreements as an
+        // admin that removes itself, which `remove_bucket_member` measures.
+        #[pallet::weight(
+            T::WeightInfo::set_bucket_member().max(T::WeightInfo::remove_bucket_member())
+        )]
         pub fn set_member(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1380,7 +1393,8 @@ pub mod pallet {
 
         /// Admin only. Remove a member and release the entry's storage
         /// deposit to the admin that added them. Same admin protections as
-        /// `set_member`.
+        /// `set_member` (`CannotDemoteAdmin`, `LastAdminCannotBeRemoved`,
+        /// `OwnsPrimaryAgreement`).
         #[pallet::call_index(14)]
         #[pallet::weight(T::WeightInfo::remove_bucket_member())]
         pub fn remove_member(
@@ -1419,16 +1433,15 @@ pub mod pallet {
             Self::add_replica_provider_internal(&who, bucket_id, &provider, terms, &sig)
         }
 
-        /// Settle and close an agreement: pay the remaining escrow to the
-        /// provider or burn part of it.
+        /// Agreement owner only (`NotAgreementOwner`). Settle and close an
+        /// expired agreement: pay the remaining escrow to the provider or
+        /// burn part of it.
         ///
-        /// - Before expiry: any bucket admin (`NotBucketAdmin`), primary
-        ///   agreements only (`CannotTerminateReplica`). The admin does not
-        ///   have to be the agreement owner.
-        /// - After expiry: the agreement owner (`NotAgreementOwner`), within
-        ///   `SettlementTimeout`; later the call fails with
-        ///   `SettlementWindowPassed` and anyone can call
-        ///   `claim_expired_agreement`.
+        /// The owner can call it from `expires_at` for `SettlementTimeout`
+        /// blocks. Before `expires_at` the call fails with
+        /// `AgreementNotExpired`: an agreement cannot end before its expiry.
+        /// After the window it fails with `SettlementWindowPassed`, and
+        /// anyone can call `claim_expired_agreement`.
         ///
         /// An open challenge against the provider does not block settlement.
         /// The challenge stays open and keeps the provider's stake locked
@@ -1449,39 +1462,22 @@ pub mod pallet {
             let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
 
+            ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+
             let anchor_block = Self::current_anchor_block();
+            ensure!(
+                anchor_block >= agreement.expires_at,
+                Error::<T>::AgreementNotExpired
+            );
+            let settlement_deadline = agreement
+                .expires_at
+                .saturating_add(T::SettlementTimeout::get());
+            ensure!(
+                anchor_block <= settlement_deadline,
+                Error::<T>::SettlementWindowPassed
+            );
 
-            let is_early_termination = anchor_block < agreement.expires_at;
-
-            if is_early_termination {
-                // Only admin can early-terminate, and only primaries
-                let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-                Self::ensure_admin(&who, &bucket)?;
-
-                ensure!(
-                    matches!(agreement.role, ProviderRole::Primary),
-                    Error::<T>::CannotTerminateReplica
-                );
-            } else {
-                // After expiry, only owner can end (within settlement window)
-                ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
-
-                let settlement_deadline = agreement
-                    .expires_at
-                    .saturating_add(T::SettlementTimeout::get());
-                ensure!(
-                    anchor_block <= settlement_deadline,
-                    Error::<T>::SettlementWindowPassed
-                );
-            }
-
-            Self::finalize_agreement(
-                bucket_id,
-                &provider,
-                agreement,
-                action,
-                is_early_termination,
-            )
+            Self::finalize_agreement(bucket_id, &provider, agreement, action)
         }
 
         /// Anyone. Settle the expired agreement of `provider` once the owner's
@@ -1522,7 +1518,7 @@ pub mod pallet {
             );
 
             // The owner did not settle in time, so the outcome is `Pay`.
-            Self::finalize_agreement(bucket_id, &provider, agreement, EndAction::Pay, false)
+            Self::finalize_agreement(bucket_id, &provider, agreement, EndAction::Pay)
         }
 
         /// Top up quota for an existing agreement (owner only).
@@ -1609,6 +1605,10 @@ pub mod pallet {
         /// Transfer the agreement to `new_owner` (current owner only). The
         /// new owner can top up, extend, settle, or transfer it again.
         ///
+        /// The owner of a primary agreement is always an admin of the bucket:
+        /// for a primary agreement `new_owner` must be an admin
+        /// (`NewOwnerNotAdmin`). A replica agreement can go to any account.
+        ///
         /// The escrow — the prepaid fee plus, for a replica, the unspent sync
         /// balance — moves to `new_owner` and stays on hold; every later
         /// settlement and refund uses the new owner.
@@ -1617,12 +1617,11 @@ pub mod pallet {
         /// the agreement until the agreement is removed; `new_owner` pays
         /// nothing and decides when to settle.
         ///
-        /// Bucket membership does not move: the new owner cannot write to or
-        /// administer the bucket, and the bucket admin keeps every admin
-        /// power over the agreement, including early termination, which pays
-        /// out or burns the new owner's escrow. Challenge rights follow the
-        /// owner; open challenges keep the authorization they were created
-        /// with.
+        /// Bucket membership does not change: the transfer adds or removes no
+        /// member, and the new owner of a replica agreement gets no access to
+        /// the bucket. A bucket admin that does not own the agreement cannot
+        /// settle it. Challenge rights follow the owner; open challenges keep
+        /// the authorization they were created with.
         #[pallet::call_index(29)]
         #[pallet::weight(T::WeightInfo::transfer_agreement_ownership())]
         pub fn transfer_agreement_ownership(
@@ -1637,6 +1636,11 @@ pub mod pallet {
             let mut agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
             ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+            if matches!(agreement.role, ProviderRole::Primary) {
+                let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
+                Self::ensure_admin(&new_owner, &bucket)
+                    .map_err(|_| Error::<T>::NewOwnerNotAdmin)?;
+            }
 
             let escrow = agreement.escrow();
             Self::transfer_payment_on_hold(&who, &new_owner, escrow)?;
@@ -1653,7 +1657,8 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Extend agreement duration (immediate, no provider approval needed).
+        /// Agreement owner only (`NotAgreementOwner`). Extend agreement
+        /// duration (immediate, no provider approval needed).
         /// Only while the agreement is live — an expired one settles via
         /// `end_agreement` / `claim_expired_agreement`.
         ///
@@ -1668,14 +1673,10 @@ pub mod pallet {
         /// Fails with `DurationTooShort` or `DurationTooLong` if the extension is
         /// outside the provider's duration limits.
         ///
-        /// Price change rules:
-        /// - If provider's current price <= agreement's locked price: anyone can extend
-        /// - If provider's current price > agreement's locked price: only owner can extend
-        ///   (`NotAgreementOwner`)
-        /// - For a replica the same rule also applies to the sync price
-        ///
-        /// This enables permissionless persistence for frozen buckets while protecting
-        /// owners from unwanted price increases.
+        /// Only the owner extends, because step 1 pays the provider out of
+        /// the owner's escrow and step 3 moves the block from which the
+        /// owner can settle with `end_agreement`. To keep a bucket stored
+        /// without its owner, add a replica (`add_replica_provider`).
         #[pallet::call_index(27)]
         #[pallet::weight(T::WeightInfo::extend_agreement())]
         pub fn extend_agreement(
@@ -1704,6 +1705,8 @@ pub mod pallet {
                         .as_mut()
                         .ok_or(Error::<T>::AgreementNotFound)?;
 
+                    ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+
                     // Check per-agreement extension block
                     ensure!(
                         !agreement.extensions_blocked,
@@ -1711,22 +1714,6 @@ pub mod pallet {
                     );
 
                     let anchor_block = Self::current_anchor_block();
-
-                    // Check if price increased. For a replica, the extension
-                    // also applies the provider's current sync price.
-                    let sync_price_increased = matches!(
-                        &agreement.role,
-                        ProviderRole::Replica { sync_price, .. }
-                            if provider_info.settings.replica_sync_price > Some(*sync_price)
-                    );
-                    let price_increased = sync_price_increased
-                        || provider_info.settings.price_per_byte > agreement.price_per_byte;
-
-                    // If price increased, only owner can extend
-                    if price_increased {
-                        ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
-                    }
-                    // If price same or decreased, anyone can extend (permissionless persistence)
 
                     // An expired agreement settles via `end_agreement` /
                     // `claim_expired_agreement`; extending it here would pay
@@ -1771,8 +1758,6 @@ pub mod pallet {
                         Error::<T>::PaymentExceedsMax
                     );
 
-                    // Lock new payment from the caller (not necessarily the
-                    // owner); it is escrowed on the owner regardless.
                     Self::hold_payment_from(&who, &agreement.owner, extension_payment)?;
 
                     // Update agreement

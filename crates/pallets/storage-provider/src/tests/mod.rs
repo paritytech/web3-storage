@@ -41,10 +41,12 @@ fn held(reason: HoldReason, who: u64) -> u64 {
     Balances::balance_on_hold(&reason.into(), &who)
 }
 
-/// An account with storage deposits on hold cannot be reaped: end the
-/// owner's primary agreement and delete the bucket first, which releases
-/// every deposit the owner holds for that bucket.
+/// An account with storage deposits on hold cannot be reaped: settle the
+/// owner's primary agreement at its expiry and delete the bucket first, which
+/// releases every deposit the owner holds for that bucket.
 fn release_owner_records(owner: u64, bucket_id: u64, provider: u64) {
+    let agreement = StorageAgreements::<Test>::get(bucket_id, provider).unwrap();
+    run_to_block(agreement.expires_at);
     assert_ok!(StorageProvider::end_agreement(
         RuntimeOrigin::signed(owner),
         bucket_id,

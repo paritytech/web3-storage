@@ -40,6 +40,7 @@ import {
   waitForChainReady,
   waitForChallengeDefended,
   waitForNextBlock,
+  waitForRelayBlock,
   type ChainSigner,
   type ParachainApi,
 } from "@web3-storage/sdk";
@@ -117,6 +118,17 @@ async function main() {
     const providerBytes32 = provider.publicKey;
     const memberBytes32 = member.publicKey;
 
+    /** `end_agreement` works from `expires_at`: wait for it. */
+    const waitForExpiry = async (bucketId: bigint) => {
+      const agreement = (await api.query.StorageProvider.StorageAgreements.getValue(
+        bucketId,
+        provider.address,
+        READ_OPTS
+      ))!;
+      console.log("  Waiting for expiry at block %d...", Number(agreement.expires_at));
+      await waitForRelayBlock(papi, api, Number(agreement.expires_at));
+    };
+
     /** Negotiate terms for a direct precompile call signed by `owner`. */
     const negotiateAbiTerms = (
       owner: ChainSigner,
@@ -129,10 +141,11 @@ async function main() {
 
     // 1. createBucketWithPrimary ----------------------------------------
     // Negotiated terms create the bucket + primary agreement atomically, so
-    // the agreement is already active for the top-up/extend/end steps below.
-    console.log("\n[1] IWeb3Storage.createBucketWithPrimary(provider, terms[2KiB×100], sig)");
+    // the agreement is already active for the top-up and extend steps below.
+    // The duration is short because step 6 waits for the expiry.
+    console.log("\n[1] IWeb3Storage.createBucketWithPrimary(provider, terms[2KiB×30], sig)");
     const maxBytesA = 2048n;
-    const durationA = 100;
+    const durationA = 30;
     const maxPaymentA = maxBytesA * BigInt(durationA) * 10n; // generous
     const signedA = await negotiateAbiTerms(client, {
       maxBytes: maxBytesA,
@@ -188,17 +201,18 @@ async function main() {
     assertEvent(r.events, "AgreementToppedUp", "topUpAgreement");
 
     // 5. extendAgreement --------------------------------------------------
-    console.log("\n[5] IWeb3Storage.extendAgreement(bucketA, provider, +50 blocks, …)");
+    console.log("\n[5] IWeb3Storage.extendAgreement(bucketA, provider, +10 blocks, …)");
     r = await callPrecompile(api, client, WEB3_STORAGE_ADDR, iWeb3, "extendAgreement", [
       bucketA,
       toHex(providerBytes32),
-      50, // additional duration
+      10, // additional duration
       maxPaymentA,
     ]);
     assertEvent(r.events, "AgreementExtended", "extendAgreement");
 
     // 6. endAgreementPay --------------------------------------------------
     console.log("\n[6] IWeb3Storage.endAgreementPay(bucketA, provider)");
+    await waitForExpiry(bucketA);
     r = await callPrecompile(api, client, WEB3_STORAGE_ADDR, iWeb3, "endAgreementPay", [
       bucketA,
       toHex(providerBytes32),
@@ -213,12 +227,12 @@ async function main() {
     // 7. createBucketWithPrimary (large — for endAgreementBurn) --------
     // Burn-percent transfers send to the treasury account; the transfer uses
     // `KeepAlive`, so the burned amount must be ≥ ExistentialDeposit (1
-    // MILLIUNIT = 1e9 atomic). 10% of `1MiB × 100k blocks × 1` ≈ 1e10 atomic,
-    // comfortably above ED.
-    console.log("\n[7] IWeb3Storage.createBucketWithPrimary(provider, terms[1MiB×100k], sig)  [burn-sized]");
+    // MILLIUNIT = 1e9 atomic). 10% of `1GiB × 20 blocks × 1` ≈ 2e9 atomic,
+    // above ED. The duration is short because step 8 waits for the expiry.
+    console.log("\n[7] IWeb3Storage.createBucketWithPrimary(provider, terms[1GiB×20], sig)  [burn-sized]");
     const signedB = await negotiateAbiTerms(client, {
-      maxBytes: 1n << 20n,
-      duration: 100_000,
+      maxBytes: 1n << 30n,
+      duration: 20,
       pricePerByte: PRICE_PER_BYTE,
     });
     // sometimes the rpc returns old data, and the tests run sequentially, so
@@ -236,8 +250,9 @@ async function main() {
     assertEvent(r.events, "StorageAgreementEstablished", "createBucketWithPrimary");
     console.log("  bucketB =", bucketB.toString());
 
-    // 8. endAgreementBurn (early-terminate bucketB) -----------------------
+    // 8. endAgreementBurn ---------------------------------------------------
     console.log("\n[8] IWeb3Storage.endAgreementBurn(bucketB, provider, burn=10%)");
+    await waitForExpiry(bucketB);
     r = await callPrecompile(api, client, WEB3_STORAGE_ADDR, iWeb3, "endAgreementBurn", [
       bucketB,
       toHex(providerBytes32),

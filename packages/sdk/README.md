@@ -94,7 +94,8 @@ The procedure is specified in the design doc, [Provider Lifecycle in
 Bucket](../../docs/design/scalable-web3-storage-implementation.md#provider-lifecycle-in-bucket).
 The wrappers for its steps are `addPrimaryProvider` (new provider joins),
 `checkpoint` (new provider signs the snapshot after the client uploaded the
-data to it) and `endAgreement` (old provider leaves).
+data to it) and `endAgreement` (old provider leaves, after its agreement
+expires).
 
 ## File systems and S3 buckets
 

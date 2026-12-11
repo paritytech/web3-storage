@@ -2138,9 +2138,9 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            154u8, 227u8, 112u8, 130u8, 28u8, 142u8, 229u8, 35u8, 154u8, 57u8,
-                            190u8, 39u8, 229u8, 252u8, 215u8, 40u8, 98u8, 30u8, 77u8, 236u8, 71u8,
-                            128u8, 7u8, 113u8, 86u8, 97u8, 216u8, 92u8, 171u8, 236u8, 168u8, 123u8,
+                            224u8, 202u8, 240u8, 90u8, 6u8, 141u8, 77u8, 32u8, 20u8, 249u8, 234u8,
+                            127u8, 66u8, 129u8, 126u8, 134u8, 150u8, 182u8, 50u8, 89u8, 98u8, 80u8,
+                            12u8, 132u8, 106u8, 224u8, 249u8, 25u8, 15u8, 128u8, 146u8, 21u8,
                         ],
                     )
                 }
@@ -2158,9 +2158,10 @@ pub mod api {
                         "dry_run_xcm",
                         (origin_location, xcm),
                         [
-                            15u8, 153u8, 36u8, 64u8, 218u8, 101u8, 169u8, 25u8, 162u8, 18u8, 110u8,
-                            212u8, 83u8, 140u8, 184u8, 34u8, 228u8, 163u8, 152u8, 36u8, 139u8,
-                            43u8, 87u8, 239u8, 75u8, 10u8, 149u8, 192u8, 78u8, 99u8, 45u8, 235u8,
+                            219u8, 201u8, 140u8, 10u8, 16u8, 119u8, 65u8, 206u8, 75u8, 3u8, 192u8,
+                            222u8, 190u8, 147u8, 95u8, 214u8, 120u8, 55u8, 185u8, 110u8, 131u8,
+                            65u8, 246u8, 29u8, 224u8, 203u8, 197u8, 56u8, 23u8, 100u8, 197u8,
+                            170u8,
                         ],
                     )
                 }
@@ -4159,9 +4160,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                175u8, 59u8, 56u8, 167u8, 80u8, 204u8, 241u8, 90u8, 82u8, 30u8, 229u8, 154u8,
-                215u8, 235u8, 191u8, 244u8, 78u8, 16u8, 32u8, 6u8, 195u8, 243u8, 161u8, 30u8,
-                254u8, 152u8, 226u8, 32u8, 14u8, 195u8, 155u8, 55u8,
+                244u8, 125u8, 231u8, 85u8, 14u8, 130u8, 181u8, 144u8, 192u8, 140u8, 248u8, 4u8,
+                82u8, 237u8, 247u8, 245u8, 178u8, 158u8, 102u8, 145u8, 97u8, 63u8, 64u8, 97u8,
+                249u8, 37u8, 69u8, 48u8, 229u8, 201u8, 146u8, 147u8,
             ]
     }
     pub mod system {
@@ -5149,10 +5150,10 @@ pub mod api {
                         "System",
                         "Events",
                         [
-                            182u8, 28u8, 232u8, 95u8, 119u8, 210u8, 139u8, 212u8, 94u8, 171u8,
-                            126u8, 180u8, 219u8, 222u8, 208u8, 59u8, 46u8, 166u8, 36u8, 175u8,
-                            194u8, 248u8, 216u8, 139u8, 83u8, 99u8, 6u8, 4u8, 130u8, 226u8, 131u8,
-                            52u8,
+                            192u8, 101u8, 247u8, 211u8, 215u8, 218u8, 190u8, 128u8, 160u8, 221u8,
+                            155u8, 134u8, 34u8, 236u8, 102u8, 188u8, 21u8, 200u8, 158u8, 43u8,
+                            242u8, 117u8, 204u8, 254u8, 143u8, 53u8, 233u8, 227u8, 146u8, 197u8,
+                            38u8, 196u8,
                         ],
                     )
                 }
@@ -16405,7 +16406,8 @@ pub mod api {
             #[doc = "Admin only. Add a member or change their role. Adding a member"]
             #[doc = "holds a storage deposit on the caller; a role change holds nothing."]
             #[doc = "An admin may step down themselves but cannot demote another admin,"]
-            #[doc = "and the last admin cannot step down."]
+            #[doc = "and the last admin cannot step down. An admin that owns a primary"]
+            #[doc = "agreement on the bucket cannot step down (`OwnsPrimaryAgreement`)."]
             pub struct SetMember {
                 pub bucket_id: set_member::BucketId,
                 pub member: set_member::Member,
@@ -16438,7 +16440,8 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Admin only. Remove a member and release the entry's storage"]
             #[doc = "deposit to the admin that added them. Same admin protections as"]
-            #[doc = "`set_member`."]
+            #[doc = "`set_member` (`CannotDemoteAdmin`, `LastAdminCannotBeRemoved`,"]
+            #[doc = "`OwnsPrimaryAgreement`)."]
             pub struct RemoveMember {
                 pub bucket_id: remove_member::BucketId,
                 pub member: remove_member::Member,
@@ -16513,16 +16516,15 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-            #[doc = "provider or burn part of it."]
+            #[doc = "Agreement owner only (`NotAgreementOwner`). Settle and close an"]
+            #[doc = "expired agreement: pay the remaining escrow to the provider or"]
+            #[doc = "burn part of it."]
             #[doc = ""]
-            #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
-            #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
-            #[doc = "  have to be the agreement owner."]
-            #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-            #[doc = "  `SettlementTimeout`; later the call fails with"]
-            #[doc = "  `SettlementWindowPassed` and anyone can call"]
-            #[doc = "  `claim_expired_agreement`."]
+            #[doc = "The owner can call it from `expires_at` for `SettlementTimeout`"]
+            #[doc = "blocks. Before `expires_at` the call fails with"]
+            #[doc = "`AgreementNotExpired`: an agreement cannot end before its expiry."]
+            #[doc = "After the window it fails with `SettlementWindowPassed`, and"]
+            #[doc = "anyone can call `claim_expired_agreement`."]
             #[doc = ""]
             #[doc = "An open challenge against the provider does not block settlement."]
             #[doc = "The challenge stays open and keeps the provider's stake locked"]
@@ -16638,6 +16640,10 @@ pub mod api {
             #[doc = "Transfer the agreement to `new_owner` (current owner only). The"]
             #[doc = "new owner can top up, extend, settle, or transfer it again."]
             #[doc = ""]
+            #[doc = "The owner of a primary agreement is always an admin of the bucket:"]
+            #[doc = "for a primary agreement `new_owner` must be an admin"]
+            #[doc = "(`NewOwnerNotAdmin`). A replica agreement can go to any account."]
+            #[doc = ""]
             #[doc = "The escrow — the prepaid fee plus, for a replica, the unspent sync"]
             #[doc = "balance — moves to `new_owner` and stays on hold; every later"]
             #[doc = "settlement and refund uses the new owner."]
@@ -16646,12 +16652,11 @@ pub mod api {
             #[doc = "the agreement until the agreement is removed; `new_owner` pays"]
             #[doc = "nothing and decides when to settle."]
             #[doc = ""]
-            #[doc = "Bucket membership does not move: the new owner cannot write to or"]
-            #[doc = "administer the bucket, and the bucket admin keeps every admin"]
-            #[doc = "power over the agreement, including early termination, which pays"]
-            #[doc = "out or burns the new owner's escrow. Challenge rights follow the"]
-            #[doc = "owner; open challenges keep the authorization they were created"]
-            #[doc = "with."]
+            #[doc = "Bucket membership does not change: the transfer adds or removes no"]
+            #[doc = "member, and the new owner of a replica agreement gets no access to"]
+            #[doc = "the bucket. A bucket admin that does not own the agreement cannot"]
+            #[doc = "settle it. Challenge rights follow the owner; open challenges keep"]
+            #[doc = "the authorization they were created with."]
             pub struct TransferAgreementOwnership {
                 pub bucket_id: transfer_agreement_ownership::BucketId,
                 pub provider: transfer_agreement_ownership::Provider,
@@ -16682,7 +16687,8 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Extend agreement duration (immediate, no provider approval needed)."]
+            #[doc = "Agreement owner only (`NotAgreementOwner`). Extend agreement"]
+            #[doc = "duration (immediate, no provider approval needed)."]
             #[doc = "Only while the agreement is live — an expired one settles via"]
             #[doc = "`end_agreement` / `claim_expired_agreement`."]
             #[doc = ""]
@@ -16697,14 +16703,10 @@ pub mod api {
             #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
             #[doc = "outside the provider's duration limits."]
             #[doc = ""]
-            #[doc = "Price change rules:"]
-            #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
-            #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
-            #[doc = "  (`NotAgreementOwner`)"]
-            #[doc = "- For a replica the same rule also applies to the sync price"]
-            #[doc = ""]
-            #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
-            #[doc = "owners from unwanted price increases."]
+            #[doc = "Only the owner extends, because step 1 pays the provider out of"]
+            #[doc = "the owner's escrow and step 3 moves the block from which the"]
+            #[doc = "owner can settle with `end_agreement`. To keep a bucket stored"]
+            #[doc = "without its owner, add a replica (`add_replica_provider`)."]
             pub struct ExtendAgreement {
                 pub bucket_id: extend_agreement::BucketId,
                 pub provider: extend_agreement::Provider,
@@ -17460,7 +17462,8 @@ pub mod api {
                     #[doc = "Admin only. Add a member or change their role. Adding a member"]
                     #[doc = "holds a storage deposit on the caller; a role change holds nothing."]
                     #[doc = "An admin may step down themselves but cannot demote another admin,"]
-                    #[doc = "and the last admin cannot step down."]
+                    #[doc = "and the last admin cannot step down. An admin that owns a primary"]
+                    #[doc = "agreement on the bucket cannot step down (`OwnsPrimaryAgreement`)."]
                     pub fn set_member(
                         &self,
                         bucket_id: super::set_member::BucketId,
@@ -17486,7 +17489,8 @@ pub mod api {
                     }
                     #[doc = "Admin only. Remove a member and release the entry's storage"]
                     #[doc = "deposit to the admin that added them. Same admin protections as"]
-                    #[doc = "`set_member`."]
+                    #[doc = "`set_member` (`CannotDemoteAdmin`, `LastAdminCannotBeRemoved`,"]
+                    #[doc = "`OwnsPrimaryAgreement`)."]
                     pub fn remove_member(
                         &self,
                         bucket_id: super::remove_member::BucketId,
@@ -17540,16 +17544,15 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Agreement owner only (`NotAgreementOwner`). Settle and close an"]
+                    #[doc = "expired agreement: pay the remaining escrow to the provider or"]
+                    #[doc = "burn part of it."]
                     #[doc = ""]
-                    #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
-                    #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
-                    #[doc = "  have to be the agreement owner."]
-                    #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-                    #[doc = "  `SettlementTimeout`; later the call fails with"]
-                    #[doc = "  `SettlementWindowPassed` and anyone can call"]
-                    #[doc = "  `claim_expired_agreement`."]
+                    #[doc = "The owner can call it from `expires_at` for `SettlementTimeout`"]
+                    #[doc = "blocks. Before `expires_at` the call fails with"]
+                    #[doc = "`AgreementNotExpired`: an agreement cannot end before its expiry."]
+                    #[doc = "After the window it fails with `SettlementWindowPassed`, and"]
+                    #[doc = "anyone can call `claim_expired_agreement`."]
                     #[doc = ""]
                     #[doc = "An open challenge against the provider does not block settlement."]
                     #[doc = "The challenge stays open and keeps the provider's stake locked"]
@@ -17644,6 +17647,10 @@ pub mod api {
                     #[doc = "Transfer the agreement to `new_owner` (current owner only). The"]
                     #[doc = "new owner can top up, extend, settle, or transfer it again."]
                     #[doc = ""]
+                    #[doc = "The owner of a primary agreement is always an admin of the bucket:"]
+                    #[doc = "for a primary agreement `new_owner` must be an admin"]
+                    #[doc = "(`NewOwnerNotAdmin`). A replica agreement can go to any account."]
+                    #[doc = ""]
                     #[doc = "The escrow — the prepaid fee plus, for a replica, the unspent sync"]
                     #[doc = "balance — moves to `new_owner` and stays on hold; every later"]
                     #[doc = "settlement and refund uses the new owner."]
@@ -17652,12 +17659,11 @@ pub mod api {
                     #[doc = "the agreement until the agreement is removed; `new_owner` pays"]
                     #[doc = "nothing and decides when to settle."]
                     #[doc = ""]
-                    #[doc = "Bucket membership does not move: the new owner cannot write to or"]
-                    #[doc = "administer the bucket, and the bucket admin keeps every admin"]
-                    #[doc = "power over the agreement, including early termination, which pays"]
-                    #[doc = "out or burns the new owner's escrow. Challenge rights follow the"]
-                    #[doc = "owner; open challenges keep the authorization they were created"]
-                    #[doc = "with."]
+                    #[doc = "Bucket membership does not change: the transfer adds or removes no"]
+                    #[doc = "member, and the new owner of a replica agreement gets no access to"]
+                    #[doc = "the bucket. A bucket admin that does not own the agreement cannot"]
+                    #[doc = "settle it. Challenge rights follow the owner; open challenges keep"]
+                    #[doc = "the authorization they were created with."]
                     pub fn transfer_agreement_ownership(
                         &self,
                         bucket_id: super::transfer_agreement_ownership::BucketId,
@@ -17681,7 +17687,8 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Extend agreement duration (immediate, no provider approval needed)."]
+                    #[doc = "Agreement owner only (`NotAgreementOwner`). Extend agreement"]
+                    #[doc = "duration (immediate, no provider approval needed)."]
                     #[doc = "Only while the agreement is live — an expired one settles via"]
                     #[doc = "`end_agreement` / `claim_expired_agreement`."]
                     #[doc = ""]
@@ -17696,14 +17703,10 @@ pub mod api {
                     #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
                     #[doc = "outside the provider's duration limits."]
                     #[doc = ""]
-                    #[doc = "Price change rules:"]
-                    #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
-                    #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
-                    #[doc = "  (`NotAgreementOwner`)"]
-                    #[doc = "- For a replica the same rule also applies to the sync price"]
-                    #[doc = ""]
-                    #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
-                    #[doc = "owners from unwanted price increases."]
+                    #[doc = "Only the owner extends, because step 1 pays the provider out of"]
+                    #[doc = "the owner's escrow and step 3 moves the block from which the"]
+                    #[doc = "owner can settle with `end_agreement`. To keep a bucket stored"]
+                    #[doc = "without its owner, add a replica (`add_replica_provider`)."]
                     pub fn extend_agreement(
                         &self,
                         bucket_id: super::extend_agreement::BucketId,
@@ -20867,9 +20870,10 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            191u8, 4u8, 102u8, 110u8, 200u8, 40u8, 49u8, 157u8, 116u8, 225u8, 59u8,
-                            64u8, 19u8, 106u8, 76u8, 129u8, 155u8, 76u8, 133u8, 26u8, 241u8, 3u8,
-                            116u8, 81u8, 152u8, 121u8, 215u8, 246u8, 170u8, 43u8, 165u8, 5u8,
+                            8u8, 165u8, 0u8, 157u8, 161u8, 215u8, 131u8, 184u8, 249u8, 127u8,
+                            221u8, 227u8, 106u8, 29u8, 119u8, 91u8, 14u8, 233u8, 220u8, 34u8,
+                            134u8, 185u8, 169u8, 1u8, 233u8, 5u8, 236u8, 141u8, 41u8, 91u8, 251u8,
+                            144u8,
                         ],
                     )
                 }
@@ -27113,7 +27117,8 @@ pub mod api {
                     #[doc = "Admin only. Add a member or change their role. Adding a member"]
                     #[doc = "holds a storage deposit on the caller; a role change holds nothing."]
                     #[doc = "An admin may step down themselves but cannot demote another admin,"]
-                    #[doc = "and the last admin cannot step down."]
+                    #[doc = "and the last admin cannot step down. An admin that owns a primary"]
+                    #[doc = "agreement on the bucket cannot step down (`OwnsPrimaryAgreement`)."]
                     set_member {
                         bucket_id: ::core::primitive::u64,
                         member: ::subxt::utils::AccountId32,
@@ -27122,7 +27127,8 @@ pub mod api {
                     #[codec(index = 14)]
                     #[doc = "Admin only. Remove a member and release the entry's storage"]
                     #[doc = "deposit to the admin that added them. Same admin protections as"]
-                    #[doc = "`set_member`."]
+                    #[doc = "`set_member` (`CannotDemoteAdmin`, `LastAdminCannotBeRemoved`,"]
+                    #[doc = "`OwnsPrimaryAgreement`)."]
                     remove_member {
                         bucket_id: ::core::primitive::u64,
                         member: ::subxt::utils::AccountId32,
@@ -27149,16 +27155,15 @@ pub mod api {
                         sig: runtime_types::sp_runtime::MultiSignature,
                     },
                     #[codec(index = 25)]
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Agreement owner only (`NotAgreementOwner`). Settle and close an"]
+                    #[doc = "expired agreement: pay the remaining escrow to the provider or"]
+                    #[doc = "burn part of it."]
                     #[doc = ""]
-                    #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
-                    #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
-                    #[doc = "  have to be the agreement owner."]
-                    #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
-                    #[doc = "  `SettlementTimeout`; later the call fails with"]
-                    #[doc = "  `SettlementWindowPassed` and anyone can call"]
-                    #[doc = "  `claim_expired_agreement`."]
+                    #[doc = "The owner can call it from `expires_at` for `SettlementTimeout`"]
+                    #[doc = "blocks. Before `expires_at` the call fails with"]
+                    #[doc = "`AgreementNotExpired`: an agreement cannot end before its expiry."]
+                    #[doc = "After the window it fails with `SettlementWindowPassed`, and"]
+                    #[doc = "anyone can call `claim_expired_agreement`."]
                     #[doc = ""]
                     #[doc = "An open challenge against the provider does not block settlement."]
                     #[doc = "The challenge stays open and keeps the provider's stake locked"]
@@ -27202,6 +27207,10 @@ pub mod api {
                     #[doc = "Transfer the agreement to `new_owner` (current owner only). The"]
                     #[doc = "new owner can top up, extend, settle, or transfer it again."]
                     #[doc = ""]
+                    #[doc = "The owner of a primary agreement is always an admin of the bucket:"]
+                    #[doc = "for a primary agreement `new_owner` must be an admin"]
+                    #[doc = "(`NewOwnerNotAdmin`). A replica agreement can go to any account."]
+                    #[doc = ""]
                     #[doc = "The escrow — the prepaid fee plus, for a replica, the unspent sync"]
                     #[doc = "balance — moves to `new_owner` and stays on hold; every later"]
                     #[doc = "settlement and refund uses the new owner."]
@@ -27210,19 +27219,19 @@ pub mod api {
                     #[doc = "the agreement until the agreement is removed; `new_owner` pays"]
                     #[doc = "nothing and decides when to settle."]
                     #[doc = ""]
-                    #[doc = "Bucket membership does not move: the new owner cannot write to or"]
-                    #[doc = "administer the bucket, and the bucket admin keeps every admin"]
-                    #[doc = "power over the agreement, including early termination, which pays"]
-                    #[doc = "out or burns the new owner's escrow. Challenge rights follow the"]
-                    #[doc = "owner; open challenges keep the authorization they were created"]
-                    #[doc = "with."]
+                    #[doc = "Bucket membership does not change: the transfer adds or removes no"]
+                    #[doc = "member, and the new owner of a replica agreement gets no access to"]
+                    #[doc = "the bucket. A bucket admin that does not own the agreement cannot"]
+                    #[doc = "settle it. Challenge rights follow the owner; open challenges keep"]
+                    #[doc = "the authorization they were created with."]
                     transfer_agreement_ownership {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
                         new_owner: ::subxt::utils::AccountId32,
                     },
                     #[codec(index = 27)]
-                    #[doc = "Extend agreement duration (immediate, no provider approval needed)."]
+                    #[doc = "Agreement owner only (`NotAgreementOwner`). Extend agreement"]
+                    #[doc = "duration (immediate, no provider approval needed)."]
                     #[doc = "Only while the agreement is live — an expired one settles via"]
                     #[doc = "`end_agreement` / `claim_expired_agreement`."]
                     #[doc = ""]
@@ -27237,14 +27246,10 @@ pub mod api {
                     #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
                     #[doc = "outside the provider's duration limits."]
                     #[doc = ""]
-                    #[doc = "Price change rules:"]
-                    #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
-                    #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
-                    #[doc = "  (`NotAgreementOwner`)"]
-                    #[doc = "- For a replica the same rule also applies to the sync price"]
-                    #[doc = ""]
-                    #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
-                    #[doc = "owners from unwanted price increases."]
+                    #[doc = "Only the owner extends, because step 1 pays the provider out of"]
+                    #[doc = "the owner's escrow and step 3 moves the block from which the"]
+                    #[doc = "owner can settle with `end_agreement`. To keep a bucket stored"]
+                    #[doc = "without its owner, add a replica (`add_replica_provider`)."]
                     extend_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27484,114 +27489,123 @@ pub mod api {
                     #[doc = "first."]
                     LastAdminCannotBeRemoved,
                     #[codec(index = 20)]
+                    #[doc = "The admin owns a primary agreement on the bucket and cannot step"]
+                    #[doc = "down. Transfer the agreement to another admin"]
+                    #[doc = "(`transfer_agreement_ownership`), or settle it after its expiry"]
+                    #[doc = "(`end_agreement`, or `claim_expired_agreement` after"]
+                    #[doc = "`SettlementTimeout`), then retry."]
+                    OwnsPrimaryAgreement,
+                    #[codec(index = 21)]
                     #[doc = "The bucket already has `MaxMembers` members."]
                     MaxMembersReached,
-                    #[codec(index = 21)]
+                    #[codec(index = 22)]
                     #[doc = "The bucket already has `MaxPrimaryProviders` primary providers."]
                     MaxPrimaryProvidersReached,
-                    #[codec(index = 22)]
+                    #[codec(index = 23)]
                     #[doc = "The current snapshot carries fewer provider signatures than the"]
                     #[doc = "bucket's `min_providers`, or none."]
                     MinProvidersNotMet,
-                    #[codec(index = 23)]
+                    #[codec(index = 24)]
                     #[doc = "A `min_providers` value the pallet does not accept: zero, above"]
                     #[doc = "`MaxPrimaryProviders` at creation, or above the bucket's current"]
                     #[doc = "primary count in `set_min_providers`. Pass a value from 1 to the"]
                     #[doc = "current primary count; to require more signatures, add primaries"]
                     #[doc = "first."]
                     InvalidMinProviders,
-                    #[codec(index = 24)]
+                    #[codec(index = 25)]
                     #[doc = "Only members and primary-agreement owners may challenge a primary"]
                     #[doc = "provider of a private bucket."]
                     NotAuthorizedForPrivateBucket,
-                    #[codec(index = 25)]
+                    #[codec(index = 26)]
                     #[doc = "No agreement between this bucket and provider."]
                     AgreementNotFound,
-                    #[codec(index = 26)]
+                    #[codec(index = 27)]
                     #[doc = "This bucket and provider already have an agreement."]
                     AgreementAlreadyExists,
-                    #[codec(index = 27)]
+                    #[codec(index = 28)]
                     #[doc = "The agreement has expired; settle it with `end_agreement` or"]
                     #[doc = "`claim_expired_agreement`."]
                     AgreementExpired,
-                    #[codec(index = 28)]
-                    #[doc = "The agreement is still live, or the owner's settlement window has"]
-                    #[doc = "not passed yet."]
-                    AgreementNotExpired,
                     #[codec(index = 29)]
+                    #[doc = "The call is too early. `end_agreement` works from the agreement's"]
+                    #[doc = "`expires_at`. `claim_expired_agreement` works after `expires_at`"]
+                    #[doc = "plus `SettlementTimeout`."]
+                    AgreementNotExpired,
+                    #[codec(index = 30)]
                     #[doc = "The provider blocked extensions of this agreement"]
                     #[doc = "(`set_extensions_blocked`)."]
                     AgreementExtensionsBlocked,
-                    #[codec(index = 30)]
+                    #[codec(index = 31)]
                     #[doc = "Only the agreement owner may do this."]
                     NotAgreementOwner,
-                    #[codec(index = 31)]
+                    #[codec(index = 32)]
                     #[doc = "The new owner is the current owner."]
                     TransferToSelf,
-                    #[codec(index = 32)]
+                    #[codec(index = 33)]
+                    #[doc = "The owner of a primary agreement must be an admin of the bucket."]
+                    #[doc = "Make the new owner an admin first (`set_member`)."]
+                    NewOwnerNotAdmin,
+                    #[codec(index = 34)]
                     #[doc = "The duration is below the provider's `min_duration`. For an"]
                     #[doc = "extension the duration is `additional_duration`: extend by more"]
                     #[doc = "blocks."]
                     DurationTooShort,
-                    #[codec(index = 33)]
+                    #[codec(index = 35)]
                     #[doc = "The duration is above the provider's `max_duration`. For an"]
                     #[doc = "extension the duration is the term remaining after the call:"]
                     #[doc = "extend by fewer blocks, or later."]
                     DurationTooLong,
-                    #[codec(index = 34)]
+                    #[codec(index = 36)]
                     #[doc = "`price_per_byte × bytes × duration` exceeds the caller's"]
                     #[doc = "`max_payment`."]
                     PaymentExceedsMax,
-                    #[codec(index = 35)]
-                    #[doc = "Replica agreements cannot be ended early; they run to expiry."]
-                    CannotTerminateReplica,
-                    #[codec(index = 36)]
+                    #[codec(index = 37)]
                     #[doc = "More than `SettlementTimeout` has passed since expiry. Settle with"]
                     #[doc = "`claim_expired_agreement`, which anyone can call and which pays"]
                     #[doc = "the provider."]
                     SettlementWindowPassed,
-                    #[codec(index = 37)]
+                    #[codec(index = 38)]
                     #[doc = "The agreement is not a replica agreement."]
                     NotReplica,
-                    #[codec(index = 38)]
+                    #[codec(index = 39)]
                     #[doc = "Less than `min_sync_interval` since the replica's last confirmed"]
                     #[doc = "sync."]
                     SyncTooFrequent,
-                    #[codec(index = 39)]
+                    #[codec(index = 40)]
                     #[doc = "None of the submitted roots match the bucket's current snapshot or"]
                     #[doc = "its recent root history, or none is newer than the replica's"]
                     #[doc = "previous sync; submit a published root from a newer checkpoint."]
                     #[doc = "`challenge_replica` returns it for a replica with no confirmed"]
                     #[doc = "sync."]
                     InvalidSyncRoot,
-                    #[codec(index = 40)]
+                    #[codec(index = 41)]
                     #[doc = "The sync balance cannot cover one more `sync_price`; top it up with"]
                     #[doc = "`top_up_replica_sync_balance`."]
                     InsufficientSyncBalance,
-                    #[codec(index = 41)]
+                    #[codec(index = 42)]
                     #[doc = "The challenger is the challenged provider. A self-challenge costs"]
                     #[doc = "nothing (the response refunds the challenger's own deposit) and"]
                     #[doc = "would pad the defended-challenge counters behind reputation."]
                     SelfChallenge,
-                    #[codec(index = 42)]
+                    #[codec(index = 43)]
                     #[doc = "No challenge with this id."]
                     ChallengeNotFound,
-                    #[codec(index = 43)]
+                    #[codec(index = 44)]
                     #[doc = "The response deadline has passed. Call `resolve_expired_challenge`"]
                     #[doc = "to settle the challenge."]
                     ChallengeExpired,
-                    #[codec(index = 44)]
+                    #[codec(index = 45)]
                     #[doc = "The deadline has not passed; the provider may still respond."]
                     ChallengeNotExpired,
-                    #[codec(index = 45)]
+                    #[codec(index = 46)]
                     #[doc = "Only the challenged provider may respond."]
                     NotChallengeProvider,
-                    #[codec(index = 46)]
+                    #[codec(index = 47)]
                     #[doc = "The chunk or MMR proof does not verify, the leaf's `leaf_version` is"]
                     #[doc = "unknown, or a `ChunkOutOfRange` response names a chunk the leaf has."]
                     #[doc = "The challenge stays open; respond again before the deadline."]
                     InvalidProof,
-                    #[codec(index = 47)]
+                    #[codec(index = 48)]
                     #[doc = "`new_start_seq` does not cover the challenged leaf, the admin"]
                     #[doc = "signature does not verify, `challenge_replica` created the"]
                     #[doc = "challenge, or the bucket was deleted. The challenge stays open;"]
@@ -27599,7 +27613,7 @@ pub mod api {
                     #[doc = "a deleted bucket needs no response: `resolve_expired_challenge`"]
                     #[doc = "slashes nothing."]
                     InvalidDeletionClaim,
-                    #[codec(index = 48)]
+                    #[codec(index = 49)]
                     #[doc = "`challenge_offchain` did not create the challenge, or no canonical"]
                     #[doc = "snapshot replaces the challenged root and covers the challenged"]
                     #[doc = "leaf. A deleted bucket has no snapshot. The challenge stays open;"]
@@ -27608,110 +27622,110 @@ pub mod api {
                     #[doc = "challenge on a deleted bucket needs no response:"]
                     #[doc = "`resolve_expired_challenge` slashes nothing."]
                     InvalidSupersededClaim,
-                    #[codec(index = 49)]
+                    #[codec(index = 50)]
                     #[doc = "Only the account that created the challenge may cancel it."]
                     NotChallengeCreator,
-                    #[codec(index = 50)]
+                    #[codec(index = 51)]
                     #[doc = "The provider did not sign the bucket's current snapshot, so it is"]
                     #[doc = "not liable for the leaves the snapshot covers. If you have its"]
                     #[doc = "signature over the snapshot's commitment, add it with"]
                     #[doc = "`extend_checkpoint` first. `checkpoint` and `extend_checkpoint`"]
                     #[doc = "return it when a signer is not a primary of the bucket."]
                     ProviderNotInSnapshot,
-                    #[codec(index = 51)]
+                    #[codec(index = 52)]
                     #[doc = "`target.leaf_index` is not below the commitment's `leaf_count`: the"]
                     #[doc = "leaf does not exist, so no proof could defend the challenge. Pick a"]
                     #[doc = "`leaf_index` below `leaf_count`."]
                     LeafNotInCommitment,
-                    #[codec(index = 52)]
+                    #[codec(index = 53)]
                     #[doc = "A provider with unresolved challenges (`pending_challenges > 0`)"]
                     #[doc = "cannot deregister — they are still slashable. Resolve them with"]
                     #[doc = "`resolve_expired_challenge` once their deadline passes."]
                     ProviderHasPendingChallenges,
-                    #[codec(index = 53)]
+                    #[codec(index = 54)]
                     #[doc = "`MaxChallengesPerDeadline` challenges have already been allocated"]
                     #[doc = "for the deadline this challenge would land on."]
                     TooManyChallengesThisBlock,
-                    #[codec(index = 54)]
+                    #[codec(index = 55)]
                     #[doc = "A provider signature does not verify against the commitment."]
                     InvalidSignature,
-                    #[codec(index = 55)]
+                    #[codec(index = 56)]
                     #[doc = "The bucket has no checkpoint yet."]
                     NoSnapshot,
-                    #[codec(index = 56)]
+                    #[codec(index = 57)]
                     #[doc = "A frozen bucket only accepts checkpoints that keep its"]
                     #[doc = "`frozen_start_seq`."]
                     SnapshotViolatesFrozen,
-                    #[codec(index = 57)]
+                    #[codec(index = 58)]
                     #[doc = "The checkpoint moves the bucket backwards. Its start is before the"]
                     #[doc = "current start, or, with the same start, its end is not past the"]
                     #[doc = "current end, or, with a later start, its end is before the current"]
                     #[doc = "end. Submit a commitment that covers new or deleted leaves; to add"]
                     #[doc = "signers to the current commitment, use `extend_checkpoint`."]
                     SnapshotNotForward,
-                    #[codec(index = 58)]
+                    #[codec(index = 59)]
                     #[doc = "Fewer distinct primary providers signed than the bucket's"]
                     #[doc = "`min_providers`, or none. A repeated signature counts once."]
                     InsufficientSignatures,
-                    #[codec(index = 59)]
+                    #[codec(index = 60)]
                     #[doc = "A balance or counter computation overflowed."]
                     ArithmeticOverflow,
-                    #[codec(index = 60)]
+                    #[codec(index = 61)]
                     #[doc = "The public key is not 32 bytes (sr25519/ed25519) or 33 bytes"]
                     #[doc = "(compressed ecdsa), or does not match the signature's scheme."]
                     InvalidPublicKey,
-                    #[codec(index = 61)]
+                    #[codec(index = 62)]
                     #[doc = "Account is a member of too many buckets."]
                     TooManyBucketsForMember,
-                    #[codec(index = 62)]
+                    #[codec(index = 63)]
                     #[doc = "Provider signature over the SCALE-encoded terms is invalid."]
                     InvalidProviderSignature,
-                    #[codec(index = 63)]
+                    #[codec(index = 64)]
                     #[doc = "Signed terms have passed their `valid_until` block."]
                     TermsExpired,
-                    #[codec(index = 64)]
+                    #[codec(index = 65)]
                     #[doc = "Signed terms' `valid_until` extends beyond `now + RequestTimeout` —"]
                     #[doc = "the provider-signed validity window cap enforced on-chain."]
                     TermsValidityTooLong,
-                    #[codec(index = 65)]
+                    #[codec(index = 66)]
                     #[doc = "The terms' nonce does not match the owner's next expected"]
                     #[doc = "[`AgreementNonces`] value. Read the current value and request a"]
                     #[doc = "new quote with it."]
                     NonceMismatch,
-                    #[codec(index = 66)]
+                    #[codec(index = 67)]
                     #[doc = "The terms' declared owner does not match the extrinsic origin."]
                     TermsOwnerMismatch,
-                    #[codec(index = 67)]
+                    #[codec(index = 68)]
                     #[doc = "Replica terms missing from a signed quote redeemed as a replica"]
                     #[doc = "agreement."]
                     MissingReplicaTerms,
-                    #[codec(index = 68)]
+                    #[codec(index = 69)]
                     #[doc = "Replica terms present in a signed quote redeemed as a primary"]
                     #[doc = "agreement. Negotiate the quote without `replica_params`, or"]
                     #[doc = "redeem it with `add_replica_provider`."]
                     UnexpectedReplicaTerms,
-                    #[codec(index = 69)]
+                    #[codec(index = 70)]
                     #[doc = "The terms' `bucket` does not name the bucket the call targets:"]
                     #[doc = "`New` is redeemable only by the calls that create a bucket, and"]
                     #[doc = "`Existing(id)` only against bucket `id`."]
                     TermsBucketMismatch,
-                    #[codec(index = 70)]
+                    #[codec(index = 71)]
                     #[doc = "Storage agreement requested 0 byte"]
                     InvalidMaxBytesRequest,
-                    #[codec(index = 71)]
+                    #[codec(index = 72)]
                     #[doc = "The terms' `max_bytes` is below the provider's `min_agreement_bytes`."]
                     #[doc = "Negotiate a quote with at least that many bytes."]
                     MaxBytesBelowMinimum,
-                    #[codec(index = 72)]
+                    #[codec(index = 73)]
                     #[doc = "The bucket still has a storage agreement. End or claim every"]
                     #[doc = "agreement before deleting the bucket."]
                     BucketNotEmpty,
-                    #[codec(index = 73)]
+                    #[codec(index = 74)]
                     #[doc = "The bucket's snapshot covers the leaf that `challenge_offchain`"]
                     #[doc = "targets. Use `challenge_checkpoint` for a primary and"]
                     #[doc = "`challenge_replica` for a replica."]
                     LeafInSnapshot,
-                    #[codec(index = 74)]
+                    #[codec(index = 75)]
                     #[doc = "The leaf that `challenge_offchain` targets is below the snapshot's"]
                     #[doc = "`start_seq`: a deletion removed it, and no primary is liable for"]
                     #[doc = "it. A replica stays liable for its last sync; use"]
@@ -28463,8 +28477,6 @@ pub mod api {
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub enum RemovalReason {
                     #[codec(index = 0)]
-                    AdminTerminated,
-                    #[codec(index = 1)]
                     Expired,
                 }
                 #[derive(

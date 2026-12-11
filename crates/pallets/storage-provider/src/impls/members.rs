@@ -40,6 +40,15 @@ impl<T: Config> Pallet<T> {
         (target_idx, target_is_admin, admin_count)
     }
 
+    /// Whether `who` owns a primary agreement on the bucket, live or expired
+    /// and not yet settled. Reads at most `MaxPrimaryProviders` agreements.
+    fn owns_primary_agreement(who: &T::AccountId, bucket_id: BucketId, bucket: &Bucket<T>) -> bool {
+        bucket
+            .primary_providers
+            .iter()
+            .any(|p| StorageAgreements::<T>::get(bucket_id, p).is_some_and(|a| &a.owner == who))
+    }
+
     fn is_member(who: &T::AccountId, bucket: &Bucket<T>) -> bool {
         bucket.members.iter().any(|m| &m.account == who)
     }
@@ -68,11 +77,7 @@ impl<T: Config> Pallet<T> {
         bucket_id: BucketId,
         bucket: &Bucket<T>,
     ) -> bool {
-        Self::is_member(who, bucket)
-            || bucket
-                .primary_providers
-                .iter()
-                .any(|p| StorageAgreements::<T>::get(bucket_id, p).is_some_and(|a| &a.owner == who))
+        Self::is_member(who, bucket) || Self::owns_primary_agreement(who, bucket_id, bucket)
     }
 
     pub(crate) fn ensure_writer_or_admin(who: &T::AccountId, bucket: &Bucket<T>) -> DispatchResult {
@@ -121,6 +126,11 @@ impl<T: Config> Pallet<T> {
                     ensure!(member == *caller, Error::<T>::CannotDemoteAdmin);
                     // And even self-demotion must leave at least one admin.
                     ensure!(admin_count > 1, Error::<T>::LastAdminCannotBeRemoved);
+                    // The owner of a primary agreement stays an admin.
+                    ensure!(
+                        !Self::owns_primary_agreement(caller, bucket_id, bucket),
+                        Error::<T>::OwnsPrimaryAgreement
+                    );
                 }
                 bucket.members[idx].role = role;
             } else {
@@ -178,6 +188,11 @@ impl<T: Config> Pallet<T> {
                 ensure!(member == *caller, Error::<T>::CannotDemoteAdmin);
                 // And even self-removal must leave at least one admin.
                 ensure!(admin_count > 1, Error::<T>::LastAdminCannotBeRemoved);
+                // The owner of a primary agreement stays an admin.
+                ensure!(
+                    !Self::owns_primary_agreement(caller, bucket_id, bucket),
+                    Error::<T>::OwnsPrimaryAgreement
+                );
             }
 
             let removed = bucket.members.remove(member_idx);

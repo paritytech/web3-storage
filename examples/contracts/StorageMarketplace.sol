@@ -23,8 +23,12 @@ import "./IWeb3Storage.sol";
 ///   3. Because the contract is the bucket admin, the buyer calls
 ///      `grantWriter(bucketId, member)` to authorize a real key to upload —
 ///      the provider enforces auth against the bucket's on-chain membership.
-///   4. To wind down, the user calls `endMyAgreement(bucketId, provider)`.
-///      Only the original buyer can end their bucket's agreement.
+///   4. After the agreement expires, the user calls
+///      `endMyAgreement(bucketId, provider)` to settle it. Only the original
+///      buyer can end their bucket's agreement.
+///
+/// The contract owns the agreements and has no function that calls
+/// `extendAgreement`, so they cannot be extended.
 ///
 /// Off-chain ops (uploads, challenges, checkpoints) are unchanged and bypass
 /// this contract entirely — it only manages the on-chain control plane.
@@ -75,9 +79,10 @@ contract StorageMarketplace {
         emit WriterGranted(msg.sender, bucketId, member);
     }
 
-    /// End an agreement on a bucket the caller bought. Pays the provider in
-    /// full (no burn). Provider must be passed as substrate `AccountId32`
-    /// (`bytes32`); see README for how to obtain it.
+    /// End an expired agreement on a bucket the caller bought. Pays the
+    /// provider in full (no burn). Reverts before the agreement's expiry.
+    /// Provider must be passed as substrate `AccountId32` (`bytes32`); see
+    /// README for how to obtain it.
     function endMyAgreement(uint64 bucketId, bytes32 provider) external {
         require(bucketOwner[bucketId] == msg.sender, "Not your bucket");
         WEB3_STORAGE.endAgreementPay(bucketId, provider);

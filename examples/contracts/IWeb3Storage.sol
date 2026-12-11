@@ -96,8 +96,8 @@ interface IWeb3Storage {
     /// Freeze a bucket — append-only, irreversible.
     function freezeBucket(uint64 bucketId) external;
 
-    /// Delete a bucket with no agreements and no open challenges (admin
-    /// only); releases its storage deposits.
+    /// Delete a bucket with no agreements (admin only); releases its storage
+    /// deposits.
     function deleteBucket(uint64 bucketId) external;
 
     /// Set bucket read visibility (admin only).
@@ -107,10 +107,12 @@ interface IWeb3Storage {
 
     // --- Membership ---------------------------------------------------------
 
-    /// Add or update a bucket member.
+    /// Add or update a bucket member. Reverts when an admin that owns a
+    /// primary agreement on the bucket demotes itself.
     function setMember(uint64 bucketId, bytes32 member, Role role) external;
 
-    /// Remove a member from a bucket.
+    /// Remove a member from a bucket. Reverts when an admin that owns a
+    /// primary agreement on the bucket removes itself.
     function removeMember(uint64 bucketId, bytes32 member) external;
 
     // --- Agreement lifecycle ------------------------------------------------
@@ -123,7 +125,7 @@ interface IWeb3Storage {
         uint128 maxPayment
     ) external;
 
-    /// Extend an existing agreement's duration.
+    /// Extend an existing agreement's duration (agreement owner only).
     function extendAgreement(
         uint64 bucketId,
         bytes32 provider,
@@ -131,10 +133,12 @@ interface IWeb3Storage {
         uint128 maxPayment
     ) external;
 
-    /// End an agreement, paying the provider in full.
+    /// End an expired agreement, paying the provider in full (agreement
+    /// owner only). Reverts before the agreement's expiry.
     function endAgreementPay(uint64 bucketId, bytes32 provider) external;
 
-    /// End an agreement, burning `burnPercent` (0-100) and paying the rest.
+    /// End an expired agreement, burning `burnPercent` (0-100) and paying the
+    /// rest (agreement owner only). Reverts before the agreement's expiry.
     function endAgreementBurn(uint64 bucketId, bytes32 provider, uint8 burnPercent) external;
 
     // --- Challenges ---------------------------------------------------------

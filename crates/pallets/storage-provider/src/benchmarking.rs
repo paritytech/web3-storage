@@ -497,16 +497,24 @@ mod benchmarks {
         let member = funded_account::<T>("member", 1);
         let bucket_id = setup_bucket::<T>(&admin);
 
-        // Add member first
-        let _ = Pallet::<T>::set_member(
-            RawOrigin::Signed(admin.clone()).into(),
+        // Worst case: the caller is an admin that owns no primary agreement,
+        // so the call reads all `MaxPrimaryProviders` agreements and then
+        // removes the member.
+        for i in 0..T::MaxPrimaryProviders::get() {
+            let filler = funded_account::<T>("filler", i);
+            add_primary_to_bucket::<T>(&admin, &filler, bucket_id, 1_000u64);
+        }
+        Pallet::<T>::set_member(
+            RawOrigin::Signed(admin).into(),
             bucket_id,
             member.clone(),
-            storage_primitives::Role::Writer,
-        );
+            storage_primitives::Role::Admin,
+        )
+        .expect("the admin adds a second admin");
 
+        let caller = member.clone();
         #[extrinsic_call]
-        remove_member(RawOrigin::Signed(admin), bucket_id, member);
+        remove_member(RawOrigin::Signed(caller), bucket_id, member);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -656,6 +664,14 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
         let new_owner = funded_account::<T>("new_owner", 0);
+        // A primary agreement goes only to an admin of the bucket.
+        Pallet::<T>::set_member(
+            RawOrigin::Signed(admin.clone()).into(),
+            bucket_id,
+            new_owner.clone(),
+            storage_primitives::Role::Admin,
+        )
+        .expect("the admin adds the new owner as an admin");
 
         #[extrinsic_call]
         transfer_agreement_ownership(
@@ -673,12 +689,11 @@ mod benchmarks {
 
     #[benchmark]
     fn extend_agreement() {
-        let admin = funded_account::<T>("admin", 0);
+        let owner = funded_account::<T>("owner", 0);
         let provider = create_provider::<T>(0);
-        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
+        let bucket_id = setup_primary_agreement::<T>(&owner, &provider, 0);
 
-        // Worst case: a third-party payer after some elapsed blocks.
-        let payer = funded_account::<T>("payer", 0);
+        // Some blocks have elapsed, so the call pays the provider.
         let elapsed_at = StorageProvider::<T>::current_anchor_block().saturating_add(10u32.into());
         set_block_number::<T>(elapsed_at);
 
@@ -687,7 +702,7 @@ mod benchmarks {
 
         #[extrinsic_call]
         extend_agreement(
-            RawOrigin::Signed(payer),
+            RawOrigin::Signed(owner),
             bucket_id,
             provider,
             additional_duration,
@@ -697,9 +712,9 @@ mod benchmarks {
 
     #[benchmark]
     fn end_agreement(a: Linear<0, 1>) {
-        let admin = funded_account::<T>("admin", 0);
+        let owner = funded_account::<T>("owner", 0);
         let provider = create_provider::<T>(0);
-        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
+        let bucket_id = setup_primary_agreement::<T>(&owner, &provider, 0);
 
         // a == 0 → Pay (single transfer to provider)
         // a == 1 → Burn with burn_percent in (0, 100) → both owner→provider
@@ -714,8 +729,12 @@ mod benchmarks {
         // given".
         let _ = T::Currency::set_balance(&T::Treasury::get(), funding::<T>());
 
+        // The owner settles from `expires_at`.
+        let agreement = StorageProvider::<T>::storage_agreements(bucket_id, &provider).unwrap();
+        set_block_number::<T>(agreement.expires_at);
+
         #[extrinsic_call]
-        end_agreement(RawOrigin::Signed(admin), bucket_id, provider, action);
+        end_agreement(RawOrigin::Signed(owner), bucket_id, provider, action);
     }
 
     #[benchmark]

@@ -283,7 +283,7 @@ match client.upload(1, data, Default::default()).await {
 - ✅ Create and configure buckets
 - ✅ Manage bucket members and permissions
 - ✅ Request storage agreements
-- ✅ Extend or terminate agreements
+- ✅ Extend or settle agreements
 - ✅ Freeze buckets for permanent archival
 - ✅ Delete old data to reduce costs
 

@@ -263,8 +263,12 @@ where
                 member,
                 role,
             }) => {
+                // Same weight as the pallet's `set_member`.
                 env.charge(
-                    <Runtime as pallet_storage_provider::Config>::WeightInfo::set_bucket_member(),
+                    <Runtime as pallet_storage_provider::Config>::WeightInfo::set_bucket_member()
+                        .max(
+                        <Runtime as pallet_storage_provider::Config>::WeightInfo::remove_bucket_member(),
+                    ),
                 )?;
                 let member = decode_account::<Runtime>(&member.0)?;
                 let role = to_role(*role)?;
@@ -342,7 +346,8 @@ where
                 bucketId,
                 provider,
             }) => {
-                // `end_agreement`'s WeightInfo takes `a` (admin-count modifier); 1 is conservative.
+                // `end_agreement`'s WeightInfo takes `a`: 0 is `Pay`, 1 is `Burn`. 1 has the
+                // larger weight.
                 env.charge(
                     <Runtime as pallet_storage_provider::Config>::WeightInfo::end_agreement(1),
                 )?;

@@ -74,7 +74,6 @@ impl<T: Config> Pallet<T> {
         provider: &T::AccountId,
         agreement: StorageAgreement<T>,
         action: EndAction,
-        is_early: bool,
     ) -> DispatchResult {
         let (to_provider, to_burn) = match action {
             EndAction::Pay => (agreement.payment_locked, Zero::zero()),
@@ -123,16 +122,10 @@ impl<T: Config> Pallet<T> {
         if matches!(agreement.role, ProviderRole::Primary) {
             Self::remove_primary_from_bucket(bucket_id, provider);
 
-            let reason = if is_early {
-                RemovalReason::AdminTerminated
-            } else {
-                RemovalReason::Expired
-            };
-
             Self::deposit_event(Event::PrimaryProviderRemoved {
                 bucket_id,
                 provider: provider.clone(),
-                reason,
+                reason: RemovalReason::Expired,
             });
         }
 

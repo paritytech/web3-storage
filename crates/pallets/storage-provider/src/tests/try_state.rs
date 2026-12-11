@@ -65,6 +65,20 @@ fn try_state_detects_primary_providers_mismatch() {
     });
 }
 
+/// A primary agreement whose owner is not a bucket admin is caught.
+#[test]
+fn try_state_detects_a_primary_owner_that_is_not_an_admin() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket = setup_agreement(2, 1, 100, 100);
+        assert_ok!(StorageProvider::do_try_state());
+
+        // Account 4 is not a member of the bucket.
+        StorageAgreements::<Test>::mutate(bucket, 2, |a| a.as_mut().unwrap().owner = 4);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
 /// P1.3: a snapshot signer bitfield shorter than `primary_providers` is caught.
 #[test]
 fn try_state_detects_signer_bitfield_length_mismatch() {
