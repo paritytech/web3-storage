@@ -8,9 +8,6 @@ use provider_storage::StorageBackendSpec;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-/// Placeholder provider ID used when no identity is configured.
-pub const DEFAULT_PROVIDER_ID: &str = "0x0000000000000000000000000000000000000000";
-
 /// Storage backend to run.
 ///
 /// `rename_all` keeps the values lower-case instead of clap's kebab-case
@@ -266,14 +263,10 @@ impl RpcParams {
 pub struct KeyParams {
     /// Path to a file containing the secret seed phrase or derivation path
     /// (e.g., "//Alice"). The file must not be group- or world-readable
-    /// (permissions <= 0600 on Unix).
+    /// (permissions <= 0600 on Unix). Required: the node signs commitments
+    /// and challenge responses with this key.
     #[arg(long, value_name = "FILE")]
-    pub keyfile: Option<PathBuf>,
-
-    /// Provider account ID (SS58). Used when --keyfile is not set; disables
-    /// signing capability.
-    #[arg(long, value_name = "ACCOUNT", env = "PROVIDER_ID")]
-    pub provider_id: Option<String>,
+    pub keyfile: PathBuf,
 
     /// Signature scheme for the signing keypair derived from --keyfile — must
     /// match the scheme of the `public_key` registered on-chain. The
@@ -283,17 +276,9 @@ pub struct KeyParams {
 }
 
 impl KeyParams {
-    /// Resolve the signing seed from CLI parameters.
-    ///
-    /// Priority:
-    /// 1. `--keyfile` reads the file contents (with permission checks)
-    /// 2. No keyfile returns `None` (provider-id mode without signing)
-    pub fn load_seed(&self) -> Result<Option<String>, String> {
-        let Some(ref path) = self.keyfile else {
-            return Ok(None);
-        };
-
-        read_secret_file(path).map(Some)
+    /// Read the signing seed from `--keyfile`, with permission checks.
+    pub fn load_seed(&self) -> Result<String, String> {
+        read_secret_file(&self.keyfile)
     }
 }
 
@@ -378,8 +363,8 @@ pub struct AuthParams {
     pub auth_cache_max_entries: u64,
 }
 
-/// Parameters for the challenge responder. It runs whenever `--keyfile` is
-/// set: an unanswered challenge slashes the provider's stake.
+/// Parameters for the challenge responder. It always runs: an unanswered
+/// challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
     /// Seconds between periodic `Challenges` reconciliation scans.
@@ -480,9 +465,33 @@ pub struct ReplicaSyncParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const KEYFILE: &str = "/tmp/test-key";
+
+    /// Parse `args` for a node started with the required `--keyfile`.
+    fn parse<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(
+            ["storage-provider-node", "--keyfile", KEYFILE]
+                .into_iter()
+                .chain(args),
+        )
+    }
+
+    /// A node without a signing key cannot sign a commitment or answer a
+    /// challenge, so it must not start.
+    #[test]
+    fn keyfile_is_required() {
+        let error = Cli::try_parse_from(["storage-provider-node"]).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+        assert!(error.to_string().contains("--keyfile"), "{error}");
+    }
+
     #[test]
     fn default_values() {
-        let cli = Cli::try_parse_from(["storage-provider-node"]).unwrap();
+        let cli = parse([]).unwrap();
         // Persistence is the default: an operator who passes no storage flags
         // must not silently get a backend that drops everything on restart.
         assert!(matches!(
@@ -497,8 +506,7 @@ mod tests {
             cli.prometheus.listen_addr(),
             Some(SocketAddr::from(([127, 0, 0, 1], 9620)))
         );
-        assert!(cli.key.keyfile.is_none());
-        assert!(cli.key.provider_id.is_none());
+        assert_eq!(cli.key.keyfile, PathBuf::from(KEYFILE));
         assert!(!cli.replica_sync.enable_replica_sync);
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
@@ -531,14 +539,7 @@ mod tests {
 
     #[test]
     fn read_limits_parse_and_reject_zero() {
-        let cli = Cli::try_parse_from([
-            "storage-provider-node",
-            "--read-max-bytes",
-            "1048576",
-            "--read-max-chunks",
-            "64",
-        ])
-        .unwrap();
+        let cli = parse(["--read-max-bytes", "1048576", "--read-max-chunks", "64"]).unwrap();
         assert_eq!(
             cli.read_limits,
             provider_http::ReadLimits {
@@ -547,7 +548,7 @@ mod tests {
             }
         );
         for flag in ["--read-max-bytes", "--read-max-chunks"] {
-            assert!(Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err());
+            assert!(parse([flag, "0"]).is_err());
         }
     }
 
@@ -559,11 +560,7 @@ mod tests {
             "--challenge-proof-timeout",
             "--challenge-retry-interval",
         ];
-        let cli = Cli::try_parse_from(
-            std::iter::once("storage-provider-node")
-                .chain(flags.iter().flat_map(|flag| [*flag, "7"])),
-        )
-        .unwrap();
+        let cli = parse(flags.iter().flat_map(|flag| [*flag, "7"])).unwrap();
         let params = &cli.challenge_responder;
         assert_eq!(
             [
@@ -575,12 +572,9 @@ mod tests {
             [7; 4]
         );
         for flag in flags {
+            assert!(parse([flag, "0"]).is_err(), "{flag} 0 must be rejected");
             assert!(
-                Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err(),
-                "{flag} 0 must be rejected"
-            );
-            assert!(
-                Cli::try_parse_from(["storage-provider-node", flag, "86401"]).is_err(),
+                parse([flag, "86401"]).is_err(),
                 "{flag} above one day must be rejected"
             );
         }
@@ -588,22 +582,14 @@ mod tests {
 
     #[test]
     fn chain_connect_timeout_parses_and_rejects_zero() {
-        let cli = Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "900"])
-            .unwrap();
+        let cli = parse(["--chain-connect-timeout", "900"]).unwrap();
         assert_eq!(cli.rpc.chain_connect_timeout, 900);
-        assert!(
-            Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "0"]).is_err()
-        );
+        assert!(parse(["--chain-connect-timeout", "0"]).is_err());
     }
 
     #[test]
     fn no_prometheus_disables_the_exporter() {
-        let cli = Cli::try_parse_from([
-            "storage-provider-node",
-            "--no-prometheus",
-            "--prometheus-external",
-        ])
-        .unwrap();
+        let cli = parse(["--no-prometheus", "--prometheus-external"]).unwrap();
         assert_eq!(cli.prometheus.listen_addr(), None);
     }
 
@@ -645,10 +631,7 @@ mod tests {
             cli.prometheus.listen_addr(),
             Some(SocketAddr::from(([0, 0, 0, 0], 9621)))
         );
-        assert_eq!(
-            cli.key.keyfile.as_ref().unwrap().to_str().unwrap(),
-            "/tmp/test-key"
-        );
+        assert_eq!(cli.key.keyfile, PathBuf::from("/tmp/test-key"));
         assert!(cli.replica_sync.enable_replica_sync);
         assert_eq!(cli.replica_sync.replica_poll_interval, 30);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 600);
@@ -658,10 +641,7 @@ mod tests {
     /// Values are the engine names, and each maps to the matching spec.
     #[test]
     fn backend_value_is_the_engine_name() {
-        let spec = |value: &str| {
-            Cli::try_parse_from(["storage-provider-node", "--storage-backend", value])
-                .map(|cli| cli.storage.spec())
-        };
+        let spec = |value: &str| parse(["--storage-backend", value]).map(|cli| cli.storage.spec());
 
         assert_eq!(
             spec("rocksdb").unwrap(),
@@ -680,7 +660,7 @@ mod tests {
 
     #[test]
     fn transport_defaults_to_rpc() {
-        let cli = Cli::try_parse_from(["storage-provider-node"]).unwrap();
+        let cli = parse([]).unwrap();
         assert!(matches!(cli.rpc.chain_transport, TransportKind::Rpc));
         let transport = cli.rpc.chain_transport().unwrap();
         assert!(matches!(transport, ChainTransport::Rpc { url } if url == "ws://127.0.0.1:2222"));
@@ -689,8 +669,7 @@ mod tests {
     #[test]
     fn light_transport_resolves_spec_sources() {
         // Spec files win over RPC fetching.
-        let cli = Cli::try_parse_from([
-            "storage-provider-node",
+        let cli = parse([
             "--chain-transport",
             "light",
             "--relay-chain-spec",
@@ -715,8 +694,7 @@ mod tests {
 
         // A ws:// spec argument means "fetch from this node"; without a para
         // spec at all, the para spec fetches from --chain-rpc.
-        let cli = Cli::try_parse_from([
-            "storage-provider-node",
+        let cli = parse([
             "--chain-transport",
             "light",
             "--relay-chain-spec",
@@ -738,8 +716,7 @@ mod tests {
 
     #[test]
     fn light_transport_with_relay_spec_file_requires_para_spec() {
-        let cli = Cli::try_parse_from([
-            "storage-provider-node",
+        let cli = parse([
             "--chain-transport",
             "light",
             "--relay-chain-spec",
@@ -752,8 +729,7 @@ mod tests {
 
     #[test]
     fn light_transport_without_relay_source_errors() {
-        let cli =
-            Cli::try_parse_from(["storage-provider-node", "--chain-transport", "light"]).unwrap();
+        let cli = parse(["--chain-transport", "light"]).unwrap();
         let err = cli.rpc.chain_transport().unwrap_err();
         assert!(
             err.contains("--relay-chain-spec"),
@@ -764,8 +740,7 @@ mod tests {
     #[test]
     fn load_seed_missing_file() {
         let params = KeyParams {
-            keyfile: Some(PathBuf::from("/nonexistent/path/to/keyfile")),
-            provider_id: None,
+            keyfile: PathBuf::from("/nonexistent/path/to/keyfile"),
             key_scheme: provider_types::KeyScheme::Sr25519,
         };
         let err = params.load_seed().unwrap_err();
@@ -784,8 +759,7 @@ mod tests {
         }
 
         let params = KeyParams {
-            keyfile: Some(path),
-            provider_id: None,
+            keyfile: path,
             key_scheme: provider_types::KeyScheme::Sr25519,
         };
         let err = params.load_seed().unwrap_err();
@@ -804,11 +778,10 @@ mod tests {
         }
 
         let params = KeyParams {
-            keyfile: Some(path),
-            provider_id: None,
+            keyfile: path,
             key_scheme: provider_types::KeyScheme::Sr25519,
         };
-        assert_eq!(params.load_seed().unwrap(), Some("//Charlie".to_string()));
+        assert_eq!(params.load_seed().unwrap(), "//Charlie");
     }
 
     #[cfg(unix)]
@@ -821,8 +794,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
         let params = KeyParams {
-            keyfile: Some(path),
-            provider_id: None,
+            keyfile: path,
             key_scheme: provider_types::KeyScheme::Sr25519,
         };
         let err = params.load_seed().unwrap_err();
@@ -830,15 +802,5 @@ mod tests {
             err.contains("insecure permissions"),
             "unexpected error: {err}"
         );
-    }
-
-    #[test]
-    fn load_seed_none_without_keyfile() {
-        let params = KeyParams {
-            keyfile: None,
-            provider_id: None,
-            key_scheme: provider_types::KeyScheme::Sr25519,
-        };
-        assert_eq!(params.load_seed().unwrap(), None);
     }
 }
