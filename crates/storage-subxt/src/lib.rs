@@ -8,7 +8,8 @@
 //! single runtime build for no safety gain, since a real shape mismatch still
 //! fails at decode. That argument covers reads only — on submission a shifted
 //! index encodes a different call rather than failing, so calls are not
-//! addressed this way.
+//! addressed this way. A batch is the exception: its hash covers every call of
+//! the runtime, so the caller validates each nested call and not the batch.
 
 #![deny(
     stable_features,
