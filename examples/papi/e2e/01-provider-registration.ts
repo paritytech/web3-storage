@@ -28,10 +28,12 @@
  */
 
 import assert from "node:assert";
+import { ss58Decode } from "@polkadot-labs/hdkd-helpers";
 import {
   addStake,
   bytesEq,
   deregisterProvider,
+  findMatchingProviders,
   makeSigner,
   READ_OPTS,
   registerProvider,
@@ -47,9 +49,9 @@ const CHARLIE_URL = process.argv[4] || "http://127.0.0.1:3334";
 const UNIT = 1_000_000_000_000n;
 
 /**
- * Provider matching moved off-chain: clients call the `find_matching_providers`
- * runtime API, pick a provider, then redeem its signed terms. This finds a
- * given provider's match entry (scored 0-100) for the requirements.
+ * Clients rank providers off-chain with `findMatchingProviders`, pick one,
+ * then redeem its signed terms. This finds a given provider's ranked entry
+ * for the requirements.
  */
 async function matchEntry(
   api: ParachainApi,
@@ -60,19 +62,14 @@ async function matchEntry(
     maxPricePerByte,
   }: { bytesNeeded: bigint; minDuration: number; maxPricePerByte: bigint }
 ) {
-  const matches = await api.apis.StorageProviderApi.find_matching_providers(
-    {
-      bytes_needed: bytesNeeded,
-      min_duration: minDuration,
-      max_price_per_byte: maxPricePerByte,
-      primary_only: true,
-    },
+  const ranked = await findMatchingProviders(
+    api,
+    { bytesNeeded, minDuration, maxPricePerByte, primaryOnly: true },
     50,
     READ_OPTS,
   );
-  // find_matching_providers returns `account` as the raw 32-byte AccountId32
-  // (a Uint8Array), not an SS58 string or a Binary — compare bytes directly.
-  return matches.find((m: any) => bytesEq(m.account, who.publicKey));
+  // `account` is an SS58 string with the runtime prefix; compare raw bytes.
+  return ranked.find((p) => bytesEq(ss58Decode(p.account)[0], who.publicKey));
 }
 
 async function main() {
@@ -163,16 +160,15 @@ async function main() {
   tests.push({
     name: "1.5 Settings take effect for matching",
     fn: async () => {
-      // With accepting_primary=true and price 2 (set in 1.2), Charlie is a
-      // perfect match for a request priced at 10.
+      // With accepting_primary=true and price 2 (set in 1.2), Charlie is
+      // eligible for a request priced at 10.
       const entry = await matchEntry(api, charlie, {
         bytesNeeded: 1_048_576n,
         minDuration: 50,
         maxPricePerByte: 10n,
       });
       assert.ok(entry, "Charlie should appear in matching results");
-      assert.strictEqual(entry.match_score, 100, "Charlie should be a perfect match");
-      assert.strictEqual(entry.partial_reason, undefined, "No partial-match reason expected");
+      assert.deepStrictEqual(entry.ineligibleReasons, [], "Charlie should be eligible");
     },
   });
 
@@ -285,17 +281,16 @@ async function main() {
         min_agreement_bytes: 0n,
       });
       try {
-        // A non-accepting provider scores 0 with a NotAccepting reason.
+        // A non-accepting provider is listed with a NotAccepting reason.
         const entry = await matchEntry(api, charlie, {
           bytesNeeded: 1_048_576n,
           minDuration: 50,
           maxPricePerByte: 10n,
         });
         assert.ok(entry, "Charlie should still be listed");
-        assert.strictEqual(entry.match_score, 0, "Non-accepting provider should score 0");
-        assert.strictEqual(
-          entry.partial_reason?.type,
-          "NotAccepting",
+        assert.deepStrictEqual(
+          entry.ineligibleReasons,
+          ["NotAccepting"],
           "Reason should be NotAccepting"
         );
       } finally {
