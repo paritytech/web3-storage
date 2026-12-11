@@ -1051,7 +1051,9 @@ fn setup_three_primaries_snapshot() -> u64 {
     register_provider(2, 200);
     register_provider(3, 200);
     register_provider(4, 200);
-    let bucket_id = setup_agreement(2, 1, 50, 200);
+    // Provider 2's agreement expires first, so the owner settles it while 3
+    // and 4 are live.
+    let bucket_id = setup_agreement(2, 1, 50, 100);
     setup_added_primary(3, 1, bucket_id, 50, 200);
     setup_added_primary(4, 1, bucket_id, 50, 200);
 
@@ -1123,8 +1125,9 @@ fn finalize_agreement_reindexes_snapshot_bitfield() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_three_primaries_snapshot();
 
-        // Admin (client 1) early-terminates provider 2's primary agreement,
-        // which routes through `finalize_agreement` and removes 2 (index 0).
+        // The owner settles provider 2's expired primary agreement, which
+        // routes through `finalize_agreement` and removes 2 (index 0).
+        System::set_block_number(101);
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -3479,6 +3482,8 @@ mod challenge_tests {
             // Bucket 0 owned by 1, provider 2, expires_at = 1 + 100 = 101.
             setup_primary_with_snapshot(mmr_root, 0, 1);
 
+            // Deadline 200.
+            System::set_block_number(100);
             assert_ok!(StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(3),
                 0,
@@ -3489,7 +3494,8 @@ mod challenge_tests {
                 },
             ));
 
-            // Early end by the admin while the challenge is open.
+            // The owner settles at expiry while the challenge is open.
+            System::set_block_number(101);
             assert_ok!(StorageProvider::end_agreement(
                 RuntimeOrigin::signed(1),
                 0,
@@ -3502,7 +3508,7 @@ mod challenge_tests {
             assert_ok!(StorageProvider::respond_to_challenge(
                 RuntimeOrigin::signed(2),
                 ChallengeId {
-                    deadline: 101u64,
+                    deadline: 200u64,
                     index: 0u16,
                 },
                 ChallengeResponse::Proof {
@@ -3576,8 +3582,11 @@ mod challenge_tests {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The agreement expires at 101.
             setup_primary_with_snapshot(mmr_root, 0, 1);
 
+            // Deadline 200.
+            System::set_block_number(100);
             assert_ok!(StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(3),
                 0,
@@ -3589,6 +3598,7 @@ mod challenge_tests {
             ));
             assert_eq!(pending_challenges(2), 1);
 
+            System::set_block_number(101);
             assert_ok!(StorageProvider::end_agreement(
                 RuntimeOrigin::signed(1),
                 0,
@@ -3601,11 +3611,11 @@ mod challenge_tests {
                 Error::<Test>::ProviderHasPendingChallenges
             );
 
-            System::set_block_number(102);
+            System::set_block_number(201);
             assert_ok!(StorageProvider::resolve_expired_challenge(
                 RuntimeOrigin::signed(2),
                 ChallengeId {
-                    deadline: 101,
+                    deadline: 200,
                     index: 0,
                 }
             ));

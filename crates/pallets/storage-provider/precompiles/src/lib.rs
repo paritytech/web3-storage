@@ -342,7 +342,8 @@ where
                 bucketId,
                 provider,
             }) => {
-                // `end_agreement`'s WeightInfo takes `a` (admin-count modifier); 1 is conservative.
+                // `end_agreement`'s WeightInfo takes `a`: 0 is `Pay`, 1 is `Burn`. 1 has the
+                // larger weight.
                 env.charge(
                     <Runtime as pallet_storage_provider::Config>::WeightInfo::end_agreement(1),
                 )?;

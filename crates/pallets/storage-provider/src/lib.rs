@@ -782,8 +782,9 @@ pub mod pallet {
         /// The agreement has expired; settle it with `end_agreement` or
         /// `claim_expired_agreement`.
         AgreementExpired,
-        /// The agreement is still live, or the owner's settlement window has
-        /// not passed yet.
+        /// The call is too early. `end_agreement` works from the agreement's
+        /// `expires_at`. `claim_expired_agreement` works after `expires_at`
+        /// plus `SettlementTimeout`.
         AgreementNotExpired,
         /// The provider blocked extensions of this agreement
         /// (`set_extensions_blocked`).
@@ -803,8 +804,6 @@ pub mod pallet {
         /// `price_per_byte × bytes × duration` exceeds the caller's
         /// `max_payment`.
         PaymentExceedsMax,
-        /// Replica agreements cannot be ended early; they run to expiry.
-        CannotTerminateReplica,
         /// More than `SettlementTimeout` has passed since expiry. Settle with
         /// `claim_expired_agreement`, which anyone can call and which pays
         /// the provider.
@@ -1419,16 +1418,15 @@ pub mod pallet {
             Self::add_replica_provider_internal(&who, bucket_id, &provider, terms, &sig)
         }
 
-        /// Settle and close an agreement: pay the remaining escrow to the
-        /// provider or burn part of it.
+        /// Agreement owner only (`NotAgreementOwner`). Settle and close an
+        /// expired agreement: pay the remaining escrow to the provider or
+        /// burn part of it.
         ///
-        /// - Before expiry: any bucket admin (`NotBucketAdmin`), primary
-        ///   agreements only (`CannotTerminateReplica`). The admin does not
-        ///   have to be the agreement owner.
-        /// - After expiry: the agreement owner (`NotAgreementOwner`), within
-        ///   `SettlementTimeout`; later the call fails with
-        ///   `SettlementWindowPassed` and anyone can call
-        ///   `claim_expired_agreement`.
+        /// The owner can call it from `expires_at` for `SettlementTimeout`
+        /// blocks. Before `expires_at` the call fails with
+        /// `AgreementNotExpired`: an agreement cannot end before its expiry.
+        /// After the window it fails with `SettlementWindowPassed`, and
+        /// anyone can call `claim_expired_agreement`.
         ///
         /// An open challenge against the provider does not block settlement.
         /// The challenge stays open and keeps the provider's stake locked
@@ -1449,39 +1447,22 @@ pub mod pallet {
             let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
 
+            ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+
             let anchor_block = Self::current_anchor_block();
+            ensure!(
+                anchor_block >= agreement.expires_at,
+                Error::<T>::AgreementNotExpired
+            );
+            let settlement_deadline = agreement
+                .expires_at
+                .saturating_add(T::SettlementTimeout::get());
+            ensure!(
+                anchor_block <= settlement_deadline,
+                Error::<T>::SettlementWindowPassed
+            );
 
-            let is_early_termination = anchor_block < agreement.expires_at;
-
-            if is_early_termination {
-                // Only admin can early-terminate, and only primaries
-                let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-                Self::ensure_admin(&who, &bucket)?;
-
-                ensure!(
-                    matches!(agreement.role, ProviderRole::Primary),
-                    Error::<T>::CannotTerminateReplica
-                );
-            } else {
-                // After expiry, only owner can end (within settlement window)
-                ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
-
-                let settlement_deadline = agreement
-                    .expires_at
-                    .saturating_add(T::SettlementTimeout::get());
-                ensure!(
-                    anchor_block <= settlement_deadline,
-                    Error::<T>::SettlementWindowPassed
-                );
-            }
-
-            Self::finalize_agreement(
-                bucket_id,
-                &provider,
-                agreement,
-                action,
-                is_early_termination,
-            )
+            Self::finalize_agreement(bucket_id, &provider, agreement, action)
         }
 
         /// Anyone. Settle the expired agreement of `provider` once the owner's
@@ -1522,7 +1503,7 @@ pub mod pallet {
             );
 
             // The owner did not settle in time, so the outcome is `Pay`.
-            Self::finalize_agreement(bucket_id, &provider, agreement, EndAction::Pay, false)
+            Self::finalize_agreement(bucket_id, &provider, agreement, EndAction::Pay)
         }
 
         /// Top up quota for an existing agreement (owner only).
@@ -1618,11 +1599,9 @@ pub mod pallet {
         /// nothing and decides when to settle.
         ///
         /// Bucket membership does not move: the new owner cannot write to or
-        /// administer the bucket, and the bucket admin keeps every admin
-        /// power over the agreement, including early termination, which pays
-        /// out or burns the new owner's escrow. Challenge rights follow the
-        /// owner; open challenges keep the authorization they were created
-        /// with.
+        /// administer the bucket, and a bucket admin that does not own the
+        /// agreement cannot settle it. Challenge rights follow the owner;
+        /// open challenges keep the authorization they were created with.
         #[pallet::call_index(29)]
         #[pallet::weight(T::WeightInfo::transfer_agreement_ownership())]
         pub fn transfer_agreement_ownership(

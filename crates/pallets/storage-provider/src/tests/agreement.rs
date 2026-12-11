@@ -411,14 +411,15 @@ fn owner_nonces_are_independent() {
 }
 
 #[test]
-fn early_terminated_agreement_nonce_not_reusable() {
-    // Regression guard: ending an agreement early does not roll back the
-    // owner's agreement nonce, so the original quote cannot be replayed
-    // afterwards.
+fn ended_agreement_nonce_not_reusable() {
+    // Regression guard: ending an agreement does not roll back the owner's
+    // agreement nonce, so the original quote cannot be replayed afterwards.
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
 
-        let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::New, 50, 100);
+        // The agreement (10 blocks) expires while the quote is still valid
+        // (`RequestTimeout` is 50 blocks).
+        let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::New, 50, 10);
 
         // Redeem the quote — the owner's nonce advances past it.
         assert_ok!(StorageProvider::create_bucket_with_primary(
@@ -429,7 +430,10 @@ fn early_terminated_agreement_nonce_not_reusable() {
             storage_primitives::Visibility::Public
         ));
 
-        // Admin (owner = 1) early-terminates before the agreement expires.
+        // The owner settles at expiry.
+        let agreement = StorageAgreements::<Test>::get(0, 2).unwrap();
+        run_to_block(agreement.expires_at);
+        assert!(terms.valid_until >= agreement.expires_at);
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             0, // bucket_id
@@ -495,7 +499,10 @@ fn reaped_owner_restarts_at_nonce_zero() {
 fn quote_redeemed_before_a_reap_expires_within_request_timeout() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
-        let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::New, 50, 100);
+        // The agreement (10 blocks) ends before the quote's `valid_until`
+        // (`RequestTimeout` is 50 blocks), so the owner is reaped while the
+        // quote is still valid.
+        let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::New, 50, 10);
         assert_ok!(StorageProvider::create_bucket_with_primary(
             RuntimeOrigin::signed(1),
             2,
@@ -507,6 +514,7 @@ fn quote_redeemed_before_a_reap_expires_within_request_timeout() {
         release_owner_records(1, 0, 2);
         reap(1);
         refund(1);
+        assert!(System::block_number() < terms.valid_until);
 
         // Once the quote's `valid_until` has passed, the reset nonce no
         // longer lets the owner redeem it again.

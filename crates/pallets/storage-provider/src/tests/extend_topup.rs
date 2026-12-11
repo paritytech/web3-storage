@@ -578,7 +578,7 @@ fn top_up_agreement_overflow_keeps_committed_bytes() {
         // Price 0, so the top-up costs nothing and only the byte checks apply.
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
-        setup_agreement(2, 3, 50, 100);
+        setup_agreement(2, 3, 50, 200);
 
         // `agreement.max_bytes` reaches `u64::MAX` without overflow; the
         // provider's `committed_bytes` (100) plus the same amount overflows `u64`.
@@ -593,8 +593,13 @@ fn top_up_agreement_overflow_keeps_committed_bytes() {
             Error::<Test>::ArithmeticOverflow
         );
 
-        // Ending the first agreement leaves the second one counted, so the
-        // provider cannot deregister.
+        // Settling the first agreement at its expiry leaves the second one
+        // counted, so the provider cannot deregister.
+        run_to_block(
+            StorageAgreements::<Test>::get(bucket_id, 2)
+                .unwrap()
+                .expires_at,
+        );
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,

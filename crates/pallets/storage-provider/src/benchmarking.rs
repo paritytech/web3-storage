@@ -696,9 +696,9 @@ mod benchmarks {
 
     #[benchmark]
     fn end_agreement(a: Linear<0, 1>) {
-        let admin = funded_account::<T>("admin", 0);
+        let owner = funded_account::<T>("owner", 0);
         let provider = create_provider::<T>(0);
-        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
+        let bucket_id = setup_primary_agreement::<T>(&owner, &provider, 0);
 
         // a == 0 → Pay (single transfer to provider)
         // a == 1 → Burn with burn_percent in (0, 100) → both owner→provider
@@ -713,8 +713,12 @@ mod benchmarks {
         // given".
         let _ = T::Currency::set_balance(&T::Treasury::get(), funding::<T>());
 
+        // The owner settles from `expires_at`.
+        let agreement = StorageProvider::<T>::storage_agreements(bucket_id, &provider).unwrap();
+        set_block_number::<T>(agreement.expires_at);
+
         #[extrinsic_call]
-        end_agreement(RawOrigin::Signed(admin), bucket_id, provider, action);
+        end_agreement(RawOrigin::Signed(owner), bucket_id, provider, action);
     }
 
     #[benchmark]

@@ -5,7 +5,7 @@
 //! This client provides operations for:
 //! - Establish storage agreement
 //! - Managing bucket members and permissions
-//! - Extending / topping up / terminating agreements
+//! - Extending / topping up / settling agreements
 //! - Freezing buckets
 //! - Deleting old data
 
@@ -358,10 +358,11 @@ impl AdminClient {
         Ok(())
     }
 
-    /// Terminate an agreement early (admin only for primaries).
+    /// Settle an expired agreement (agreement owner only, within
+    /// `SettlementTimeout` after expiry).
     ///
     /// You can choose to pay the provider in full or burn a percentage.
-    pub async fn terminate_agreement(
+    pub async fn end_agreement(
         &self,
         bucket_id: BucketId,
         provider: String,
@@ -373,7 +374,7 @@ impl AdminClient {
         self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
-            "Terminated agreement with {} for bucket {} with action {:?}",
+            "Ended agreement with {} for bucket {} with action {:?}",
             provider,
             bucket_id,
             action

@@ -154,9 +154,8 @@ pub struct ProviderStats<T: Config> {
     pub agreements_total: u32,
     /// Number of `extend_agreement` calls on this provider's agreements.
     pub agreements_extended: u32,
-    /// Agreements settled after expiry, claimed with
-    /// `claim_expired_agreement`, or ended early with `EndAction::Pay`, with
-    /// nothing burned.
+    /// Agreements settled with `end_agreement` or `claim_expired_agreement`
+    /// with nothing burned.
     pub agreements_not_extended: u32,
     /// Agreements that ended with part of the payment burned.
     pub agreements_burned: u32,
@@ -336,26 +335,23 @@ pub struct ChallengeId<BlockNumber> {
     Debug,
 )]
 pub enum RemovalReason {
-    /// The bucket admin ended the agreement early.
-    AdminTerminated,
     /// The agreement reached `expires_at`.
     Expired,
 }
 
-/// Provider role for a specific bucket agreement.
+/// Provider role for a specific bucket agreement. No call ends an agreement
+/// of either role before `expires_at`.
 #[derive(
     Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
 )]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProviderRole<Balance, BlockNumber> {
     /// Receives data directly from writers. Only a bucket admin can add a
-    /// primary provider. Before `expires_at`, only a bucket admin can end
-    /// its agreement.
+    /// primary provider.
     Primary,
     /// Syncs data from other providers. Anyone can add a replica. Replicas
-    /// do not count toward `min_providers`. No call ends a replica agreement
-    /// before `expires_at`. The pallet pays `sync_price` from `sync_balance`
-    /// for each confirmed sync.
+    /// do not count toward `min_providers`. The pallet pays `sync_price`
+    /// from `sync_balance` for each confirmed sync.
     Replica {
         /// Balance for per-sync payments, reduced on each confirmed sync.
         sync_balance: Balance,

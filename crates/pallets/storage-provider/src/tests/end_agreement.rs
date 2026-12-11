@@ -132,35 +132,69 @@ fn end_agreement_burn_above_100_percent_burns_the_whole_payment() {
     });
 }
 
+/// The owner, who is also the bucket admin, cannot end a primary agreement
+/// before `expires_at`, with `Pay` or with `Burn`. The call works from
+/// `expires_at`.
 #[test]
-fn end_agreement_early_termination_by_admin() {
+fn end_agreement_fails_before_expiry() {
     new_test_ext().execute_with(|| {
         let bucket_id = setup_active_agreement(2, 1, 50, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
 
-        // Early termination - admin (client 1) can end primary before expiry
+        run_to_block(agreement.expires_at - 1);
+        for action in [EndAction::Pay, EndAction::Burn { burn_percent: 100 }] {
+            assert_noop!(
+                StorageProvider::end_agreement(RuntimeOrigin::signed(1), bucket_id, 2, action),
+                Error::<Test>::AgreementNotExpired
+            );
+        }
+
+        run_to_block(agreement.expires_at);
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
             2,
             EndAction::Pay
         ));
-
+        System::assert_has_event(
+            Event::PrimaryProviderRemoved {
+                bucket_id,
+                provider: 2,
+                reason: RemovalReason::Expired,
+            }
+            .into(),
+        );
         assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
-        let provider = Providers::<Test>::get(2).unwrap();
-        assert_eq!(provider.committed_bytes, 0);
+        assert_eq!(Providers::<Test>::get(2).unwrap().committed_bytes, 0);
     });
 }
 
+/// A bucket admin that does not own the agreement cannot end it, before or
+/// after `expires_at`.
 #[test]
-fn end_agreement_fails_not_admin_early() {
+fn end_agreement_fails_for_an_admin_that_is_not_the_owner() {
     new_test_ext().execute_with(|| {
         let bucket_id = setup_active_agreement(2, 1, 50, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            3,
+            Role::Admin
+        ));
 
-        // Non-admin tries early termination
-        assert_noop!(
-            StorageProvider::end_agreement(RuntimeOrigin::signed(3), bucket_id, 2, EndAction::Pay),
-            Error::<Test>::NotBucketAdmin
-        );
+        for block in [agreement.expires_at - 1, agreement.expires_at] {
+            run_to_block(block);
+            assert_noop!(
+                StorageProvider::end_agreement(
+                    RuntimeOrigin::signed(3),
+                    bucket_id,
+                    2,
+                    EndAction::Pay
+                ),
+                Error::<Test>::NotAgreementOwner
+            );
+        }
     });
 }
 
