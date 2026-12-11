@@ -108,7 +108,6 @@ fn replica_provider(who: u64, stake: u64) {
 }
 
 mod agreement;
-mod auto_matching;
 mod bucket;
 mod challenge;
 mod checkpoint;

@@ -194,9 +194,7 @@ impl<T: Config> ProviderStats<T> {
     /// tallied at resolution, so pending challenges never count against a
     /// provider.
     ///
-    /// A provider with no resolved challenges scores 100, so
-    /// `query_challenge_candidates` with a `max_reputation` of 100 or less
-    /// does not return a newly registered provider.
+    /// A provider with no resolved challenges scores 100.
     pub fn reputation(&self) -> u8 {
         let defended = self.challenges_defended();
         let total = defended as u64 + self.challenges_failed as u64;

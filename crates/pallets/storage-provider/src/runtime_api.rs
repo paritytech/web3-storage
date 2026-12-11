@@ -84,52 +84,6 @@ pub struct ProviderStatsInfo {
     pub reputation: u8,
 }
 
-/// Storage requirements for provider matching.
-#[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
-#[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct StorageRequirements {
-    /// Bytes needed for storage.
-    pub bytes_needed: u64,
-    /// Minimum agreement duration in blocks.
-    pub min_duration: u32,
-    /// Maximum acceptable price per byte.
-    pub max_price_per_byte: u128,
-    /// If true, only match providers accepting primary agreements.
-    pub primary_only: bool,
-}
-
-/// Reason for partial match when provider doesn't fully meet requirements.
-#[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
-#[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub enum PartialMatchReason {
-    /// Provider's price exceeds max_price_per_byte.
-    PriceTooHigh,
-    /// Provider doesn't have enough available capacity.
-    InsufficientCapacity,
-    /// Provider's duration constraints don't match.
-    DurationMismatch,
-    /// Provider is not accepting agreements.
-    NotAccepting,
-    /// Requested bytes are below the provider's `min_agreement_bytes`.
-    BelowMinAgreementBytes,
-}
-
-/// Provider matching result.
-#[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
-#[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct MatchedProvider {
-    /// Provider account ID (encoded).
-    pub account: Vec<u8>,
-    /// Provider information.
-    pub info: ProviderInfoResponse,
-    /// Match score (0-100, 100 = perfect match).
-    pub match_score: u8,
-    /// Available capacity in bytes (None if unlimited).
-    pub available_capacity: Option<u64>,
-    /// If not a perfect match, why.
-    pub partial_reason: Option<PartialMatchReason>,
-}
-
 /// Bucket member information.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
@@ -188,34 +142,6 @@ pub struct AgreementResponse {
     pub started_at: u32,
 }
 
-/// Upper bound on the number of candidates `challenge_candidates` returns, so
-/// a caller-supplied `limit` cannot ask for an unbounded response.
-pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
-
-/// A provider worth challenging: it holds at least one storage agreement and
-/// its reputation is below the caller's threshold.
-#[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
-#[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct ChallengeCandidate {
-    /// One of the buckets this provider stores for — the challenge target.
-    pub bucket_id: BucketId,
-    /// SCALE-encoded provider account id.
-    pub provider: Vec<u8>,
-    /// Stake currently locked.
-    pub stake: u128,
-    /// Successfully defended challenges from authorized challengers
-    /// (member/agreement owner at creation). Counted at resolution.
-    pub challenges_received_authorized: u32,
-    /// Same, for general-public challengers.
-    pub challenges_received_public: u32,
-    /// Challenges lost, each of which slashed the provider.
-    pub challenges_failed: u32,
-    /// Reputation 0–100, from [`ProviderStats::reputation`].
-    ///
-    /// [`ProviderStats::reputation`]: crate::ProviderStats::reputation
-    pub reputation: u8,
-}
-
 /// Challenge information.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
@@ -243,7 +169,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(3)]
+    #[api_version(4)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -287,33 +213,6 @@ sp_api::decl_runtime_apis! {
 
         /// Get all challenges created by a specific challenger.
         fn challenger_challenges(challenger: AccountId) -> Vec<ChallengeResponse>;
-
-        /// Check if a provider has sufficient stake for additional bytes.
-        fn can_accept_bytes(provider: AccountId, additional_bytes: u64) -> bool;
-
-        /// Find providers matching the given storage requirements.
-        /// Returns up to `limit` providers, sorted by match score (best first).
-        fn find_matching_providers(requirements: StorageRequirements, limit: u32) -> Vec<MatchedProvider>;
-
-        /// Get providers with sufficient capacity for the given bytes (paginated).
-        fn providers_with_capacity(bytes_needed: u64, offset: u32, limit: u32) -> Vec<(AccountId, ProviderInfoResponse)>;
-
-        /// Returns providers worth challenging, worst reputation first.
-        ///
-        /// A provider qualifies if it holds at least one storage agreement and
-        /// its reputation is strictly below `max_reputation`. Each provider
-        /// appears once, paired with one of its buckets, so a caller challenges
-        /// it at most once per round.
-        ///
-        /// Reputation runs from 0 to 100 (see [`ProviderStats::reputation`]).
-        ///
-        /// [`ProviderStats::reputation`]: crate::ProviderStats::reputation
-        /// `max_reputation` saturates outside that range instead of erroring:
-        /// `0` matches nothing, and any value above 100 disables the filter.
-        ///
-        /// `limit` is clamped to [`MAX_CHALLENGE_CANDIDATES`]; it bounds the
-        /// response, not the underlying scan.
-        fn challenge_candidates(max_reputation: u8, limit: u32) -> Vec<ChallengeCandidate>;
 
         /// The anchor block every on-chain duration (timeouts, expiries,
         /// `valid_until`, nonce age) is measured against. Off-chain actors read

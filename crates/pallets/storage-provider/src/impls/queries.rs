@@ -269,10 +269,4 @@ impl<T: Config> Pallet<T> {
             .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
             .collect()
     }
-
-    /// Check if provider can accept additional bytes.
-    pub fn query_can_accept_bytes(provider: &T::AccountId, additional_bytes: u64) -> bool {
-        Providers::<T>::get(provider)
-            .is_some_and(|info| Self::ensure_can_commit_bytes(&info, additional_bytes).is_ok())
-    }
 }
