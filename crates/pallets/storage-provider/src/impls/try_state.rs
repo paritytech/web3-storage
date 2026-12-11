@@ -71,14 +71,9 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Per-bucket pending-challenge counters and reverse-index vectors are
-    /// deleted when they reach zero or empty. A leftover entry is state nobody paid for,
-    /// and a stale pending entry would block its bucket's deletion.
+    /// Reverse-index vectors are deleted when they become empty. A leftover
+    /// entry is state nobody paid for.
     fn check_no_empty_index_entries() -> Result<(), TryRuntimeError> {
-        ensure!(
-            PendingChallengesByBucket::<T>::iter_values().all(|count| count > 0),
-            "PendingChallengesByBucket entry with a zero count"
-        );
         ensure!(
             MemberBuckets::<T>::iter_values().all(|buckets| !buckets.is_empty()),
             "MemberBuckets entry with no buckets"

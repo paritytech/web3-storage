@@ -8,7 +8,7 @@
 //!   deregistration keeps `accepting_primary` and `accepting_extensions` as
 //!   they are, so it does not accept agreements it has not agreed to again.
 //! - The `PendingChallenges` map moves into `ProviderInfo.pending_challenges`
-//!   and the map is cleared. `PendingChallengesByBucket` is unchanged.
+//!   and the map is cleared.
 //! - Every open challenge gets a [`ChallengeKind`].
 //!
 //! Version 1 did not record which call created a challenge. It accepted the
