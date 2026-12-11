@@ -12,9 +12,9 @@ import {
   type NegotiateRequest,
   type SignedTerms,
 } from "@web3-storage/core";
-import { parseMultiaddrToUrl, resolveProviderEndpoint, toSs58, type ParachainApi } from "./address.js";
+import { parseMultiaddrToUrl, resolveProviderEndpoint, type ParachainApi } from "./address.js";
 import { getAgreementNonce } from "./pallets/storage-provider.js";
-import { ALL_PROVIDERS, NO_PRICE_CAP } from "./providers.js";
+import { ALL_PROVIDERS, findMatchingProviders, NO_PRICE_CAP } from "./providers.js";
 import { waitForPrimaryProvider, type WaitOpts } from "./waits.js";
 
 export type NegotiateProviderResult =
@@ -146,12 +146,11 @@ export interface ProviderChoice {
 
 /**
  * Pick an on-chain provider that would accept a primary agreement for
- * `maxBytes` over `duration` and exposes a resolvable HTTP endpoint. The
- * `find_matching_providers` runtime API decides eligibility: a provider
- * qualifies when it reports no partial-match reason. `urlOverride` (a dev/test
- * provider URL) wins over the registered multiaddr — the local dev provider
- * registers as the accepting provider, and all UIs/examples point at one URL.
- * Throws when none qualifies.
+ * `maxBytes` over `duration` and exposes a resolvable HTTP endpoint.
+ * `findMatchingProviders` decides eligibility: a provider qualifies when it
+ * fails no requirement. `urlOverride` (a dev/test provider URL) wins over the
+ * registered multiaddr - the local dev provider registers as the accepting
+ * provider, and all UIs/examples point at one URL. Throws when none qualifies.
  */
 export async function discoverAcceptingProvider(
   api: ParachainApi,
@@ -167,21 +166,16 @@ export async function discoverAcceptingProvider(
     urlOverride?: string;
   },
 ): Promise<{ address: string; url: string }> {
-  const matches = await api.apis.StorageProviderApi.find_matching_providers(
-    {
-      bytes_needed: maxBytes,
-      min_duration: duration,
-      max_price_per_byte: NO_PRICE_CAP,
-      primary_only: true,
-    },
+  const ranked = await findMatchingProviders(
+    api,
+    { bytesNeeded: maxBytes, minDuration: duration, maxPricePerByte: NO_PRICE_CAP, primaryOnly: true },
     ALL_PROVIDERS,
     readOpts,
   );
-  for (const match of matches) {
-    if (match.partial_reason !== undefined) continue;
-    const url =
-      urlOverride ?? parseMultiaddrToUrl(new TextDecoder().decode(match.info.multiaddr));
-    if (url) return { address: toSs58(match.account), url };
+  for (const provider of ranked) {
+    if (provider.ineligibleReasons.length > 0) break;
+    const url = urlOverride ?? parseMultiaddrToUrl(provider.multiaddr);
+    if (url) return { address: provider.account, url };
   }
   throw new Error(
     `no provider accepts a primary agreement of ${maxBytes} bytes for ${duration} blocks (register one, or pass an explicit provider)`,

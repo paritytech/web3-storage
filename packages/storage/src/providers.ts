@@ -2,11 +2,11 @@
 
 /**
  * Provider discovery and checkpoint reads for UIs: every registered provider,
- * providers scored against storage requirements, and a bucket's latest
+ * providers ranked against storage requirements, and a bucket's latest
  * checkpoint.
  */
 
-import { toSs58, type ParachainApi } from "./address.js";
+import { type ParachainApi } from "./address.js";
 
 export interface CheckpointInfo {
   mmrRoot: string;
@@ -34,14 +34,27 @@ export interface AvailableProvider {
   agreementsTotal: number;
 }
 
+/** A storage requirement a provider fails. */
+export type IneligibleReason =
+  | "NotAccepting"
+  | "InsufficientCapacity"
+  | "InsufficientStake"
+  | "BelowMinAgreementBytes"
+  | "PriceTooHigh"
+  | "DurationMismatch";
+
+export interface ProviderRequirements {
+  bytesNeeded: bigint;
+  minDuration: number;
+  maxPricePerByte: bigint;
+  primaryOnly: boolean;
+}
+
 /**
- * A provider scored against storage requirements via the
- * `find_matching_providers` runtime API. Carries a `matchScore` and
- * `partialReason` so the picker can rank "best fit" vs near-misses.
+ * A registered provider checked against storage requirements by
+ * `findMatchingProviders`.
  */
-export interface MatchingProviders extends AvailableProvider {
-  matchScore: number;
-  partialReason: string;
+export interface RankedProvider extends AvailableProvider {
   committedBytes: bigint;
   replicaSyncPrice?: bigint;
   acceptingExtensions: boolean;
@@ -54,28 +67,24 @@ export interface MatchingProviders extends AvailableProvider {
   challengesFailed: number;
   /** 0-100, computed on-chain by `ProviderStats::reputation`. */
   reputation: number;
+  /** Every requirement the provider fails; empty means eligible. */
+  ineligibleReasons: IneligibleReason[];
 }
 
 export interface QueryMatchingProvidersParams {
-  query: {
-    bytesNeeded: bigint;
-    minDuration: number;
-    maxPricePerByte: bigint;
-    primaryOnly: boolean;
-  };
+  query: ProviderRequirements;
   limit: number;
 }
 
 /**
- * Limit for the `providers` and `find_matching_providers` runtime APIs that
- * returns every registered provider. One page for everything: paging over the
+ * Limit for the `providers` runtime API that returns every registered provider. One page for everything: paging over the
  * hash-ordered `Providers` map skips or repeats a provider when a
  * registration or deregistration occurs between two pages, and there is no
  * block handle to pin the pages to.
  */
 export const ALL_PROVIDERS = 0xffff_ffff;
 
-/** Largest u128: a `find_matching_providers` price cap that excludes no provider. */
+/** Largest u128: a `maxPricePerByte` that excludes no provider. */
 export const NO_PRICE_CAP = (1n << 128n) - 1n;
 
 /** Most free capacity first; unlimited (`undefined`) sorts ahead of metered. */
@@ -111,64 +120,98 @@ export async function listProviders(api: ParachainApi): Promise<AvailableProvide
   return providers;
 }
 
+const U64_MAX = (1n << 64n) - 1n;
+const U128_MAX = (1n << 128n) - 1n;
+
+/** Every requirement in `req` that the provider fails, in a fixed order. */
+export function providerIneligibleReasons(
+  p: Omit<RankedProvider, "ineligibleReasons">,
+  req: ProviderRequirements,
+  minStakePerByte: bigint,
+): IneligibleReason[] {
+  const reasons: IneligibleReason[] = [];
+  const accepting = req.primaryOnly
+    ? p.acceptingPrimary
+    : p.acceptingPrimary || p.replicaSyncPrice !== undefined;
+  if (!accepting) reasons.push("NotAccepting");
+
+  const newCommitted = p.committedBytes + req.bytesNeeded;
+  const overflows = newCommitted > U64_MAX;
+  if (overflows || (p.maxCapacity > 0n && newCommitted > p.maxCapacity)) {
+    reasons.push("InsufficientCapacity");
+  }
+  const requiredStake = minStakePerByte * newCommitted;
+  if (overflows || requiredStake > U128_MAX || p.stake < requiredStake) {
+    reasons.push("InsufficientStake");
+  }
+
+  if (req.bytesNeeded < p.minAgreementBytes) reasons.push("BelowMinAgreementBytes");
+  if (p.pricePerByte > req.maxPricePerByte) reasons.push("PriceTooHigh");
+  if (req.minDuration < p.minDuration || req.minDuration > p.maxDuration) {
+    reasons.push("DurationMismatch");
+  }
+  return reasons;
+}
+
+/** Eligible providers first, then cheapest, then most free capacity. */
+export function rankProviders(
+  providers: Omit<RankedProvider, "ineligibleReasons">[],
+  req: ProviderRequirements,
+  minStakePerByte: bigint,
+): RankedProvider[] {
+  return providers
+    .map((p) => ({ ...p, ineligibleReasons: providerIneligibleReasons(p, req, minStakePerByte) }))
+    .sort((a, b) => {
+      const eligibility = Number(a.ineligibleReasons.length > 0) - Number(b.ineligibleReasons.length > 0);
+      if (eligibility !== 0) return eligibility;
+      if (a.pricePerByte !== b.pricePerByte) return a.pricePerByte < b.pricePerByte ? -1 : 1;
+      return byFreeCapacityDesc(a, b);
+    });
+}
+
 /**
- * Score registered providers against storage requirements with the
- * `find_matching_providers` runtime API, best match first.
+ * Every registered provider checked against `query` and ranked by
+ * `rankProviders`, first `limit` only.
  */
 export async function findMatchingProviders(
   api: ParachainApi,
-  query: QueryMatchingProvidersParams["query"],
-  limit: QueryMatchingProvidersParams["limit"],
-): Promise<MatchingProviders[]> {
-  const matches = await api.apis.StorageProviderApi.find_matching_providers(
-    {
-      bytes_needed: query.bytesNeeded,
-      min_duration: query.minDuration,
-      max_price_per_byte: query.maxPricePerByte,
-      primary_only: query.primaryOnly,
-    },
-    limit,
-  );
+  query: ProviderRequirements,
+  limit: number,
+  readOpts: { at: "best" | "finalized" } = { at: "finalized" },
+): Promise<RankedProvider[]> {
+  const [page, minStakePerByte] = await Promise.all([
+    api.apis.StorageProviderApi.providers(0, ALL_PROVIDERS, readOpts),
+    api.constants.StorageProvider.MinStakePerByte(),
+  ]);
 
-  return matches
-    .map((match) => {
-      const info = match.info;
-      const maxCapacity = BigInt(info.max_capacity ?? 0);
-      const committedBytes = BigInt(info.committed_bytes ?? 0);
-      // The chain already computed this; `null` is its "unlimited".
-      const availableCapacity =
-        info.available_capacity == null ? undefined : BigInt(info.available_capacity);
+  const providers = page.map(([account, info]) => ({
+    account,
+    multiaddr: new TextDecoder().decode(info.multiaddr),
+    stake: info.stake,
+    // The chain already computed this; `null` is its "unlimited".
+    availableCapacity:
+      info.available_capacity == null ? undefined : BigInt(info.available_capacity),
+    maxCapacity: BigInt(info.max_capacity),
+    committedBytes: BigInt(info.committed_bytes),
+    pricePerByte: info.price_per_byte,
+    minDuration: info.min_duration,
+    maxDuration: info.max_duration,
+    acceptingPrimary: info.accepting_primary,
+    minAgreementBytes: BigInt(info.min_agreement_bytes),
+    replicaSyncPrice: info.replica_sync_price ?? undefined,
+    acceptingExtensions: info.accepting_extensions,
+    registeredAt: info.stats.registered_at,
+    agreementsTotal: info.stats.agreements_total,
+    agreementsExtended: info.stats.agreements_extended,
+    agreementsNotExtended: info.stats.agreements_not_extended,
+    agreementsBurned: info.stats.agreements_burned,
+    challengesDefended:
+      info.stats.challenges_received_authorized + info.stats.challenges_received_public,
+    challengesFailed: info.stats.challenges_failed,
+    reputation: info.stats.reputation,
+  }));
 
-      return {
-        account: toSs58(match.account),
-        multiaddr: new TextDecoder().decode(info.multiaddr),
-        stake: BigInt(info.stake ?? 0),
-        availableCapacity,
-        maxCapacity,
-        committedBytes,
-        pricePerByte: BigInt(info.price_per_byte ?? 0),
-        minDuration: info.min_duration ?? 0,
-        maxDuration: info.max_duration ?? 0,
-        acceptingPrimary: info.accepting_primary ?? false,
-        minAgreementBytes: BigInt(info.min_agreement_bytes ?? 0),
-        replicaSyncPrice:
-          info.replica_sync_price != null ? BigInt(info.replica_sync_price) : undefined,
-        acceptingExtensions: info.accepting_extensions ?? false,
-        registeredAt: Number(info.stats.registered_at ?? 0),
-        agreementsTotal: info.stats.agreements_total ?? 0,
-        agreementsExtended: info.stats.agreements_extended ?? 0,
-        agreementsNotExtended: info.stats.agreements_not_extended ?? 0,
-        agreementsBurned: info.stats.agreements_burned ?? 0,
-        challengesDefended:
-          (info.stats.challenges_received_authorized ?? 0) +
-          (info.stats.challenges_received_public ?? 0),
-        challengesFailed: info.stats.challenges_failed ?? 0,
-        reputation: info.stats.reputation,
-        matchScore: match.match_score,
-        partialReason: match.partial_reason?.type ?? "",
-      };
-    })
-    .sort((a, b) => b.matchScore - a.matchScore);
+  return rankProviders(providers, query, minStakePerByte).slice(0, limit);
 }
 
 /** The bucket's latest checkpoint, or `null` before the first one. */
