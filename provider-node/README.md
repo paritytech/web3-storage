@@ -14,7 +14,7 @@ just health           # check provider is up
 
 ## Signing key
 
-The keypair derived from `--keyfile` signs commitments, checkpoint
+`--keyfile` is required. The keypair derived from it signs commitments, checkpoint
 co-signatures, negotiated terms, and replica sync attestations.
 `--key-scheme` picks its scheme (`sr25519` default, `ed25519`, `ecdsa`,
 `eth`), which must match the `public_key` registered on-chain — while they
