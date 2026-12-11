@@ -61,6 +61,8 @@ export interface Agreement {
   endBlock: number
   isPrimary: boolean
   status: 'active' | 'expired' | 'terminated'
+  /** Payment on hold for the agreement; a claim pays it to the provider. */
+  paymentLocked: bigint
 }
 
 export interface Checkpoint {
@@ -479,6 +481,21 @@ export async function deregisterProvider(
 }
 
 /**
+ * Claim the payment of an expired agreement that its owner did not settle,
+ * then reload: the claim removes the agreement and changes the provider's
+ * revenue and committed bytes.
+ */
+export async function claimExpiredAgreement(
+  agreement: Agreement,
+  signer: import('polkadot-api/pjs-signer').InjectedPolkadotAccount,
+  onProgress?: (status: import('@/lib/chain-client').TxStatus) => void,
+): Promise<void> {
+  const { submitClaimExpiredAgreement } = await import('@/lib/chain-client')
+  await submitClaimExpiredAgreement(agreement.bucketId, signer, onProgress)
+  await loadProviderData(agreement.provider, { silent: true })
+}
+
+/**
  * Resolve an expired challenge against this provider: slashes the stake and
  * clears the pending counter that blocks deregistration.
  */
@@ -589,6 +606,7 @@ function convertAgreement(chain: OnChainAgreement): Agreement {
     endBlock: chain.endBlock,
     isPrimary: chain.isPrimary,
     status: chain.status,
+    paymentLocked: chain.paymentLocked,
   }
 }
 

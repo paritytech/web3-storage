@@ -64,9 +64,17 @@ export async function refreshAnchorBlock(parachainBlock: number): Promise<void> 
   anchorBlock$.next(anchor)
 }
 
+/**
+ * The `StorageProvider.SettlementTimeout` constant: how many anchor blocks
+ * after expiry the owner alone may settle an agreement. `undefined` until it
+ * is read, and then nothing shows as claimable.
+ */
+export const settlementTimeout$ = new BehaviorSubject<number | undefined>(undefined)
+
 export function disconnectFromChain(): void {
   disconnectChain()
   anchorBlock$.next(undefined)
+  settlementTimeout$.next(undefined)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -78,6 +86,7 @@ export async function getChainProperties(): Promise<{
   tokenSymbol: string
   anchorBlockTimeMs: number
   minProviderStake: bigint
+  settlementTimeout: number | undefined
   ss58Prefix: number
   specName: string
   specVersion: number
@@ -89,6 +98,8 @@ export async function getChainProperties(): Promise<{
   let tokenSymbol = 'UNIT'
   let anchorBlockTimeMs = 6000
   let minProviderStake = 1_000_000_000_000_000n
+  // No default: a guessed window would offer claims that the chain rejects.
+  let settlementTimeout: number | undefined
   let ss58Prefix = getSs58Prefix()
   let specName = ''
   let specVersion = 0
@@ -127,6 +138,10 @@ export async function getChainProperties(): Promise<{
       minProviderStake = await api.constants.StorageProvider.MinProviderStake()
     } catch { /* use default */ }
 
+    try {
+      settlementTimeout = await api.constants.StorageProvider.SettlementTimeout()
+    } catch { /* stays undefined */ }
+
     // Anchor-clock tick — deliberately NOT Aura.SlotDuration: every duration
     // this UI formats (agreement duration, checkpoint interval/grace, provider
     // min/max duration) is anchor-denominated (relay blocks), which the
@@ -141,7 +156,7 @@ export async function getChainProperties(): Promise<{
     } catch { /* use default */ }
   }
 
-  return { tokenDecimals, tokenSymbol, anchorBlockTimeMs, minProviderStake, ss58Prefix, specName, specVersion, genesisHash }
+  return { tokenDecimals, tokenSymbol, anchorBlockTimeMs, minProviderStake, settlementTimeout, ss58Prefix, specName, specVersion, genesisHash }
 }
 
 export async function getGenesisHash(): Promise<string> {
@@ -587,6 +602,24 @@ export async function submitDeregisterProvider(
   onProgress?.({ type: 'signing', message: 'Signing de-registration...' })
   const tx = a.tx.StorageProvider.deregister_provider()
   await submit(tx, signer, 'Deregister provider', onProgress)
+}
+
+// ── Agreement settlement ────────────────────────────────────────────────────
+
+/**
+ * Build and submit a `claim_expired_agreement` extrinsic. Provider only, after
+ * the owner's settlement window: pays the provider the agreement's locked
+ * payment and releases its committed bytes.
+ */
+export async function submitClaimExpiredAgreement(
+  bucketId: number,
+  signer: InjectedPolkadotAccount,
+  onProgress?: TxProgressCallback,
+): Promise<void> {
+  const a = requireApi()
+  onProgress?.({ type: 'signing', message: 'Signing claim...' })
+  const tx = a.tx.StorageProvider.claim_expired_agreement({ bucket_id: BigInt(bucketId) })
+  await submit(tx, signer, 'Claim expired agreement', onProgress)
 }
 
 // ── Challenge resolution ────────────────────────────────────────────────────

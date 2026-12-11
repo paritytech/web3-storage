@@ -632,6 +632,28 @@ export async function setMinProviders(
   );
 }
 
+/**
+ * Whether `claim_expired_agreement` accepts an agreement at `anchorBlock`:
+ * the agreement has expired and the owner's settlement window, which lasts
+ * `settlementTimeout` blocks from `expiresAt`, has passed. All three values
+ * are on the pallet's anchor clock; `settlementTimeout` is the
+ * `StorageProvider.SettlementTimeout` constant.
+ */
+export function isAgreementClaimable(
+  expiresAt: number,
+  anchorBlock: number,
+  settlementTimeout: number,
+): boolean {
+  return anchorBlock > expiresAt + settlementTimeout;
+}
+
+/**
+ * Collect the payment of an expired agreement that its owner did not settle.
+ * Only the agreement's provider may call it, only once
+ * {@link isAgreementClaimable} holds, and not while a challenge against the
+ * provider is open for the bucket. It pays the provider in full, removes the
+ * agreement and releases its bytes from the provider's `committed_bytes`.
+ */
 export async function claimExpiredAgreement(
   api: ParachainApi,
   caller: ChainSigner,

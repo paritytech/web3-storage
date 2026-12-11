@@ -15,6 +15,7 @@ import {
   connectToChain,
   disconnectFromChain,
   refreshAnchorBlock,
+  settlementTimeout$,
   subscribeToBlocks,
   getChainProperties,
 } from '@/lib/chain-client'
@@ -51,6 +52,8 @@ export const [useBlockNumber] = bind(blockNumber$, 0)
  * expiry/progress, challenge deadlines, checkpoint windows.
  */
 export const [useAnchorBlock] = bind(anchorBlock$.pipe(map((n) => n ?? 0)), 0)
+/** `undefined` until the chain's `SettlementTimeout` constant is read. */
+export const [useSettlementTimeout] = bind(settlementTimeout$, undefined)
 export const [useChainInfo] = bind(chainInfo$, null)
 export const [useEndpoint] = bind(endpoint$, initialNetwork.config.parachainWs)
 export const [useConnectionError] = bind(connectionError$, undefined)
@@ -94,6 +97,8 @@ export async function connect(wsEndpoint?: string): Promise<void> {
 
     // Store minProviderStake for the Registration page
     ;(globalThis as any).__minProviderStake = chainProps.minProviderStake
+
+    settlementTimeout$.next(chainProps.settlementTimeout)
 
     chainInfo$.next({
       name: chainProps.specName,
