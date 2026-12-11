@@ -3,6 +3,7 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
+    agreement_claims_job,
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -189,13 +190,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.rpc.public_multiaddr.as_deref(),
             )
             .await;
-        // `--claim-interval 0` disables the claim passes.
-        let claim_interval = cli.agreement_claims.claim_interval;
-        if claim_interval > 0 {
-            tokio::spawn(claim_expired_agreements(
-                chain_client.clone(),
-                Duration::from_secs(claim_interval),
-            ));
+        if let Some(interval) = cli.agreement_claims.interval() {
+            agreement_claims_job::start(chain_client.clone(), interval);
         }
     }
 
@@ -236,29 +232,6 @@ async fn chain_state_fatal_error(
             Err(e) => e.into(),
         },
         None => std::future::pending().await,
-    }
-}
-
-/// Delay before the next claim pass after a failed pass, when
-/// `--claim-interval` is longer.
-const CLAIM_RETRY_INTERVAL: Duration = Duration::from_secs(600);
-
-/// Claim this provider's agreements past the settlement window: one pass at
-/// start, then one pass every `interval`.
-async fn claim_expired_agreements(chain_client: SubxtChainClient, interval: Duration) {
-    loop {
-        let delay = match chain_client.claim_expired_agreements().await {
-            Ok(()) => interval,
-            Err(e) => {
-                let delay = interval.min(CLAIM_RETRY_INTERVAL);
-                tracing::warn!(
-                    "claiming expired agreements failed, next attempt in {}s: {e}",
-                    delay.as_secs()
-                );
-                delay
-            }
-        };
-        tokio::time::sleep(delay).await;
     }
 }
 

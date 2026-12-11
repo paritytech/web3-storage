@@ -15,10 +15,10 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, claim_batch, claimable_buckets, detected_challenge,
-    detected_from_response, failed_claims, provider_endpoint, replica_agreements_for_local_buckets,
-    subxt_account, subxt_keypair, to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature,
-    AgreementFromRuntimeApi, SignerSetupError,
+    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
+    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, AgreementFromRuntimeApi,
+    SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
@@ -43,29 +43,16 @@ use subxt::extrinsics::ExtrinsicEvents;
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Maximum number of claims in one batch.
-///
-/// A rough estimate from the benchmarked weights, not a measurement: one
-/// `claim_expired_agreement` costs about 1 ms of ref time and 6 KB of proof
-/// size, and a block accepts about 1.5 s and 7.5 MiB of normal transactions,
-/// so about 1,200 claims fit in one transaction. 16 claims use about 1% of a
-/// block. A larger backlog takes more batches.
-const MAX_CLAIMS_PER_BATCH: usize = 16;
-
-/// Upper bound on the read of the claimable agreements. The read is a
-/// runtime API call that iterates every agreement on the chain.
-const CLAIM_READ_TIMEOUT: Duration = Duration::from_secs(120);
-
 /// The chain at one block, read through the node's connection.
-type BlockClient = subxt::client::ClientAtBlock<
+pub(crate) type BlockClient = subxt::client::ClientAtBlock<
     subxt::PolkadotConfig,
     subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
 >;
 
 /// The finalized block of a transaction and the events of the transaction.
-struct Inclusion {
+pub(crate) struct Inclusion {
     block_hash: H256,
-    events: ExtrinsicEvents<subxt::PolkadotConfig>,
+    pub(crate) events: ExtrinsicEvents<subxt::PolkadotConfig>,
 }
 
 /// Outcome of one submit-and-watch pass (see
@@ -144,7 +131,7 @@ impl SubxtChainClient {
     /// The block handle every chain read starts from: the live connection,
     /// resolved to the current block. Both steps report the same failure, so
     /// the mapping lives here rather than at each call site.
-    async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
+    pub(crate) async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
         self.api()
             .map_err(|e| ChainClientError::query("chain connection", e))?
             .at_current_block()
@@ -201,7 +188,7 @@ impl SubxtChainClient {
     ///
     /// Returns the [`Inclusion`], or `None` when success was inferred
     /// from a duplicate rejection rather than observed directly.
-    async fn submit_and_finalize<C: subxt::tx::Payload>(
+    pub(crate) async fn submit_and_finalize<C: subxt::tx::Payload>(
         &self,
         tx: &C,
         what: &'static str,
@@ -297,75 +284,6 @@ impl SubxtChainClient {
             ),
             Err(e) => Attempt::Rejected(ChainClientError::tx_rejected(what, e)),
         }
-    }
-
-    /// Claim every agreement of this provider past the settlement window, in
-    /// `force_batch` calls of at most [`MAX_CLAIMS_PER_BATCH`] claims.
-    ///
-    /// Stops at the first batch that is not submitted; the next pass lists
-    /// the agreements again. A claim that the chain rejects inside a batch,
-    /// for example for an open challenge, is logged with its dispatch error.
-    /// Each batch takes the submission lock on its own, so a challenge
-    /// response or a sync confirmation waits for at most one batch.
-    pub async fn claim_expired_agreements(&self) -> Result<(), ChainClientError> {
-        let (at, claims) = tokio::time::timeout(CLAIM_READ_TIMEOUT, async {
-            let at = self.at_current_block().await?;
-            let claims = self.buckets_to_claim(&at).await?;
-            Ok::<_, ChainClientError>((at, claims))
-        })
-        .await
-        .map_err(|_| ChainClientError::query("claimable agreements", "timed out"))??;
-        for batch in claims.chunks(MAX_CLAIMS_PER_BATCH) {
-            self.submit_claims(&at, batch).await?;
-        }
-        Ok(())
-    }
-
-    /// The buckets with an agreement of this provider past the settlement
-    /// window.
-    async fn buckets_to_claim(&self, at: &BlockClient) -> Result<Vec<BucketId>, ChainClientError> {
-        let account = subxt::utils::AccountId32(self.signer.public_key().0);
-        let (agreements, now) = tokio::try_join!(
-            provider_agreements(at, account),
-            fetch_current_anchor_block(at)
-        )?;
-        let settlement_timeout = at
-            .constants()
-            .entry(
-                storage_subxt::api::constants()
-                    .storage_provider()
-                    .settlement_timeout()
-                    .unvalidated(),
-            )
-            .map_err(|e| ChainClientError::decode("SettlementTimeout", e))?;
-        Ok(claimable_buckets(agreements, now, settlement_timeout))
-    }
-
-    /// Submit one `force_batch` of claims and log each claim that the chain
-    /// rejects.
-    async fn submit_claims(
-        &self,
-        at: &BlockClient,
-        batch: &[BucketId],
-    ) -> Result<(), ChainClientError> {
-        const WHAT: &str = "claim_expired_agreement batch";
-
-        let tx = claim_batch(at, batch).map_err(|e| ChainClientError::tx_submit(WHAT, e))?;
-        let inclusion = self.submit_and_finalize(&tx, WHAT).await?;
-        // `force_batch` succeeds even when items fail, so this lists attempts.
-        tracing::info!(?batch, "attempted expired agreement claims");
-        let Some(inclusion) = inclusion else {
-            return Ok(());
-        };
-        match failed_claims(batch, inclusion.events.iter(), &at.metadata()) {
-            Ok(failures) => {
-                for (bucket_id, error) in failures {
-                    tracing::warn!(bucket_id, "expired agreement claim failed: {error}");
-                }
-            }
-            Err(e) => tracing::warn!(?batch, "{e}"),
-        }
-        Ok(())
     }
 
     /// Ensure the provider's on-chain multiaddr matches the address it
@@ -642,7 +560,7 @@ impl ReplicaSyncChainClient for SubxtChainClient {
 
 /// The agreements of `provider`, through the `provider_agreements` runtime
 /// API.
-async fn provider_agreements<C>(
+pub(crate) async fn provider_agreements<C>(
     at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
     provider: subxt::utils::AccountId32,
 ) -> Result<Vec<AgreementFromRuntimeApi>, ChainClientError>
