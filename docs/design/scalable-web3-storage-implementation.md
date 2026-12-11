@@ -4550,8 +4550,7 @@ garbage; for a sync only the provider or a snapshotted member can take the tag
   or slashed primary keeps its slot until expiry. `MaxPrimarySlots` may
   make that rare enough to ignore. If it is added, it should be
   exceptional: burn, not pay, and only when the bucket is at capacity. Not
-  in the design today; the pallet still has `RemovalReason::AdminTerminated`
-  and an early-termination path in `end_agreement`, to be removed.
+  in the design today.
 - **Discovering owner uploads to a replica.** A client cannot tell whether a
   replica accepts uploads from the agreement owner ("Adding a replica
   provider", step 3) before it tries. Options: a feature list in `GET /info`,
