@@ -340,6 +340,7 @@ pub struct AuthParams {
         long,
         value_name = "SECONDS",
         default_value_t = 300,
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
         env = "AUTH_MAX_SKEW"
     )]
     pub auth_max_skew: u64,
@@ -369,11 +370,12 @@ pub struct AuthParams {
 pub struct ChallengeResponderParams {
     /// Seconds between periodic `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
-    /// stream; this scan only catches events lost to edge cases. 0 disables it.
+    /// stream; this scan only catches events lost to edge cases.
     #[arg(
         long,
         value_name = "SECONDS",
         default_value_t = 300,
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
         env = "CHALLENGE_POLL_INTERVAL"
     )]
     pub challenge_poll_interval: u64,
@@ -413,8 +415,7 @@ pub struct ChallengeResponderParams {
     pub challenge_proof_timeout: u64,
 
     /// Seconds before a scan retries a challenge whose read, proof gathering
-    /// or submission failed or timed out. Applies even when
-    /// `--challenge-poll-interval` is 0.
+    /// or submission failed or timed out.
     #[arg(
         long,
         value_name = "SECONDS",
@@ -434,11 +435,12 @@ pub struct ReplicaSyncParams {
 
     /// Seconds between periodic replica duty reconciliation passes.
     /// Duties are normally discovered event-driven from the finalized-block
-    /// stream; this pass only catches events lost to edge cases. 0 disables it.
+    /// stream; this pass only catches events lost to edge cases.
     #[arg(
         long,
         value_name = "SECONDS",
         default_value_t = 600,
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
         env = "REPLICA_POLL_INTERVAL"
     )]
     pub replica_poll_interval: u64,
@@ -585,6 +587,39 @@ mod tests {
         let cli = parse(["--chain-connect-timeout", "900"]).unwrap();
         assert_eq!(cli.rpc.chain_connect_timeout, 900);
         assert!(parse(["--chain-connect-timeout", "0"]).is_err());
+    }
+
+    /// The periodic challenge scan and replica pass find what a missed event
+    /// left out, and an unanswered challenge slashes the provider. No value
+    /// may turn them off or delay them by more than a day.
+    #[test]
+    fn poll_intervals_parse_and_reject_zero_and_more_than_a_day() {
+        let flags = ["--challenge-poll-interval", "--replica-poll-interval"];
+        let cli = parse(flags.iter().flat_map(|flag| [*flag, "7"])).unwrap();
+        assert_eq!(cli.challenge_responder.challenge_poll_interval, 7);
+        assert_eq!(cli.replica_sync.replica_poll_interval, 7);
+        for flag in flags {
+            assert!(parse([flag, "1"]).is_ok(), "{flag} 1 must parse");
+            assert!(parse([flag, "86400"]).is_ok(), "{flag} one day must parse");
+            assert!(parse([flag, "0"]).is_err(), "{flag} 0 must be rejected");
+            assert!(
+                parse([flag, "86401"]).is_err(),
+                "{flag} above one day must be rejected"
+            );
+        }
+    }
+
+    /// The node rejects a request whose timestamp is too far from its clock,
+    /// so that a captured signed header expires. A skew of 0 rejects a
+    /// request whose timestamp differs from the clock by one second, and a
+    /// very large skew accepts every timestamp.
+    #[test]
+    fn auth_max_skew_parses_and_rejects_zero_and_more_than_a_day() {
+        let cli = parse(["--auth-max-skew", "86400"]).unwrap();
+        assert_eq!(cli.auth.auth_max_skew, 86_400);
+        assert!(parse(["--auth-max-skew", "1"]).is_ok());
+        assert!(parse(["--auth-max-skew", "0"]).is_err());
+        assert!(parse(["--auth-max-skew", "86401"]).is_err());
     }
 
     #[test]
