@@ -4,7 +4,7 @@
 //!
 //! It runs the built `storage-cli` binary the way an operator does: generate
 //! a keyfile, fund the new account, register, update the settings, and
-//! announce deregistration. Every step is checked twice: the command's exit
+//! deregister. Every step is checked twice: the command's exit
 //! code and output, and the provider record the chain stores afterwards.
 //!
 //! The test needs a chain at `E2E_CHAIN_WS` (default `ws://127.0.0.1:2222`,

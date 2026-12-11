@@ -296,8 +296,7 @@ impl DiscoveryClient {
     /// provider charging above it is still returned, with its score reduced
     /// and [`PartialMatchReason::PriceTooHigh`] set. Callers that need a
     /// budget guarantee must check `info.price_per_byte` themselves. The same
-    /// is true of capacity and duration. Providers that have announced
-    /// deregistration are excluded outright.
+    /// is true of capacity and duration.
     ///
     /// # Parameters
     /// - `requirements`: Storage requirements to match against
