@@ -24,6 +24,15 @@ pub fn alice_account() -> AccountId32 {
     AccountId32::from_str(ALICE_SS58).unwrap()
 }
 
+/// A signer for `//Alice` with no registration in its chain state, so it
+/// rejects every signing request.
+pub fn alice_signer() -> Arc<provider_types::ProviderSigner> {
+    let keypair =
+        provider_types::ProviderKeypair::from_seed("//Alice", provider_types::KeyScheme::Sr25519)
+            .expect("invalid //Alice seed");
+    Arc::new(provider_types::ProviderSigner::new(keypair, Arc::default()))
+}
+
 /// Challenge proof source over `storage`, as the node wires it.
 pub fn proof_source(storage: &Arc<dyn StorageBackend>) -> Arc<dyn ChallengeProofSource> {
     Arc::new(StorageProofSource::new(storage.clone()))

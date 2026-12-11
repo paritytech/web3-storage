@@ -47,29 +47,19 @@ impl SyncRootsSigner for AliceSigner {
     }
 }
 
-/// The coordinator under test, registered as [`ALICE_SS58`] and without a
-/// signer: it syncs data but refuses to submit confirmations.
+/// The coordinator under test, registered as [`ALICE_SS58`] and signing as
+/// `//Alice`.
 fn coordinator(
     config: ReplicaSyncCoordinatorConfig,
     storage: Arc<dyn StorageBackend>,
     chain_client: impl ReplicaSyncChainClient + 'static,
-) -> ReplicaSyncCoordinator {
-    coordinator_with_signer(config, storage, chain_client, None)
-}
-
-/// The same coordinator with an explicit signer, for the confirm path.
-fn coordinator_with_signer(
-    config: ReplicaSyncCoordinatorConfig,
-    storage: Arc<dyn StorageBackend>,
-    chain_client: impl ReplicaSyncChainClient + 'static,
-    signer: Option<Arc<dyn SyncRootsSigner>>,
 ) -> ReplicaSyncCoordinator {
     ReplicaSyncCoordinator::new(
         config,
         storage,
         ALICE_SS58.to_string(),
         Box::new(chain_client),
-        signer,
+        AliceSigner::new(),
     )
 }
 
@@ -220,7 +210,6 @@ impl ReplicaSyncChainClient for MockReplicaSyncChainClient {
 fn test_config_default() {
     let config = ReplicaSyncCoordinatorConfig::default();
     assert_eq!(config.poll_interval, Duration::from_secs(600));
-    assert_eq!(config.max_concurrent_syncs, 3);
     assert!(config.auto_confirm);
 }
 
@@ -256,8 +245,7 @@ async fn confirm_on_chain_attests_roots_with_signing_key() {
     let mock = Arc::new(MockReplicaSyncChainClient::new());
     let (storage, _dir) = temp_rocksdb();
     let config = ReplicaSyncCoordinatorConfig::default();
-    let coordinator =
-        coordinator_with_signer(config, storage, mock.clone(), Some(AliceSigner::new()));
+    let coordinator = coordinator(config, storage, mock.clone());
 
     let result = coordinator.confirm_on_chain(&duty).await;
     assert!(matches!(result, SyncResult::Success { bucket_id: 42, .. }));
@@ -300,8 +288,7 @@ async fn confirm_on_chain_surfaces_submission_errors() {
     ));
     let (storage, _dir) = temp_rocksdb();
     let config = ReplicaSyncCoordinatorConfig::default();
-    let coordinator =
-        coordinator_with_signer(config, storage, mock.clone(), Some(AliceSigner::new()));
+    let coordinator = coordinator(config, storage, mock.clone());
 
     let result = coordinator.confirm_on_chain(&duty).await;
     match result {
@@ -316,8 +303,22 @@ async fn confirm_on_chain_surfaces_submission_errors() {
     }
 }
 
+/// A signer of a provider whose registration is not published.
+struct UnregisteredSigner;
+
+impl SyncRootsSigner for UnregisteredSigner {
+    fn sign_sync_roots(
+        &self,
+        _roots: &SyncRoots,
+    ) -> Result<sp_runtime::MultiSignature, provider_types::SigningRefused> {
+        Err(provider_types::SigningRefused::Unregistered)
+    }
+}
+
+/// The pallet rejects a confirmation without a valid attestation and the
+/// provider pays the fee, so the coordinator must not submit one.
 #[tokio::test]
-async fn confirm_on_chain_refuses_without_signing_key() {
+async fn confirm_on_chain_submits_nothing_when_the_signer_rejects() {
     let duty = SyncDuty {
         bucket_id: 7,
         target_mmr_root: H256::repeat_byte(0xCD),
@@ -330,23 +331,25 @@ async fn confirm_on_chain_refuses_without_signing_key() {
     };
 
     let mock = Arc::new(MockReplicaSyncChainClient::new());
-    // Provider-id mode: no signer attached.
     let (storage, _dir) = temp_rocksdb();
-    let config = ReplicaSyncCoordinatorConfig::default();
-    let coordinator = coordinator(config, storage, mock.clone());
+    let coordinator = ReplicaSyncCoordinator::new(
+        ReplicaSyncCoordinatorConfig::default(),
+        storage,
+        ALICE_SS58.to_string(),
+        Box::new(mock.clone()),
+        Arc::new(UnregisteredSigner),
+    );
 
-    let result = coordinator.confirm_on_chain(&duty).await;
-    match result {
+    match coordinator.confirm_on_chain(&duty).await {
         SyncResult::SubmissionFailed { bucket_id, error } => {
             assert_eq!(bucket_id, 7);
             assert!(
-                error.contains("no signing key"),
+                error.contains("cannot attest sync roots"),
                 "unexpected error: {error}"
             );
         }
         other => panic!("expected SubmissionFailed, got {other:?}"),
     }
-    // Nothing must reach the chain without an attestation.
     assert!(mock.confirmations.lock().unwrap().is_empty());
 }
 
@@ -396,8 +399,7 @@ async fn test_already_synced() {
 
     let mock = MockReplicaSyncChainClient::new();
     let config = ReplicaSyncCoordinatorConfig::default();
-    let coordinator =
-        ReplicaSyncCoordinator::new(config, storage, "test".to_string(), Box::new(mock), None);
+    let coordinator = coordinator(config, storage, mock);
 
     let result = coordinator.sync_and_confirm(&duty).await;
     assert!(matches!(result, SyncResult::AlreadySynced { .. }));
@@ -827,7 +829,6 @@ async fn test_status_command() {
     let status = handle.status().await.unwrap();
     assert!(status.running);
     assert!(!status.paused);
-    assert_eq!(status.active_syncs, 0);
 
     handle.stop().await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;

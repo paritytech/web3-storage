@@ -324,25 +324,6 @@ async fn negotiate_422_replica_requires_bucket() {
 }
 
 #[tokio::test]
-async fn negotiate_503_when_no_signing_key() {
-    // No keypair configured → the handler refuses before doing any work.
-    let (deps, dir) = test_deps();
-    let server = TestServer::serve(
-        Arc::new(ProviderState::with_provider_id(
-            deps,
-            "0xtest_provider".to_string(),
-        )),
-        dir,
-    )
-    .await;
-
-    let resp = server.negotiate(&primary_request()).await;
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "signing_unavailable");
-}
-
-#[tokio::test]
 async fn negotiate_503_when_provider_info_unavailable() {
     // Keypair present and chain state ready, but no on-chain registration info
     // loaded (the reconciler never published it): the node cannot validate terms

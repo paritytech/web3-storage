@@ -21,16 +21,14 @@ use tokio::sync::broadcast::error::TryRecvError;
 /// follow reconnects instead of pinning their own socket.
 pub struct ChainMembershipResolver {
     chain_rx: ChainWatch,
-    /// `provider_id` parsed to an account, for resolving this node's own
-    /// agreement on a bucket (replicas serve reads to everyone, and the
-    /// agreement's quota bounds uploads). A provider id that is not an SS58
-    /// account (the chainless dev placeholder) makes every bucket resolve as
-    /// having no agreement.
-    provider_account: Option<AccountId32>,
+    /// This node's account, for resolving its own agreement on a bucket
+    /// (replicas serve reads to everyone, and the agreement's quota bounds
+    /// uploads).
+    provider_account: AccountId32,
 }
 
 impl ChainMembershipResolver {
-    pub fn new(chain_rx: ChainWatch, provider_account: Option<AccountId32>) -> Self {
+    pub fn new(chain_rx: ChainWatch, provider_account: AccountId32) -> Self {
         Self {
             chain_rx,
             provider_account,
@@ -91,37 +89,34 @@ impl MembershipResolver for ChainMembershipResolver {
         // here, so a lapsed-but-unpruned agreement keeps serving until the
         // entry is invalidated or falls out of the TTL, the same freshness
         // bound the member set lives under.
-        let local_agreement = match &self.provider_account {
-            Some(own) => {
-                let agreement_address = storage_subxt::api::storage()
-                    .storage_provider()
-                    .storage_agreements()
-                    .unvalidated();
-                let result = at
-                    .storage()
-                    .try_fetch(
-                        agreement_address,
-                        (bucket_id, crate::runtime_conversions::subxt_account(own)),
-                    )
-                    .await
-                    .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
-                match result {
-                    Some(agreement_value) => {
-                        let agreement =
-                            agreement_value
-                                .decode()
-                                .map_err(|e| MembershipError::Decode {
-                                    bucket_id,
-                                    reason: e.to_string(),
-                                })?;
-                        Some(LocalBucketAgreement {
-                            role: agreement_role(&agreement.role),
-                            max_bytes: agreement.max_bytes,
-                            expires_at: agreement.expires_at,
-                        })
-                    }
-                    None => None,
-                }
+        let agreement_address = storage_subxt::api::storage()
+            .storage_provider()
+            .storage_agreements()
+            .unvalidated();
+        let result = at
+            .storage()
+            .try_fetch(
+                agreement_address,
+                (
+                    bucket_id,
+                    crate::runtime_conversions::subxt_account(&self.provider_account),
+                ),
+            )
+            .await
+            .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
+        let local_agreement = match result {
+            Some(agreement_value) => {
+                let agreement = agreement_value
+                    .decode()
+                    .map_err(|e| MembershipError::Decode {
+                        bucket_id,
+                        reason: e.to_string(),
+                    })?;
+                Some(LocalBucketAgreement {
+                    role: agreement_role(&agreement.role),
+                    max_bytes: agreement.max_bytes,
+                    expires_at: agreement.expires_at,
+                })
             }
             None => None,
         };
@@ -255,7 +250,7 @@ mod tests {
         // Before the chain-state coordinator publishes a connection, auth
         // lookups must surface a retryable error rather than panic or hang.
         let (_tx, rx) = tokio::sync::watch::channel(None);
-        let resolver = ChainMembershipResolver::new(rx, None);
+        let resolver = ChainMembershipResolver::new(rx, AccountId32::new([1; 32]));
         let err = resolver
             .fetch_access(1)
             .await

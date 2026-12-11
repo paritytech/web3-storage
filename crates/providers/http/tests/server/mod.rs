@@ -32,7 +32,7 @@ pub struct TestServer {
 }
 
 impl TestServer {
-    /// `state` picks the identity: seeded (signing) or provider-id only.
+    /// `state` picks the seed and the signing scheme.
     pub async fn start(state: impl FnOnce(ProviderDeps) -> ProviderState) -> Self {
         let (dir, deps) = Self::deps();
         let state = state(deps);

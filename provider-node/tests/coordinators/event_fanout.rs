@@ -4,7 +4,9 @@
 //! reacting to [`BlockEvent`]s fanned out by the chain-state coordinator,
 //! including the bootstrap scan on `Resubscribed` and lag recovery.
 
-use super::{alice_account, proof_source, test_storage_with_data, wait_for, ALICE_SS58};
+use super::{
+    alice_account, alice_signer, proof_source, test_storage_with_data, wait_for, ALICE_SS58,
+};
 use provider_events::BlockEvent;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_storage::temp_rocksdb;
@@ -299,7 +301,7 @@ async fn replica_agreement_event_triggers_duty_pass() {
         storage.clone(),
         ALICE_SS58.to_string(),
         Box::new(Arc::clone(&mock)),
-        None,
+        alice_signer(),
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
@@ -365,7 +367,7 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
         storage.clone(),
         ALICE_SS58.to_string(),
         Box::new(Arc::clone(&mock)),
-        None,
+        alice_signer(),
     );
 
     let results: Arc<Mutex<Vec<storage_provider_node::SyncResult>>> =

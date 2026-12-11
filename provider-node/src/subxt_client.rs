@@ -556,8 +556,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         provider_account: &str,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
-        // Accepts both SS58 and 0x-prefixed hex, the two forms `--provider-id`
-        // is given in.
         let account = sp_core::crypto::AccountId32::from_str(provider_account)
             .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
 

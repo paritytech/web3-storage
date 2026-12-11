@@ -11,9 +11,6 @@ use sp_runtime::MultiSignature;
 /// emitting one that is dead on arrival.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SigningRefused {
-    /// No signing key is configured. Set `--keyfile`.
-    #[error("no signing key configured")]
-    NoKey,
     /// No registration is published on chain yet, so the pallet has no key
     /// to verify against. Clears once the registration lands.
     #[error("provider registration not published")]

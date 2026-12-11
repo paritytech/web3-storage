@@ -10,7 +10,7 @@
  * that, end to end:
  *
  *   11.1 `/info` exposes a readiness object and reports the running provider
- *        as signing-configured and registered.
+ *        as registered.
  *   11.2 A change to the provider's on-chain settings is picked up *without*
  *        restarting the node — a quote reflects the new listed price after a
  *        reconcile tick.
@@ -101,11 +101,6 @@ async function main() {
       assert.ok(res.ok, `/info returned ${res.status}`);
       const info = await res.json();
       assert.ok(info.readiness, "/info must expose a readiness object");
-      assert.strictEqual(
-        info.readiness.signing_configured,
-        true,
-        "node has a --keyfile, so signing must be configured",
-      );
       assert.strictEqual(
         info.readiness.provider_info_loaded,
         true,
