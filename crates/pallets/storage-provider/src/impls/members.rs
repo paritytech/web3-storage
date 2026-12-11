@@ -103,6 +103,9 @@ impl<T: Config> Pallet<T> {
     ///
     /// The `caller` must be an Admin of the bucket. Adding a member holds a
     /// storage deposit on `caller`.
+    // DRIFT-044: the design rejects the demotion or removal of an admin that owns a primary
+    // agreement on the bucket (`OwnsPrimaryAgreement`); `transfer_agreement_ownership` of a
+    // primary requires an admin (`NewOwnerNotAdmin`). Proposal: change the code.
     pub fn set_member_internal(
         caller: &T::AccountId,
         bucket_id: BucketId,

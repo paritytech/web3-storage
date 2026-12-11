@@ -293,6 +293,10 @@ sp_api::decl_runtime_apis! {
 
         /// Find providers matching the given storage requirements.
         /// Returns up to `limit` providers, sorted by match score (best first).
+        // DRIFT-045: the design has no provider search in the runtime API and adds
+        // `bucket_members`, `member_buckets`, `provider_buckets` and a paged
+        // `provider_agreements`. Proposal: remove the four search methods and their types; add the
+        // paged methods.
         fn find_matching_providers(requirements: StorageRequirements, limit: u32) -> Vec<MatchedProvider>;
 
         /// Get providers with sufficient capacity for the given bytes (paginated).

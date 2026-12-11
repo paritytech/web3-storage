@@ -119,6 +119,9 @@ struct ErrorResponse {
     details: Option<serde_json::Value>,
 }
 
+// DRIFT-051: the design puts error fields at the top level of the body and returns `401
+// TimestampExpired` for a stale timestamp ("Off-Chain: Provider Node API"). Proposal: change the
+// code.
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         use provider_storage::Error as StorageError;

@@ -180,6 +180,8 @@ async fn health(State(state): State<Arc<ProviderState>>) -> Json<HealthResponse>
     })
 }
 
+// DRIFT-051: the design's `GET /info` returns only `status`, `version` and `leaf_versions`
+// ("Other Endpoints"). Proposal: change the code.
 async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
     let provider_registration_info = state.chain_state.provider_info.read().clone();
 
@@ -280,6 +282,10 @@ async fn check_exists(
 // Commit and Read
 // ─────────────────────────────────────────────────────────────────────────────
 
+// DRIFT-048: in the design the client names the `base` state, the `agreement_id` and the
+// `leaf_version`, computes the commitment itself and verifies the returned `provider_signatures`;
+// the provider rejects a `leaf_version` that `GET /info` does not list, returns only signatures
+// and checks the canonical tree at `PUT /node` ("Commit"). Proposal: change the code.
 async fn commit(
     State(state): State<Arc<ProviderState>>,
     headers: axum::http::HeaderMap,

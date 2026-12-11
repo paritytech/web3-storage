@@ -173,6 +173,10 @@ impl Commitment {
     /// The start never moves back. With the same start, the end must move
     /// forward. A deletion moves the start forward and keeps the end, so with
     /// a later start the end must not move back.
+    // DRIFT-033: the design accepts an identical commitment, an append with a verified
+    // `MmrConsistencyProof`, or a deletion by an admin that starts exactly at the snapshot's end;
+    // it rejects overflow and a wrong empty root (`checkpoint` in the implementation doc).
+    // Proposal: change the code.
     pub fn moves_forward_from(&self, current: &Commitment) -> bool {
         if self.start_seq == current.start_seq {
             self.range_end() > current.range_end()
@@ -218,6 +222,9 @@ pub struct ChunkLocation {
 #[derive(
     Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
 )]
+// DRIFT-030: the design signs `CommitmentPayload { version, genesis_hash, bucket_id, agreement_id,
+// commitment }` and `ReplicaSyncPayload { version, genesis_hash, bucket_id, agreement_id, roots
+// }`; each agreement has a per-bucket `AgreementId`. Proposal: change the code (#656, open).
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CommitmentPayload {
     /// Protocol version for future compatibility
@@ -278,6 +285,9 @@ pub(crate) const PEAK_PREFIX: u8 = 0x02;
 ///
 /// Leaves and internal nodes use different prefixes, so the bytes of an
 /// internal node never hash to the same value as a leaf.
+// DRIFT-047: the design has one prefix per hash kind (`0x00`..`0x05`), `mmr_root = blake2_256(0x05
+// ++ start_seq ++ leaf_count ++ bag_peaks)` and bounded proof lists ("Hash Prefixes", "MMR
+// Proof"). Proposal: change the code.
 pub fn hash_leaf(data: &[u8]) -> H256 {
     let mut preimage = Vec::with_capacity(1 + data.len());
     preimage.push(LEAF_PREFIX);
