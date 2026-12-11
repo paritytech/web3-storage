@@ -29,6 +29,18 @@ Signatures leave the node as SCALE-encoded `MultiSignature` in `0x` hex, so
 the scheme tag travels with them (`0x01<64-byte sr25519>`,
 `0x02<65-byte ecdsa>`).
 
+## Expired agreements
+
+The node does not settle agreements. After an agreement expires, its owner
+can settle it for `SettlementTimeout`. After that window only the provider
+can, with `claim_expired_agreement`. Until the claim, the payment stays on
+hold with the owner, the agreement's bytes stay in the provider's
+`committed_bytes`, and the provider cannot deregister.
+
+The provider dashboard lists these agreements on the Agreements page and
+submits the claim. The Rust client (`ProviderClient::claim_expired_agreement`)
+and the TypeScript client (`claimExpiredAgreement`) submit the same call.
+
 ## Storage backend
 
 `--storage-backend` picks the storage engine (default `rocksdb`). Chunks and

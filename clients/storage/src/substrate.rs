@@ -397,6 +397,13 @@ pub mod extrinsics {
         )
     }
 
+    /// Create a claim_expired_agreement extrinsic payload (provider-side call).
+    pub fn claim_expired_agreement(bucket_id: u64) -> impl Payload {
+        api::tx()
+            .storage_provider()
+            .claim_expired_agreement(bucket_id)
+    }
+
     /// Create a set_extensions_blocked extrinsic payload (provider-side call).
     pub fn set_extensions_blocked(bucket_id: u64, blocked: bool) -> impl Payload {
         api::tx()

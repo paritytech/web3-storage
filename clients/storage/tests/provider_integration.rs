@@ -488,3 +488,33 @@ async fn test_add_stake_increases_stake() {
         "stake should increase by exactly {increment} (before={stake_before}, after={stake_after})"
     );
 }
+
+/// `claim_expired_agreement` reaches the pallet as the provider's own call:
+/// for a bucket where Alice has no agreement, the pallet rejects it with
+/// `AgreementNotFound`. A successful claim needs an agreement past
+/// `SettlementTimeout`, which is too long for a test.
+#[tokio::test]
+async fn test_claim_expired_agreement_without_agreement_is_rejected() {
+    let _guard = chain_guard().await;
+
+    if chain_setup().await.is_none() {
+        eprintln!(
+            "Chain not reachable — skipping test_claim_expired_agreement_without_agreement_is_rejected"
+        );
+        return;
+    }
+
+    let provider = alice_provider()
+        .await
+        .expect("chain was already reachable in chain_setup");
+
+    let error = provider
+        .claim_expired_agreement(u64::MAX)
+        .await
+        .expect_err("a claim without an agreement should be rejected");
+
+    assert!(
+        error.to_string().contains("AgreementNotFound"),
+        "unexpected error: {error}"
+    );
+}

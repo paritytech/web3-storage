@@ -276,6 +276,7 @@ match client.upload(1, data, Default::default()).await {
 - ✅ Accept storage agreements
 - ✅ Respond to challenges with proofs
 - ✅ Confirm replica syncs for payment
+- ✅ Claim expired agreements the owner did not settle
 - ✅ Monitor earnings and reputation
 
 ### AdminClient

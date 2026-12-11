@@ -319,6 +319,28 @@ impl ProviderClient {
             .collect())
     }
 
+    /// Collect the payment of an expired agreement that its owner did not
+    /// settle.
+    ///
+    /// The chain accepts the claim only after the owner's settlement window:
+    /// once the anchor block is past the agreement's `expires_at` plus the
+    /// `SettlementTimeout` constant. It rejects the claim while a challenge
+    /// against this provider is open for the bucket. A claim pays this
+    /// provider in full, removes the agreement and releases its bytes from
+    /// the provider's committed bytes.
+    pub async fn claim_expired_agreement(&self, bucket_id: BucketId) -> ClientResult<()> {
+        let chain = self.base.chain()?;
+
+        tracing::info!("Claiming expired agreement for bucket {}", bucket_id);
+
+        let tx = extrinsics::claim_expired_agreement(bucket_id);
+
+        chain.submit(&tx).await?;
+
+        tracing::info!("Expired agreement for bucket {} claimed", bucket_id);
+        Ok(())
+    }
+
     /// Confirm replica sync to receive payment.
     ///
     /// For replica providers, this confirms you've synced data and
