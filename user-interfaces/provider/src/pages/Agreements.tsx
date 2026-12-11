@@ -50,10 +50,12 @@ function AgreementsContent() {
   const activeAgreements = agreements.filter(isActive)
   const expiredAgreements = agreements.filter((a) => !isActive(a))
   // The chain rejects a claim while the bucket has a challenge in storage.
-  const hasOpenChallenge = (a: Agreement) =>
+  const claimBlockedBy = (a: Agreement) =>
     challenges.some(
       (c) => c.bucketId === a.bucketId && (c.status === 'pending' || c.status === 'expired')
     )
+      ? 'The bucket has an open challenge'
+      : undefined
   const isClaimable = (a: Agreement) =>
     settlementTimeout !== undefined &&
     isAgreementClaimable(a.endBlock, anchorBlock, settlementTimeout)
@@ -279,14 +281,8 @@ function AgreementsContent() {
                           <Button
                             size="sm"
                             onClick={() => handleClaim(agreement)}
-                            disabled={
-                              inFlight !== null || !selectedAccount || hasOpenChallenge(agreement)
-                            }
-                            title={
-                              hasOpenChallenge(agreement)
-                                ? 'The bucket has an open challenge'
-                                : undefined
-                            }
+                            disabled={inFlight !== null || !selectedAccount || !!claimBlockedBy(agreement)}
+                            title={claimBlockedBy(agreement)}
                           >
                             {inFlight?.bucketId === agreement.bucketId ? (
                               <>

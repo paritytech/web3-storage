@@ -140,7 +140,9 @@ export async function getChainProperties(): Promise<{
 
     try {
       settlementTimeout = await api.constants.StorageProvider.SettlementTimeout()
-    } catch { /* stays undefined */ }
+    } catch (err) {
+      console.warn('Reading SettlementTimeout failed; no agreement shows as claimable:', err)
+    }
 
     // Anchor-clock tick — deliberately NOT Aura.SlotDuration: every duration
     // this UI formats (agreement duration, checkpoint interval/grace, provider
