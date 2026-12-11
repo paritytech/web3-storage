@@ -7,26 +7,15 @@
 
 use crate::challenge_responder::DetectedChallenge;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
-use provider_types::ChainClientError;
 use sp_core::H256;
 use std::collections::HashSet;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
-use storage_subxt::api::runtime_types::pallet_storage_provider::pallet::Call as StorageProviderCall;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use storage_subxt::api::runtime_types::sp_runtime::MultiSignature as RuntimeMultiSignature;
-use storage_subxt::api::runtime_types::storage_paseo_runtime::RuntimeCall;
 use storage_subxt::api::runtime_types::storage_primitives::{
     mmr::{MmrLeaf as RuntimeMmrLeaf, MmrProof as RuntimeMmrProof},
     ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
 };
-use storage_subxt::api::utility::calls::ForceBatch;
-use storage_subxt::api::utility::events::{ItemCompleted, ItemFailed};
-use subxt::client::{ClientAtBlock, OfflineClientAtBlockT};
-use subxt::error::{DispatchError, EventsError, ExtrinsicError};
-use subxt::events::Event;
-use subxt::metadata::ArcMetadata;
-use subxt::transactions::StaticPayload;
-use subxt::PolkadotConfig;
 
 /// Convert an account from the `sp_runtime` representation the node uses into
 /// the `subxt` one the generated bindings expect. Same 32 bytes either way.
@@ -227,7 +216,7 @@ pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Option<String> {
 }
 
 /// One agreement as returned by the `provider_agreements` runtime API.
-pub(crate) type AgreementFromRuntimeApi =
+type AgreementFromRuntimeApi =
     storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse;
 
 /// Narrow a `provider_agreements` entry to the replica-sync view of it, or
@@ -302,92 +291,16 @@ pub(crate) fn claimable_buckets(
         .collect()
 }
 
-/// One `force_batch` that claims the agreement of each bucket in `buckets`.
-///
-/// Validates each `claim_expired_agreement` against the metadata of `at`,
-/// and not the `force_batch`: the hash that validates `force_batch` covers
-/// every call of the runtime, so it changes with calls the node never
-/// submits. The batch encodes by name against the chain's metadata.
-pub(crate) fn claim_batch<C>(
-    at: &ClientAtBlock<PolkadotConfig, C>,
-    buckets: &[BucketId],
-) -> Result<StaticPayload<ForceBatch>, ExtrinsicError>
-where
-    C: OfflineClientAtBlockT<PolkadotConfig>,
-{
-    let transactions = at.transactions();
-    let calls = buckets
-        .iter()
-        .map(|&bucket_id| {
-            transactions.validate(
-                &storage_subxt::api::tx()
-                    .storage_provider()
-                    .claim_expired_agreement(bucket_id),
-            )?;
-            Ok(RuntimeCall::StorageProvider(
-                StorageProviderCall::claim_expired_agreement { bucket_id },
-            ))
-        })
-        .collect::<Result<_, ExtrinsicError>>()?;
-    Ok(storage_subxt::api::tx()
-        .utility()
-        .force_batch(calls)
-        .unvalidated())
-}
-
-/// The buckets of `batch` whose claim the chain rejected, each with its
-/// dispatch error. `events` are the events of the batch transaction:
-/// `force_batch` emits one `ItemCompleted` or `ItemFailed` per call, in call
-/// order.
-pub(crate) fn failed_claims<'events>(
-    batch: &[BucketId],
-    events: impl Iterator<Item = Result<Event<'events, PolkadotConfig>, EventsError>>,
-    metadata: &ArcMetadata,
-) -> Result<Vec<(BucketId, String)>, ChainClientError> {
-    let mut buckets = batch.iter().copied();
-    let mut failures = Vec::new();
-    for event in events {
-        let event = event.map_err(|e| ChainClientError::decode("claim batch events", e))?;
-        if event.is::<ItemCompleted>() {
-            buckets.next();
-        } else if event.is::<ItemFailed>() {
-            if let Some(bucket_id) = buckets.next() {
-                let error = DispatchError::decode_from(event.field_bytes(), metadata.clone())
-                    .map_or_else(|error| error.to_string(), |error| error.to_string());
-                failures.push((bucket_id, error));
-            }
-        }
-    }
-    Ok(failures)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use codec::Decode;
-    use std::sync::Arc;
-    use storage_subxt::api::runtime_types::frame_system::{EventRecord, Phase};
-    use storage_subxt::api::runtime_types::pallet_utility::pallet::{
-        Call as UtilityCall, Event as UtilityEvent,
-    };
-    use storage_subxt::api::runtime_types::sp_runtime::{
-        DispatchError as RuntimeDispatchError, ModuleError,
-    };
-    use storage_subxt::api::runtime_types::storage_paseo_runtime::RuntimeEvent;
     use storage_subxt::api::runtime_types::{
         pallet_storage_provider::types::ChallengeKind,
         storage_primitives::{
             ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
         },
     };
-    use subxt::client::{OfflineClient, OfflineClientAtBlock};
-    use subxt::config::substrate::SpecVersionForRange;
-    use subxt::ext::frame_metadata::{
-        v16::RuntimeMetadataV16, RuntimeMetadata, RuntimeMetadataPrefixed,
-    };
-    use subxt::ext::scale_decode::DecodeAsType;
-    use subxt::ext::scale_encode::EncodeAsType;
 
     /// The chain client and `ProviderState` parse the seed with different
     /// libraries; the node stops if their accounts differ.
@@ -544,168 +457,6 @@ mod tests {
 
         assert!(claimable(expires_at + 50).is_empty());
         assert_eq!(claimable(expires_at + 51), vec![42]);
-    }
-
-    /// The metadata that the bindings come from.
-    const METADATA: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../crates/storage-subxt/metadata/storage_paseo_runtime.scale"
-    ));
-
-    /// A chain whose metadata is [`METADATA`] after `edit`.
-    fn chain_with_metadata(
-        edit: impl FnOnce(&mut RuntimeMetadataV16),
-    ) -> OfflineClientAtBlock<PolkadotConfig> {
-        let mut prefixed =
-            RuntimeMetadataPrefixed::decode(&mut &METADATA[..]).expect("invalid metadata");
-        let RuntimeMetadata::V16(metadata) = &mut prefixed.1 else {
-            panic!("metadata is not V16");
-        };
-        edit(metadata);
-        let metadata = subxt::Metadata::try_from(prefixed).expect("edited metadata is invalid");
-        let config = PolkadotConfig::builder()
-            .use_historic_types(false)
-            .set_metadata_for_spec_versions([(0, Arc::new(metadata))])
-            .set_spec_version_for_block_ranges([SpecVersionForRange {
-                block_range: 0..1,
-                spec_version: 0,
-                transaction_version: 0,
-            }])
-            .build();
-        OfflineClient::new_with_config(config)
-            .at_block(0u64)
-            .expect("no client at block 0")
-    }
-
-    fn call_in_metadata<'a>(
-        metadata: &'a mut RuntimeMetadataV16,
-        pallet: &str,
-        call: &str,
-    ) -> &'a mut scale_info::Variant<scale_info::form::PortableForm> {
-        let calls_type = metadata
-            .pallets
-            .iter()
-            .find(|candidate| candidate.name == pallet)
-            .and_then(|pallet| pallet.calls.as_ref())
-            .expect("no calls in the pallet")
-            .ty
-            .id;
-        let calls = metadata
-            .types
-            .types
-            .iter_mut()
-            .find(|candidate| candidate.id == calls_type)
-            .expect("no type for the calls");
-        let scale_info::TypeDef::Variant(calls) = &mut calls.ty.type_def else {
-            panic!("the calls type is not an enum");
-        };
-        calls
-            .variants
-            .iter_mut()
-            .find(|candidate| candidate.name == call)
-            .expect("no such call")
-    }
-
-    /// A node continues to run after a runtime upgrade. An upgrade that
-    /// changes a call the node never submits must not stop the claims.
-    #[test]
-    fn claim_batch_is_valid_after_an_unrelated_call_changes() {
-        let at = chain_with_metadata(|metadata| {
-            call_in_metadata(metadata, "System", "remark")
-                .name
-                .push_str("_v2")
-        });
-
-        let batch = claim_batch(&at, &[7, 9]).expect("claim call is not valid");
-        let transactions = at.transactions();
-        transactions.validate(&batch).expect("batch is not valid");
-        let call_data = transactions
-            .call_data(&batch)
-            .expect("batch does not encode");
-
-        let claim = |bucket_id| {
-            RuntimeCall::StorageProvider(StorageProviderCall::claim_expired_agreement { bucket_id })
-        };
-        assert_eq!(
-            RuntimeCall::decode_as_type(
-                &mut &call_data[..],
-                at.metadata_ref().outer_enums().call_enum_ty(),
-                at.metadata_ref().types(),
-            )
-            .expect("call data is not a runtime call"),
-            RuntimeCall::Utility(UtilityCall::force_batch {
-                calls: vec![claim(7), claim(9)]
-            })
-        );
-    }
-
-    /// The batch as a whole is not validated, so the validation of the claim
-    /// call is the only check that the chain's `claim_expired_agreement`
-    /// matches the bindings.
-    #[test]
-    fn claim_batch_rejects_a_changed_claim_call() {
-        let at = chain_with_metadata(|metadata| {
-            call_in_metadata(metadata, "StorageProvider", "claim_expired_agreement").fields[0]
-                .name = Some("bucket".into());
-        });
-
-        assert!(matches!(
-            claim_batch(&at, &[7]),
-            Err(ExtrinsicError::IncompatibleCodegen)
-        ));
-    }
-
-    /// A claim that the chain rejects inside a `force_batch` does not fail
-    /// the batch. The operator needs the bucket and the error to act on it.
-    #[test]
-    fn failed_claims_lists_each_rejected_claim_with_its_error() {
-        let at = chain_with_metadata(|_| {});
-        let metadata = at.metadata();
-        let storage_provider = metadata
-            .pallet_by_name("StorageProvider")
-            .expect("no StorageProvider pallet");
-        let agreement_not_expired = storage_provider
-            .error_variants()
-            .expect("no errors in the pallet")
-            .iter()
-            .find(|error| error.name == "AgreementNotExpired")
-            .expect("no such error")
-            .index;
-        let record = |event| EventRecord {
-            phase: Phase::ApplyExtrinsic(1),
-            event: RuntimeEvent::Utility(event),
-            topics: Vec::<subxt::utils::H256>::new(),
-        };
-        let records = vec![
-            record(UtilityEvent::ItemCompleted),
-            record(UtilityEvent::ItemFailed {
-                error: RuntimeDispatchError::Module(ModuleError {
-                    index: storage_provider.error_index(),
-                    error: [agreement_not_expired, 0, 0, 0],
-                }),
-            }),
-            record(UtilityEvent::ItemCompleted),
-            record(UtilityEvent::BatchCompletedWithErrors),
-        ];
-        let records_type = metadata
-            .pallet_by_name("System")
-            .and_then(|system| system.storage())
-            .and_then(|storage| storage.entry_by_name("Events"))
-            .expect("no System::Events storage")
-            .value_ty();
-        let events = at.events().from_bytes(
-            records
-                .encode_as_type(records_type, metadata.types())
-                .expect("records do not encode"),
-        );
-
-        let failures =
-            failed_claims(&[7, 9, 11], events.iter(), &metadata).expect("events do not decode");
-
-        assert_eq!(failures.len(), 1, "{failures:?}");
-        let (bucket_id, error) = &failures[0];
-        assert_eq!(*bucket_id, 9);
-        assert!(error.contains("AgreementNotExpired"), "{error}");
     }
 
     #[test]
