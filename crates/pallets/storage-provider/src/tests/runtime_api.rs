@@ -3,7 +3,7 @@
 use super::*;
 use codec::Encode;
 use sp_core::H256;
-use storage_primitives::{ChunkLocation, Commitment};
+use storage_primitives::{ChunkLocation, Commitment, ReplicaTerms};
 
 #[test]
 fn query_provider_info_returns_data() {
@@ -327,6 +327,46 @@ fn query_bucket_providers_returns_list() {
 
         let providers = StorageProvider::query_bucket_providers(bucket_id);
         assert_eq!(providers, vec![2]);
+    });
+}
+
+#[test]
+fn query_bucket_providers_includes_replicas() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        register_provider_with_settings(
+            3,
+            200,
+            ProviderSettings {
+                accepting_primary: true,
+                replica_sync_price: Some(10),
+                ..Default::default()
+            },
+        );
+        let bucket_id = setup_agreement(2, 1, 50, 200);
+        setup_replica_agreement(
+            3,
+            1,
+            bucket_id,
+            50,
+            100,
+            ReplicaTerms {
+                sync_balance: 100,
+                min_sync_interval: 10,
+                sync_price: 10,
+            },
+        );
+
+        let mut providers = StorageProvider::query_bucket_providers(bucket_id);
+        providers.sort();
+        assert_eq!(providers, vec![2, 3]);
+    });
+}
+
+#[test]
+fn query_bucket_providers_empty_for_unknown_bucket() {
+    new_test_ext().execute_with(|| {
+        assert!(StorageProvider::query_bucket_providers(99).is_empty());
     });
 }
 

@@ -262,7 +262,7 @@ sp_api::decl_runtime_apis! {
         /// Get all bucket IDs (paginated).
         fn bucket_ids(offset: u32, limit: u32) -> Vec<BucketId>;
 
-        /// Get providers for a specific bucket.
+        /// Get all providers of a bucket.
         fn bucket_providers(bucket_id: BucketId) -> Vec<AccountId>;
 
         /// Get agreement information.
