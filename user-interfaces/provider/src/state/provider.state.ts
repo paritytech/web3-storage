@@ -492,6 +492,9 @@ export async function claimExpiredAgreement(
 ): Promise<void> {
   const { submitClaimExpiredAgreement } = await import('@/lib/chain-client')
   await submitClaimExpiredAgreement(agreement.bucketId, signer, onProgress)
+  // The chain removed the agreement. Remove it here too, so the row does not
+  // remain when the reload below fails.
+  agreements$.next(agreements$.getValue().filter((a) => a.id !== agreement.id))
   await loadProviderData(agreement.provider, { silent: true })
 }
 

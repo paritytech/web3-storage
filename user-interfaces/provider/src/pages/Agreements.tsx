@@ -18,6 +18,7 @@ import {
   claimExpiredAgreement,
   useAgreements,
   useAgreementRequests,
+  useChallenges,
   type Agreement,
 } from '@/state/provider.state'
 import { useAnchorBlock, useSettlementTimeout } from '@/state/chain.state'
@@ -38,12 +39,21 @@ export function Agreements() {
 function AgreementsContent() {
   const agreements = useAgreements()
   const agreementRequests = useAgreementRequests()
-  const activeAgreements = agreements.filter((a) => a.status === 'active')
-  const expiredAgreements = agreements.filter((a) => a.status !== 'active')
-
+  const challenges = useChallenges()
   const selectedAccount = useSelectedAccount()
   const anchorBlock = useAnchorBlock()
   const settlementTimeout = useSettlementTimeout()
+  // `status` is computed when the agreements load. Compare with the current
+  // anchor block too, so an agreement that expires later moves to the
+  // historical table without a reload.
+  const isActive = (a: Agreement) => a.status === 'active' && anchorBlock <= a.endBlock
+  const activeAgreements = agreements.filter(isActive)
+  const expiredAgreements = agreements.filter((a) => !isActive(a))
+  // The chain rejects a claim while the bucket has a challenge in storage.
+  const hasOpenChallenge = (a: Agreement) =>
+    challenges.some(
+      (c) => c.bucketId === a.bucketId && (c.status === 'pending' || c.status === 'expired')
+    )
   const isClaimable = (a: Agreement) =>
     settlementTimeout !== undefined &&
     isAgreementClaimable(a.endBlock, anchorBlock, settlementTimeout)
@@ -241,7 +251,7 @@ function AgreementsContent() {
               </TableHeader>
               <TableBody>
                 {expiredAgreements.map((agreement) => (
-                  <TableRow key={agreement.id} data-testid={`historical-row-${agreement.bucketId}`}>
+                  <TableRow key={agreement.id}>
                     <TableCell className="font-mono">#{agreement.bucketId}</TableCell>
                     <TableCell>
                       <span className="font-mono">{formatAddress(agreement.user)}</span>
@@ -258,9 +268,9 @@ function AgreementsContent() {
                     </TableCell>
                     <TableCell>
                       <Badge
-                        variant={agreement.status === 'expired' ? 'secondary' : 'destructive'}
+                        variant={agreement.status === 'terminated' ? 'destructive' : 'secondary'}
                       >
-                        {agreement.status === 'expired' ? 'Expired' : 'Terminated'}
+                        {agreement.status === 'terminated' ? 'Terminated' : 'Expired'}
                       </Badge>
                     </TableCell>
                     <TableCell>
@@ -268,9 +278,15 @@ function AgreementsContent() {
                         <div className="space-y-1">
                           <Button
                             size="sm"
-                            data-testid="agreement-claim-button"
                             onClick={() => handleClaim(agreement)}
-                            disabled={inFlight !== null}
+                            disabled={
+                              inFlight !== null || !selectedAccount || hasOpenChallenge(agreement)
+                            }
+                            title={
+                              hasOpenChallenge(agreement)
+                                ? 'The bucket has an open challenge'
+                                : undefined
+                            }
                           >
                             {inFlight?.bucketId === agreement.bucketId ? (
                               <>
