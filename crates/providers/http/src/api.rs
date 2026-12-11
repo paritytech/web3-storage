@@ -78,8 +78,7 @@ async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode>
         .await)
 }
 
-/// Every route except `/negotiate`. [`create_router`] reads the request body
-/// of each one through [`read_body`]. Add new routes to this list.
+/// Every route except `/negotiate`.
 fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
     Router::new()
         // Health and info
@@ -111,9 +110,7 @@ fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
 /// `cors_allowed_origins` lists the browser origins allowed via CORS. `None`
 /// or an empty list keeps the permissive policy.
 ///
-/// Serve the router with [`crate::server::serve`]: the `/negotiate` rate
-/// limit reads the peer address and the trusted proxies that `serve` adds to
-/// each request.
+/// `/negotiate` works only when [`crate::server::serve`] serves the router.
 pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
     let negotiate_limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
