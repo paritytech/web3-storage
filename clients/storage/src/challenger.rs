@@ -15,7 +15,8 @@ use crate::Signer;
 use sp_runtime::AccountId32;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
 use storage_subxt::api;
-use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeCandidate;
+use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse;
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use storage_subxt::api::storage_provider::events::ChallengeCreated;
 use subxt::extrinsics::ExtrinsicEvents;
 use subxt::PolkadotConfig;
@@ -31,12 +32,6 @@ pub struct ChallengerClient {
 /// 0..=100. Not importable: this crate depends on the generated bindings
 /// rather than on the pallet.
 const REPUTATION_SCALE_MAX: u8 = 100;
-
-/// Ceiling the chain applies to `challenge_candidates`, mirroring
-/// `pallet_storage_provider::runtime_api::MAX_CHALLENGE_CANDIDATES`. Not
-/// importable: this crate depends on the generated bindings rather than on the
-/// pallet, so the two must be kept in step by hand.
-const MAX_CHALLENGE_CANDIDATES: u32 = 256;
 
 impl ChallengerClient {
     /// Create a new challenger client. `signer` submits every extrinsic and
@@ -337,8 +332,6 @@ impl ChallengerClient {
 
         let at = chain.at_current_block().await?;
 
-        // Reputation comes from the chain rather than a client-side formula,
-        // so it cannot drift from how challenge_candidates ranks providers.
         let provider_info = at
             .runtime_apis()
             .call(
@@ -404,12 +397,16 @@ impl ChallengerClient {
         })
     }
 
-    /// Automated challenge strategy: find and challenge providers with low reputation.
+    /// Automated challenge strategy: find and challenge the providers of
+    /// `bucket_id` with low reputation.
     ///
-    /// Iterates all active agreements, scores each provider by on-chain stats,
-    /// and submits challenges against the worst performers up to `max_challenges_per_round`.
+    /// Orders the bucket's providers by on-chain reputation, worst first, and
+    /// submits challenges against the worst performers up to
+    /// `max_challenges_per_round`: `challenge_checkpoint` for a primary,
+    /// `challenge_replica` for a replica.
     pub async fn auto_challenge_strategy(
         &self,
+        bucket_id: BucketId,
         min_reputation_threshold: u8,
         max_challenges_per_round: usize,
     ) -> ClientResult<Vec<ChallengeId>> {
@@ -420,30 +417,49 @@ impl ChallengerClient {
         );
 
         let chain = self.base.chain()?;
+        chain.signer()?;
 
-        // The chain scores every agreement-holding provider and returns the
-        // sub-threshold ones worst-first, so there is nothing left to rank here.
-        let scored = self
-            .challenge_candidates(min_reputation_threshold, max_challenges_per_round as u32)
+        let candidates = self
+            .challenge_candidates(
+                bucket_id,
+                min_reputation_threshold,
+                max_challenges_per_round,
+            )
             .await?;
 
         let mut challenge_ids = Vec::new();
 
-        for (bucket_id, provider_account, _rep) in scored.iter() {
+        for ChallengeCandidate { provider, call, .. } in &candidates {
             // A missing signer fails the call, not each candidate.
-            chain.signer()?;
 
             // Challenge leaf 0, chunk 0 as a basic liveness check
-            let tx = extrinsics::challenge_checkpoint(
-                *bucket_id,
-                provider_account.clone(),
-                ChunkLocation {
-                    leaf_index: 0,
-                    chunk_index: 0,
-                },
-            );
+            let target = ChunkLocation {
+                leaf_index: 0,
+                chunk_index: 0,
+            };
 
-            match chain.submit(&tx).await {
+            let submitted = match call {
+                ChallengeCall::Checkpoint => {
+                    chain
+                        .submit(&extrinsics::challenge_checkpoint(
+                            bucket_id,
+                            provider.clone(),
+                            target,
+                        ))
+                        .await
+                }
+                ChallengeCall::Replica => {
+                    chain
+                        .submit(&extrinsics::challenge_replica(
+                            bucket_id,
+                            provider.clone(),
+                            target,
+                        ))
+                        .await
+                }
+            };
+
+            match submitted {
                 Ok(events) => match Self::extract_challenge_id(&events) {
                     Ok(id) => {
                         tracing::info!(
@@ -463,39 +479,20 @@ impl ChallengerClient {
         Ok(challenge_ids)
     }
 
-    /// Whether a challenge has left `Challenges`: answered by the provider,
-    /// or resolved after its deadline with `resolve_expired_challenge`.
-    /// Settlement refunds the challenger's deposit; there is no reward.
-    pub async fn is_challenge_settled(&self, challenge_id: ChallengeId) -> ClientResult<bool> {
-        let chain = self.base.chain()?;
-        let at = chain.at_current_block().await?;
-        let entry = at
-            .storage()
-            .try_fetch(
-                api::storage().storage_provider().challenges(),
-                (challenge_id.deadline, challenge_id.index),
-            )
-            .await
-            .map_err(|e| ClientError::Chain(format!("Failed to fetch challenges: {e}")))?;
-        Ok(entry.is_none())
-    }
-
     // ═════════════════════════════════════════════════════════════════════════
     // Analytics
     // ═════════════════════════════════════════════════════════════════════════
 
-    /// Providers worth challenging: those holding a storage agreement whose
-    /// reputation is below `max_reputation`, worst first.
-    ///
-    /// The chain does the agreement scan, the provider join, the scoring and
-    /// the ranking, so this is one call rather than two full-map scans.
+    /// Providers of `bucket_id` whose reputation is below
+    /// `max_reputation`, worst first. Returns at most `limit` candidates.
     ///
     /// `max_reputation` must be within the 0..=100 reputation scale.
     async fn challenge_candidates(
         &self,
+        bucket_id: BucketId,
         max_reputation: u8,
-        limit: u32,
-    ) -> ClientResult<Vec<(BucketId, AccountId32, ChallengeCandidate)>> {
+        limit: usize,
+    ) -> ClientResult<Vec<ChallengeCandidate>> {
         if max_reputation > REPUTATION_SCALE_MAX {
             return Err(ClientError::Config(format!(
                 "max_reputation must be 0..={REPUTATION_SCALE_MAX}, got {max_reputation}"
@@ -503,26 +500,56 @@ impl ChallengerClient {
         }
 
         let chain = self.base.chain()?;
-
         let at = chain.at_current_block().await?;
 
-        let candidates = at
+        let agreements = at
             .runtime_apis()
             .call(
                 api::runtime_apis()
                     .storage_provider_api()
-                    .challenge_candidates(max_reputation, limit),
+                    .bucket_agreements(bucket_id),
             )
             .await
             .map_err(|e| {
-                ClientError::Chain(format!("challenge_candidates runtime API failed: {e}"))
+                ClientError::Chain(format!("bucket_agreements runtime API failed: {e}"))
             })?;
 
-        Ok(candidates
+        let mut providers = Vec::with_capacity(agreements.len());
+
+        for agreement in agreements {
+            let Some(account) = convert::account_from_runtime_api(&agreement.provider, "provider")
+            else {
+                continue;
+            };
+            let info = at
+                .runtime_apis()
+                .call(
+                    api::runtime_apis()
+                        .storage_provider_api()
+                        .provider_info(account),
+                )
+                .await
+                .map_err(|e| {
+                    ClientError::Chain(format!("provider_info runtime API failed: {e}"))
+                })?;
+
+            if let Some(info) = info {
+                providers.push(((account, ChallengeCall::for_role(&agreement.role)), info));
+            }
+        }
+
+        Ok(low_reputation_first(providers, max_reputation)
             .into_iter()
-            .filter_map(|c| {
-                let provider = convert::account_from_runtime_api(&c.provider, "provider")?;
-                Some((c.bucket_id, convert::to_sp_account(&provider), c))
+            .take(limit)
+            .map(|((provider, call), info)| ChallengeCandidate {
+                provider: convert::to_sp_account(&provider),
+                call,
+                stake: info.stake,
+                challenges_defended: info
+                    .stats
+                    .challenges_received_authorized
+                    .saturating_add(info.stats.challenges_received_public),
+                challenges_failed: info.stats.challenges_failed,
             })
             .collect())
     }
@@ -531,38 +558,31 @@ impl ChallengerClient {
     /// the larger stake (more at risk). A challenge is a check on the
     /// provider — a successful one refunds the deposit and pays no reward.
     ///
-    /// `max_reputation` bounds eligibility: a provider qualifies when its
-    /// reputation is strictly below it. The chain also caps the eligible pool
-    /// at its own ceiling, worst-reputation first, so this can miss a
-    /// high-stake provider outside that cap.
+    /// Only providers of `bucket_id` are considered. `max_reputation`
+    /// bounds eligibility: a provider qualifies when its reputation is
+    /// strictly below it.
     pub async fn find_challenge_targets(
         &self,
+        bucket_id: BucketId,
         max_reputation: u8,
         limit: usize,
     ) -> ClientResult<Vec<ChallengeTarget>> {
-        // The chain returns the worst-by-reputation candidates up to this cap.
-        // Reputation is the inverse of failure rate, so that ordering matches
-        // the ranking below; only the stake tiebreaker is not covered.
         let candidates = self
-            .challenge_candidates(max_reputation, MAX_CHALLENGE_CANDIDATES)
+            .challenge_candidates(bucket_id, max_reputation, usize::MAX)
             .await?;
 
-        let mut targets: Vec<ChallengeTarget> = Vec::new();
-
-        for (bucket_id, provider, candidate) in &candidates {
-            let defended = candidate
-                .challenges_received_authorized
-                .saturating_add(candidate.challenges_received_public);
-            targets.push(ChallengeTarget {
-                provider: convert::account_hex(&convert::to_subxt_account(provider)),
-                bucket_id: *bucket_id,
+        let mut targets: Vec<ChallengeTarget> = candidates
+            .iter()
+            .map(|candidate| ChallengeTarget {
+                provider: convert::account_hex(&convert::to_subxt_account(&candidate.provider)),
+                bucket_id,
                 stake: candidate.stake,
                 failure_probability: failure_probability(
-                    defended.into(),
+                    candidate.challenges_defended.into(),
                     candidate.challenges_failed.into(),
                 ),
-            });
-        }
+            })
+            .collect();
 
         targets.sort_by(|a, b| {
             b.failure_probability
@@ -675,15 +695,146 @@ fn failure_probability(defended: u64, failed: u64) -> f64 {
     (fail_rate * 0.8 + 0.1).min(1.0)
 }
 
+/// The challenge extrinsic that applies to a provider's role in a bucket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChallengeCall {
+    Checkpoint,
+    Replica,
+}
+
+impl ChallengeCall {
+    fn for_role(role: &ProviderRole<u128, u32>) -> Self {
+        match role {
+            ProviderRole::Primary => Self::Checkpoint,
+            ProviderRole::Replica { .. } => Self::Replica,
+        }
+    }
+}
+
+/// A provider to challenge, the challenge call for its role, and its
+/// challenge record.
+#[derive(Debug, Clone)]
+struct ChallengeCandidate {
+    provider: AccountId32,
+    call: ChallengeCall,
+    stake: u128,
+    challenges_defended: u32,
+    challenges_failed: u32,
+}
+
+/// Keep the providers with reputation below `max_reputation`, worst first.
+fn low_reputation_first<K>(
+    providers: Vec<(K, ProviderInfoResponse)>,
+    max_reputation: u8,
+) -> Vec<(K, ProviderInfoResponse)> {
+    let mut low: Vec<_> = providers
+        .into_iter()
+        .filter(|(_, info)| info.stats.reputation < max_reputation)
+        .collect();
+    low.sort_by_key(|(_, info)| info.stats.reputation);
+    low
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ProviderStatsInfo;
+    use subxt::utils::AccountId32 as SubxtAccountId32;
 
     #[test]
     fn challenge_is_pending_until_the_anchor_passes_the_deadline() {
         assert_eq!(challenge_status(101, 100), ChallengeStatus::Pending);
         assert_eq!(challenge_status(101, 101), ChallengeStatus::Pending);
         assert_eq!(challenge_status(101, 102), ChallengeStatus::Expired);
+    }
+
+    fn provider(byte: u8, reputation: u8) -> (SubxtAccountId32, ProviderInfoResponse) {
+        (
+            SubxtAccountId32([byte; 32]),
+            ProviderInfoResponse {
+                multiaddr: vec![],
+                public_key: vec![],
+                stake: byte.into(),
+                committed_bytes: 0,
+                min_duration: 0,
+                max_duration: 0,
+                price_per_byte: 0,
+                accepting_primary: true,
+                replica_sync_price: None,
+                accepting_extensions: true,
+                max_capacity: 0,
+                min_agreement_bytes: 0,
+                available_capacity: None,
+                stats: ProviderStatsInfo {
+                    registered_at: 0,
+                    agreements_total: 0,
+                    agreements_extended: 0,
+                    agreements_not_extended: 0,
+                    agreements_burned: 0,
+                    total_bytes_committed: 0,
+                    challenges_received_authorized: 0,
+                    challenges_received_public: 0,
+                    challenges_failed: 0,
+                    lifetime_revenue: 0,
+                    reputation,
+                },
+            },
+        )
+    }
+
+    fn accounts(providers: &[(SubxtAccountId32, ProviderInfoResponse)]) -> Vec<u8> {
+        providers.iter().map(|(account, _)| account.0[0]).collect()
+    }
+
+    #[test]
+    fn low_reputation_first_keeps_providers_strictly_below_the_threshold() {
+        let providers = vec![
+            provider(1, 60),
+            provider(2, 59),
+            provider(3, 100),
+            provider(4, 0),
+        ];
+
+        assert_eq!(accounts(&low_reputation_first(providers, 60)), vec![4, 2]);
+    }
+
+    #[test]
+    fn low_reputation_first_sorts_worst_first_and_keeps_chain_order_on_ties() {
+        let providers = vec![
+            provider(1, 50),
+            provider(2, 10),
+            provider(3, 50),
+            provider(4, 30),
+        ];
+
+        assert_eq!(
+            accounts(&low_reputation_first(providers, 100)),
+            vec![2, 4, 1, 3]
+        );
+    }
+
+    #[test]
+    fn low_reputation_first_with_zero_threshold_returns_nothing() {
+        let providers = vec![provider(1, 0), provider(2, 100)];
+
+        assert!(low_reputation_first(providers, 0).is_empty());
+    }
+
+    #[test]
+    fn primaries_get_a_checkpoint_challenge_and_replicas_a_replica_challenge() {
+        assert_eq!(
+            ChallengeCall::for_role(&ProviderRole::Primary),
+            ChallengeCall::Checkpoint
+        );
+        assert_eq!(
+            ChallengeCall::for_role(&ProviderRole::Replica {
+                sync_balance: 0,
+                sync_price: 0,
+                min_sync_interval: 0,
+                last_sync: None,
+            }),
+            ChallengeCall::Replica
+        );
     }
 
     #[test]
