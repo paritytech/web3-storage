@@ -79,11 +79,12 @@ async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientEr
 /// for every bucket in them, until a page returns no next cursor.
 ///
 /// A claim that the chain rejects does not stop the pass, because the
-/// rejection applies to one bucket. Any other error does: a claim without a
-/// result (not submitted, not finalized in time), a failed chain read or a
-/// failed connection also applies to the next bucket. A next page that
-/// starts at the cursor of the current page also stops the pass: the pages
-/// would repeat without an end.
+/// rejection applies to one bucket. Every other error stops the pass,
+/// because its cause also affects the following buckets: a claim that the
+/// node did not submit, a claim that was not finalized in time, a lost
+/// transaction watch, a failed chain read or a failed connection. A next
+/// page that starts at the cursor of the current page also stops the pass:
+/// the pages would repeat without an end.
 async fn claim_pages<ReadPage, Page, Claim, Claimed>(
     mut read_page: ReadPage,
     mut claim: Claim,
@@ -101,7 +102,12 @@ where
             match claim(bucket_id).await {
                 Ok(()) => tracing::info!(bucket_id, "claimed expired agreement"),
                 Err(e @ ChainClientError::TxRejected { .. }) => tracing::warn!(bucket_id, "{e}"),
-                Err(e) => return Err(e),
+                Err(e) => {
+                    // The claim can be on the chain although the node has no
+                    // result for it, so the log names the bucket.
+                    tracing::warn!(bucket_id, "claim without a result, the pass ends");
+                    return Err(e);
+                }
             }
         }
         if next.is_none() {
