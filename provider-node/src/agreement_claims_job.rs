@@ -2,21 +2,22 @@
 
 //! Periodic claim of this provider's agreements past the settlement window.
 //!
-//! One pass reads the provider's agreements, selects those past
-//! `expires_at + SettlementTimeout`, and submits one `claim_expired_agreement`
-//! transaction for each. The first pass runs at start. A claim has no
-//! deadline: a later pass claims what one pass does not.
+//! One pass reads the claimable agreements of the provider from the
+//! `claimable_agreements` runtime API and submits one
+//! `claim_expired_agreement` transaction for each. The first pass runs at
+//! start. A claim has no deadline: a later pass claims what one pass does not.
 
-use crate::runtime_conversions::{claimable_buckets, subxt_account};
-use crate::subxt_client::{fetch_current_anchor_block, SubxtChainClient};
-use codec::Decode;
+use crate::runtime_conversions::subxt_account;
+use crate::subxt_client::SubxtChainClient;
 use provider_types::ChainClientError;
 use std::time::Duration;
 use storage_primitives::BucketId;
 
-/// Upper bound on the read of the claimable agreements, so that a read
-/// without an answer does not stop the job. The read is a runtime API call
-/// that iterates every agreement on the chain.
+/// Agreements that one `claimable_agreements` call reads.
+const PAGE_SIZE: u32 = 256;
+
+/// Upper bound on the read of one page, so that a read without an answer
+/// does not stop the job.
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Start the job: one pass now, then one pass `interval` after the end of
@@ -36,8 +37,8 @@ pub(crate) fn start(chain_client: SubxtChainClient, interval: Duration) {
     });
 }
 
-/// Claim every agreement of this provider past the settlement window, one
-/// transaction per agreement.
+/// Claim every agreement of this provider that the chain lists as claimable,
+/// page by page, one transaction per agreement.
 ///
 /// The client submits one transaction at a time, so one claim delays a
 /// challenge response or a sync confirmation by at most one submission. A
@@ -49,79 +50,62 @@ pub(crate) fn start(chain_client: SubxtChainClient, interval: Duration) {
 /// `AgreementNotFound` and the job logs it as a rejected claim, although the
 /// agreement is claimed.
 async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientError> {
-    let buckets = tokio::time::timeout(READ_TIMEOUT, buckets_to_claim(chain_client))
-        .await
-        .map_err(|_| {
-            ChainClientError::query(
-                "claimable agreements",
-                format!("timed out after {}s", READ_TIMEOUT.as_secs()),
-            )
-        })??;
-    for bucket_id in buckets {
-        let tx = storage_subxt::api::tx()
-            .storage_provider()
-            .claim_expired_agreement(bucket_id);
-        match chain_client
-            .submit_and_finalize(&tx, "claim_expired_agreement")
-            .await
-        {
-            Ok(_) => tracing::info!(bucket_id, "claimed expired agreement"),
-            Err(e @ (ChainClientError::TxRejected { .. } | ChainClientError::TxSubmit { .. })) => {
-                tracing::warn!(bucket_id, "{e}")
+    let mut start_after = None;
+    loop {
+        let (buckets, next) =
+            tokio::time::timeout(READ_TIMEOUT, claimable_page(chain_client, start_after))
+                .await
+                .map_err(|_| {
+                    ChainClientError::query(
+                        "claimable agreements",
+                        format!("timed out after {}s", READ_TIMEOUT.as_secs()),
+                    )
+                })??;
+        for bucket_id in buckets {
+            let tx = storage_subxt::api::tx()
+                .storage_provider()
+                .claim_expired_agreement(bucket_id);
+            match chain_client
+                .submit_and_finalize(&tx, "claim_expired_agreement")
+                .await
+            {
+                Ok(_) => tracing::info!(bucket_id, "claimed expired agreement"),
+                Err(
+                    e @ (ChainClientError::TxRejected { .. } | ChainClientError::TxSubmit { .. }),
+                ) => {
+                    tracing::warn!(bucket_id, "{e}")
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
+        }
+        match next {
+            Some(bucket_id) => start_after = Some(bucket_id),
+            None => return Ok(()),
         }
     }
-    Ok(())
 }
 
-/// The buckets with an agreement of this provider past the settlement window.
-async fn buckets_to_claim(
+/// One page of the buckets whose agreement this provider can claim now, and
+/// the `start_after` of the next page. The runtime applies the rule of
+/// `claim_expired_agreement`.
+async fn claimable_page(
     chain_client: &SubxtChainClient,
-) -> Result<Vec<BucketId>, ChainClientError> {
-    let at = chain_client.at_current_block().await?;
-    let agreements = at
+    start_after: Option<BucketId>,
+) -> Result<(Vec<BucketId>, Option<BucketId>), ChainClientError> {
+    chain_client
+        .at_current_block()
+        .await?
         .runtime_apis()
         .call(
             storage_subxt::api::runtime_apis()
                 .storage_provider_api()
-                .provider_agreements(subxt_account(&chain_client.account()))
+                .claimable_agreements(
+                    subxt_account(&chain_client.account()),
+                    start_after,
+                    PAGE_SIZE,
+                )
                 .unvalidated(),
         )
         .await
-        .map_err(|e| ChainClientError::query("provider agreements", e))?;
-    let now = fetch_current_anchor_block(&at).await?;
-    let settlement_timeout = settlement_timeout(&at).await?;
-    Ok(claimable_buckets(agreements, now, settlement_timeout))
-}
-
-/// `SettlementTimeout` at this block.
-///
-/// A runtime can declare the parameter as `pub storage`. An override then
-/// exists in storage under `twox_128(":SettlementTimeout:")`, and the
-/// constant in the metadata, which the client reads once per runtime version,
-/// does not show a later change. Without an override the constant applies.
-async fn settlement_timeout<C>(
-    at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
-) -> Result<u32, ChainClientError>
-where
-    C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
-{
-    let constant = || {
-        at.constants()
-            .entry(
-                storage_subxt::api::constants()
-                    .storage_provider()
-                    .settlement_timeout()
-                    .unvalidated(),
-            )
-            .map_err(|e| ChainClientError::decode("SettlementTimeout", e))
-    };
-    let key = sp_crypto_hashing::twox_128(b":SettlementTimeout:").to_vec();
-    match at.storage().fetch_raw(key).await {
-        // The runtime uses the default for a value that does not decode.
-        Ok(bytes) => u32::decode(&mut &bytes[..]).or_else(|_| constant()),
-        Err(subxt::error::StorageError::NoValueFound) => constant(),
-        Err(e) => Err(ChainClientError::query("SettlementTimeout override", e)),
-    }
+        .map_err(|e| ChainClientError::query("claimable agreements", e))
 }

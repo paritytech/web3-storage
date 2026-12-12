@@ -277,20 +277,6 @@ pub(crate) fn replica_agreements_for_local_buckets(
         .collect()
 }
 
-/// Buckets of `agreements` that `claim_expired_agreement` accepts at anchor
-/// block `now`: past `expires_at + settlement_timeout`.
-pub(crate) fn claimable_buckets(
-    agreements: Vec<AgreementFromRuntimeApi>,
-    now: u32,
-    settlement_timeout: u32,
-) -> Vec<BucketId> {
-    agreements
-        .into_iter()
-        .filter(|agreement| now > agreement.expires_at.saturating_add(settlement_timeout))
-        .map(|agreement| agreement.bucket_id)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,16 +433,6 @@ mod tests {
             role,
             started_at: 100,
         }
-    }
-
-    #[test]
-    fn agreements_are_claimable_only_after_the_settlement_window() {
-        let expires_at = runtime_api_agreement(ProviderRole::Primary).expires_at;
-        let claimable =
-            |now| claimable_buckets(vec![runtime_api_agreement(ProviderRole::Primary)], now, 50);
-
-        assert!(claimable(expires_at + 50).is_empty());
-        assert_eq!(claimable(expires_at + 51), vec![42]);
     }
 
     #[test]
