@@ -80,9 +80,8 @@ async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientEr
 ///
 /// A claim that the chain rejects or that the node cannot submit does not
 /// stop the pass. Any other error does, because the chain read or the
-/// connection failed. A
-/// next page that starts at the cursor of the current page also stops the
-/// pass: the pages would repeat without an end.
+/// connection failed. A next page that starts at the cursor of the current
+/// page also stops the pass: the pages would repeat without an end.
 async fn claim_pages<ReadPage, Page, Claim, Claimed>(
     mut read_page: ReadPage,
     mut claim: Claim,
@@ -183,6 +182,27 @@ mod tests {
         )
         .await;
         (result, cursors.into_inner(), claims.into_inner())
+    }
+
+    #[tokio::test]
+    async fn a_pass_without_a_chain_connection_fails_on_the_first_read() {
+        let (_chain_tx, chain_rx) = tokio::sync::watch::channel(None);
+        let chain_client = SubxtChainClient::new(
+            chain_rx,
+            "//Alice",
+            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
+        )
+        .expect("//Alice signs as its own account");
+
+        let result = claim_pass(&chain_client).await;
+
+        assert!(matches!(
+            result,
+            Err(ChainClientError::Query {
+                what: "chain connection",
+                ..
+            })
+        ));
     }
 
     #[tokio::test]
