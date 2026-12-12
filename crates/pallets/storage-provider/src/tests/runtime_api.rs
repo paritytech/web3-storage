@@ -170,6 +170,20 @@ fn query_claimable_agreements_lists_only_what_the_claim_accepts() {
         assert_eq!(all_claimable(2, 10), vec![short]);
         assert!(all_claimable(99, 10).is_empty());
 
+        // With one agreement per page, the page of the agreement that is
+        // not claimable is empty and returns the cursor of the next page.
+        let (first, second_cursor) = StorageProvider::query_claimable_agreements(&2, None, 1);
+        let (second, third_cursor) =
+            StorageProvider::query_claimable_agreements(&2, second_cursor, 1);
+        assert!(second_cursor.is_some() && third_cursor.is_some());
+        let mut pages = [first, second];
+        pages.sort();
+        assert_eq!(pages, [vec![], vec![short]]);
+        assert_eq!(
+            StorageProvider::query_claimable_agreements(&2, third_cursor, 1),
+            (vec![], None)
+        );
+
         // The extrinsic rejects the bucket that the query does not list.
         assert_noop!(
             StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), long),
@@ -209,7 +223,7 @@ fn query_claimable_agreements_pages_cover_every_agreement_once() {
             assert_eq!(claimable, expected, "limit {limit}");
         }
 
-        // A page reads at most `limit` agreements and names the next page.
+        // A page reads at most `limit` agreements and returns the cursor of the next page.
         let (page, next) = StorageProvider::query_claimable_agreements(&2, None, 2);
         assert_eq!(page.len(), 2);
         assert_eq!(next, page.last().copied());
@@ -231,6 +245,51 @@ fn query_claimable_agreements_pages_cover_every_agreement_once() {
                 .len(),
             1
         );
+    });
+}
+
+#[test]
+fn query_claimable_agreements_clamps_the_limit() {
+    new_test_ext().execute_with(|| {
+        use crate::runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE;
+
+        register_provider(2, 200);
+        let bucket = setup_agreement(2, 1, 10, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket, 2).unwrap();
+        // The query reads only the agreement records, so copies under other
+        // bucket ids are enough: one more than the largest page.
+        for extra in 0..u64::from(MAX_CLAIMABLE_AGREEMENTS_PAGE) {
+            StorageAgreements::<Test>::insert(1_000 + extra, 2, agreement.clone());
+        }
+        run_to_block(agreement.expires_at + 51);
+
+        let (page, next) = StorageProvider::query_claimable_agreements(&2, None, u32::MAX);
+        assert_eq!(page.len() as u32, MAX_CLAIMABLE_AGREEMENTS_PAGE);
+        assert!(next.is_some());
+        assert_eq!(
+            all_claimable(2, u32::MAX).len() as u32,
+            MAX_CLAIMABLE_AGREEMENTS_PAGE + 1
+        );
+    });
+}
+
+#[test]
+fn query_claimable_agreements_pages_a_bucket_with_several_providers() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let shared = setup_agreement(2, 1, 10, 100);
+        let other = setup_agreement(2, 1, 10, 100);
+        let agreement = StorageAgreements::<Test>::get(shared, 2).unwrap();
+        // Two more providers have an agreement on the bucket of the cursor.
+        StorageAgreements::<Test>::insert(shared, 4, agreement.clone());
+        StorageAgreements::<Test>::insert(shared, 5, agreement.clone());
+        run_to_block(agreement.expires_at + 51);
+
+        let mut claimable = all_claimable(2, 1);
+        claimable.sort();
+        assert_eq!(claimable, vec![shared, other]);
+        assert_eq!(all_claimable(4, 1), vec![shared]);
+        assert_eq!(all_claimable(5, 1), vec![shared]);
     });
 }
 

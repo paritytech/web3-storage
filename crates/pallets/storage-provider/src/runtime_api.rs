@@ -192,8 +192,9 @@ pub struct AgreementResponse {
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
 
-/// Upper bound on the number of agreements one `claimable_agreements` call
-/// reads, so a caller-supplied `limit` cannot ask for an unbounded page.
+/// Upper bound on the agreements of the provider in one
+/// `claimable_agreements` page, so a caller-supplied `limit` cannot ask for
+/// an unbounded page.
 pub const MAX_CLAIMABLE_AGREEMENTS_PAGE: u32 = 256;
 
 /// A provider worth challenging: it holds at least one storage agreement and
