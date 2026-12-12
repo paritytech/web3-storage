@@ -6,7 +6,7 @@
       "wsUrl": "ws://127.0.0.1:2222",
       "metadata": ".papi/metadata/parachain.scale",
       "genesis": "0x74a8077917682572e3e178d20a2b4ad168818929c90ddff860fb6bb60a891443",
-      "codeHash": "0x6a188d34362b9c0296667d527ced75591786c4fb16b691b3e366b9a505a84edc"
+      "codeHash": "0x6d6132cdadd5e4e753cc5f60d9d38ae84c307f93c899e7edad9215933922fe32"
     }
   }
 }
