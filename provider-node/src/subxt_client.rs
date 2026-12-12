@@ -41,6 +41,12 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The chain at one block, read through the node's connection.
+pub(crate) type BlockClient = subxt::client::ClientAtBlock<
+    subxt::PolkadotConfig,
+    subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
+>;
+
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
 enum Attempt {
@@ -117,15 +123,7 @@ impl SubxtChainClient {
     /// The block handle every chain read starts from: the live connection,
     /// resolved to the current block. Both steps report the same failure, so
     /// the mapping lives here rather than at each call site.
-    pub(crate) async fn at_current_block(
-        &self,
-    ) -> Result<
-        subxt::client::ClientAtBlock<
-            subxt::PolkadotConfig,
-            subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
-        >,
-        ChainClientError,
-    > {
+    pub(crate) async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
         self.api()
             .map_err(|e| ChainClientError::query("chain connection", e))?
             .at_current_block()

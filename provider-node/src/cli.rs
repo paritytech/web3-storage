@@ -450,7 +450,8 @@ pub struct AgreementClaimParams {
     /// provider's agreements past the settlement window. A claim pays the
     /// provider and releases its committed capacity, and has no deadline.
     /// Each claim transaction spends fees from the provider account.
-    /// The first pass runs at node start. 0 disables the job. Has no effect without `--keyfile`.
+    /// The first pass runs at node start. 0 disables the job. Has no effect
+    /// without `--keyfile`.
     #[arg(
         long,
         value_name = "SECONDS",
