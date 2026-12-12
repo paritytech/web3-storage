@@ -289,6 +289,9 @@ sp_api::decl_runtime_apis! {
         /// second value is the `start_after` of the next page, `None` after
         /// the last page. A page can be empty before the last page. `limit`
         /// is clamped to `1..=`[`MAX_CLAIMABLE_AGREEMENTS_PAGE`].
+        // DRIFT-052: the design's runtime API listing has no `claimable_agreements`
+        // and pages `provider_agreements` with `offset, limit`, not with a cursor.
+        // Proposal: add the method to the design and decide on one paging form.
         fn claimable_agreements(
             provider: AccountId,
             start_after: Option<BucketId>,

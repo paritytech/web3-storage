@@ -1814,6 +1814,13 @@ sp_api::decl_runtime_apis! {
         /// "Which buckets do I serve." Paged; backed by the `ProviderBuckets`
         /// reverse index (not a full scan of `StorageAgreements`).
         fn provider_agreements(provider: AccountId, offset: u32, limit: u32) -> Vec<AgreementResponse>;
+        // DRIFT-052: the code also has `claimable_agreements(provider,
+        // start_after, limit) -> (Vec<BucketId>, Option<BucketId>)`, which this
+        // listing omits. It returns one page of the buckets whose agreement the
+        // provider can claim now with `claim_expired_agreement`, and it pages
+        // with a `start_after` cursor, while this listing pages with `offset,
+        // limit`. The provider node and the provider dashboard call it.
+        // Proposal: add the method to this listing and decide on one paging form.
 
         // ── Reverse lookups (convenience — see "Reverse indexes") ──────────
         /// "Which buckets is this account a member of." Paged; backed by
