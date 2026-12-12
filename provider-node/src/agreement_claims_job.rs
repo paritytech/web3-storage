@@ -78,10 +78,12 @@ async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientEr
 /// Read pages with `read_page`, starting with no cursor, and call `claim`
 /// for every bucket in them, until a page returns no next cursor.
 ///
-/// A claim that the chain rejects or that the node cannot submit does not
-/// stop the pass. Any other error does, because the chain read or the
-/// connection failed. A next page that starts at the cursor of the current
-/// page also stops the pass: the pages would repeat without an end.
+/// A claim that the chain rejects does not stop the pass, because the
+/// rejection applies to one bucket. Any other error does: a claim without a
+/// result (not submitted, not finalized in time), a failed chain read or a
+/// failed connection also applies to the next bucket. A next page that
+/// starts at the cursor of the current page also stops the pass: the pages
+/// would repeat without an end.
 async fn claim_pages<ReadPage, Page, Claim, Claimed>(
     mut read_page: ReadPage,
     mut claim: Claim,
@@ -98,11 +100,7 @@ where
         for bucket_id in buckets {
             match claim(bucket_id).await {
                 Ok(()) => tracing::info!(bucket_id, "claimed expired agreement"),
-                Err(
-                    e @ (ChainClientError::TxRejected { .. } | ChainClientError::TxSubmit { .. }),
-                ) => {
-                    tracing::warn!(bucket_id, "{e}")
-                }
+                Err(e @ ChainClientError::TxRejected { .. }) => tracing::warn!(bucket_id, "{e}"),
                 Err(e) => return Err(e),
             }
         }
@@ -206,7 +204,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_page_is_read_and_a_rejected_or_unsent_claim_does_not_stop_the_pass() {
+    async fn every_page_is_read_and_a_rejected_claim_does_not_stop_the_pass() {
         let pages = [
             (None, (vec![1, 2], Some(2))),
             // An empty page before the last page.
@@ -218,10 +216,6 @@ mod tests {
                 "claim_expired_agreement",
                 "AgreementHasPendingChallenge",
             )),
-            2 => Some(ChainClientError::tx_submit(
-                "claim_expired_agreement",
-                "watch lost",
-            )),
             _ => None,
         })
         .await;
@@ -229,6 +223,21 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(cursors, vec![None, Some(2), Some(7)]);
         assert_eq!(claims, vec![1, 2, 9]);
+    }
+
+    #[tokio::test]
+    async fn a_claim_without_a_result_stops_the_pass() {
+        let pages = [(None, (vec![1, 2], Some(2))), (Some(2), (vec![3], None))];
+        let (result, cursors, claims) = run(&pages, |bucket_id| {
+            (bucket_id == 1).then(|| {
+                ChainClientError::tx_submit("claim_expired_agreement", "not finalized within 120s")
+            })
+        })
+        .await;
+
+        assert!(matches!(result, Err(ChainClientError::TxSubmit { .. })));
+        assert_eq!(cursors, vec![None]);
+        assert_eq!(claims, vec![1]);
     }
 
     #[tokio::test]
