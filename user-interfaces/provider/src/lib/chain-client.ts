@@ -13,6 +13,7 @@ import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from '
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
 import { getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
   connectToChain,
@@ -394,26 +395,19 @@ export async function getProviderAgreements(address: string): Promise<OnChainAgr
 /**
  * The buckets whose agreement `address` can claim now with
  * `claim_expired_agreement`. The runtime applies the rule; this reads every
- * page of the `claimable_agreements` runtime API. Empty on a runtime without
- * the API.
+ * page of the `claimable_agreements` runtime API. Empty after a failed read,
+ * for example on a runtime without the API.
  */
 export async function getClaimableBuckets(address: string): Promise<Set<number>> {
-  const claimable = new Set<number>()
   try {
-    let startAfter: bigint | undefined
-    do {
-      const [buckets, next] = await requireApi().apis.StorageProviderApi.claimable_agreements(
-        address,
-        startAfter,
-        256,
-      )
-      for (const bucketId of buckets) claimable.add(Number(bucketId))
-      startAfter = next
-    } while (startAfter !== undefined)
+    const api = requireApi()
+    return await collectClaimableBuckets((startAfter) =>
+      api.apis.StorageProviderApi.claimable_agreements(address, startAfter, 256),
+    )
   } catch (err) {
     console.warn('Reading claimable agreements failed; no claim button shows:', err)
+    return new Set()
   }
-  return claimable
 }
 
 export async function getAgreementRequests(_address: string): Promise<OnChainAgreementRequest[]> {
