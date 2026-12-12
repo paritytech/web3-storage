@@ -401,6 +401,7 @@ export async function getProviderAgreements(address: string): Promise<OnChainAgr
 export async function getClaimableBuckets(address: string): Promise<Set<number>> {
   try {
     const api = requireApi()
+    // 256 is the page limit and equals the runtime maximum; the runtime clamps a larger value.
     return await collectClaimableBuckets((startAfter) =>
       api.apis.StorageProviderApi.claimable_agreements(address, startAfter, 256),
     )
