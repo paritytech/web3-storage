@@ -64,17 +64,9 @@ export async function refreshAnchorBlock(parachainBlock: number): Promise<void> 
   anchorBlock$.next(anchor)
 }
 
-/**
- * The `StorageProvider.SettlementTimeout` constant: how many anchor blocks
- * after expiry the owner alone may settle an agreement. `undefined` until it
- * is read, and then nothing shows as claimable.
- */
-export const settlementTimeout$ = new BehaviorSubject<number | undefined>(undefined)
-
 export function disconnectFromChain(): void {
   disconnectChain()
   anchorBlock$.next(undefined)
-  settlementTimeout$.next(undefined)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -86,7 +78,6 @@ export async function getChainProperties(): Promise<{
   tokenSymbol: string
   anchorBlockTimeMs: number
   minProviderStake: bigint
-  settlementTimeout: number | undefined
   ss58Prefix: number
   specName: string
   specVersion: number
@@ -98,8 +89,6 @@ export async function getChainProperties(): Promise<{
   let tokenSymbol = 'UNIT'
   let anchorBlockTimeMs = 6000
   let minProviderStake = 1_000_000_000_000_000n
-  // No default: a guessed window would offer claims that the chain rejects.
-  let settlementTimeout: number | undefined
   let ss58Prefix = getSs58Prefix()
   let specName = ''
   let specVersion = 0
@@ -138,12 +127,6 @@ export async function getChainProperties(): Promise<{
       minProviderStake = await api.constants.StorageProvider.MinProviderStake()
     } catch { /* use default */ }
 
-    try {
-      settlementTimeout = await api.constants.StorageProvider.SettlementTimeout()
-    } catch (err) {
-      console.warn('Reading SettlementTimeout failed; no agreement shows as claimable:', err)
-    }
-
     // Anchor-clock tick — deliberately NOT Aura.SlotDuration: every duration
     // this UI formats (agreement duration, checkpoint interval/grace, provider
     // min/max duration) is anchor-denominated (relay blocks), which the
@@ -158,7 +141,7 @@ export async function getChainProperties(): Promise<{
     } catch { /* use default */ }
   }
 
-  return { tokenDecimals, tokenSymbol, anchorBlockTimeMs, minProviderStake, settlementTimeout, ss58Prefix, specName, specVersion, genesisHash }
+  return { tokenDecimals, tokenSymbol, anchorBlockTimeMs, minProviderStake, ss58Prefix, specName, specVersion, genesisHash }
 }
 
 export async function getGenesisHash(): Promise<string> {
@@ -406,6 +389,31 @@ export async function getProviderAgreements(address: string): Promise<OnChainAgr
     })
   }
   return out
+}
+
+/**
+ * The buckets whose agreement `address` can claim now with
+ * `claim_expired_agreement`. The runtime applies the rule; this reads every
+ * page of the `claimable_agreements` runtime API. Empty on a runtime without
+ * the API.
+ */
+export async function getClaimableBuckets(address: string): Promise<Set<number>> {
+  const claimable = new Set<number>()
+  try {
+    let startAfter: bigint | undefined
+    do {
+      const [buckets, next] = await requireApi().apis.StorageProviderApi.claimable_agreements(
+        address,
+        startAfter,
+        256,
+      )
+      for (const bucketId of buckets) claimable.add(Number(bucketId))
+      startAfter = next
+    } while (startAfter !== undefined)
+  } catch (err) {
+    console.warn('Reading claimable agreements failed; no claim button shows:', err)
+  }
+  return claimable
 }
 
 export async function getAgreementRequests(_address: string): Promise<OnChainAgreementRequest[]> {

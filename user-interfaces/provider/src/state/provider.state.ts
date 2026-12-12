@@ -13,6 +13,7 @@ import {
   anchorBlock$,
   getProviderData,
   getProviderAgreements,
+  getClaimableBuckets,
   getAgreementRequests,
   getProviderCheckpoints,
   getProviderChallenges,
@@ -65,6 +66,11 @@ export interface Agreement {
   status: 'active' | 'expired' | 'terminated'
   /** Payment on hold for the agreement; a claim pays it to the provider. */
   paymentLocked: bigint
+  /**
+   * The chain accepted a claim of the payment when the agreements loaded.
+   * It changes only with the next load.
+   */
+  claimable: boolean
 }
 
 export interface Checkpoint {
@@ -270,14 +276,19 @@ export async function loadProviderData(
     }
 
     // Query agreements, requests, checkpoints, challenges in parallel
-    const [chainAgreements, chainRequests, chainCheckpoints, chainChallenges] = await Promise.all([
+    const [chainAgreements, claimable, chainRequests, chainCheckpoints, chainChallenges] = await Promise.all([
       getProviderAgreements(address),
+      getClaimableBuckets(address),
       getAgreementRequests(address),
       getProviderCheckpoints(address),
       getProviderChallenges(address),
     ])
 
-    agreements$.next(chainAgreements.map(convertAgreement).sort((a, b) => a.bucketId - b.bucketId))
+    agreements$.next(
+      chainAgreements
+        .map((a) => convertAgreement(a, claimable.has(a.bucketId)))
+        .sort((a, b) => a.bucketId - b.bucketId)
+    )
     agreementRequests$.next(chainRequests.map(convertAgreementRequest))
     checkpoints$.next(chainCheckpoints.map(convertCheckpoint))
     // Merge new challenges with existing cache — don't discard responded ones
@@ -601,7 +612,7 @@ function convertAgreementRequest(chain: OnChainAgreementRequest): AgreementReque
   }
 }
 
-function convertAgreement(chain: OnChainAgreement): Agreement {
+function convertAgreement(chain: OnChainAgreement, claimable: boolean): Agreement {
   return {
     id: chain.id,
     bucketId: chain.bucketId,
@@ -614,6 +625,7 @@ function convertAgreement(chain: OnChainAgreement): Agreement {
     isPrimary: chain.isPrimary,
     status: chain.status,
     paymentLocked: chain.paymentLocked,
+    claimable,
   }
 }
 

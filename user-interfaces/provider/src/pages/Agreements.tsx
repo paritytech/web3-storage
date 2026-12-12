@@ -21,11 +21,10 @@ import {
   useAgreementRequests,
   type Agreement,
 } from '@/state/provider.state'
-import { useAnchorBlock, useSettlementTimeout } from '@/state/chain.state'
+import { useAnchorBlock } from '@/state/chain.state'
 import { isAgreementActive } from '@/state/agreementActive'
 import { useSelectedAccount } from '@/state/wallet.state'
 import type { TxStatus } from '@/lib/chain-client'
-import { isAgreementClaimable } from '@web3-storage/sdk'
 import { RequireProvider } from '@/components/RequireProvider'
 import { formatAddress, formatBytes, formatTokens, formatBlockNumber, formatDuration } from '@web3-storage/format'
 
@@ -42,12 +41,8 @@ function AgreementsContent() {
   const agreementRequests = useAgreementRequests()
   const selectedAccount = useSelectedAccount()
   const anchorBlock = useAnchorBlock()
-  const settlementTimeout = useSettlementTimeout()
   const activeAgreements = useActiveAgreements()
   const expiredAgreements = agreements.filter((a) => !isAgreementActive(a, anchorBlock))
-  const isClaimable = (a: Agreement) =>
-    settlementTimeout !== undefined &&
-    isAgreementClaimable(a.endBlock, anchorBlock, settlementTimeout)
   const [inFlight, setInFlight] = useState<{ bucketId: number; step: string } | null>(null)
   const [claimError, setClaimError] = useState<{ bucketId: number; message: string } | null>(null)
 
@@ -265,7 +260,7 @@ function AgreementsContent() {
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      {isClaimable(agreement) && (
+                      {agreement.claimable && (
                         <div className="space-y-1">
                           <Button
                             size="sm"
