@@ -1494,6 +1494,40 @@ pub mod api {
                         ],
                     )
                 }
+                #[doc = " Get one page of the buckets whose agreement the provider can claim"]
+                #[doc = " now with `claim_expired_agreement`: the owner's settlement window"]
+                #[doc = " has passed and no challenge against the provider is pending for the"]
+                #[doc = " bucket."]
+                #[doc = ""]
+                #[doc = " The call reads at most `limit` agreements of the provider, starting"]
+                #[doc = " after the bucket `start_after`, and returns the claimable ones. The"]
+                #[doc = " second value is the `start_after` of the next page, `None` after"]
+                #[doc = " the last page. A page can be empty before the last page. `limit`"]
+                #[doc = " is clamped to `1..=`[`MAX_CLAIMABLE_AGREEMENTS_PAGE`]."]
+                pub fn claimable_agreements(
+                    &self,
+                    provider: claimable_agreements::Provider,
+                    start_after: claimable_agreements::StartAfter,
+                    limit: claimable_agreements::Limit,
+                ) -> ::subxt::runtime_apis::StaticPayload<
+                    (
+                        claimable_agreements::Provider,
+                        claimable_agreements::StartAfter,
+                        claimable_agreements::Limit,
+                    ),
+                    claimable_agreements::output::Output,
+                > {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "StorageProviderApi",
+                        "claimable_agreements",
+                        (provider, start_after, limit),
+                        [
+                            159u8, 10u8, 14u8, 221u8, 144u8, 206u8, 254u8, 228u8, 84u8, 28u8,
+                            246u8, 23u8, 246u8, 152u8, 49u8, 1u8, 210u8, 255u8, 62u8, 61u8, 24u8,
+                            31u8, 200u8, 165u8, 217u8, 9u8, 67u8, 183u8, 233u8, 152u8, 22u8, 41u8,
+                        ],
+                    )
+                }
                 #[doc = " Get challenges expiring at a specific deadline. `block` is an anchor"]
                 #[doc = " block (see `current_anchor_block`), not a parachain height."]
                 pub fn challenges_at(
@@ -1815,6 +1849,20 @@ pub mod api {
                     pub type Output = ::subxt::alloc::vec::Vec<
                         runtime_types::pallet_storage_provider::runtime_api::AgreementResponse,
                     >;
+                }
+            }
+            pub mod claimable_agreements {
+                use super::root_mod;
+                use super::runtime_types;
+                pub type Provider = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<::core::primitive::u64>;
+                pub type Limit = ::core::primitive::u32;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = (
+                        ::subxt::alloc::vec::Vec<::core::primitive::u64>,
+                        ::core::option::Option<::core::primitive::u64>,
+                    );
                 }
             }
             pub mod challenges_at {
@@ -4160,9 +4208,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                52u8, 104u8, 107u8, 192u8, 196u8, 181u8, 241u8, 201u8, 234u8, 155u8, 152u8, 48u8,
-                212u8, 31u8, 21u8, 85u8, 250u8, 107u8, 162u8, 220u8, 188u8, 178u8, 70u8, 64u8,
-                116u8, 49u8, 248u8, 41u8, 168u8, 184u8, 97u8, 155u8,
+                140u8, 255u8, 17u8, 248u8, 235u8, 118u8, 66u8, 122u8, 252u8, 186u8, 58u8, 115u8,
+                222u8, 229u8, 0u8, 169u8, 53u8, 243u8, 86u8, 38u8, 166u8, 21u8, 51u8, 113u8, 216u8,
+                234u8, 125u8, 53u8, 12u8, 86u8, 72u8, 4u8,
             ]
     }
     pub mod system {
@@ -20969,9 +21017,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            71u8, 238u8, 147u8, 189u8, 43u8, 68u8, 7u8, 59u8, 65u8, 129u8, 195u8,
-                            104u8, 36u8, 47u8, 160u8, 177u8, 141u8, 216u8, 47u8, 58u8, 4u8, 214u8,
-                            89u8, 77u8, 42u8, 174u8, 103u8, 255u8, 95u8, 196u8, 25u8, 232u8,
+                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
+                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
+                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
                         ],
                     )
                 }
