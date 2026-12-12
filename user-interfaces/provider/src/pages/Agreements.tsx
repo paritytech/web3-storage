@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { useState } from 'react'
 import { FileText } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
+import { Button } from '@/components/ui/Button'
+import { Spinner } from '@/components/ui/Spinner'
 import {
   Table,
   TableBody,
@@ -11,7 +14,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/Table'
-import { useAgreements, useAgreementRequests } from '@/state/provider.state'
+import {
+  claimExpiredAgreement,
+  useActiveAgreements,
+  useAgreements,
+  useAgreementRequests,
+  type Agreement,
+} from '@/state/provider.state'
+import { useAnchorBlock } from '@/state/chain.state'
+import { isAgreementActive } from '@/state/agreementActive'
+import { useSelectedAccount } from '@/state/wallet.state'
+import type { TxStatus } from '@/lib/chain-client'
 import { RequireProvider } from '@/components/RequireProvider'
 import { formatAddress, formatBytes, formatTokens, formatBlockNumber, formatDuration } from '@web3-storage/format'
 
@@ -26,8 +39,34 @@ export function Agreements() {
 function AgreementsContent() {
   const agreements = useAgreements()
   const agreementRequests = useAgreementRequests()
-  const activeAgreements = agreements.filter((a) => a.status === 'active')
-  const expiredAgreements = agreements.filter((a) => a.status !== 'active')
+  const selectedAccount = useSelectedAccount()
+  const anchorBlock = useAnchorBlock()
+  const activeAgreements = useActiveAgreements()
+  const expiredAgreements = agreements.filter((a) => !isAgreementActive(a, anchorBlock))
+  const [inFlight, setInFlight] = useState<{ bucketId: number; step: string } | null>(null)
+  const [claimError, setClaimError] = useState<{ bucketId: number; message: string } | null>(null)
+
+  const handleClaim = async (agreement: Agreement) => {
+    if (!selectedAccount) return
+
+    const { bucketId } = agreement
+    setClaimError(null)
+    setInFlight({ bucketId, step: 'Signing...' })
+    try {
+      await claimExpiredAgreement(agreement, selectedAccount, (status: TxStatus) => {
+        if (status.type === 'broadcast') {
+          setInFlight({ bucketId, step: 'Broadcasting...' })
+        } else if (status.type === 'inBlock') {
+          setInFlight({ bucketId, step: 'Confirming...' })
+        }
+      })
+    } catch (error) {
+      console.error('Claim expired agreement failed:', error)
+      setClaimError({ bucketId, message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setInFlight(null)
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -193,6 +232,7 @@ function AgreementsContent() {
                   <TableHead>Size</TableHead>
                   <TableHead>Duration</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Payment</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -214,10 +254,38 @@ function AgreementsContent() {
                     </TableCell>
                     <TableCell>
                       <Badge
-                        variant={agreement.status === 'expired' ? 'secondary' : 'destructive'}
+                        variant={agreement.status === 'terminated' ? 'destructive' : 'secondary'}
                       >
-                        {agreement.status === 'expired' ? 'Expired' : 'Terminated'}
+                        {agreement.status === 'terminated' ? 'Terminated' : 'Expired'}
                       </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {agreement.claimable && (
+                        <div className="space-y-1">
+                          <Button
+                            size="sm"
+                            onClick={() => handleClaim(agreement)}
+                            disabled={inFlight !== null || !selectedAccount}
+                          >
+                            {inFlight?.bucketId === agreement.bucketId ? (
+                              <>
+                                <Spinner size="sm" className="mr-2" />
+                                {inFlight.step}
+                              </>
+                            ) : (
+                              `Claim ${formatTokens(agreement.paymentLocked)}`
+                            )}
+                          </Button>
+                          {claimError?.bucketId === agreement.bucketId && inFlight === null && (
+                            <p
+                              className="text-xs text-red-400 max-w-[200px] truncate"
+                              title={claimError.message}
+                            >
+                              {claimError.message}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

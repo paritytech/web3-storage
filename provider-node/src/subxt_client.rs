@@ -15,10 +15,9 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, claim_batch, claimable_buckets, detected_challenge,
-    detected_from_response, failed_claims, provider_endpoint, replica_agreements_for_local_buckets,
-    subxt_account, subxt_keypair, to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature,
-    AgreementFromRuntimeApi, SignerSetupError,
+    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
+    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
@@ -35,7 +34,6 @@ use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
     ChallengeResponse as RuntimeChallengeResponse, ProviderRole,
 };
 use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSuccessError};
-use subxt::extrinsics::ExtrinsicEvents;
 
 /// Upper bound on one submit-and-watch pass. Generous next to normal
 /// finalization (a few blocks) so a slow chain isn't mistaken for a stuck one,
@@ -43,35 +41,20 @@ use subxt::extrinsics::ExtrinsicEvents;
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Maximum number of claims in one batch.
-///
-/// A rough estimate from the benchmarked weights, not a measurement: one
-/// `claim_expired_agreement` costs about 1 ms of ref time and 6 KB of proof
-/// size, and a block accepts about 1.5 s and 7.5 MiB of normal transactions,
-/// so about 1,200 claims fit in one transaction. 16 claims use about 1% of a
-/// block. A larger backlog takes more batches.
-const MAX_CLAIMS_PER_BATCH: usize = 16;
-
 /// The chain at one block, read through the node's connection.
-type BlockClient = subxt::client::ClientAtBlock<
+pub(crate) type BlockClient = subxt::client::ClientAtBlock<
     subxt::PolkadotConfig,
     subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
 >;
-
-/// The finalized block of a transaction and the events of the transaction.
-struct Inclusion {
-    block_hash: H256,
-    events: ExtrinsicEvents<subxt::PolkadotConfig>,
-}
 
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
 enum Attempt {
     /// The transaction landed, or a duplicate rejection proved an earlier
-    /// attempt did. Carries the [`Inclusion`], except on the
+    /// attempt did. Carries the finalized block hash, except on the
     /// duplicate-rejection path: there we only learn that some earlier
     /// submission landed, never which block took it.
-    Landed(Option<Inclusion>),
+    Landed(Option<H256>),
     /// Transport-level failure: the transaction may or may not have landed, so
     /// resubmitting is safe only because a duplicate rejection counts as
     /// success.
@@ -140,7 +123,7 @@ impl SubxtChainClient {
     /// The block handle every chain read starts from: the live connection,
     /// resolved to the current block. Both steps report the same failure, so
     /// the mapping lives here rather than at each call site.
-    async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
+    pub(crate) async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
         self.api()
             .map_err(|e| ChainClientError::query("chain connection", e))?
             .at_current_block()
@@ -195,20 +178,20 @@ impl SubxtChainClient {
     /// treated as success: it means the first submission actually landed and
     /// the duty is complete.
     ///
-    /// Returns the [`Inclusion`], or `None` when success was inferred
+    /// Returns the finalized block hash, or `None` when success was inferred
     /// from a duplicate rejection rather than observed directly.
-    async fn submit_and_finalize<C: subxt::tx::Payload>(
+    pub(crate) async fn submit_and_finalize<C: subxt::tx::Payload>(
         &self,
         tx: &C,
         what: &'static str,
-    ) -> Result<Option<Inclusion>, ChainClientError> {
+    ) -> Result<Option<H256>, ChainClientError> {
         const RETRY_DELAY: Duration = Duration::from_secs(6);
 
         // One transaction at a time across every clone (see `submit_lock`).
         let _guard = self.submit_lock.lock().await;
 
         let first_failure = match self.try_submit(tx, what, false).await {
-            Attempt::Landed(inclusion) => return Ok(inclusion),
+            Attempt::Landed(block_hash) => return Ok(block_hash),
             Attempt::Rejected(e) => return Err(e),
             Attempt::Retryable(e) => e,
         };
@@ -217,7 +200,7 @@ impl SubxtChainClient {
         tokio::time::sleep(RETRY_DELAY).await;
 
         match self.try_submit(tx, what, true).await {
-            Attempt::Landed(inclusion) => Ok(inclusion),
+            Attempt::Landed(block_hash) => Ok(block_hash),
             Attempt::Retryable(e) | Attempt::Rejected(e) => Err(e),
         }
     }
@@ -273,14 +256,14 @@ impl SubxtChainClient {
         // errors convert into the combined type the classifiers below match on.
         let finalized = async {
             let in_block = progress.wait_for_finalized().await?;
-            let block_hash = H256::from(in_block.block_hash().0);
-            let events = in_block.wait_for_success().await?;
-            Ok::<_, TransactionFinalizedSuccessError>(Inclusion { block_hash, events })
+            let block_hash = in_block.block_hash();
+            in_block.wait_for_success().await?;
+            Ok::<_, TransactionFinalizedSuccessError>(block_hash)
         }
         .await;
 
         match finalized {
-            Ok(inclusion) => Attempt::Landed(Some(inclusion)),
+            Ok(block_hash) => Attempt::Landed(Some(H256::from(block_hash.0))),
             Err(e) if retrying && Self::is_already_done(&e) => {
                 tracing::info!("{what}: duplicate rejected on retry ({e}); first attempt landed");
                 Attempt::Landed(None)
@@ -293,94 +276,6 @@ impl SubxtChainClient {
             ),
             Err(e) => Attempt::Rejected(ChainClientError::tx_rejected(what, e)),
         }
-    }
-
-    /// Claim every claimable agreement without an open challenge, in
-    /// `force_batch` calls of at most [`MAX_CLAIMS_PER_BATCH`] claims.
-    /// A failed challenge read skips its bucket and a failed batch is logged;
-    /// the next pass retries both. A claim that the chain rejects inside a
-    /// batch is logged with its dispatch error.
-    pub async fn claim_expired_agreements(&self) -> Result<(), ChainClientError> {
-        let at = self.at_current_block().await?;
-        let claims = self.buckets_to_claim(&at).await?;
-        for batch in claims.chunks(MAX_CLAIMS_PER_BATCH) {
-            self.submit_claims(&at, batch).await?;
-        }
-        Ok(())
-    }
-
-    /// The buckets with a claimable agreement and no open challenge.
-    async fn buckets_to_claim(&self, at: &BlockClient) -> Result<Vec<BucketId>, ChainClientError> {
-        let account = subxt::utils::AccountId32(self.signer.public_key().0);
-        let (agreements, now) = tokio::try_join!(
-            provider_agreements(at, account),
-            fetch_current_anchor_block(at)
-        )?;
-        let settlement_timeout = at
-            .constants()
-            .entry(
-                storage_subxt::api::constants()
-                    .storage_provider()
-                    .settlement_timeout()
-                    .unvalidated(),
-            )
-            .map_err(|e| ChainClientError::decode("SettlementTimeout", e))?;
-        let pending_challenges = storage_subxt::api::storage()
-            .storage_provider()
-            .pending_challenges_by_bucket()
-            .unvalidated();
-
-        let storage = at.storage();
-
-        let mut buckets = Vec::new();
-        for bucket_id in claimable_buckets(agreements, now, settlement_timeout) {
-            // The pallet keeps an entry only while the count is above zero.
-            match storage
-                .try_fetch(pending_challenges.clone(), (bucket_id, account))
-                .await
-            {
-                Ok(None) => buckets.push(bucket_id),
-                Ok(Some(_)) => {}
-                Err(e) => tracing::warn!(bucket_id, "PendingChallengesByBucket read failed: {e}"),
-            }
-        }
-        Ok(buckets)
-    }
-
-    /// Submit one `force_batch` of claims and log each claim that the chain
-    /// rejects. Returns `Ok` after a failed submission, so the caller
-    /// continues with the next batch.
-    async fn submit_claims(
-        &self,
-        at: &BlockClient,
-        batch: &[BucketId],
-    ) -> Result<(), ChainClientError> {
-        let tx = claim_batch(at, batch)
-            .map_err(|e| ChainClientError::tx_submit("claim_expired_agreement batch", e))?;
-        let inclusion = match self
-            .submit_and_finalize(&tx, "claim_expired_agreement batch")
-            .await
-        {
-            Ok(inclusion) => inclusion,
-            Err(e) => {
-                tracing::warn!(?batch, "expired agreement claims failed: {e}");
-                return Ok(());
-            }
-        };
-        // `force_batch` succeeds even when items fail, so this lists attempts.
-        tracing::info!(?batch, "attempted expired agreement claims");
-        let Some(inclusion) = inclusion else {
-            return Ok(());
-        };
-        match failed_claims(batch, inclusion.events.iter(), &at.metadata()) {
-            Ok(failures) => {
-                for (bucket_id, error) in failures {
-                    tracing::warn!(bucket_id, "expired agreement claim failed: {error}");
-                }
-            }
-            Err(e) => tracing::warn!(?batch, "{e}"),
-        }
-        Ok(())
     }
 
     /// Ensure the provider's on-chain multiaddr matches the address it
@@ -561,8 +456,19 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         let account = sp_core::crypto::AccountId32::from_str(provider_account)
             .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
 
-        let at = self.at_current_block().await?;
-        let agreements = provider_agreements(&at, subxt_account(&account)).await?;
+        let payload = storage_subxt::api::runtime_apis()
+            .storage_provider_api()
+            .provider_agreements(subxt_account(&account))
+            .unvalidated();
+
+        let agreements = self
+            .at_current_block()
+            .await?
+            .runtime_apis()
+            .call(payload)
+            .await
+            .map_err(|e| ChainClientError::query("provider agreements", e))?;
+
         Ok(replica_agreements_for_local_buckets(
             agreements,
             local_buckets,
@@ -653,26 +559,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
 
         Ok((0, 0)) // Position 0, payment extracted from events in production
     }
-}
-
-/// The agreements of `provider`, through the `provider_agreements` runtime
-/// API.
-async fn provider_agreements<C>(
-    at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
-    provider: subxt::utils::AccountId32,
-) -> Result<Vec<AgreementFromRuntimeApi>, ChainClientError>
-where
-    C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
-{
-    at.runtime_apis()
-        .call(
-            storage_subxt::api::runtime_apis()
-                .storage_provider_api()
-                .provider_agreements(provider)
-                .unvalidated(),
-        )
-        .await
-        .map_err(|e| ChainClientError::query("provider agreements", e))
 }
 
 /// Query the pallet's `StorageProviderApi::current_anchor_block` runtime API —
@@ -799,14 +685,12 @@ impl ChallengeChainClient for SubxtChainClient {
 
         // Zero only when success was inferred from a duplicate rejection, where
         // the block that took the response is genuinely unknown.
-        let inclusion = self
+        let block_hash = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await
             .map_err(response_submission_error)?;
 
-        Ok(inclusion
-            .map(|inclusion| inclusion.block_hash)
-            .unwrap_or_default())
+        Ok(block_hash.unwrap_or_default())
     }
 }
 

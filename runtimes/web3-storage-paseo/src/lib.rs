@@ -175,7 +175,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     impl_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     authoring_version: 1,
-    spec_version: 5_004,
+    spec_version: 5_005,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -820,6 +820,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
         fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
             StorageProvider::query_provider_agreements(&provider)
+        }
+
+        fn claimable_agreements(
+            provider: AccountId,
+            start_after: Option<storage_primitives::BucketId>,
+            limit: u32,
+        ) -> (Vec<storage_primitives::BucketId>, Option<storage_primitives::BucketId>) {
+            StorageProvider::query_claimable_agreements(&provider, start_after, limit)
         }
 
         fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {

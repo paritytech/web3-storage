@@ -13,6 +13,7 @@ import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from '
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
 import { getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
   connectToChain,
@@ -391,6 +392,24 @@ export async function getProviderAgreements(address: string): Promise<OnChainAgr
   return out
 }
 
+/**
+ * The buckets whose agreement `address` can claim now with
+ * `claim_expired_agreement`. The runtime applies the rule; this reads every
+ * page of the `claimable_agreements` runtime API. Empty after a failed read,
+ * for example on a runtime without the API.
+ */
+export async function getClaimableBuckets(address: string): Promise<Set<number>> {
+  try {
+    const api = requireApi()
+    return await collectClaimableBuckets((startAfter) =>
+      api.apis.StorageProviderApi.claimable_agreements(address, startAfter, 256),
+    )
+  } catch (err) {
+    console.warn('Reading claimable agreements failed; no claim button shows:', err)
+    return new Set()
+  }
+}
+
 export async function getAgreementRequests(_address: string): Promise<OnChainAgreementRequest[]> {
   // const entries = await requireApi().query.StorageProvider.AgreementRequests.getEntries()
   // const out: OnChainAgreementRequest[] = []
@@ -587,6 +606,24 @@ export async function submitDeregisterProvider(
   onProgress?.({ type: 'signing', message: 'Signing de-registration...' })
   const tx = a.tx.StorageProvider.deregister_provider()
   await submit(tx, signer, 'Deregister provider', onProgress)
+}
+
+// ── Agreement settlement ────────────────────────────────────────────────────
+
+/**
+ * Build and submit a `claim_expired_agreement` extrinsic. Provider only, after
+ * the owner's settlement window: pays the provider the agreement's locked
+ * payment and releases its committed bytes.
+ */
+export async function submitClaimExpiredAgreement(
+  bucketId: number,
+  signer: InjectedPolkadotAccount,
+  onProgress?: TxProgressCallback,
+): Promise<void> {
+  const a = requireApi()
+  onProgress?.({ type: 'signing', message: 'Signing claim...' })
+  const tx = a.tx.StorageProvider.claim_expired_agreement({ bucket_id: BigInt(bucketId) })
+  await submit(tx, signer, 'Claim expired agreement', onProgress)
 }
 
 // ── Challenge resolution ────────────────────────────────────────────────────

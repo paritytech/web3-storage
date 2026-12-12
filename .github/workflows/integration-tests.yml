@@ -369,6 +369,8 @@ jobs:
           port: "3334"
           prometheus-port: "9621"
           label: second
+          # Short, so e2e workflow 17 does not wait 12 hours for a claim.
+          claim-interval: "10"
 
       # The tracked metadata snapshot in packages/papi is the single descriptor
       # source for the whole workspace (UIs, sdk, examples). Re-fetch metadata
