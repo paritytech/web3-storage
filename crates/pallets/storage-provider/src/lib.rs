@@ -1612,28 +1612,7 @@ pub mod pallet {
             let agreement = StorageAgreements::<T>::get(bucket_id, &who)
                 .ok_or(Error::<T>::AgreementNotFound)?;
 
-            // Block payout while a challenge is pending against this provider
-            // for this bucket — the provider must not claim and exit while
-            // still slashable.
-            ensure!(
-                PendingChallengesByBucket::<T>::get(bucket_id, &who) == 0,
-                Error::<T>::AgreementHasPendingChallenge
-            );
-
-            let anchor_block = Self::current_anchor_block();
-
-            ensure!(
-                anchor_block > agreement.expires_at,
-                Error::<T>::AgreementNotExpired
-            );
-
-            let settlement_deadline = agreement
-                .expires_at
-                .saturating_add(T::SettlementTimeout::get());
-            ensure!(
-                anchor_block > settlement_deadline,
-                Error::<T>::AgreementNotExpired
-            );
+            Self::ensure_claimable(bucket_id, &who, &agreement)?;
 
             // Provider claims - treat as Pay
             Self::finalize_agreement(bucket_id, &who, agreement, EndAction::Pay, false)
