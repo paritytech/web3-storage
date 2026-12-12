@@ -271,6 +271,9 @@ impl<T: Config> Pallet<T> {
         limit: u32,
     ) -> (Vec<BucketId>, Option<BucketId>) {
         let limit = limit.clamp(1, crate::runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE) as usize;
+        // TODO(#507): this iterates the agreements of every provider and
+        // filters by `provider`. Iterate the provider's buckets from the
+        // `ProviderBuckets` index instead.
         let agreements = match start_after {
             Some(bucket_id) => StorageAgreements::<T>::iter_from(
                 StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
