@@ -48,5 +48,4 @@ pub type Migrations = (
     cumulus_pallet_parachain_system::migration::MigrateV3ToV4<Runtime>,
     RemoveDeregisterAnnouncementPeriodKey,
     pallet_storage_provider::migrations::v2::MigrateV1ToV2<Runtime>,
-    pallet_storage_provider::migrations::v3::MigrateV2ToV3<Runtime>,
 );

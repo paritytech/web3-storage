@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Migrates storage version 1, written by release v0.5.3-paseo (spec 5003),
-//! to version 2, which ends two-step provider deregistration and adds `kind`
-//! to [`Challenge`].
+//! to version 2, which ends two-step provider deregistration, adds `kind`
+//! to [`Challenge`] and stores bucket members in [`BucketMembers`] instead of
+//! inside [`Bucket`].
 //!
 //! - `ProviderInfo.deregister_at` is dropped. A provider that announced
 //!   deregistration keeps `accepting_primary` and `accepting_extensions` as
@@ -30,18 +31,26 @@
 //! cannot tell it from an off-chain challenge. With the kind `Checkpoint` for
 //! both, a primary that pruned a superseded off-chain commitment could not
 //! answer a challenge on it.
+//!
+//! - Every member of a version 1 bucket becomes a `BucketMembers` entry with
+//!   the same role, depositor and deposit ticket. The ticket is moved as it
+//!   is, so the hold of the depositor does not change.
+//! - `member_count` and `admin_count` of the bucket are set from the members.
+//! - `AgreementOwners` is built from `StorageAgreements`.
 
 use crate::{
-    BalanceOf, BlockNumberFor, Challenge, ChallengeKind, Challenges, Config, MemberBuckets, Pallet,
-    ProviderInfo, ProviderRole, ProviderSettings, ProviderStats, Providers, StorageAgreements,
-    TicketOf,
+    BalanceOf, BlockNumberFor, Bucket, BucketMembers, BucketSnapshot, Buckets, Challenge,
+    ChallengeKind, Challenges, Config, Member, MemberBuckets, Pallet, ProviderInfo, ProviderRole,
+    ProviderSettings, ProviderStats, Providers, StorageAgreements, TicketOf,
 };
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use frame_support::{
     migrations::VersionedMigration, pallet_prelude::*, traits::UncheckedOnRuntimeUpgrade,
 };
-use storage_primitives::{BucketId, ChunkLocation, Commitment};
+#[cfg(feature = "try-runtime")]
+use sp_runtime::Saturating;
+use storage_primitives::{BucketId, ChunkLocation, Commitment, Role, Visibility};
 
 /// The version 1 layouts, decoded from what spec 5003 stored.
 pub(crate) mod v1 {
@@ -72,6 +81,33 @@ pub(crate) mod v1 {
         pub created_at: BlockNumberFor<T>,
     }
 
+    /// `Member` of storage version 1, stored inside [`Bucket`].
+    #[derive(Encode, Decode)]
+    pub struct Member<T: Config> {
+        pub account: T::AccountId,
+        pub role: Role,
+        pub depositor: T::AccountId,
+        pub deposit: TicketOf<T>,
+    }
+
+    /// `Bucket` of storage version 1, with its members inline.
+    #[derive(Encode, Decode)]
+    pub struct Bucket<T: Config> {
+        pub members: BoundedVec<Member<T>, T::MaxMembers>,
+        pub visibility: Visibility,
+        pub frozen_start_seq: Option<u64>,
+        pub min_providers: u32,
+        pub primary_providers: BoundedVec<T::AccountId, T::MaxPrimaryProviders>,
+        pub snapshot: Option<BucketSnapshot<BlockNumberFor<T>>>,
+        pub historical_roots: [(u32, Commitment); 6],
+        pub total_snapshots: u32,
+        pub creator: T::AccountId,
+        pub deposit: TicketOf<T>,
+    }
+
+    #[frame_support::storage_alias]
+    pub type Buckets<T: Config> = StorageMap<Pallet<T>, Blake2_128Concat, BucketId, Bucket<T>>;
+
     /// `MemberBuckets` of storage version 1: one entry per account. Version 2
     /// writes a double map under the same prefix.
     #[frame_support::storage_alias]
@@ -100,6 +136,18 @@ pub(crate) mod v1 {
         ValueQuery,
     >;
 }
+
+/// What `pre_upgrade` records: each provider with its old `PendingChallenges`
+/// count, the challenge count, the bucket member count, the sum of member
+/// deposits and the `MemberBuckets` bucket id count.
+#[cfg(feature = "try-runtime")]
+type PreUpgradeState<T> = (
+    Vec<(<T as frame_system::Config>::AccountId, u32)>,
+    u64,
+    u64,
+    BalanceOf<T>,
+    u64,
+);
 
 /// The version 1 to 2 migration, without the storage version check. Use
 /// [`MigrateV1ToV2`].
@@ -145,6 +193,50 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             })
         });
 
+        // Each bucket costs one read and one write, plus one write per member.
+        let mut buckets: u64 = 0;
+        let mut members: u64 = 0;
+        Buckets::<T>::translate::<v1::Bucket<T>, _>(|bucket_id, old| {
+            buckets += 1;
+            let member_count = old.members.len() as u32;
+            let admin_count = old
+                .members
+                .iter()
+                .filter(|member| member.role == Role::Admin)
+                .count() as u32;
+            for member in old.members {
+                members += 1;
+                BucketMembers::<T>::insert(
+                    bucket_id,
+                    member.account,
+                    Member {
+                        role: member.role,
+                        depositor: member.depositor,
+                        deposit: member.deposit,
+                    },
+                );
+            }
+            Some(Bucket {
+                member_count,
+                admin_count,
+                visibility: old.visibility,
+                frozen_start_seq: old.frozen_start_seq,
+                min_providers: old.min_providers,
+                primary_providers: old.primary_providers,
+                snapshot: old.snapshot,
+                historical_roots: old.historical_roots,
+                total_snapshots: old.total_snapshots,
+                creator: old.creator,
+                deposit: old.deposit,
+            })
+        });
+
+        let mut agreements: u64 = 0;
+        for (bucket_id, _provider, agreement) in StorageAgreements::<T>::iter() {
+            agreements += 1;
+            Pallet::<T>::add_agreement_owner(bucket_id, &agreement.owner);
+        }
+
         // The drain must finish before the first write: a new key shares the
         // prefix of the old entries and would be drained as one.
         let old_index: Vec<(T::AccountId, Vec<BucketId>)> =
@@ -161,17 +253,22 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         // Each provider costs two reads (the provider and its old
         // `PendingChallenges` entry) and one write. Each challenge costs two
         // reads (the challenge and its agreement) and one write. Each
-        // `MemberBuckets` account costs one read and one removal, and each of
-        // its bucket ids one write.
+        // agreement costs one read and one write. Each `MemberBuckets` account
+        // costs one read and one removal, and each of its bucket ids one write.
         T::DbWeight::get().reads_writes(
             providers
                 .saturating_mul(2)
                 .saturating_add(u64::from(cleared.loops))
                 .saturating_add(challenges.saturating_mul(2))
+                .saturating_add(buckets)
+                .saturating_add(agreements)
                 .saturating_add(index_accounts),
             providers
                 .saturating_add(u64::from(cleared.unique))
                 .saturating_add(challenges)
+                .saturating_add(buckets)
+                .saturating_add(members)
+                .saturating_add(agreements)
                 .saturating_add(index_accounts)
                 .saturating_add(index_keys),
         )
@@ -191,6 +288,22 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             .collect();
         let challenges = Challenges::<T>::iter_keys().count() as u64;
         ensure!(
+            v1::Buckets::<T>::iter_keys().count() == v1::Buckets::<T>::iter_values().count(),
+            "a version 1 Buckets entry does not decode"
+        );
+        ensure!(
+            !BucketMembers::<T>::iter().any(|_| true),
+            "BucketMembers already has entries"
+        );
+        let mut members: u64 = 0;
+        let mut deposits = BalanceOf::<T>::default();
+        for (_bucket_id, bucket) in v1::Buckets::<T>::iter() {
+            for member in bucket.members.iter() {
+                members = members.saturating_add(1);
+                deposits = deposits.saturating_add(ticket_amount::<T>(&member.deposit)?);
+            }
+        }
+        ensure!(
             v1::MemberBuckets::<T>::iter_keys().count()
                 == v1::MemberBuckets::<T>::iter_values().count(),
             "a version 1 MemberBuckets entry does not decode"
@@ -198,12 +311,12 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         let member_buckets: u64 = v1::MemberBuckets::<T>::iter_values()
             .map(|bucket_ids| bucket_ids.len() as u64)
             .sum();
-        Ok((pending, challenges, member_buckets).encode())
+        Ok((pending, challenges, members, deposits, member_buckets).encode())
     }
 
     #[cfg(feature = "try-runtime")]
     fn post_upgrade(state: Vec<u8>) -> Result<(), sp_runtime::TryRuntimeError> {
-        let (pending, challenges, member_buckets): (Vec<(T::AccountId, u32)>, u64, u64) =
+        let (pending, challenges, members, deposits, member_buckets): PreUpgradeState<T> =
             Decode::decode(&mut &state[..]).map_err(|_| "pre_upgrade state does not decode")?;
         ensure!(
             Providers::<T>::iter_keys().count() == Providers::<T>::iter_values().count(),
@@ -229,11 +342,39 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             "a Challenges entry does not decode"
         );
         ensure!(
+            BucketMembers::<T>::iter().count() as u64 == members,
+            "BucketMembers does not contain every version 1 member"
+        );
+        let mut migrated_deposits = BalanceOf::<T>::default();
+        for (_bucket_id, _account, member) in BucketMembers::<T>::iter() {
+            migrated_deposits =
+                migrated_deposits.saturating_add(ticket_amount::<T>(&member.deposit)?);
+        }
+        ensure!(
+            migrated_deposits == deposits,
+            "member deposits changed during the migration"
+        );
+        let counted: u64 = Buckets::<T>::iter_values()
+            .map(|bucket| u64::from(bucket.member_count))
+            .sum();
+        ensure!(
+            counted == members,
+            "the sum of bucket member_count does not equal the member total"
+        );
+        ensure!(
             MemberBuckets::<T>::iter_keys().count() as u64 == member_buckets,
             "MemberBuckets does not have one key per version 1 bucket id"
         );
         Ok(())
     }
+}
+
+#[cfg(feature = "try-runtime")]
+fn ticket_amount<T: Config>(
+    ticket: &TicketOf<T>,
+) -> Result<BalanceOf<T>, sp_runtime::TryRuntimeError> {
+    BalanceOf::<T>::decode(&mut &ticket.encode()[..])
+        .map_err(|_| "storage-deposit ticket does not decode as a balance".into())
 }
 
 /// Migrates storage version 1 to 2; a no-op on any other version. See the
