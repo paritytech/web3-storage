@@ -6,6 +6,7 @@
 //! `storage-cli provider generate-key` writes the file; the provider node
 //! and `storage-cli` read it with [`read_keyfile`].
 
+use sp_core::crypto::SecretString;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -46,10 +47,9 @@ impl Keyfile {
 }
 
 /// The secret read from a keyfile by [`read_keyfile`].
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyfileSecret {
     /// The seed phrase or derivation path.
-    pub seed: String,
+    pub seed: SecretString,
     /// The `keyScheme` a JSON keyfile records, if any. `None` for a plain
     /// seed file and for a JSON keyfile without the field.
     pub key_scheme: Option<String>,
@@ -132,7 +132,7 @@ pub fn read_keyfile(path: &Path) -> Result<KeyfileSecret, KeyfileError> {
     }
     if !contents.starts_with('{') {
         return Ok(KeyfileSecret {
-            seed: contents.to_string(),
+            seed: SecretString::new(contents.to_string()),
             key_scheme: None,
         });
     }
@@ -145,7 +145,7 @@ pub fn read_keyfile(path: &Path) -> Result<KeyfileSecret, KeyfileError> {
         return Err(invalid("empty secretPhrase".to_string()));
     }
     Ok(KeyfileSecret {
-        seed: keyfile.secret_phrase,
+        seed: SecretString::new(keyfile.secret_phrase),
         key_scheme: keyfile.key_scheme,
     })
 }
@@ -153,6 +153,7 @@ pub fn read_keyfile(path: &Path) -> Result<KeyfileSecret, KeyfileError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sp_core::crypto::ExposeSecret;
 
     fn keyfile() -> Keyfile {
         Keyfile {
@@ -201,30 +202,24 @@ mod tests {
         let path = dir.path().join("provider.json");
         let keyfile = keyfile();
         write_secret(&path, &keyfile.to_json());
-        assert_eq!(
-            read_keyfile(&path).unwrap(),
-            KeyfileSecret {
-                seed: keyfile.secret_phrase,
-                key_scheme: Some("sr25519".to_string()),
-            }
-        );
+        let secret = read_keyfile(&path).unwrap();
+        assert_eq!(secret.seed.expose_secret(), &keyfile.secret_phrase);
+        assert_eq!(secret.key_scheme.as_deref(), Some("sr25519"));
 
         let plain = dir.path().join("seed");
         write_secret(&plain, "  //Alice\n");
-        assert_eq!(
-            read_keyfile(&plain).unwrap(),
-            KeyfileSecret {
-                seed: "//Alice".to_string(),
-                key_scheme: None,
-            }
-        );
+        let secret = read_keyfile(&plain).unwrap();
+        assert_eq!(secret.seed.expose_secret(), "//Alice");
+        assert_eq!(secret.key_scheme, None);
 
         // subkey's output has no keyScheme.
         write_secret(
             &plain,
             r#"{"secretPhrase": "//Dave", "networkId": "substrate"}"#,
         );
-        assert_eq!(read_keyfile(&plain).unwrap().key_scheme, None);
+        let secret = read_keyfile(&plain).unwrap();
+        assert_eq!(secret.seed.expose_secret(), "//Dave");
+        assert_eq!(secret.key_scheme, None);
     }
 
     #[test]
@@ -232,19 +227,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("seed");
 
-        let err = read_keyfile(&path).unwrap_err();
+        let err = read_keyfile(&path).err().unwrap();
         assert!(matches!(err, KeyfileError::Read { .. }), "{err}");
 
         write_secret(&path, "  \n");
-        let err = read_keyfile(&path).unwrap_err();
+        let err = read_keyfile(&path).err().unwrap();
         assert!(matches!(err, KeyfileError::Empty(_)), "{err}");
 
         write_secret(&path, r#"{"secretPhrase": "  "}"#);
-        let err = read_keyfile(&path).unwrap_err();
+        let err = read_keyfile(&path).err().unwrap();
         assert!(err.to_string().contains("empty secretPhrase"), "{err}");
 
         write_secret(&path, r#"{"keyScheme": "sr25519"}"#);
-        let err = read_keyfile(&path).unwrap_err();
+        let err = read_keyfile(&path).err().unwrap();
         assert!(err.to_string().contains("not valid JSON"), "{err}");
     }
 
@@ -257,7 +252,7 @@ mod tests {
         let path = dir.path().join("seed");
         std::fs::write(&path, "//Alice").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let err = read_keyfile(&path).unwrap_err();
+        let err = read_keyfile(&path).err().unwrap();
         assert!(
             matches!(err, KeyfileError::InsecurePermissions { mode: 0o644, .. }),
             "{err}"

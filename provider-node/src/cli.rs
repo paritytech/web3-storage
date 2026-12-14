@@ -311,6 +311,8 @@ fn load_key(
     path: &std::path::Path,
     scheme_flag: Option<provider_types::KeyScheme>,
 ) -> Result<LoadedKey, String> {
+    use sp_core::crypto::ExposeSecret;
+
     let secret = provider_types::read_keyfile(path).map_err(|e| e.to_string())?;
     let file_scheme = match &secret.key_scheme {
         Some(name) => <provider_types::KeyScheme as clap::ValueEnum>::from_str(name, true)
@@ -318,7 +320,7 @@ fn load_key(
         None => provider_types::KeyScheme::default(),
     };
     Ok(LoadedKey {
-        seed: secret.seed,
+        seed: secret.seed.expose_secret().clone(),
         scheme: scheme_flag.unwrap_or(file_scheme),
     })
 }

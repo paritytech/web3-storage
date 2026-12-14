@@ -4,7 +4,7 @@ use crate::cli::GlobalArgs;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, ValueEnum};
 use provider_types::KeyScheme;
-use sp_core::crypto::Ss58Codec;
+use sp_core::crypto::{ExposeSecret, Ss58Codec};
 use std::path::{Path, PathBuf};
 use storage_client::{ClientConfig, Signer};
 
@@ -96,7 +96,7 @@ fn resolve_secret(
                     })
                 })
                 .transpose()?;
-            Ok((secret.seed, scheme))
+            Ok((secret.seed.expose_secret().clone(), scheme))
         }
         (None, None) => bail!("no SURI or keyfile given"),
     }
