@@ -136,8 +136,10 @@ export async function getMemberBucketIds(
       MEMBER_BUCKETS_PAGE_LIMIT,
       readOpts,
     );
+    // Stop on an empty page, not a short one: the runtime clamps the page
+    // size, so a short page does not mean the last page.
+    if (page.length === 0) return ids;
     ids.push(...page);
-    if (page.length < MEMBER_BUCKETS_PAGE_LIMIT) return ids;
     startAfter = page[page.length - 1]!;
   }
 }

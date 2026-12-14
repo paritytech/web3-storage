@@ -143,11 +143,11 @@ describe("listMemberBuckets", () => {
     expect(await listMemberBuckets(api, "alice")).toEqual([]);
   });
 
-  it("pages member_buckets until a short page", async () => {
+  it("pages member_buckets until an empty page", async () => {
     const ids = Array.from({ length: 300 }, (_, i) => BigInt(i));
     const { api, memberBuckets } = makeApi({ buckets: {}, memberBuckets: ids });
     expect(await getMemberBucketIds(api, "alice")).toEqual(ids);
-    expect(memberBuckets.mock.calls.map((c) => c[1])).toEqual([undefined, 255n]);
+    expect(memberBuckets.mock.calls.map((c) => c[1])).toEqual([undefined, 255n, 299n]);
   });
 
   it("skips ids whose bucket no longer exists", async () => {

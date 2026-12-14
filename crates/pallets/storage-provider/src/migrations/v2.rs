@@ -10,6 +10,12 @@
 //! - The `PendingChallenges` map moves into `ProviderInfo.pending_challenges`
 //!   and the map is cleared. `PendingChallengesByBucket` is unchanged.
 //! - Every open challenge gets a [`ChallengeKind`].
+//! - `MemberBuckets` changes from a map of account to bucket ids into a
+//!   double map keyed by account and bucket id. The old map and the new double
+//!   map share one storage prefix, so the migration drains the old entries
+//!   into memory first and then writes one key per bucket id. The memory use is
+//!   at most the size of the old index. The bound on bucket ids per account
+//!   is gone.
 //!
 //! Version 1 did not record which call created a challenge. It accepted the
 //! `Deleted` and `Superseded` responses from a provider with a primary
@@ -18,12 +24,6 @@
 //! provider with a primary agreement on the bucket becomes
 //! [`ChallengeKind::Offchain`], and every other challenge becomes
 //! [`ChallengeKind::Replica`].
-//!
-//! - `MemberBuckets` changes from a map of account to bucket ids into a
-//!   double map keyed by account and bucket id. The old map and the new double
-//!   map share one storage prefix, so the migration drains the old entries
-//!   into memory first and then writes one key per bucket id. The bound on
-//!   bucket ids per account is gone.
 //!
 //! A challenge that `challenge_checkpoint` created before the upgrade
 //! therefore still accepts `Superseded` until its deadline. The migration

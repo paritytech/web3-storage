@@ -588,12 +588,13 @@ where
             )
             .await
             .map_err(|e| ClientError::Chain(format!("member_buckets runtime API failed: {e}")))?;
-        let full = page.len() >= MEMBER_BUCKETS_PAGE_LIMIT as usize;
-        start_after = page.last().copied();
-        bucket_ids.extend(page);
-        if !full {
+        // Stop on an empty page, not a short one: the runtime clamps the page
+        // size, so a short page does not mean the last page.
+        let Some(last) = page.last().copied() else {
             return Ok(bucket_ids);
-        }
+        };
+        start_after = Some(last);
+        bucket_ids.extend(page);
     }
 }
 
