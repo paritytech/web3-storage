@@ -46,6 +46,12 @@ inputs:
       binary's own default (10,000).
     required: false
     default: ""
+  claim-interval:
+    description: >-
+      Seconds between two passes that claim expired agreements, or "" to pass
+      no flag and exercise the binary's own default (12 hours).
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -60,6 +66,7 @@ runs:
         CHAIN_RPC: ${{ inputs.chain-rpc }}
         LABEL: ${{ inputs.label }}
         AUTH_CACHE_ENTRIES: ${{ inputs.auth-cache-max-entries }}
+        CLAIM_INTERVAL_SECS: ${{ inputs.claim-interval }}
       run: |
         set -euo pipefail
         KEYFILE="/tmp/provider-${LABEL}.key"
@@ -75,6 +82,7 @@ runs:
           --keyfile "$KEYFILE" \
           ${BACKEND:+--storage-backend "$BACKEND"} \
           ${AUTH_CACHE_ENTRIES:+--auth-cache-max-entries "$AUTH_CACHE_ENTRIES"} \
+          ${CLAIM_INTERVAL_SECS:+--claim-interval "$CLAIM_INTERVAL_SECS"} \
           --storage-path "$STORAGE_PATH" \
           --bind-addr "0.0.0.0:${PORT}" \
           --prometheus-port "$PROMETHEUS_PORT" \
