@@ -111,14 +111,22 @@ impl<T: Config> Pallet<T> {
         })
     }
 
-    /// Query all providers (paginated).
+    /// Query one page of providers, in storage key order.
+    ///
+    /// The page starts after the provider `start_after`, or at the first
+    /// provider when it is `None`. `start_after` need not be registered
+    /// still. `limit` is clamped to [`crate::runtime_api::MAX_PROVIDERS_PAGE`].
     pub fn query_providers(
-        offset: u32,
+        start_after: Option<T::AccountId>,
         limit: u32,
     ) -> Vec<(T::AccountId, crate::runtime_api::ProviderInfoResponse)> {
-        Providers::<T>::iter()
-            .skip(offset as usize)
-            .take(limit as usize)
+        let limit = limit.min(crate::runtime_api::MAX_PROVIDERS_PAGE) as usize;
+        let providers = match start_after {
+            Some(account) => Providers::<T>::iter_from(Providers::<T>::hashed_key_for(account)),
+            None => Providers::<T>::iter(),
+        };
+        providers
+            .take(limit)
             .map(|(account, info)| {
                 let max_capacity = info.settings.max_capacity;
                 let available_capacity = if max_capacity > 0 {
@@ -207,12 +215,20 @@ impl<T: Config> Pallet<T> {
             .collect()
     }
 
-    /// Query all bucket IDs (paginated).
-    pub fn query_bucket_ids(offset: u32, limit: u32) -> Vec<BucketId> {
-        Buckets::<T>::iter_keys()
-            .skip(offset as usize)
-            .take(limit as usize)
-            .collect()
+    /// Query one page of bucket ids, in storage key order.
+    ///
+    /// The page starts after the bucket `start_after`, or at the first
+    /// bucket when it is `None`. `start_after` need not exist still. `limit`
+    /// is clamped to [`crate::runtime_api::MAX_BUCKET_IDS_PAGE`].
+    pub fn query_bucket_ids(start_after: Option<BucketId>, limit: u32) -> Vec<BucketId> {
+        let limit = limit.min(crate::runtime_api::MAX_BUCKET_IDS_PAGE) as usize;
+        let keys = match start_after {
+            Some(bucket_id) => {
+                Buckets::<T>::iter_keys_from(Buckets::<T>::hashed_key_for(bucket_id))
+            },
+            None => Buckets::<T>::iter_keys(),
+        };
+        keys.take(limit).collect()
     }
 
     /// Query all agreements for a provider.

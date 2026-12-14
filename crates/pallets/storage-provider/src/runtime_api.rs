@@ -167,9 +167,17 @@ pub struct ChallengeResponse {
     pub authorized: bool,
 }
 
+/// Upper bound on the providers in one `providers` page, so a caller-supplied
+/// `limit` cannot ask for an unbounded page.
+pub const MAX_PROVIDERS_PAGE: u32 = 256;
+
+/// Upper bound on the bucket ids in one `bucket_ids` page, so a caller-supplied
+/// `limit` cannot ask for an unbounded page.
+pub const MAX_BUCKET_IDS_PAGE: u32 = 256;
+
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(4)]
+    #[api_version(6)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -179,14 +187,28 @@ sp_api::decl_runtime_apis! {
         /// Get provider information.
         fn provider_info(provider: AccountId) -> Option<ProviderInfoResponse>;
 
-        /// Get all registered providers (paginated).
-        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, ProviderInfoResponse)>;
+        /// Get one page of registered providers, in storage key order.
+        ///
+        /// The page starts after the provider `start_after`, or at the first
+        /// provider when it is `None`. `limit` is clamped to
+        /// [`MAX_PROVIDERS_PAGE`]. A page shorter than `limit` is the last
+        /// one; otherwise pass the last account of the page as `start_after`
+        /// to get the next page. A removed `start_after` still continues
+        /// correctly.
+        fn providers(start_after: Option<AccountId>, limit: u32) -> Vec<(AccountId, ProviderInfoResponse)>;
 
         /// Get bucket information.
         fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse>;
 
-        /// Get all bucket IDs (paginated).
-        fn bucket_ids(offset: u32, limit: u32) -> Vec<BucketId>;
+        /// Get one page of bucket ids, in storage key order.
+        ///
+        /// The page starts after the bucket `start_after`, or at the first
+        /// bucket when it is `None`. `limit` is clamped to
+        /// [`MAX_BUCKET_IDS_PAGE`]. A page shorter than `limit` is the last
+        /// one; otherwise pass the last id of the page as `start_after` to
+        /// get the next page. A removed `start_after` still continues
+        /// correctly.
+        fn bucket_ids(start_after: Option<BucketId>, limit: u32) -> Vec<BucketId>;
 
         /// Get all providers of a bucket.
         fn bucket_providers(bucket_id: BucketId) -> Vec<AccountId>;
