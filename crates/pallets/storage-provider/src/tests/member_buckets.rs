@@ -2,14 +2,20 @@
 
 use super::*;
 
+/// The bucket ids `account` has a `MemberBuckets` key for, in ascending order.
+fn indexed(account: u64) -> Vec<u64> {
+    let mut ids: Vec<u64> = pallet::MemberBuckets::<Test>::iter_key_prefix(account).collect();
+    ids.sort();
+    ids
+}
+
 #[test]
 fn member_buckets_index_on_create() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
         create_bucket(1, 1);
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(1);
-        assert_eq!(member_buckets.to_vec(), vec![0, 1]);
+        assert_eq!(indexed(1), vec![0, 1]);
     });
 }
 
@@ -26,8 +32,7 @@ fn member_buckets_index_on_set_member() {
             Role::Writer
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(2);
-        assert_eq!(member_buckets.to_vec(), vec![0]);
+        assert_eq!(indexed(2), vec![0]);
 
         // Updating role (not a new member) should not duplicate entry
         assert_ok!(StorageProvider::set_member(
@@ -37,8 +42,7 @@ fn member_buckets_index_on_set_member() {
             Role::Reader
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(2);
-        assert_eq!(member_buckets.to_vec(), vec![0]);
+        assert_eq!(indexed(2), vec![0]);
     });
 }
 
@@ -60,9 +64,9 @@ fn member_buckets_index_on_remove_member() {
             2
         ));
 
-        // The member deposit paid for this entry; once released, nothing
-        // pays for an empty vector, so the key must be gone.
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(2));
+        // The member deposit paid for this key; once released, the key must
+        // be gone.
+        assert!(!pallet::MemberBuckets::<Test>::contains_key(2, 0));
     });
 }
 
@@ -95,11 +99,10 @@ fn member_buckets_index_on_bucket_delete() {
         ));
         assert_ok!(StorageProvider::delete_bucket(RuntimeOrigin::signed(1), 0));
 
-        // The deleting member should have the bucket removed from its index, and
-        // nobody pays for an empty entry, so the keys must be gone.
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(1));
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(2));
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(3));
+        // Every member's key for the deleted bucket must be gone.
+        assert!(!pallet::MemberBuckets::<Test>::contains_key(1, 0));
+        assert!(!pallet::MemberBuckets::<Test>::contains_key(2, 0));
+        assert!(!pallet::MemberBuckets::<Test>::contains_key(3, 0));
     });
 }
 
@@ -131,8 +134,7 @@ fn member_buckets_multi_membership() {
             Role::Admin
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(4);
-        assert_eq!(member_buckets.to_vec(), vec![0, 1, 2]);
+        assert_eq!(indexed(4), vec![0, 1, 2]);
 
         // Remove from bucket 1 only
         assert_ok!(StorageProvider::remove_member(
@@ -141,7 +143,6 @@ fn member_buckets_multi_membership() {
             4
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(4);
-        assert_eq!(member_buckets.to_vec(), vec![0, 2]);
+        assert_eq!(indexed(4), vec![0, 2]);
     });
 }

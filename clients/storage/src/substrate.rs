@@ -559,8 +559,12 @@ where
     }
 }
 
-/// Ids of the buckets `account` is a member of, owned or shared, read from
-/// `StorageProvider::MemberBuckets` at `at`. Empty if the account has none.
+/// Largest page the `member_buckets` runtime API returns.
+const MEMBER_BUCKETS_PAGE_LIMIT: u32 = 256;
+
+/// Ids of the buckets `account` is a member of, owned or shared, read through
+/// the `member_buckets` runtime API at `at`, page by page, in ascending order.
+/// Empty if the account has none.
 pub async fn fetch_member_bucket_ids<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     account: &AccountId32,
@@ -568,23 +572,32 @@ pub async fn fetch_member_bucket_ids<C>(
 where
     C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
 {
-    let value = at
-        .storage()
-        .try_fetch(
-            storage_subxt::api::storage()
-                .storage_provider()
-                .member_buckets(),
-            (crate::convert::to_subxt_account(account),),
-        )
-        .await
-        .map_err(|e| ClientError::Chain(format!("Failed to fetch member buckets: {e}")))?;
-    let Some(value) = value else {
-        return Ok(vec![]);
-    };
-    let bucket_ids = value
-        .decode()
-        .map_err(|e| ClientError::Chain(format!("Failed to decode member buckets: {e}")))?;
-    Ok(crate::convert::unbounded(bucket_ids))
+    let mut bucket_ids = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = at
+            .runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .member_buckets(
+                        crate::convert::to_subxt_account(account),
+                        start_after.take(),
+                        MEMBER_BUCKETS_PAGE_LIMIT,
+                    ),
+            )
+            .await
+            .map_err(|e| ClientError::Chain(format!("member_buckets runtime API failed: {e}")))?;
+        // Stop on an empty page, not a short one: the runtime clamps the page
+        // size, so a short page does not mean the last page.
+        let Some(last) = page.last().copied() else {
+            // The runtime returns hash order; callers expect creation order.
+            bucket_ids.sort_unstable();
+            return Ok(bucket_ids);
+        };
+        start_after = Some(last);
+        bucket_ids.extend(page);
+    }
 }
 
 /// Decode a provider-emitted signature — `0x`-prefixed hex of a SCALE-encoded

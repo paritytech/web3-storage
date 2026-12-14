@@ -100,7 +100,7 @@ together maximise concurrency (bounded by `--max-concurrency` if set).
 1. Derives the client account from `--client-suri`/`--client-keyfile`. This
    account signs the `Authorization` header on every provider request, so it
    must be a member of the buckets written to. Unless `--bucket-source create`,
-   reads its buckets from chain (`MemberBuckets[account]`) and keeps those with a
+   reads its buckets from chain (`member_buckets` runtime API) and keeps those with a
    `StorageAgreements[bucket][provider]` entry for `--provider-account`.
 2. With `--prepare-buckets N`, negotiates terms with the provider node
    (`POST /negotiate`) and redeems them on-chain (`create_bucket_with_primary`)

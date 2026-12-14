@@ -227,7 +227,7 @@ export class S3Client {
     return bucketId;
   }
 
-  /** Every bucket the signer is a member of (`StorageProvider.MemberBuckets`). */
+  /** Every bucket the signer is a member of (`member_buckets` runtime API). */
   async listBuckets(): Promise<BucketInfo[]> {
     return this.requireW3s().listBuckets();
   }

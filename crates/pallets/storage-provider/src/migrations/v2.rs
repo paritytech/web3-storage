@@ -11,6 +11,12 @@
 //! - The `PendingChallenges` map moves into `ProviderInfo.pending_challenges`
 //!   and the map is cleared. `PendingChallengesByBucket` is unchanged.
 //! - Every open challenge gets a [`ChallengeKind`].
+//! - `MemberBuckets` changes from a map of account to bucket ids into a
+//!   double map keyed by account and bucket id. The old map and the new double
+//!   map share one storage prefix, so the migration drains the old entries
+//!   into memory first and then writes one key per bucket id. The memory use is
+//!   at most the size of the old index. The bound on bucket ids per account
+//!   is gone.
 //!
 //! Version 1 did not record which call created a challenge. It accepted the
 //! `Deleted` and `Superseded` responses from a provider with a primary
@@ -30,15 +36,13 @@
 //!   the same role, depositor and deposit ticket. The ticket is moved as it
 //!   is, so the hold of the depositor does not change.
 //! - `member_count` and `admin_count` of the bucket are set from the members.
-//! - `MemberBuckets` has the same layout in both versions and stays as it is.
 //! - `AgreementOwners` is built from `StorageAgreements`.
 
 use crate::{
     BalanceOf, BlockNumberFor, Bucket, BucketMembers, BucketSnapshot, Buckets, Challenge,
-    ChallengeKind, Challenges, Config, Member, Pallet, ProviderInfo, ProviderRole,
+    ChallengeKind, Challenges, Config, Member, MemberBuckets, Pallet, ProviderInfo, ProviderRole,
     ProviderSettings, ProviderStats, Providers, StorageAgreements, TicketOf,
 };
-#[cfg(feature = "try-runtime")]
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use frame_support::{
@@ -104,6 +108,17 @@ pub(crate) mod v1 {
     #[frame_support::storage_alias]
     pub type Buckets<T: Config> = StorageMap<Pallet<T>, Blake2_128Concat, BucketId, Bucket<T>>;
 
+    /// `MemberBuckets` of storage version 1: one entry per account. Version 2
+    /// writes a double map under the same prefix.
+    #[frame_support::storage_alias]
+    pub type MemberBuckets<T: Config> = StorageMap<
+        Pallet<T>,
+        Blake2_128Concat,
+        <T as frame_system::Config>::AccountId,
+        Vec<BucketId>,
+        ValueQuery,
+    >;
+
     #[frame_support::storage_alias]
     pub type Providers<T: Config> = StorageMap<
         Pallet<T>,
@@ -123,14 +138,15 @@ pub(crate) mod v1 {
 }
 
 /// What `pre_upgrade` records: each provider with its old `PendingChallenges`
-/// count, the challenge count, the bucket member count and the sum of member
-/// deposits.
+/// count, the challenge count, the bucket member count, the sum of member
+/// deposits and the `MemberBuckets` bucket id count.
 #[cfg(feature = "try-runtime")]
 type PreUpgradeState<T> = (
     Vec<(<T as frame_system::Config>::AccountId, u32)>,
     u64,
     u64,
     BalanceOf<T>,
+    u64,
 );
 
 /// The version 1 to 2 migration, without the storage version check. Use
@@ -221,23 +237,40 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             Pallet::<T>::add_agreement_owner(bucket_id, &agreement.owner);
         }
 
+        // The drain must finish before the first write: a new key shares the
+        // prefix of the old entries and would be drained as one.
+        let old_index: Vec<(T::AccountId, Vec<BucketId>)> =
+            v1::MemberBuckets::<T>::drain().collect();
+        let mut index_keys: u64 = 0;
+        for (account, bucket_ids) in &old_index {
+            for bucket_id in bucket_ids {
+                index_keys = index_keys.saturating_add(1);
+                MemberBuckets::<T>::insert(account, bucket_id, ());
+            }
+        }
+        let index_accounts = old_index.len() as u64;
+
         // Each provider costs two reads (the provider and its old
         // `PendingChallenges` entry) and one write. Each challenge costs two
         // reads (the challenge and its agreement) and one write. Each
-        // agreement costs one read and one write.
+        // agreement costs one read and one write. Each `MemberBuckets` account
+        // costs one read and one removal, and each of its bucket ids one write.
         T::DbWeight::get().reads_writes(
             providers
                 .saturating_mul(2)
                 .saturating_add(u64::from(cleared.loops))
                 .saturating_add(challenges.saturating_mul(2))
                 .saturating_add(buckets)
-                .saturating_add(agreements),
+                .saturating_add(agreements)
+                .saturating_add(index_accounts),
             providers
                 .saturating_add(u64::from(cleared.unique))
                 .saturating_add(challenges)
                 .saturating_add(buckets)
                 .saturating_add(members)
-                .saturating_add(agreements),
+                .saturating_add(agreements)
+                .saturating_add(index_accounts)
+                .saturating_add(index_keys),
         )
     }
 
@@ -270,12 +303,20 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 deposits = deposits.saturating_add(ticket_amount::<T>(&member.deposit)?);
             }
         }
-        Ok((pending, challenges, members, deposits).encode())
+        ensure!(
+            v1::MemberBuckets::<T>::iter_keys().count()
+                == v1::MemberBuckets::<T>::iter_values().count(),
+            "a version 1 MemberBuckets entry does not decode"
+        );
+        let member_buckets: u64 = v1::MemberBuckets::<T>::iter_values()
+            .map(|bucket_ids| bucket_ids.len() as u64)
+            .sum();
+        Ok((pending, challenges, members, deposits, member_buckets).encode())
     }
 
     #[cfg(feature = "try-runtime")]
     fn post_upgrade(state: Vec<u8>) -> Result<(), sp_runtime::TryRuntimeError> {
-        let (pending, challenges, members, deposits): PreUpgradeState<T> =
+        let (pending, challenges, members, deposits, member_buckets): PreUpgradeState<T> =
             Decode::decode(&mut &state[..]).map_err(|_| "pre_upgrade state does not decode")?;
         ensure!(
             Providers::<T>::iter_keys().count() == Providers::<T>::iter_values().count(),
@@ -319,6 +360,10 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         ensure!(
             counted == members,
             "the sum of bucket member_count does not equal the member total"
+        );
+        ensure!(
+            MemberBuckets::<T>::iter_keys().count() as u64 == member_buckets,
+            "MemberBuckets does not have one key per version 1 bucket id"
         );
         Ok(())
     }

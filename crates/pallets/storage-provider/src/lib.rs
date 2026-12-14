@@ -203,10 +203,6 @@ pub mod pallet {
         #[pallet::constant]
         type RequestTimeout: Get<BlockNumberFor<Self>>;
 
-        /// Maximum number of buckets a single account can be a member of.
-        #[pallet::constant]
-        type MaxBucketsPerMember: Get<u32>;
-
         /// Storage deposit for records a user creates, priced from the
         /// record's size (`Footprint`). The runtime uses a `HoldConsideration`
         /// under `HoldReason::StorageDeposit`. The ticket must encode as the
@@ -358,13 +354,17 @@ pub mod pallet {
         crate::types::Member<T>,
     >;
 
-    /// Reverse index: account → bucket IDs they are a member of.
+    /// Reverse index: account → buckets the account is a member of. A key
+    /// exists while the membership does, so the number of buckets per account
+    /// has no limit. Read through the `member_buckets` runtime API.
     #[pallet::storage]
-    pub type MemberBuckets<T: Config> = StorageMap<
+    pub type MemberBuckets<T: Config> = StorageDoubleMap<
         _,
         Blake2_128Concat,
         T::AccountId,
-        BoundedVec<BucketId, T::MaxBucketsPerMember>,
+        Blake2_128Concat,
+        BucketId,
+        (),
         ValueQuery,
     >;
 
@@ -961,10 +961,6 @@ pub mod pallet {
         /// The public key is not 32 bytes (sr25519/ed25519) or 33 bytes
         /// (compressed ecdsa), or does not match the signature's scheme.
         InvalidPublicKey,
-
-        // Reverse index errors
-        /// Account is a member of too many buckets.
-        TooManyBucketsForMember,
 
         // Quote-redemption errors
         /// Provider signature over the SCALE-encoded terms is invalid.

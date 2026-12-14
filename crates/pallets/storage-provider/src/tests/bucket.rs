@@ -239,7 +239,9 @@ fn delete_bucket_refunds_the_creator_and_the_last_member_depositor() {
         assert_eq!(Balances::free_balance(1), creator_free);
         assert_eq!(Balances::free_balance(3), other_admin_free);
         for account in [1, 2, 3] {
-            assert!(!MemberBuckets::<Test>::contains_key(account));
+            assert!(MemberBuckets::<Test>::iter_key_prefix(account)
+                .next()
+                .is_none());
         }
         System::assert_last_event(Event::<Test>::BucketDeleted { bucket_id }.into());
         assert_ok!(StorageProvider::do_try_state());

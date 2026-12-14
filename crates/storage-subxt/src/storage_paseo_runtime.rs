@@ -1424,6 +1424,35 @@ pub mod api {
                         ],
                     )
                 }
+                #[doc = " The buckets `account` is a member of, at most `limit` (clamped to"]
+                #[doc = " [`MAX_MEMBER_BUCKETS_PAGE`]), in `MemberBuckets` key order, starting"]
+                #[doc = " after `start_after`. Pass the last id of a page as `start_after` to"]
+                #[doc = " get the next page; an empty page is the last one."]
+                pub fn member_buckets(
+                    &self,
+                    account: member_buckets::Account,
+                    start_after: member_buckets::StartAfter,
+                    limit: member_buckets::Limit,
+                ) -> ::subxt::runtime_apis::StaticPayload<
+                    (
+                        member_buckets::Account,
+                        member_buckets::StartAfter,
+                        member_buckets::Limit,
+                    ),
+                    member_buckets::output::Output,
+                > {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "StorageProviderApi",
+                        "member_buckets",
+                        (account, start_after, limit),
+                        [
+                            195u8, 132u8, 139u8, 170u8, 120u8, 136u8, 142u8, 189u8, 37u8, 184u8,
+                            158u8, 32u8, 83u8, 206u8, 108u8, 206u8, 213u8, 140u8, 99u8, 199u8,
+                            230u8, 24u8, 19u8, 247u8, 236u8, 183u8, 211u8, 144u8, 185u8, 244u8,
+                            37u8, 204u8,
+                        ],
+                    )
+                }
                 #[doc = " Get all bucket IDs (paginated)."]
                 pub fn bucket_ids(
                     &self,
@@ -1838,6 +1867,17 @@ pub mod api {
                         ::subxt::utils::AccountId32,
                         runtime_types::storage_primitives::Role,
                     )>;
+                }
+            }
+            pub mod member_buckets {
+                use super::root_mod;
+                use super::runtime_types;
+                pub type Account = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<::core::primitive::u64>;
+                pub type Limit = ::core::primitive::u32;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = ::subxt::alloc::vec::Vec<::core::primitive::u64>;
                 }
             }
             pub mod bucket_ids {
@@ -4250,9 +4290,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                210u8, 187u8, 45u8, 159u8, 213u8, 98u8, 128u8, 20u8, 60u8, 86u8, 204u8, 51u8,
-                112u8, 155u8, 21u8, 221u8, 162u8, 84u8, 236u8, 51u8, 145u8, 165u8, 250u8, 242u8,
-                16u8, 218u8, 169u8, 143u8, 161u8, 5u8, 154u8, 32u8,
+                204u8, 40u8, 191u8, 157u8, 86u8, 141u8, 104u8, 3u8, 187u8, 85u8, 209u8, 89u8, 14u8,
+                8u8, 4u8, 183u8, 98u8, 178u8, 122u8, 160u8, 236u8, 180u8, 58u8, 85u8, 233u8, 24u8,
+                237u8, 160u8, 138u8, 21u8, 167u8, 173u8,
             ]
     }
     pub mod system {
@@ -19305,11 +19345,13 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Reverse index: account → bucket IDs they are a member of."]
+                #[doc = " Reverse index: account → buckets the account is a member of. A key"]
+                #[doc = " exists while the membership does, so the number of buckets per account"]
+                #[doc = " has no limit. Read through the `member_buckets` runtime API."]
                 pub fn member_buckets(
                     &self,
                 ) -> ::subxt::storage::StaticAddress<
-                    (member_buckets::input::Param0,),
+                    (member_buckets::input::Param0, member_buckets::input::Param1),
                     member_buckets::Output,
                     ::subxt::utils::Maybe,
                 > {
@@ -19317,9 +19359,9 @@ pub mod api {
                         "StorageProvider",
                         "MemberBuckets",
                         [
-                            231u8, 144u8, 69u8, 8u8, 76u8, 61u8, 4u8, 137u8, 210u8, 46u8, 240u8,
-                            131u8, 227u8, 64u8, 229u8, 217u8, 58u8, 54u8, 147u8, 227u8, 162u8,
-                            13u8, 20u8, 185u8, 1u8, 253u8, 201u8, 218u8, 144u8, 95u8, 64u8, 219u8,
+                            184u8, 45u8, 224u8, 30u8, 90u8, 58u8, 214u8, 43u8, 47u8, 51u8, 208u8,
+                            84u8, 251u8, 125u8, 151u8, 167u8, 254u8, 120u8, 1u8, 197u8, 242u8,
+                            205u8, 172u8, 64u8, 52u8, 196u8, 84u8, 180u8, 4u8, 49u8, 235u8, 28u8,
                         ],
                     )
                 }
@@ -19424,10 +19466,9 @@ pub mod api {
                 pub mod input {
                     use super::runtime_types;
                     pub type Param0 = ::subxt::utils::AccountId32;
+                    pub type Param1 = ::core::primitive::u64;
                 }
-                pub type Output = runtime_types::bounded_collections::bounded_vec::BoundedVec<
-                    ::core::primitive::u64,
-                >;
+                pub type Output = ();
             }
         }
         pub mod constants {
@@ -19587,21 +19628,6 @@ pub mod api {
                     ::subxt::constants::StaticAddress::new_static(
                         "StorageProvider",
                         "RequestTimeout",
-                        [
-                            98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
-                            125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
-                            178u8, 197u8, 113u8, 31u8, 79u8, 200u8, 90u8, 203u8, 100u8, 41u8,
-                            145u8,
-                        ],
-                    )
-                }
-                #[doc = " Maximum number of buckets a single account can be a member of."]
-                pub fn max_buckets_per_member(
-                    &self,
-                ) -> ::subxt::constants::StaticAddress<::core::primitive::u32> {
-                    ::subxt::constants::StaticAddress::new_static(
-                        "StorageProvider",
-                        "MaxBucketsPerMember",
                         [
                             98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
                             125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
@@ -21132,10 +21158,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            116u8, 166u8, 102u8, 147u8, 101u8, 7u8, 206u8, 214u8, 182u8, 48u8,
-                            13u8, 231u8, 127u8, 31u8, 239u8, 190u8, 57u8, 113u8, 220u8, 48u8,
-                            235u8, 146u8, 231u8, 159u8, 0u8, 226u8, 33u8, 141u8, 210u8, 200u8,
-                            66u8, 23u8,
+                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
+                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
+                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
                         ],
                     )
                 }
@@ -27937,62 +27962,59 @@ pub mod api {
                     #[doc = "(compressed ecdsa), or does not match the signature's scheme."]
                     InvalidPublicKey,
                     #[codec(index = 64)]
-                    #[doc = "Account is a member of too many buckets."]
-                    TooManyBucketsForMember,
-                    #[codec(index = 65)]
                     #[doc = "Provider signature over the SCALE-encoded terms is invalid."]
                     InvalidProviderSignature,
-                    #[codec(index = 66)]
+                    #[codec(index = 65)]
                     #[doc = "Signed terms have passed their `valid_until` block."]
                     TermsExpired,
-                    #[codec(index = 67)]
+                    #[codec(index = 66)]
                     #[doc = "Signed terms' `valid_until` extends beyond `now + RequestTimeout` —"]
                     #[doc = "the provider-signed validity window cap enforced on-chain."]
                     TermsValidityTooLong,
-                    #[codec(index = 68)]
+                    #[codec(index = 67)]
                     #[doc = "The terms' nonce does not match the owner's next expected"]
                     #[doc = "[`AgreementNonces`] value. Read the current value and request a"]
                     #[doc = "new quote with it."]
                     NonceMismatch,
-                    #[codec(index = 69)]
+                    #[codec(index = 68)]
                     #[doc = "The terms' declared owner does not match the extrinsic origin."]
                     TermsOwnerMismatch,
-                    #[codec(index = 70)]
+                    #[codec(index = 69)]
                     #[doc = "Replica terms missing from a signed quote redeemed as a replica"]
                     #[doc = "agreement."]
                     MissingReplicaTerms,
-                    #[codec(index = 71)]
+                    #[codec(index = 70)]
                     #[doc = "Replica terms present in a signed quote redeemed as a primary"]
                     #[doc = "agreement. Negotiate the quote without `replica_params`, or"]
                     #[doc = "redeem it with `add_replica_provider`."]
                     UnexpectedReplicaTerms,
-                    #[codec(index = 72)]
+                    #[codec(index = 71)]
                     #[doc = "The terms' `bucket` does not name the bucket the call targets:"]
                     #[doc = "`New` is redeemable only by the calls that create a bucket, and"]
                     #[doc = "`Existing(id)` only against bucket `id`."]
                     TermsBucketMismatch,
-                    #[codec(index = 73)]
+                    #[codec(index = 72)]
                     #[doc = "Storage agreement requested 0 byte"]
                     InvalidMaxBytesRequest,
-                    #[codec(index = 74)]
+                    #[codec(index = 73)]
                     #[doc = "The terms' `max_bytes` is below the provider's `min_agreement_bytes`."]
                     #[doc = "Negotiate a quote with at least that many bytes."]
                     MaxBytesBelowMinimum,
-                    #[codec(index = 75)]
+                    #[codec(index = 74)]
                     #[doc = "A challenge against a provider on this bucket is still open."]
                     #[doc = "Resolve it with `respond_to_challenge` or"]
                     #[doc = "`resolve_expired_challenge`, then retry."]
                     BucketHasPendingChallenge,
-                    #[codec(index = 76)]
+                    #[codec(index = 75)]
                     #[doc = "The bucket still has a storage agreement. End or claim every"]
                     #[doc = "agreement before deleting the bucket."]
                     BucketNotEmpty,
-                    #[codec(index = 77)]
+                    #[codec(index = 76)]
                     #[doc = "The bucket's snapshot covers the leaf that `challenge_offchain`"]
                     #[doc = "targets. Use `challenge_checkpoint` for a primary and"]
                     #[doc = "`challenge_replica` for a replica."]
                     LeafInSnapshot,
-                    #[codec(index = 78)]
+                    #[codec(index = 77)]
                     #[doc = "The leaf that `challenge_offchain` targets is below the snapshot's"]
                     #[doc = "`start_seq`: a deletion removed it, and no primary is liable for"]
                     #[doc = "it. A replica stays liable for its last sync; use"]

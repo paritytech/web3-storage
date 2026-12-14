@@ -916,7 +916,7 @@ fn bucket_lifecycle_e2e() {
         .expect("primary agreement must be stored");
         assert_eq!(agreement.max_bytes, 1_000_000);
         assert!(
-            pallet_storage_provider::MemberBuckets::<Runtime>::get(&owner_id).contains(&bucket_id)
+            pallet_storage_provider::MemberBuckets::<Runtime>::contains_key(&owner_id, bucket_id)
         );
 
         // 3. Add Charlie as Reader, then remove him.
@@ -936,7 +936,7 @@ fn bucket_lifecycle_e2e() {
             },
         ));
         assert!(
-            pallet_storage_provider::MemberBuckets::<Runtime>::get(&member_id).contains(&bucket_id)
+            pallet_storage_provider::MemberBuckets::<Runtime>::contains_key(&member_id, bucket_id)
         );
 
         assert_ok_ok(construct_and_apply_extrinsic(
@@ -953,8 +953,7 @@ fn bucket_lifecycle_e2e() {
             },
         ));
         assert!(
-            !pallet_storage_provider::MemberBuckets::<Runtime>::get(&member_id)
-                .contains(&bucket_id)
+            !pallet_storage_provider::MemberBuckets::<Runtime>::contains_key(&member_id, bucket_id)
         );
     });
 }
@@ -1053,8 +1052,7 @@ fn bucket_lifecycle_via_xcm_e2e() {
             .ensure_complete()
         );
         assert!(
-            !pallet_storage_provider::MemberBuckets::<Runtime>::get(&member_id)
-                .contains(&bucket_id)
+            !pallet_storage_provider::MemberBuckets::<Runtime>::contains_key(&member_id, bucket_id)
         );
     });
 }

@@ -1746,7 +1746,7 @@ sp_api::decl_runtime_apis! {
         // ── Reverse lookups (convenience — see "Reverse indexes") ──────────
         /// "Which buckets is this account a member of." Paged; backed by
         /// `MemberBuckets`.
-        fn member_buckets(account: AccountId, offset: u32, limit: u32) -> Vec<BucketId>;
+        fn member_buckets(account: AccountId, start_after: Option<BucketId>, limit: u32) -> Vec<BucketId>;
         /// "Which buckets does this provider have an agreement in." Paged;
         /// backed by `ProviderBuckets`.
         fn provider_buckets(provider: AccountId, offset: u32, limit: u32) -> Vec<BucketId>;

@@ -188,6 +188,10 @@ pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_BUCKET_MEMBERS_PAGE: u32 = 256;
 
+/// Upper bound on the buckets `member_buckets` returns per call, so a
+/// caller-supplied `limit` cannot ask for an unbounded response.
+pub const MAX_MEMBER_BUCKETS_PAGE: u32 = 256;
+
 /// Upper bound on the agreements of the provider in one
 /// `claimable_agreements` page, so a caller-supplied `limit` cannot ask for
 /// an unbounded page.
@@ -268,6 +272,16 @@ sp_api::decl_runtime_apis! {
             start_after: Option<AccountId>,
             limit: u32,
         ) -> Vec<(AccountId, Role)>;
+
+        /// The buckets `account` is a member of, at most `limit` (clamped to
+        /// [`MAX_MEMBER_BUCKETS_PAGE`]), in `MemberBuckets` key order, starting
+        /// after `start_after`. Pass the last id of a page as `start_after` to
+        /// get the next page; an empty page is the last one.
+        fn member_buckets(
+            account: AccountId,
+            start_after: Option<BucketId>,
+            limit: u32,
+        ) -> Vec<BucketId>;
 
         /// Get all bucket IDs (paginated).
         fn bucket_ids(offset: u32, limit: u32) -> Vec<BucketId>;

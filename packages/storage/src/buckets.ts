@@ -118,14 +118,43 @@ export async function getBucketInfos(
   });
 }
 
-/** Every bucket `account` is a member of (any role), from `MemberBuckets`. */
+/** Largest page the `member_buckets` runtime API returns. */
+const MEMBER_BUCKETS_PAGE_LIMIT = 256;
+
+/** Ids of the buckets `account` is a member of in ascending order, paged through `member_buckets`. */
+export async function getMemberBucketIds(
+  api: ParachainApi,
+  account: string,
+  readOpts: { at: string; signal?: AbortSignal } = { at: "finalized" },
+): Promise<bigint[]> {
+  const ids: bigint[] = [];
+  let startAfter: bigint | undefined;
+  for (;;) {
+    const page = await api.apis.StorageProviderApi.member_buckets(
+      account,
+      startAfter,
+      MEMBER_BUCKETS_PAGE_LIMIT,
+      readOpts,
+    );
+    // Stop on an empty page, not a short one: the runtime clamps the page
+    // size, so a short page does not mean the last page.
+    if (page.length === 0) {
+      // The runtime returns hash order; callers expect creation order.
+      return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    }
+    ids.push(...page);
+    startAfter = page[page.length - 1]!;
+  }
+}
+
+/** Every bucket `account` is a member of (any role), from `member_buckets`. */
 export async function listMemberBuckets(
   api: ParachainApi,
   account: string,
   readOpts: { at: "best" | "finalized" } = { at: "finalized" },
 ): Promise<BucketInfo[]> {
-  const ids = await api.query.StorageProvider.MemberBuckets.getValue(account, readOpts);
-  if (!ids || ids.length === 0) return [];
+  const ids = await getMemberBucketIds(api, account, readOpts);
+  if (ids.length === 0) return [];
   const infos = await getBucketInfos(api, ids, readOpts);
   return infos.filter((info): info is BucketInfo => info !== null);
 }

@@ -932,6 +932,56 @@ fn bucket_members_pages_through_every_member_once() {
 }
 
 #[test]
+fn member_buckets_pages_through_every_bucket_once() {
+    new_test_ext().execute_with(|| {
+        for _ in 0..7 {
+            create_bucket(1, 1);
+        }
+        create_bucket(2, 1);
+
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = StorageProvider::query_member_buckets(1, cursor, 3);
+            assert!(page.len() <= 3);
+            let Some(last) = page.last().copied() else {
+                break;
+            };
+            // A cursor that does not advance returns the same page forever.
+            assert!(
+                page.iter().all(|id| !seen.contains(id)),
+                "page repeats an id already seen"
+            );
+            seen.extend(page);
+            cursor = Some(last);
+        }
+
+        seen.sort();
+        assert_eq!(seen, (0u64..7).collect::<Vec<_>>());
+    });
+}
+
+#[test]
+fn member_buckets_clamps_limit_and_ignores_other_accounts() {
+    new_test_ext().execute_with(|| {
+        let max = crate::runtime_api::MAX_MEMBER_BUCKETS_PAGE;
+        for _ in 0..max + 5 {
+            create_bucket(1, 1);
+        }
+        create_bucket(2, 1);
+
+        let page = StorageProvider::query_member_buckets(1, None, u32::MAX);
+        assert_eq!(page.len() as u32, max);
+        assert!(StorageProvider::query_member_buckets(1, None, 0).is_empty());
+        assert!(StorageProvider::query_member_buckets(3, None, 10).is_empty());
+        assert_eq!(
+            StorageProvider::query_member_buckets(2, None, 10),
+            vec![u64::from(max) + 5]
+        );
+    });
+}
+
+#[test]
 fn bucket_members_returns_roles_and_respects_limit() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);

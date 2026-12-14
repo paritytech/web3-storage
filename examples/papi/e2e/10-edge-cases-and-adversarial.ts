@@ -18,6 +18,7 @@ import {
   ensureProviderRegistered,
   fetchCheckpointSignature,
   freezeBucket,
+  getMemberBucketIds,
   hashLeaf,
   makeSigner,
   READ_OPTS,
@@ -193,10 +194,7 @@ async function main() {
       });
       await setMember(api, dave, bucket1, eve, "Writer");
       await setMember(api, dave, bucket2, eve, "Reader");
-      const eveBuckets = await api.query.StorageProvider.MemberBuckets.getValue(
-        eve.address,
-        READ_OPTS
-      );
+      const eveBuckets = await getMemberBucketIds(api, eve.address, READ_OPTS);
       assert.ok(
         eveBuckets.some((id: bigint) => id === bucket1),
         "Eve should be member of bucket1"
