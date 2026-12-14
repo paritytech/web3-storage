@@ -947,6 +947,11 @@ fn member_buckets_pages_through_every_bucket_once() {
             let Some(last) = page.last().copied() else {
                 break;
             };
+            // A cursor that does not advance returns the same page forever.
+            assert!(
+                page.iter().all(|id| !seen.contains(id)),
+                "page repeats an id already seen"
+            );
             seen.extend(page);
             cursor = Some(last);
         }
