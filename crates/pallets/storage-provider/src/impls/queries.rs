@@ -225,7 +225,7 @@ impl<T: Config> Pallet<T> {
         let keys = match start_after {
             Some(bucket_id) => {
                 Buckets::<T>::iter_keys_from(Buckets::<T>::hashed_key_for(bucket_id))
-            },
+            }
             None => Buckets::<T>::iter_keys(),
         };
         keys.take(limit).collect()

@@ -675,7 +675,10 @@ fn query_providers_limit_is_clamped_to_the_page_maximum() {
             Providers::<Test>::insert(account, info.clone());
         }
 
-        assert_eq!(StorageProvider::query_providers(None, u32::MAX).len(), max as usize);
+        assert_eq!(
+            StorageProvider::query_providers(None, u32::MAX).len(),
+            max as usize
+        );
         assert_eq!(
             StorageProvider::query_providers(None, max as u32 + 1).len(),
             max as usize
@@ -732,7 +735,10 @@ fn query_bucket_ids_limit_is_clamped_to_the_page_maximum() {
             Buckets::<Test>::insert(id, bucket.clone());
         }
 
-        assert_eq!(StorageProvider::query_bucket_ids(None, u32::MAX).len(), max as usize);
+        assert_eq!(
+            StorageProvider::query_bucket_ids(None, u32::MAX).len(),
+            max as usize
+        );
         assert_eq!(
             StorageProvider::query_bucket_ids(None, max as u32 + 1).len(),
             max as usize
