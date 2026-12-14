@@ -200,6 +200,28 @@ impl<T: Config> Pallet<T> {
         }
     }
 
+    /// Query the buckets `account` is a member of, at most `limit` (clamped
+    /// to `MAX_MEMBER_BUCKETS_PAGE`), in `MemberBuckets` key order, starting
+    /// after `start_after`. The next page starts after the last id returned.
+    pub fn query_member_buckets(
+        account: T::AccountId,
+        start_after: Option<BucketId>,
+        limit: u32,
+    ) -> Vec<BucketId> {
+        let limit = limit.min(crate::runtime_api::MAX_MEMBER_BUCKETS_PAGE) as usize;
+        match start_after {
+            Some(bucket_id) => MemberBuckets::<T>::iter_key_prefix_from(
+                &account,
+                MemberBuckets::<T>::hashed_key_for(&account, bucket_id),
+            )
+            .take(limit)
+            .collect(),
+            None => MemberBuckets::<T>::iter_key_prefix(&account)
+                .take(limit)
+                .collect(),
+        }
+    }
+
     /// Query bucket providers.
     ///
     /// Returns every primary, including one just added by

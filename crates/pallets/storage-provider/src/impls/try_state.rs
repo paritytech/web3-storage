@@ -93,17 +93,12 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Per-bucket pending-challenge counters and reverse-index vectors are
-    /// deleted when they reach zero or empty. A leftover entry is state nobody paid for,
-    /// and a stale pending entry would block its bucket's deletion.
+    /// Per-bucket pending-challenge counters are deleted when they reach
+    /// zero. A stale pending entry would block its bucket's deletion.
     fn check_no_empty_index_entries() -> Result<(), TryRuntimeError> {
         ensure!(
             PendingChallengesByBucket::<T>::iter_values().all(|count| count > 0),
             "PendingChallengesByBucket entry with a zero count"
-        );
-        ensure!(
-            MemberBuckets::<T>::iter_values().all(|buckets| !buckets.is_empty()),
-            "MemberBuckets entry with no buckets"
         );
         Ok(())
     }
@@ -248,29 +243,9 @@ impl<T: Config> Pallet<T> {
     /// snapshot signer bitfield has one bit per primary provider.
     /// `member_count` and `admin_count` equal the bucket's `BucketMembers`
     /// entries, with at least one admin and at most `MaxMembers` members.
-    /// `MemberBuckets` is the correct and complete reverse index of
-    /// bucket membership, with no duplicates.
+    /// `MemberBuckets` has a key for every `BucketMembers` entry and no
+    /// other key.
     fn check_buckets_and_membership() -> Result<(), TryRuntimeError> {
-        // Decode the reverse index once, up front, rejecting duplicate bucket
-        // ids as we build it. The forward check below looks up each bucket
-        // member's entry: calling `MemberBuckets::get` per member would
-        // re-decode a member's (potentially large) bucket list once per bucket
-        // it belongs to — an N+1 with quadratic decode cost. The reverse check
-        // already needs a full pass over `MemberBuckets`, so materialising the
-        // map here is effectively free, and both directions then check against
-        // it in memory.
-        let mut member_index: BTreeMap<T::AccountId, BTreeSet<BucketId>> = BTreeMap::new();
-        for (account, buckets) in MemberBuckets::<T>::iter() {
-            let mut indexed = BTreeSet::new();
-            for bucket_id in buckets.iter() {
-                ensure!(
-                    indexed.insert(*bucket_id),
-                    "duplicate bucket id in MemberBuckets entry"
-                );
-            }
-            member_index.insert(account, indexed);
-        }
-
         for (bucket_id, bucket) in Buckets::<T>::iter() {
             // No duplicates, and exactly the Primary-role agreement providers.
             let declared: BTreeSet<T::AccountId> =
@@ -303,9 +278,7 @@ impl<T: Config> Pallet<T> {
                 *admins = admins.saturating_add(1);
             }
             ensure!(
-                member_index
-                    .get(&account)
-                    .is_some_and(|buckets| buckets.contains(&bucket_id)),
+                MemberBuckets::<T>::contains_key(&account, bucket_id),
                 "bucket member missing from MemberBuckets reverse index"
             );
         }
@@ -333,18 +306,16 @@ impl<T: Config> Pallet<T> {
             );
         }
 
-        // Reverse: every reverse-index entry is a real membership.
-        for (account, buckets) in member_index.iter() {
-            for bucket_id in buckets {
-                ensure!(
-                    Buckets::<T>::contains_key(bucket_id),
-                    "MemberBuckets references a non-existent bucket"
-                );
-                ensure!(
-                    BucketMembers::<T>::contains_key(bucket_id, account),
-                    "MemberBuckets entry is not an actual member of the bucket"
-                );
-            }
+        // Reverse: every reverse-index key is a real membership.
+        for (account, bucket_id) in MemberBuckets::<T>::iter_keys() {
+            ensure!(
+                Buckets::<T>::contains_key(bucket_id),
+                "MemberBuckets references a non-existent bucket"
+            );
+            ensure!(
+                BucketMembers::<T>::contains_key(bucket_id, &account),
+                "MemberBuckets entry is not an actual member of the bucket"
+            );
         }
         Ok(())
     }

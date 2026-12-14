@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { getBucketInfos, listMemberBuckets } from "./buckets.js";
+import { getBucketInfos, getMemberBucketIds, listMemberBuckets } from "./buckets.js";
 
 type Member = { account: string; role: { type: string } };
 
@@ -29,11 +29,19 @@ function makeApi(opts: {
       return all.slice(from, from + limit).map((m) => [m.account, m.role] as const);
     },
   );
+  const memberBuckets = vi.fn(
+    async (_account: string, startAfter: bigint | undefined, limit: number) => {
+      const all = opts.memberBuckets ?? [];
+      const from = startAfter === undefined ? 0 : all.indexOf(startAfter) + 1;
+      return all.slice(from, from + limit);
+    },
+  );
   return {
     getBuckets,
     bucketMembers,
+    memberBuckets,
     api: {
-      apis: { StorageProviderApi: { bucket_members: bucketMembers } },
+      apis: { StorageProviderApi: { bucket_members: bucketMembers, member_buckets: memberBuckets } },
       query: {
         StorageProvider: {
           Buckets: { getValues: getBuckets },
@@ -45,7 +53,6 @@ function makeApi(opts: {
           Providers: {
             getValues: vi.fn(async (keys: [string][]) => keys.map(() => ({ multiaddr }))),
           },
-          MemberBuckets: { getValue: vi.fn(async () => opts.memberBuckets) },
         },
       },
     } as never,
@@ -134,6 +141,13 @@ describe("listMemberBuckets", () => {
   it("returns an empty list when the account is in no bucket", async () => {
     const { api } = makeApi({ buckets: {}, memberBuckets: undefined });
     expect(await listMemberBuckets(api, "alice")).toEqual([]);
+  });
+
+  it("pages member_buckets until a short page", async () => {
+    const ids = Array.from({ length: 300 }, (_, i) => BigInt(i));
+    const { api, memberBuckets } = makeApi({ buckets: {}, memberBuckets: ids });
+    expect(await getMemberBucketIds(api, "alice")).toEqual(ids);
+    expect(memberBuckets.mock.calls.map((c) => c[1])).toEqual([undefined, 255n]);
   });
 
   it("skips ids whose bucket no longer exists", async () => {

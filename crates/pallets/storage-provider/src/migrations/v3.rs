@@ -7,7 +7,8 @@
 //!   the same role, depositor and deposit ticket. The ticket is moved as it
 //!   is, so the hold of the depositor does not change.
 //! - `member_count` and `admin_count` of the bucket are set from the members.
-//! - `MemberBuckets` has the same layout in both versions and stays as it is.
+//! - `MemberBuckets` has the same layout in both versions: the version 1 to 2
+//!   migration already converted it, and this migration leaves it as it is.
 //! - `AgreementOwners` is built from `StorageAgreements`.
 //!
 //! [`BucketMembers`]: crate::BucketMembers

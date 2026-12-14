@@ -84,6 +84,22 @@ fn try_state_detects_signer_bitfield_length_mismatch() {
     });
 }
 
+/// P1.4: a `MemberBuckets` key for an account that is not a member is caught.
+#[test]
+fn try_state_detects_member_index_extra_key() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        assert_ok!(StorageProvider::do_try_state());
+
+        MemberBuckets::<Test>::insert(5, 0, ());
+        assert!(StorageProvider::do_try_state().is_err());
+        MemberBuckets::<Test>::remove(5, 0);
+
+        MemberBuckets::<Test>::insert(1, 9, ());
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
 /// P1.4: a bucket member missing from the `MemberBuckets` reverse index is caught.
 #[test]
 fn try_state_detects_member_index_gap() {
@@ -92,7 +108,7 @@ fn try_state_detects_member_index_gap() {
         assert_ok!(StorageProvider::do_try_state());
 
         // Admin 1 is still a member of bucket 0 but no longer indexed.
-        MemberBuckets::<Test>::remove(1);
+        MemberBuckets::<Test>::remove(1, 0);
         assert!(StorageProvider::do_try_state().is_err());
     });
 }
@@ -199,7 +215,7 @@ fn try_state_detects_a_storage_deposit_hold_without_a_record() {
     });
 }
 
-/// A reverse-index entry left at zero is caught.
+/// A pending-challenge counter left at zero is caught.
 #[test]
 fn try_state_detects_leftover_empty_entries() {
     new_test_ext().execute_with(|| {
@@ -209,9 +225,6 @@ fn try_state_detects_leftover_empty_entries() {
         PendingChallengesByBucket::<Test>::insert(0, 2, 0);
         assert!(StorageProvider::do_try_state().is_err());
         PendingChallengesByBucket::<Test>::remove(0, 2);
-
-        MemberBuckets::<Test>::insert(5, frame_support::BoundedVec::default());
-        assert!(StorageProvider::do_try_state().is_err());
     });
 }
 /// An `AgreementNonces` entry is legitimate while its owner exists, and is

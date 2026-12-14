@@ -806,6 +806,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_bucket_members(bucket_id, start_after, limit)
         }
 
+        fn member_buckets(
+            account: AccountId,
+            start_after: Option<storage_primitives::BucketId>,
+            limit: u32,
+        ) -> Vec<storage_primitives::BucketId> {
+            StorageProvider::query_member_buckets(account, start_after, limit)
+        }
+
         fn bucket_ids(offset: u32, limit: u32) -> Vec<storage_primitives::BucketId> {
             StorageProvider::query_bucket_ids(offset, limit)
         }

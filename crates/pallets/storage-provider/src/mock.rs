@@ -105,7 +105,6 @@ impl pallet_storage_provider::Config for Test {
     type ChallengeDeposit = ConstU64<100>; // same value as pre-fix hardcoded constant — keeps existing tests' math intact
     type SettlementTimeout = SettlementTimeout;
     type RequestTimeout = ConstU64<50>;
-    type MaxBucketsPerMember = ConstU32<100>;
     // Must be > ChallengeTimeout (100) per the pallet's `integrity_test`.
     // 150 gives headroom beyond that; small enough that tests can advance
     // past the period quickly.

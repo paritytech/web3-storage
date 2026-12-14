@@ -48,7 +48,9 @@ fn v2_bucket(creator: u64, members: Vec<v2::Member<Test>>) -> v2::Bucket<Test> {
 }
 
 fn index(account: u64, buckets: &[u64]) {
-    MemberBuckets::<Test>::insert(account, BoundedVec::truncate_from(buckets.to_vec()));
+    for bucket_id in buckets {
+        MemberBuckets::<Test>::insert(account, bucket_id, ());
+    }
 }
 
 #[test]

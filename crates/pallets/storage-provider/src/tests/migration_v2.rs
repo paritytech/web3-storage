@@ -241,11 +241,37 @@ fn migration_does_nothing_at_version_2() {
     });
 }
 
+/// Version 1 stores the buckets of an account as one vector under the
+/// account. The double map of version 2 stores one key per bucket under the
+/// same storage prefix, so the old entries are removed before the first new
+/// key is written.
+#[test]
+fn member_buckets_become_one_key_per_bucket() {
+    new_test_ext().execute_with(|| {
+        StorageVersion::new(1).put::<StorageProvider>();
+        v1::MemberBuckets::<Test>::insert(1, vec![0, 1, 7]);
+        v1::MemberBuckets::<Test>::insert(2, vec![1]);
+        v1::MemberBuckets::<Test>::insert(3, vec![0, 5_000]);
+
+        Migration::on_runtime_upgrade();
+
+        let mut keys: Vec<(u64, u64)> = MemberBuckets::<Test>::iter_keys().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec![(1, 0), (1, 1), (1, 7), (2, 1), (3, 0), (3, 5_000)]
+        );
+        assert_eq!(v1::MemberBuckets::<Test>::iter().count(), 0);
+        assert_eq!(StorageProvider::query_member_buckets(1, None, 10).len(), 3);
+    });
+}
+
 #[cfg(feature = "try-runtime")]
 #[test]
 fn try_runtime_checks_pass() {
     new_test_ext().execute_with(|| {
         put_v1_state();
+        v1::MemberBuckets::<Test>::insert(1, vec![0, 3]);
 
         let state = Migration::pre_upgrade().expect("pre_upgrade");
         Migration::on_runtime_upgrade();

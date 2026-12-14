@@ -3,25 +3,16 @@
 use super::*;
 use storage_primitives::{Commitment, Role};
 
+/// An account has no limit on the number of buckets it creates.
 #[test]
-fn create_bucket_fails_too_many_buckets() {
-    // MaxBucketsPerMember = 100 in mock, so create 100 then fail on 101st
+fn create_bucket_has_no_per_account_limit() {
     new_test_ext().execute_with(|| {
-        for _ in 0..100 {
+        for _ in 0..101 {
             create_bucket(1, 1);
         }
 
-        // `create_bucket_internal` mutates NextBucketId before the member
-        // index push fails, so only assert the error.
-        assert_err!(
-            StorageProvider::create_bucket_internal(
-                &1,
-                1,
-                None,
-                storage_primitives::Visibility::Public
-            ),
-            Error::<Test>::TooManyBucketsForMember
-        );
+        assert_eq!(MemberBuckets::<Test>::iter_key_prefix(1).count(), 101);
+        assert_ok!(StorageProvider::do_try_state());
     });
 }
 

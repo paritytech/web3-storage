@@ -15,7 +15,7 @@ impl<T: Config> Pallet<T> {
     }
 
     /// A `BucketMembers` entry (account key and `Member`) together with the
-    /// bucket id it adds to the member's `MemberBuckets` entry.
+    /// `MemberBuckets` key (account and bucket id) of the same membership.
     pub fn member_footprint() -> Footprint {
         Footprint::from_parts(
             1,

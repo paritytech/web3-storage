@@ -18,7 +18,7 @@ impl<T: Config> Pallet<T> {
         let member =
             BucketMembers::<T>::take(bucket_id, admin).ok_or(Error::<T>::NotBucketAdmin)?;
         member.deposit.drop(&member.depositor)?;
-        Self::remove_from_member_index(admin, bucket_id);
+        MemberBuckets::<T>::remove(admin, bucket_id);
 
         Buckets::<T>::remove(bucket_id);
         bucket.deposit.drop(&bucket.creator)?;
@@ -88,11 +88,7 @@ impl<T: Config> Pallet<T> {
         BucketMembers::<T>::insert(bucket_id, admin, admin_member);
 
         // Update reverse index for creator
-        MemberBuckets::<T>::try_mutate(admin, |buckets| {
-            buckets
-                .try_push(bucket_id)
-                .map_err(|_| Error::<T>::TooManyBucketsForMember)
-        })?;
+        MemberBuckets::<T>::insert(admin, bucket_id, ());
 
         Self::deposit_event(Event::BucketCreated {
             bucket_id,

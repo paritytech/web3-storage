@@ -85,7 +85,6 @@ impl pallet_storage_provider::Config for Runtime {
     type ChallengeDeposit = ChallengeDeposit;
     type SettlementTimeout = SettlementTimeout;
     type RequestTimeout = RequestTimeout;
-    type MaxBucketsPerMember = ConstU32<1000>;
     type MaxChallengesPerDeadline = MaxChallengesPerDeadline;
     type BlockNumberProvider = cumulus_pallet_parachain_system::RelaychainDataProvider<Runtime>;
     type AnchorBlockTimeMillis = AnchorBlockTimeMillis;

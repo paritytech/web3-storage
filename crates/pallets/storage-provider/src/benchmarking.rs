@@ -542,26 +542,13 @@ mod benchmarks {
 
     /// Worst case: the caller, the depositor of the caller's member deposit
     /// and the bucket creator are three different accounts, so the call
-    /// releases holds on two accounts. The caller's reverse index is full, so
-    /// the call scans `MaxBucketsPerMember` entries and rewrites the index
-    /// instead of deleting it.
+    /// releases holds on two accounts.
     #[benchmark]
     fn delete_bucket() {
         let creator = funded_account::<T>("creator", 0);
         let depositor = funded_account::<T>("depositor", 1);
         let caller = funded_account::<T>("caller", 2);
         let bucket_id = setup_bucket::<T>(&creator);
-
-        // Fill the caller's reverse index with other bucket ids, leaving one
-        // slot for `bucket_id`. Ids count down from `BucketId::MAX` so they do
-        // not match `bucket_id`.
-        let other_buckets: BoundedVec<BucketId, T::MaxBucketsPerMember> = (0
-            ..T::MaxBucketsPerMember::get().saturating_sub(1))
-            .map(|i| BucketId::MAX - BucketId::from(i))
-            .collect::<alloc::vec::Vec<_>>()
-            .try_into()
-            .expect("fewer than MaxBucketsPerMember ids");
-        MemberBuckets::<T>::insert(&caller, other_buckets);
 
         // The creator adds `depositor` as admin, `depositor` adds the caller
         // as admin, then the creator and `depositor` remove themselves. The
@@ -584,10 +571,7 @@ mod benchmarks {
         delete_bucket(RawOrigin::Signed(caller.clone()), bucket_id);
 
         assert!(Buckets::<T>::get(bucket_id).is_none());
-        assert_eq!(
-            MemberBuckets::<T>::get(&caller).len() as u32,
-            T::MaxBucketsPerMember::get().saturating_sub(1)
-        );
+        assert!(!MemberBuckets::<T>::contains_key(&caller, bucket_id));
     }
 
     /// Worst case: full signature verification + owner-nonce check and
