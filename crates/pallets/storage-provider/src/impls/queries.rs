@@ -218,7 +218,7 @@ impl<T: Config> Pallet<T> {
     /// Query one page of bucket ids, in storage key order.
     ///
     /// The page starts after the bucket `start_after`, or at the first
-    /// bucket when it is `None`. `start_after` need not exist still. `limit`
+    /// bucket when it is `None`. `start_after` need not still exist. `limit`
     /// is clamped to [`crate::runtime_api::MAX_BUCKET_IDS_PAGE`].
     pub fn query_bucket_ids(start_after: Option<BucketId>, limit: u32) -> Vec<BucketId> {
         let limit = limit.min(crate::runtime_api::MAX_BUCKET_IDS_PAGE) as usize;
