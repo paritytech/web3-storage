@@ -18,7 +18,6 @@ export { signedTermsBucketId };
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
   getProviderNodeInfo,
-  type ChallengeResponse,
   type ProviderCommit,
 } from "../provider-http.js";
 import type { ChainSigner } from "../signers.js";
@@ -441,6 +440,12 @@ export async function submitClientCheckpoint(
   });
 }
 
+/**
+ * Submits `challenge_offchain` on a commitment the provider signed in
+ * `/commit`. The leaf must be past the end of the bucket's snapshot, or the
+ * bucket must have no snapshot: the chain rejects a leaf that the snapshot
+ * covers (`LeafInSnapshot`). Use {@link challengeCheckpoint} for that leaf.
+ */
 export async function challengeOffchain(
   api: ParachainApi,
   client: ChainSigner,
@@ -514,24 +519,6 @@ export async function challengeCheckpoint(
     api.event.StorageProvider.ChallengeCreated,
     "ChallengeCreated (checkpoint)",
   ).challenge_id;
-}
-
-/** Submit `response`, as built by `fetchChallengeProof`, for `challengeId`. */
-export async function respondToChallenge(
-  api: ParachainApi,
-  provider: ChainSigner,
-  challengeId: any,
-  response: ChallengeResponse,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.respond_to_challenge({
-      challenge_id: challengeId,
-      response,
-    }),
-    provider.signer,
-    { label: "respond_to_challenge", ...opts },
-  );
 }
 
 export async function cancelChallenge(
@@ -613,30 +600,6 @@ export async function deregisterProvider(
   );
 }
 
-export async function completeDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.complete_deregister(),
-    provider.signer,
-    { label: "complete_deregister", ...opts },
-  );
-}
-
-export async function cancelDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.cancel_deregister(),
-    provider.signer,
-    { label: "cancel_deregister", ...opts },
-  );
-}
-
 export async function updateProviderMultiaddr(
   api: ParachainApi,
   provider: ChainSigner,
@@ -669,6 +632,14 @@ export async function setMinProviders(
   );
 }
 
+/**
+ * Collect the payment of an expired agreement that its owner did not settle.
+ * Only the agreement's provider may call it, and only for a bucket that the
+ * `claimable_agreements` runtime API lists: the owner's settlement window has
+ * passed and no challenge against the provider is open for the bucket. It
+ * pays the provider in full, removes the agreement and releases its bytes
+ * from the provider's `committed_bytes`.
+ */
 export async function claimExpiredAgreement(
   api: ParachainApi,
   caller: ChainSigner,

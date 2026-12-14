@@ -338,7 +338,6 @@ impl<T: Config> Pallet<T> {
             Ok(())
         })?;
 
-        Self::ensure_provider_active(&provider_info)?;
         match kind {
             QuoteKind::Primary => ensure!(
                 provider_info.settings.accepting_primary,

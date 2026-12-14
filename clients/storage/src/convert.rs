@@ -148,7 +148,6 @@ pub fn mmr_proof(p: &storage_primitives::MmrProof) -> rt::mmr::MmrProof {
             leaf_version: p.leaf.leaf_version,
             data_root: p.leaf.data_root,
             data_size: p.leaf.data_size,
-            total_size: p.leaf.total_size,
         },
         items: p.items.clone(),
     }

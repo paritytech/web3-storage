@@ -12,7 +12,8 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx, type ChallengeResponse } from '@web3-storage/sdk'
+import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
   connectToChain,
@@ -35,7 +36,7 @@ export { clientReady$, connectToChain, getClient, requireApi, subscribeToBlocks 
 
 /**
  * The pallet's anchor block — the clock every on-chain duration (agreement
- * expiry, challenge deadlines, checkpoint windows, deregister cooldown) is
+ * expiry, challenge deadlines, checkpoint windows) is
  * measured against. NOT the parachain height: on live networks the two clocks
  * differ by millions of blocks, so pallet-clock comparisons must read this.
  */
@@ -220,7 +221,6 @@ export interface OnChainProviderInfo {
   activeBuckets: number
   registeredAt: number
   multiaddr?: string
-  deregisterAt?: number
   /** Chain's `lifetime_revenue` for the current registration. */
   lifetimeRevenue: bigint
 }
@@ -332,7 +332,6 @@ export async function getProviderData(
     activeBuckets: provider.stats.agreements_total,
     registeredAt: provider.stats.registered_at,
     multiaddr: new TextDecoder().decode(provider.multiaddr),
-    deregisterAt: provider.deregister_at ?? undefined,
     lifetimeRevenue: provider.stats.lifetime_revenue,
   }
   const s = provider.settings
@@ -391,6 +390,25 @@ export async function getProviderAgreements(address: string): Promise<OnChainAgr
     })
   }
   return out
+}
+
+/**
+ * The buckets whose agreement `address` can claim now with
+ * `claim_expired_agreement`. The runtime applies the rule; this reads every
+ * page of the `claimable_agreements` runtime API. Empty after a failed read,
+ * for example on a runtime without the API.
+ */
+export async function getClaimableBuckets(address: string): Promise<Set<number>> {
+  try {
+    const api = requireApi()
+    // 256 is the page limit and equals the runtime maximum; the runtime clamps a larger value.
+    return await collectClaimableBuckets((startAfter) =>
+      api.apis.StorageProviderApi.claimable_agreements(address, startAfter, 256),
+    )
+  } catch (err) {
+    console.warn('Reading claimable agreements failed; no claim button shows:', err)
+    return new Set()
+  }
 }
 
 export async function getAgreementRequests(_address: string): Promise<OnChainAgreementRequest[]> {
@@ -583,43 +601,30 @@ export async function submitDeregisterProvider(
   onProgress?: TxProgressCallback,
 ): Promise<void> {
   const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration announcement...' })
+  onProgress?.({ type: 'signing', message: 'Signing de-registration...' })
   const tx = a.tx.StorageProvider.deregister_provider()
   await submit(tx, signer, 'Deregister provider', onProgress)
 }
 
-export async function submitCompleteDeregister(
+// ── Agreement settlement ────────────────────────────────────────────────────
+
+/**
+ * Build and submit a `claim_expired_agreement` extrinsic. Provider only, after
+ * the owner's settlement window: pays the provider the agreement's locked
+ * payment and releases its committed bytes.
+ */
+export async function submitClaimExpiredAgreement(
+  bucketId: number,
   signer: InjectedPolkadotAccount,
   onProgress?: TxProgressCallback,
 ): Promise<void> {
   const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration completion...' })
-  const tx = a.tx.StorageProvider.complete_deregister()
-  await submit(tx, signer, 'Complete deregister', onProgress)
+  onProgress?.({ type: 'signing', message: 'Signing claim...' })
+  const tx = a.tx.StorageProvider.claim_expired_agreement({ bucket_id: BigInt(bucketId) })
+  await submit(tx, signer, 'Claim expired agreement', onProgress)
 }
 
-// ── Challenge proof fetching & response submission ──────────────────────────
-
-/**
- * Submit a `respond_to_challenge` extrinsic with the response that
- * `fetchChallengeProof` built.
- */
-export async function submitRespondToChallenge(
-  challengeId: { deadline: number; index: number },
-  response: ChallengeResponse,
-  signer: InjectedPolkadotAccount,
-  onProgress?: TxProgressCallback,
-): Promise<TxFinalizedPayload> {
-  const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing challenge response...' })
-
-  const tx = a.tx.StorageProvider.respond_to_challenge({
-    challenge_id: challengeId,
-    response,
-  })
-
-  return submit(tx, signer, 'Challenge response', onProgress)
-}
+// ── Challenge resolution ────────────────────────────────────────────────────
 
 /**
  * Build and submit a `resolve_expired_challenge` extrinsic. Permissionless; a

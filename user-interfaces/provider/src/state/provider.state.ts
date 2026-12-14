@@ -7,11 +7,13 @@
  * challenges, and earnings from the blockchain.
  */
 
-import { BehaviorSubject, map } from 'rxjs'
+import { BehaviorSubject, combineLatest, map } from 'rxjs'
 import { bind } from '@react-rxjs/core'
 import {
+  anchorBlock$,
   getProviderData,
   getProviderAgreements,
+  getClaimableBuckets,
   getAgreementRequests,
   getProviderCheckpoints,
   getProviderChallenges,
@@ -24,9 +26,9 @@ import {
   OnChainChallenge,
   OnChainBucketDetails,
 } from '@/lib/chain-client'
-import { fetchChallengeProof, isSameAddress } from '@web3-storage/sdk'
-import { getProviderHttp } from '@/state/network.state'
+import { isSameAddress } from '@web3-storage/sdk'
 import { challengeKey } from '@/state/challengeKey'
+import { isAgreementActive } from '@/state/agreementActive'
 
 // Types (matching chain types with some UI additions)
 export interface ProviderInfo {
@@ -37,7 +39,6 @@ export interface ProviderInfo {
   bucketCount: number
   registeredAt: number
   multiaddr?: string
-  deregisterAt?: number
 }
 
 export interface ProviderSettings {
@@ -63,6 +64,13 @@ export interface Agreement {
   endBlock: number
   isPrimary: boolean
   status: 'active' | 'expired' | 'terminated'
+  /** Payment on hold for the agreement; a claim pays it to the provider. */
+  paymentLocked: bigint
+  /**
+   * The chain accepted a claim of the payment when the agreements loaded.
+   * It changes only with the next load.
+   */
+  claimable: boolean
 }
 
 export interface Checkpoint {
@@ -196,8 +204,10 @@ challenges$.subscribe(persistChallenges)
 // Derived state
 const isRegistered$ = providerInfo$.pipe(map((info) => info !== null))
 
-const activeAgreements$ = agreements$.pipe(
-  map((agreements) => agreements.filter((a) => a.status === 'active'))
+const activeAgreements$ = combineLatest([agreements$, anchorBlock$]).pipe(
+  map(([agreements, anchorBlock]) =>
+    agreements.filter((a) => isAgreementActive(a, anchorBlock ?? 0))
+  )
 )
 
 const pendingChallenges$ = challenges$.pipe(
@@ -266,14 +276,19 @@ export async function loadProviderData(
     }
 
     // Query agreements, requests, checkpoints, challenges in parallel
-    const [chainAgreements, chainRequests, chainCheckpoints, chainChallenges] = await Promise.all([
+    const [chainAgreements, claimable, chainRequests, chainCheckpoints, chainChallenges] = await Promise.all([
       getProviderAgreements(address),
+      getClaimableBuckets(address),
       getAgreementRequests(address),
       getProviderCheckpoints(address),
       getProviderChallenges(address),
     ])
 
-    agreements$.next(chainAgreements.map(convertAgreement).sort((a, b) => a.bucketId - b.bucketId))
+    agreements$.next(
+      chainAgreements
+        .map((a) => convertAgreement(a, claimable.has(a.bucketId)))
+        .sort((a, b) => a.bucketId - b.bucketId)
+    )
     agreementRequests$.next(chainRequests.map(convertAgreementRequest))
     checkpoints$.next(chainCheckpoints.map(convertCheckpoint))
     // Merge new challenges with existing cache — don't discard responded ones
@@ -456,8 +471,8 @@ export async function addStake(
 }
 
 /**
- * Announce intent to de-register (step 1 of 2).
- * Requires no active agreements (committed_bytes == 0).
+ * De-register the provider and return its stake.
+ * Requires no active agreements (committed_bytes == 0) and no pending challenges.
  */
 export async function deregisterProvider(
   signer: import('polkadot-api/pjs-signer').InjectedPolkadotAccount,
@@ -471,37 +486,9 @@ export async function deregisterProvider(
     const { submitDeregisterProvider } = await import('@/lib/chain-client')
     await submitDeregisterProvider(signer, onProgress)
 
-    // Reload from chain to reflect deregisterAt and frozen settings
-    const address = providerInfo$.getValue()?.account
-    if (address) await loadProviderData(address)
-  } catch (err) {
-    error$.next(err instanceof Error ? err.message : 'De-registration announcement failed')
-    throw err
-  } finally {
-    isLoading$.next(false)
-  }
-}
-
-/**
- * Complete de-registration (step 2 of 2).
- * Requires cooldown period to have elapsed.
- */
-export async function completeDeregister(
-  signer: import('polkadot-api/pjs-signer').InjectedPolkadotAccount,
-  onProgress?: (status: import('@/lib/chain-client').TxStatus) => void
-): Promise<void> {
-  if (isLoading$.getValue()) throw new Error('Another operation is in progress')
-  isLoading$.next(true)
-  error$.next(null)
-
-  try {
-    const { submitCompleteDeregister } = await import('@/lib/chain-client')
-    await submitCompleteDeregister(signer, onProgress)
-
-    // Provider no longer exists — clear all state
     clearProviderState()
   } catch (err) {
-    error$.next(err instanceof Error ? err.message : 'De-registration completion failed')
+    error$.next(err instanceof Error ? err.message : 'De-registration failed')
     throw err
   } finally {
     isLoading$.next(false)
@@ -509,28 +496,21 @@ export async function completeDeregister(
 }
 
 /**
- * Respond to a challenge: fetch proofs from provider node, submit on-chain.
+ * Claim the payment of an expired agreement that its owner did not settle,
+ * then reload: the claim removes the agreement and changes the provider's
+ * revenue and committed bytes.
  */
-export async function respondToChallenge(
-  challenge: Challenge,
+export async function claimExpiredAgreement(
+  agreement: Agreement,
   signer: import('polkadot-api/pjs-signer').InjectedPolkadotAccount,
   onProgress?: (status: import('@/lib/chain-client').TxStatus) => void,
 ): Promise<void> {
-  const { requireApi, submitRespondToChallenge } = await import('@/lib/chain-client')
-  const challengeId = { deadline: challenge.deadline, index: challenge.id }
-
-  // Step 1: Fetch proofs from provider node
-  onProgress?.({ type: 'signing', message: 'Fetching proof from provider node...' })
-  const proof = await fetchChallengeProof(requireApi(), getProviderHttp(), challengeId, {
-    signer: signer.txCreator,
-    address: signer.address,
-    publicKey: signer.txCreator.publicKey,
-  })
-
-  // Step 2: Submit on-chain
-  await submitRespondToChallenge(challengeId, proof, signer, onProgress)
-
-  setChallengeStatus(challenge, 'responded')
+  const { submitClaimExpiredAgreement } = await import('@/lib/chain-client')
+  await submitClaimExpiredAgreement(agreement.bucketId, signer, onProgress)
+  // The chain removed the agreement. Remove it here too, so the row does not
+  // remain when the reload below fails.
+  agreements$.next(agreements$.getValue().filter((a) => a.id !== agreement.id))
+  await loadProviderData(agreement.provider, { silent: true })
 }
 
 /**
@@ -605,7 +585,6 @@ function convertProviderInfo(address: string, chain: OnChainProviderInfo): Provi
     bucketCount: chain.activeBuckets,
     registeredAt: chain.registeredAt,
     multiaddr: chain.multiaddr,
-    deregisterAt: chain.deregisterAt,
   }
 }
 
@@ -633,7 +612,7 @@ function convertAgreementRequest(chain: OnChainAgreementRequest): AgreementReque
   }
 }
 
-function convertAgreement(chain: OnChainAgreement): Agreement {
+function convertAgreement(chain: OnChainAgreement, claimable: boolean): Agreement {
   return {
     id: chain.id,
     bucketId: chain.bucketId,
@@ -645,6 +624,8 @@ function convertAgreement(chain: OnChainAgreement): Agreement {
     endBlock: chain.endBlock,
     isPrimary: chain.isPrimary,
     status: chain.status,
+    paymentLocked: chain.paymentLocked,
+    claimable,
   }
 }
 
@@ -712,8 +693,6 @@ export const providerActions = {
   updateMultiaddr,
   addStake,
   deregisterProvider,
-  completeDeregister,
-  respondToChallenge,
   clearProviderState,
   clearLocalCache,
 }

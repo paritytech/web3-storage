@@ -17,12 +17,6 @@ impl<T: Config> Pallet<T> {
         let mut results: Vec<MatchedProvider> = Vec::new();
 
         for (account, info) in Providers::<T>::iter() {
-            // Skip providers that have announced deregistration — they are
-            // winding down and must not be offered for new agreements.
-            if info.deregister_at.is_some() {
-                continue;
-            }
-
             let max_capacity = info.settings.max_capacity;
             let available = if max_capacity > 0 {
                 max_capacity.saturating_sub(info.committed_bytes)
@@ -109,7 +103,6 @@ impl<T: Config> Pallet<T> {
                 max_capacity,
                 min_agreement_bytes: info.settings.min_agreement_bytes,
                 available_capacity,
-                deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
                 stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
             };
 
@@ -183,7 +176,6 @@ impl<T: Config> Pallet<T> {
                         max_capacity,
                         min_agreement_bytes: info.settings.min_agreement_bytes,
                         available_capacity,
-                        deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
                         stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
                     },
                 )

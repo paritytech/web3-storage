@@ -58,7 +58,6 @@ fn provider_info_from_runtime(info: RuntimeProviderInfo) -> ProviderInfo {
             challenges_received_public: info.stats.challenges_received_public,
             challenges_failed: info.stats.challenges_failed,
         },
-        deregister_at: info.deregister_at,
     }
 }
 
@@ -342,10 +341,7 @@ mod tests {
     /// A `Providers` storage value built from the generated runtime type, so a
     /// field added to `ProviderInfo` fails to compile here instead of failing
     /// to encode at test time.
-    fn runtime_provider_info(
-        replica_sync_price: Option<u128>,
-        deregister_at: Option<u32>,
-    ) -> RuntimeProviderInfo {
+    fn runtime_provider_info(replica_sync_price: Option<u128>) -> RuntimeProviderInfo {
         use storage_subxt::api::runtime_types::{
             bounded_collections::bounded_vec::BoundedVec,
             frame_support::traits::tokens::fungible::HoldConsideration,
@@ -380,7 +376,7 @@ mod tests {
                 challenges_failed: 1,
                 lifetime_revenue: 0,
             },
-            deregister_at,
+            pending_challenges: 0,
             deposit: HoldConsideration(100),
         }
     }
@@ -681,7 +677,7 @@ mod tests {
     /// A `Providers` entry whose bytes don't match the runtime type must
     /// error, not decode to a half-populated `ProviderInfo`. The dynamic
     /// decoder this replaced silently defaulted `multiaddr`,
-    /// `replica_sync_price`, `deregister_at` and the two stats counters on a
+    /// `replica_sync_price` and the two stats counters on a
     /// field miss, which let a runtime mismatch degrade quietly.
     #[tokio::test]
     async fn provider_info_decode_failure_is_an_error() {
@@ -708,7 +704,7 @@ mod tests {
     async fn provider_info_round_trips_through_runtime_types() {
         let md = metadata();
         let ty = storage_value_type(&md, PALLET_NAME, "Providers");
-        let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7), Some(42)));
+        let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7)));
 
         let client = SubxtChainStateClient {
             api: mock_api(vec![(
@@ -734,7 +730,6 @@ mod tests {
         assert_eq!(info.stats.total_bytes_committed, 500);
         assert_eq!(info.stats.challenges_received_authorized, 2);
         assert_eq!(info.stats.challenges_failed, 1);
-        assert_eq!(info.deregister_at, Some(42));
     }
 
     /// A block with two different provider-lifecycle events, a settings

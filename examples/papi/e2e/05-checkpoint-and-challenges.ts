@@ -5,24 +5,28 @@
  *
  * Accounts: //Alice (provider), //Bob (client)
  *
- * Tests: client checkpoints, off-chain/on-chain challenges + defense.
+ * Tests: off-chain challenge, client checkpoint, on-chain challenges, cancel.
+ * The provider node answers every challenge against Alice by itself; the
+ * tests wait for its `ChallengeDefended`.
  *
  * Usage: node e2e/05-checkpoint-and-challenges.js [chain_ws] [provider_url]
  */
 
 import assert from "node:assert";
 import {
+  asHex,
   cancelChallenge,
   challengeCheckpoint,
   challengeOffchain,
+  decodeMultiSignature,
   ensureProviderRegistered,
-  fetchChallengeProof,
   fetchCheckpointSignature,
   makeSigner,
-  respondToChallenge,
   setBucketVisibility,
   submitClientCheckpoint,
+  toHex,
   uploadChunk,
+  waitForChallengeDefended,
 } from "@web3-storage/sdk";
 import { ensureSoleAcceptingProvider } from "../support.js";
 import { negotiateAndEstablish, runSuite, submitTxExpectFailure, setupChain } from "./helpers.js";
@@ -67,7 +71,24 @@ async function main() {
   // ── Success ───────────────────────────────────────────────────────────────
 
   tests.push({
-    name: "5.1 Client checkpoint",
+    name: "5.1 Off-chain challenge, defended by the provider node",
+    fn: async () => {
+      // Before the checkpoint: challenge_offchain accepts only a leaf past
+      // the end of the bucket's snapshot.
+      const challengeId = await challengeOffchain(
+        api,
+        client,
+        provider,
+        bucketId,
+        uploadInfo
+      );
+      assert.ok(challengeId.deadline, "Challenge should have a deadline");
+      await waitForChallengeDefended(api, challengeId);
+    },
+  });
+
+  tests.push({
+    name: "5.2 Client checkpoint",
     fn: async () => {
       const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, client);
       assert.ok(ck.mmr_root, "Checkpoint should have mmr_root");
@@ -78,25 +99,7 @@ async function main() {
   });
 
   tests.push({
-    name: "5.2 Off-chain challenge + defense",
-    fn: async () => {
-      const challengeId = await challengeOffchain(
-        api,
-        client,
-        provider,
-        bucketId,
-        uploadInfo
-      );
-      assert.ok(challengeId.deadline, "Challenge should have a deadline");
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
-      const result = await respondToChallenge(api, provider, challengeId, proof);
-      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
-    },
-  });
-
-  tests.push({
-    name: "5.3 On-chain challenge + defense",
+    name: "5.3 On-chain challenge, defended by the provider node",
     fn: async () => {
       const challengeId = await challengeCheckpoint(
         api,
@@ -106,10 +109,7 @@ async function main() {
         uploadInfo.leafIndex
       );
       assert.ok(challengeId.deadline, "Challenge should have a deadline");
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
-      const result = await respondToChallenge(api, provider, challengeId, proof);
-      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+      await waitForChallengeDefended(api, challengeId);
     },
   });
 
@@ -155,18 +155,11 @@ async function main() {
         bucketId,
         uploadInfo.leafIndex
       );
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
-      const result = await respondToChallenge(api, provider, challengeId, proof);
-      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+      const defended = await waitForChallengeDefended(api, challengeId);
       // Public tier: the stranger's deposit reimburses the provider in full;
       // the provider bears nothing and its stake is never touched.
-      assert.strictEqual(
-        events[0].payload.provider_cost,
-        0n,
-        "public defense must cost the provider 0"
-      );
-      assert.ok(events[0].payload.challenger_cost > 0n, "the stranger pays the full deposit");
+      assert.strictEqual(defended.provider_cost, 0n, "public defense must cost the provider 0");
+      assert.ok(defended.challenger_cost > 0n, "the stranger pays the full deposit");
     },
   });
 
@@ -186,18 +179,59 @@ async function main() {
   });
 
   tests.push({
-    name: "5.8 Challenger cancels before the response",
+    name: "5.8 Off-chain challenge on a checkpointed leaf",
     fn: async () => {
-      const challengeId = await challengeCheckpoint(
-        api,
-        client,
-        provider,
-        bucketId,
-        uploadInfo.leafIndex
-      );
+      // The snapshot covers the uploaded leaf since 5.2, so only
+      // challenge_checkpoint can challenge it.
+      const tx = api.tx.StorageProvider.challenge_offchain({
+        bucket_id: bucketId,
+        provider: provider.address,
+        commitment: {
+          mmr_root: asHex(uploadInfo.mmrRoot),
+          start_seq: BigInt(uploadInfo.startSeq),
+          leaf_count: BigInt(uploadInfo.leafCount),
+        },
+        target: { leaf_index: BigInt(uploadInfo.leafIndex), chunk_index: 0n },
+        provider_signature: decodeMultiSignature(uploadInfo.providerSignature),
+      });
+      await submitTxExpectFailure(tx, client.signer, "LeafInSnapshot", "5.8");
+    },
+  });
+
+  tests.push({
+    name: "5.9 Challenger cancels a challenge the node cannot answer",
+    fn: async () => {
+      // The test signs, with Alice's key, a commitment to 1000 leaves the
+      // node does not hold, so the node cannot build a proof and the cancel
+      // cannot race the node's response. Leaf 999 is past the end of the
+      // snapshot. The node logs one error for this challenge.
+      const commitment = {
+        mmr_root: new Uint8Array(32).fill(0xab),
+        start_seq: BigInt(uploadInfo.startSeq),
+        leaf_count: 1000n,
+      };
+      // SCALE `CommitmentPayload { version: 1, bucket_id, commitment }`.
+      const payload = new Uint8Array(1 + 8 + 32 + 8 + 8);
+      const view = new DataView(payload.buffer);
+      payload[0] = 1;
+      view.setBigUint64(1, bucketId, true);
+      payload.set(commitment.mmr_root, 9);
+      view.setBigUint64(41, commitment.start_seq, true);
+      view.setBigUint64(49, commitment.leaf_count, true);
+      const signature = provider.keypair!.sign(payload);
+
+      const challengeId = await challengeOffchain(api, client, provider, bucketId, {
+        mmrRoot: toHex(commitment.mmr_root),
+        startSeq: commitment.start_seq.toString(),
+        leafCount: commitment.leaf_count.toString(),
+        leafIndex: 999,
+        // SCALE `MultiSignature::Sr25519`: variant byte 1, then the signature.
+        providerSignature: toHex(new Uint8Array([1, ...signature])),
+      });
+
       // Only the challenger may withdraw it.
       const tx = api.tx.StorageProvider.cancel_challenge({ challenge_id: challengeId });
-      await submitTxExpectFailure(tx, provider.signer, "NotChallengeCreator", "5.8");
+      await submitTxExpectFailure(tx, provider.signer, "NotChallengeCreator", "5.9");
       const result = await cancelChallenge(api, client, challengeId);
       const events = api.event.StorageProvider.ChallengeCancelled.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Expected ChallengeCancelled event");

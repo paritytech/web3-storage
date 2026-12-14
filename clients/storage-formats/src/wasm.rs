@@ -102,8 +102,6 @@ pub struct StoreMmrLeaf {
     pub data_root: [u8; 32],
     #[tsify(type = "bigint")]
     pub data_size: u64,
-    #[tsify(type = "bigint")]
-    pub total_size: u64,
 }
 
 /// An MMR leaf and its inclusion proof, as the JS store returns it.
@@ -155,7 +153,6 @@ impl From<StoreMmrProof> for MmrProof {
                 leaf_version: proof.leaf.leaf_version,
                 data_root: proof.leaf.data_root.into(),
                 data_size: proof.leaf.data_size,
-                total_size: proof.leaf.total_size,
             },
             items: proof.items.into_iter().map(Cid::from).collect(),
         }

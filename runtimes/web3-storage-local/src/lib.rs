@@ -172,7 +172,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 4_020,
+    spec_version: 4_022,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -747,6 +747,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
         }
     }
 
+    // A ceiling hint for the slot-based collator; the realised rate is set by
+    // the scheduled cores and the node's authoring policy.
+    impl cumulus_primitives_core::TargetBlockRate<Block> for Runtime {
+        fn target_block_rate() -> u32 {
+            BLOCK_PROCESSING_VELOCITY
+        }
+    }
+
     impl cumulus_primitives_core::SchedulingV3EnabledApi<Block> for Runtime {
         fn scheduling_v3_enabled() -> bool {
             <Runtime as cumulus_pallet_parachain_system::Config>::SchedulingSignatureVerifier::V3_SCHEDULING_ENABLED
@@ -816,6 +824,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
         fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
             StorageProvider::query_provider_agreements(&provider)
+        }
+
+        fn claimable_agreements(
+            provider: AccountId,
+            start_after: Option<storage_primitives::BucketId>,
+            limit: u32,
+        ) -> (Vec<storage_primitives::BucketId>, Option<storage_primitives::BucketId>) {
+            StorageProvider::query_claimable_agreements(&provider, start_after, limit)
         }
 
         fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {

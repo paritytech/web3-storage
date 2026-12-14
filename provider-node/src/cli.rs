@@ -35,7 +35,7 @@ impl StorageBackendKind {
 
 /// Storage Provider Node - Off-chain storage server for Web3 Storage.
 #[derive(Debug, Parser)]
-#[command(name = "storage-provider-node", version, about)]
+#[command(name = "storage-provider-node", version = crate::VERSION, about)]
 pub struct Cli {
     #[clap(flatten)]
     pub storage: StorageParams,
@@ -60,6 +60,9 @@ pub struct Cli {
 
     #[clap(flatten)]
     pub auth: AuthParams,
+
+    #[clap(flatten)]
+    pub agreement_claims: AgreementClaimParams,
 }
 
 /// Parameters for the storage backend.
@@ -133,8 +136,9 @@ pub struct RpcParams {
 
     /// Parachain spec for the light transport: a spec file path (a raw spec
     /// with boot nodes serving the light request-response protocols), or a
-    /// ws:// / wss:// node URL to fetch it from. Defaults to fetching from
-    /// --chain-rpc (dev only).
+    /// ws:// / wss:// node URL to fetch it from. Required when
+    /// --relay-chain-spec is a file; otherwise defaults to fetching from
+    /// --chain-rpc.
     #[arg(long, value_name = "FILE|WS_URL", env = "PARA_CHAIN_SPEC")]
     pub para_chain_spec: Option<String>,
 
@@ -208,8 +212,7 @@ pub enum TransportKind {
     Rpc,
     /// Embedded smoldot light client. Chain specs come from
     /// `--relay-chain-spec` / `--para-chain-spec` — a spec file path, or a
-    /// ws:// URL to fetch from (dev only); the parachain spec defaults to
-    /// fetching from `--chain-rpc`.
+    /// ws:// URL to fetch from (dev only).
     Light,
 }
 
@@ -226,24 +229,37 @@ fn spec_source(value: &str) -> SpecSource {
 impl RpcParams {
     /// Resolve the CLI flags into a concrete [`ChainTransport`].
     ///
-    /// Errors when the light transport has no relay spec source.
+    /// Errors when the light transport has no relay spec source, or has a
+    /// relay spec file but no `--para-chain-spec`.
     pub fn chain_transport(&self) -> Result<ChainTransport, String> {
         match self.chain_transport {
             TransportKind::Rpc => Ok(ChainTransport::Rpc {
                 url: self.chain_rpc.clone(),
             }),
-            TransportKind::Light => Ok(ChainTransport::LightClient {
-                relay_spec: self.relay_chain_spec.as_deref().map(spec_source).ok_or(
+            TransportKind::Light => {
+                let relay_spec = self.relay_chain_spec.as_deref().map(spec_source).ok_or(
                     "--chain-transport light needs --relay-chain-spec (a spec file, or, \
                      for dev, a ws:// node URL to fetch it from)"
                         .to_string(),
-                )?,
-                para_spec: self
-                    .para_chain_spec
-                    .as_deref()
-                    .map(spec_source)
-                    .unwrap_or_else(|| SpecSource::FetchFromRpc(self.chain_rpc.clone())),
-            }),
+                )?;
+                // Fetching from --chain-rpc trusts that node, so it is the
+                // default only when the relay spec is fetched as well.
+                let para_spec = match (self.para_chain_spec.as_deref(), &relay_spec) {
+                    (Some(value), _) => spec_source(value),
+                    (None, SpecSource::FetchFromRpc(_)) => {
+                        SpecSource::FetchFromRpc(self.chain_rpc.clone())
+                    }
+                    (None, SpecSource::File(_)) => {
+                        return Err(
+                            "a --relay-chain-spec file needs --para-chain-spec too".to_string()
+                        )
+                    }
+                };
+                Ok(ChainTransport::LightClient {
+                    relay_spec,
+                    para_spec,
+                })
+            }
         }
     }
 }
@@ -365,17 +381,11 @@ pub struct AuthParams {
     pub auth_cache_max_entries: u64,
 }
 
-/// Parameters for the challenge responder background service.
+/// Parameters for the challenge responder. It runs whenever `--keyfile` is
+/// set: an unanswered challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Enable the autonomous challenge responder. Without this flag, the
-    /// provider relies on an external orchestrator (e.g. the client SDK
-    /// driving challenges) to surface incoming challenges via HTTP proof
-    /// endpoints. With this flag, the provider polls chain state itself.
-    #[arg(long, env = "ENABLE_CHALLENGE_RESPONDER")]
-    pub enable_challenge_responder: bool,
-
-    /// Seconds between safety-net `Challenges` reconciliation scans.
+    /// Seconds between periodic `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
     /// stream; this scan only catches events lost to edge cases. 0 disables it.
     #[arg(
@@ -385,6 +395,80 @@ pub struct ChallengeResponderParams {
         env = "CHALLENGE_POLL_INTERVAL"
     )]
     pub challenge_poll_interval: u64,
+
+    /// Seconds one challenge read from the chain may take before it counts
+    /// as failed and is retried.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_READ_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_READ_TIMEOUT"
+    )]
+    pub challenge_read_timeout: u64,
+
+    /// Seconds a full `Challenges` scan may take before it counts as failed
+    /// and is retried.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_SCAN_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_SCAN_TIMEOUT"
+    )]
+    pub challenge_scan_timeout: u64,
+
+    /// Seconds one attempt waits for a proof from local storage. The proof
+    /// task continues after that, and the next attempt waits for the same
+    /// task and submits its result.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_PROOF_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_PROOF_TIMEOUT"
+    )]
+    pub challenge_proof_timeout: u64,
+
+    /// Seconds before a scan retries a challenge whose read, proof gathering
+    /// or submission failed or timed out. Applies even when
+    /// `--challenge-poll-interval` is 0.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_RETRY_INTERVAL.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_RETRY_INTERVAL"
+    )]
+    pub challenge_retry_interval: u64,
+}
+
+/// Parameters for the job that claims expired agreements.
+#[derive(Debug, clap::Args)]
+pub struct AgreementClaimParams {
+    /// Seconds between passes that call `claim_expired_agreement` for this
+    /// provider's agreements past the settlement window. A claim pays the
+    /// provider and releases its committed capacity, and has no deadline.
+    /// Each claim transaction spends fees from the provider account.
+    /// A pass ends at the first claim that the node cannot submit or that is
+    /// not finalized in time; the next pass claims the remaining agreements.
+    /// The first pass runs at node start. 0 disables the job. Has no effect
+    /// without `--keyfile`.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 43_200,
+        env = "CLAIM_INTERVAL"
+    )]
+    claim_interval: u64,
+}
+
+impl AgreementClaimParams {
+    /// The time between two passes, or `None` when the job is disabled
+    /// (`--claim-interval 0`).
+    pub fn interval(&self) -> Option<std::time::Duration> {
+        (self.claim_interval > 0).then(|| std::time::Duration::from_secs(self.claim_interval))
+    }
 }
 
 /// Parameters for replica synchronization.
@@ -394,7 +478,7 @@ pub struct ReplicaSyncParams {
     #[arg(long, env = "ENABLE_REPLICA_SYNC")]
     pub enable_replica_sync: bool,
 
-    /// Seconds between safety-net replica duty reconciliation passes.
+    /// Seconds between periodic replica duty reconciliation passes.
     /// Duties are normally discovered event-driven from the finalized-block
     /// stream; this pass only catches events lost to edge cases. 0 disables it.
     #[arg(
@@ -450,9 +534,34 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
-        assert!(!cli.challenge_responder.enable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
+        assert_eq!(cli.challenge_responder.challenge_read_timeout, 30);
+        assert_eq!(cli.challenge_responder.challenge_scan_timeout, 300);
+        assert_eq!(cli.challenge_responder.challenge_proof_timeout, 30);
+        assert_eq!(cli.challenge_responder.challenge_retry_interval, 60);
+        assert_eq!(
+            cli.agreement_claims.interval(),
+            Some(std::time::Duration::from_secs(12 * 60 * 60))
+        );
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
+    }
+
+    /// Every build between two releases has the same crate version, so an
+    /// operator can only identify a binary if the version also contains the
+    /// commit.
+    #[test]
+    fn version_contains_the_crate_version_and_the_commit() {
+        use clap::CommandFactory;
+        let rendered = Cli::command().render_version();
+        let commit = rendered
+            .trim()
+            .strip_prefix(concat!(
+                "storage-provider-node ",
+                env!("CARGO_PKG_VERSION"),
+                "-"
+            ))
+            .unwrap_or_else(|| panic!("no crate version followed by a commit in '{rendered}'"));
+        assert!(!commit.is_empty(), "empty commit in '{rendered}'");
     }
 
     #[test]
@@ -474,6 +583,41 @@ mod tests {
         );
         for flag in ["--read-max-bytes", "--read-max-chunks"] {
             assert!(Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err());
+        }
+    }
+
+    #[test]
+    fn challenge_timeouts_parse_and_reject_zero_and_more_than_a_day() {
+        let flags = [
+            "--challenge-read-timeout",
+            "--challenge-scan-timeout",
+            "--challenge-proof-timeout",
+            "--challenge-retry-interval",
+        ];
+        let cli = Cli::try_parse_from(
+            std::iter::once("storage-provider-node")
+                .chain(flags.iter().flat_map(|flag| [*flag, "7"])),
+        )
+        .unwrap();
+        let params = &cli.challenge_responder;
+        assert_eq!(
+            [
+                params.challenge_read_timeout,
+                params.challenge_scan_timeout,
+                params.challenge_proof_timeout,
+                params.challenge_retry_interval,
+            ],
+            [7; 4]
+        );
+        for flag in flags {
+            assert!(
+                Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err(),
+                "{flag} 0 must be rejected"
+            );
+            assert!(
+                Cli::try_parse_from(["storage-provider-node", flag, "86401"]).is_err(),
+                "{flag} above one day must be rejected"
+            );
         }
     }
 
@@ -522,6 +666,8 @@ mod tests {
             "600",
             "--replica-max-concurrent",
             "5",
+            "--claim-interval",
+            "0",
         ])
         .unwrap();
 
@@ -544,6 +690,7 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_poll_interval, 30);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 600);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 5);
+        assert_eq!(cli.agreement_claims.interval(), None);
     }
 
     /// Values are the engine names, and each maps to the matching spec.
@@ -625,6 +772,20 @@ mod tests {
             matches!(relay_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:9900")
         );
         assert!(matches!(para_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:2222"));
+    }
+
+    #[test]
+    fn light_transport_with_relay_spec_file_requires_para_spec() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--chain-transport",
+            "light",
+            "--relay-chain-spec",
+            "/specs/relay.json",
+        ])
+        .unwrap();
+        let err = cli.rpc.chain_transport().unwrap_err();
+        assert!(err.contains("--para-chain-spec"), "unexpected error: {err}");
     }
 
     #[test]

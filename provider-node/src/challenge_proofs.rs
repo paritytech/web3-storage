@@ -30,14 +30,7 @@ impl ChallengeProofSource for StorageProofSource {
         };
         self.0
             .get_mmr_proof_for_commitment(bucket_id, commitment, leaf_index)
-            .map_err(|e| match e {
-                Error::BucketNotFound(_) | Error::LeavesNotHeld { .. } => {
-                    ChallengeError::ProofDataMissing { target }
-                }
-                e => ChallengeError::Storage {
-                    reason: e.to_string(),
-                },
-            })
+            .map_err(|e| proof_error(e, target))
     }
 
     fn get_chunk_at_index(
@@ -51,14 +44,24 @@ impl ChallengeProofSource for StorageProofSource {
         };
         self.0
             .get_chunk_at_index(data_root, chunk_index)
-            .map_err(|e| match e {
-                Error::NodeNotFound(_) | Error::ChunkIndexOutOfRange { .. } => {
-                    ChallengeError::ProofDataMissing { target }
-                }
-                e => ChallengeError::Storage {
-                    reason: e.to_string(),
-                },
-            })
+            .map_err(|e| proof_error(e, target))
+    }
+}
+
+/// Map a storage error to a challenge error. Errors that depend only on the
+/// stored data mean a retry cannot help: [`ChallengeError::ProofDataMissing`].
+/// Any other error is a backend failure: [`ChallengeError::Storage`].
+fn proof_error(e: Error, target: ProofTarget) -> ChallengeError {
+    match e {
+        Error::BucketNotFound(_)
+        | Error::LeavesNotHeld { .. }
+        | Error::CommitmentNotReproducible(_)
+        | Error::NodeNotFound(_)
+        | Error::ChunkIndexOutOfRange { .. }
+        | Error::NonCanonicalTree(_) => ChallengeError::ProofDataMissing { target },
+        e => ChallengeError::Storage {
+            reason: e.to_string(),
+        },
     }
 }
 
@@ -207,17 +210,74 @@ mod tests {
         );
     }
 
-    /// A failure that is not absence - here, a leaf index outside the cited
-    /// commitment - is a storage failure, not missing proof data.
+    /// Local leaves that do not rebuild the cited root can never answer the
+    /// challenge, so retrying will not help.
     #[test]
-    fn other_storage_errors_are_not_reported_as_missing_data() {
+    fn unreproducible_commitment_is_reported_as_provably_missing() {
         let (storage, _dir) = temp_rocksdb();
         storage.init_bucket(1, 1024 * 1024).unwrap();
+        let chunk_hash = hash_leaf(b"chunk");
+        storage
+            .store_node(1, chunk_hash, ChunkTreeNode::Chunk(b"chunk".to_vec()))
+            .unwrap();
+        storage.commit(1, vec![chunk_hash]).unwrap();
         let source = StorageProofSource::new(storage);
 
         let err = source
-            .get_mmr_proof_for_commitment(1, &any_commitment(), 5)
+            .get_mmr_proof_for_commitment(1, &any_commitment(), 0)
             .unwrap_err();
+
+        assert!(
+            matches!(err, ChallengeError::ProofDataMissing { .. }),
+            "expected ProofDataMissing, got {err:?}"
+        );
+    }
+
+    /// A stored tree that is not canonical can never answer the challenge.
+    #[test]
+    fn non_canonical_tree_is_reported_as_provably_missing() {
+        let (storage, _dir) = temp_rocksdb();
+        storage.init_bucket(1, 1024 * 1024).unwrap();
+        let store_chunk = |data: &[u8]| {
+            let hash = hash_leaf(data);
+            storage
+                .store_node(1, hash, ChunkTreeNode::Chunk(data.to_vec()))
+                .unwrap();
+            hash
+        };
+        let (a, b, c) = (store_chunk(b"a"), store_chunk(b"b"), store_chunk(b"c"));
+        // Three chunks, but the left child spans one chunk instead of two.
+        let right = storage_primitives::hash_children(b, c);
+        storage
+            .store_node(1, right, ChunkTreeNode::Internal { left: b, right: c })
+            .unwrap();
+        let root = storage_primitives::hash_children(a, right);
+        storage
+            .store_node(1, root, ChunkTreeNode::Internal { left: a, right })
+            .unwrap();
+        assert!(matches!(
+            storage.get_chunk_at_index(root, 0),
+            Err(Error::NonCanonicalTree(_))
+        ));
+        let source = StorageProofSource::new(storage);
+
+        let err = source.get_chunk_at_index(root, 0).unwrap_err();
+
+        assert!(
+            matches!(err, ChallengeError::ProofDataMissing { .. }),
+            "expected ProofDataMissing, got {err:?}"
+        );
+    }
+
+    /// A backend failure is retryable, not missing data.
+    #[test]
+    fn backend_failure_is_reported_as_storage_error() {
+        let target = ProofTarget::MmrLeaf {
+            bucket_id: 1,
+            leaf_index: 0,
+        };
+
+        let err = proof_error(Error::BucketBusy(1), target);
 
         assert!(!err.risks_slashing());
         assert!(
