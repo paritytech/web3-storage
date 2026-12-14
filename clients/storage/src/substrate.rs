@@ -563,8 +563,8 @@ where
 const MEMBER_BUCKETS_PAGE_LIMIT: u32 = 256;
 
 /// Ids of the buckets `account` is a member of, owned or shared, read through
-/// the `member_buckets` runtime API at `at`, page by page. Empty if the
-/// account has none.
+/// the `member_buckets` runtime API at `at`, page by page, in ascending order.
+/// Empty if the account has none.
 pub async fn fetch_member_bucket_ids<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     account: &AccountId32,
@@ -591,6 +591,8 @@ where
         // Stop on an empty page, not a short one: the runtime clamps the page
         // size, so a short page does not mean the last page.
         let Some(last) = page.last().copied() else {
+            // The runtime returns hash order; callers expect creation order.
+            bucket_ids.sort_unstable();
             return Ok(bucket_ids);
         };
         start_after = Some(last);

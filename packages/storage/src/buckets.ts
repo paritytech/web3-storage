@@ -121,7 +121,7 @@ export async function getBucketInfos(
 /** Largest page the `member_buckets` runtime API returns. */
 const MEMBER_BUCKETS_PAGE_LIMIT = 256;
 
-/** Ids of the buckets `account` is a member of, paged through `member_buckets`. */
+/** Ids of the buckets `account` is a member of in ascending order, paged through `member_buckets`. */
 export async function getMemberBucketIds(
   api: ParachainApi,
   account: string,
@@ -138,7 +138,10 @@ export async function getMemberBucketIds(
     );
     // Stop on an empty page, not a short one: the runtime clamps the page
     // size, so a short page does not mean the last page.
-    if (page.length === 0) return ids;
+    if (page.length === 0) {
+      // The runtime returns hash order; callers expect creation order.
+      return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    }
     ids.push(...page);
     startAfter = page[page.length - 1]!;
   }

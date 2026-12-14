@@ -150,6 +150,11 @@ describe("listMemberBuckets", () => {
     expect(memberBuckets.mock.calls.map((c) => c[1])).toEqual([undefined, 255n, 299n]);
   });
 
+  it("returns ids in ascending order whatever order the runtime pages them", async () => {
+    const { api } = makeApi({ buckets: {}, memberBuckets: [7n, 2n, 9n, 0n] });
+    expect(await getMemberBucketIds(api, "alice")).toEqual([0n, 2n, 7n, 9n]);
+  });
+
   it("skips ids whose bucket no longer exists", async () => {
     const { api } = makeApi({ buckets: { "2": bucket() }, memberBuckets: [1n, 2n] });
     const infos = await listMemberBuckets(api, "alice");
