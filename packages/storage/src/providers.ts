@@ -77,12 +77,35 @@ export interface QueryMatchingProvidersParams {
 }
 
 /**
- * Limit for the `providers` runtime API that returns every registered provider. One page for everything: paging over the
- * hash-ordered `Providers` map skips or repeats a provider when a
- * registration or deregistration occurs between two pages, and there is no
- * block handle to pin the pages to.
+ * `limit` for `findMatchingProviders` that returns every ranked provider.
+ * It limits the ranked list only; the runtime reads are always paged.
  */
 export const ALL_PROVIDERS = 0xffff_ffff;
+
+/** Providers per `providers` runtime API call. The runtime clamps a larger limit to this. */
+const PROVIDERS_PAGE = 256;
+
+type ProviderPage = Awaited<ReturnType<ParachainApi["apis"]["StorageProviderApi"]["providers"]>>;
+
+/**
+ * Every registered provider, read page by page with the last account of a
+ * page as the next `start_after`. A registration or removal between two pages
+ * cannot skip or repeat a provider, so the pages need no common block.
+ */
+async function readAllProviders(
+  api: ParachainApi,
+  readOpts?: { at: "best" | "finalized" },
+): Promise<ProviderPage> {
+  const all: ProviderPage = [];
+  for (;;) {
+    const startAfter = all.at(-1)?.[0];
+    const page = readOpts
+      ? await api.apis.StorageProviderApi.providers(startAfter, PROVIDERS_PAGE, readOpts)
+      : await api.apis.StorageProviderApi.providers(startAfter, PROVIDERS_PAGE);
+    all.push(...page);
+    if (page.length < PROVIDERS_PAGE) return all;
+  }
+}
 
 /** Largest u128: a `maxPricePerByte` that excludes no provider. */
 export const NO_PRICE_CAP = (1n << 128n) - 1n;
@@ -97,7 +120,7 @@ export function byFreeCapacityDesc(a: AvailableProvider, b: AvailableProvider): 
 
 /** Every registered provider, most free capacity first. */
 export async function listProviders(api: ParachainApi): Promise<AvailableProvider[]> {
-  const page = await api.apis.StorageProviderApi.providers(0, ALL_PROVIDERS);
+  const page = await readAllProviders(api);
 
   const providers: AvailableProvider[] = page.map(([account, info]) => ({
     account,
@@ -180,7 +203,7 @@ export async function findMatchingProviders(
   readOpts: { at: "best" | "finalized" } = { at: "finalized" },
 ): Promise<RankedProvider[]> {
   const [page, minStakePerByte] = await Promise.all([
-    api.apis.StorageProviderApi.providers(0, ALL_PROVIDERS, readOpts),
+    readAllProviders(api, readOpts),
     api.constants.StorageProvider.MinStakePerByte(),
   ]);
 

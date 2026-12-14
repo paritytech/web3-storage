@@ -38,7 +38,7 @@ async fn test_list_providers() {
         .expect("chain was already reachable in chain_setup");
 
     let providers = discovery
-        .list_providers(0, 100)
+        .list_providers(None, 100)
         .await
         .expect("list_providers should not error");
 
@@ -82,11 +82,12 @@ async fn test_list_providers_pagination() {
         .expect("chain was already reachable in chain_setup");
 
     let page0 = discovery
-        .list_providers(0, 1)
+        .list_providers(None, 1)
         .await
         .expect("list_providers page 0");
+    let cursor = page0.last().map(|(account, _)| account.clone());
     let page1 = discovery
-        .list_providers(1, 1)
+        .list_providers(cursor.as_deref(), 1)
         .await
         .expect("list_providers page 1");
 
@@ -99,6 +100,29 @@ async fn test_list_providers_pagination() {
             "page0 and page1 should return different providers when there are ≥ 2"
         );
     }
+
+    // Walking the whole list one provider per page, by cursor, returns the
+    // same providers in the same order as a single page.
+    let whole: Vec<String> = discovery
+        .list_providers(None, 100)
+        .await
+        .expect("list_providers whole")
+        .into_iter()
+        .map(|(account, _)| account)
+        .collect();
+    let mut walked: Vec<String> = Vec::new();
+    loop {
+        let cursor = walked.last().cloned();
+        let page = discovery
+            .list_providers(cursor.as_deref(), 1)
+            .await
+            .expect("list_providers walk");
+        match page.into_iter().next() {
+            Some((account, _)) => walked.push(account),
+            None => break,
+        }
+    }
+    assert_eq!(walked, whole);
 
     println!("page0 len={}, page1 len={}", page0.len(), page1.len());
 }

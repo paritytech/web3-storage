@@ -143,7 +143,7 @@ export interface NetworkSnapshot {
 // Snapshot loading
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Providers per `StorageProviderApi.providers` call. */
+/** Providers per `StorageProviderApi.providers` call; the runtime clamps a larger limit to 256. */
 const PROVIDER_PAGE_SIZE = 200
 
 /** Block and abort signal shared by every read of one snapshot. */
@@ -154,18 +154,16 @@ interface ReadOptions {
 
 /**
  * Walk every registered provider through the paginated runtime API, every
- * page at the same block. The pallet pages with
- * `Providers::iter().skip(offset)` over hash-ordered keys: a key inserted
- * before the page boundary between two calls moves the boundary element onto
- * the next page too (one provider repeated); a key removed before it moves
- * the next element across the boundary (one provider skipped).
+ * page at the same block. Each page starts after the last provider of the
+ * previous one.
  */
 async function fetchProviders(opts: ReadOptions): Promise<ProviderRow[]> {
   const api = requireApi()
   const rows: ProviderRow[] = []
 
-  for (let offset = 0; ; offset += PROVIDER_PAGE_SIZE) {
-    const page = await api.apis.StorageProviderApi.providers(offset, PROVIDER_PAGE_SIZE, opts)
+  for (;;) {
+    const startAfter = rows.at(-1)?.address
+    const page = await api.apis.StorageProviderApi.providers(startAfter, PROVIDER_PAGE_SIZE, opts)
 
     for (const [account, info] of page) {
       rows.push({
