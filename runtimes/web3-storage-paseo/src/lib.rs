@@ -175,7 +175,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     impl_name: Cow::Borrowed("paseo-web3-storage-runtime"),
     authoring_version: 1,
-    spec_version: 5_005,
+    spec_version: 5_006,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -194,8 +194,9 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     //   `MmrProof`;
     // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
     //   `Deleted` and `Superseded` to the next variant index;
-    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475).
-    transaction_version: 8,
+    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
+    // * 9 for `Deleted` losing its fields, so it encodes as one byte (#704).
+    transaction_version: 9,
     system_version: 1,
 };
 

@@ -413,10 +413,11 @@ impl AdminClient {
     /// This reduces storage costs by removing data you no longer need.
     /// Cannot delete data before `frozen_start_seq` if bucket is frozen.
     ///
-    /// Note: deletion is enforced off-chain. The admin signs a deletion payload and
-    /// provides it to providers out-of-band. Providers include the admin signature
-    /// in challenge responses to prove legitimate deletion. There is no direct
-    /// on-chain extrinsic for this operation.
+    /// Note: a deletion is a `checkpoint` by a bucket admin that raises
+    /// `start_seq`; only an admin can raise it. Providers answer challenges
+    /// on deleted leaves with `Deleted`, which the chain checks against the
+    /// snapshot's `start_seq`. This method does not submit that checkpoint
+    /// and always returns an error.
     pub async fn delete_before(
         &self,
         _bucket_id: BucketId,
@@ -424,8 +425,8 @@ impl AdminClient {
         _signature: Vec<u8>,
     ) -> ClientResult<()> {
         Err(ClientError::Chain(
-            "delete_before is enforced off-chain: sign a deletion payload and provide it to \
-             providers directly. There is no on-chain extrinsic for this operation."
+            "delete_before is not implemented: a deletion is a checkpoint by a bucket admin \
+             that raises start_seq. Submit it with submit_checkpoint."
                 .to_string(),
         ))
     }
