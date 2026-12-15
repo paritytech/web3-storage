@@ -92,6 +92,7 @@ fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
         .route("/read", get(read_chunks))
         // Commitment and proofs
         .route("/commitment", get(get_commitment))
+        .route("/usage", get(get_usage))
         .route("/checkpoint-signature", get(get_checkpoint_signature))
         .route("/mmr_proof", get(get_mmr_proof))
         .route("/chunk_proof", get(get_chunk_proof))
@@ -459,6 +460,24 @@ async fn read_chunks(
 // ─────────────────────────────────────────────────────────────────────────────
 // Commitment and Proofs
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Bucket-bound read (Reader on a private bucket): how much of the agreement
+/// quota the bucket uses on this node.
+async fn get_usage(
+    State(state): State<Arc<ProviderState>>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<CommitmentQuery>,
+) -> Result<Json<UsageResponse>, Error> {
+    require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
+
+    let bucket = require_bucket(&state, query.bucket_id, Role::Reader).await?;
+
+    Ok(Json(UsageResponse {
+        bucket_id: query.bucket_id,
+        used_bytes: bucket.used_bytes,
+        max_bytes: bucket.max_bytes,
+    }))
+}
 
 async fn get_commitment(
     State(state): State<Arc<ProviderState>>,

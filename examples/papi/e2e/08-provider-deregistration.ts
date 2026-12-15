@@ -10,7 +10,7 @@
  * terms, so the "active agreements block deregister" test uses Alice, the
  * only provider with a node that can sign valid terms.
  *
- * Usage: node e2e/08-provider-deregistration.js [chain_ws] [provider_url]
+ * Usage: node --import tsx e2e/08-provider-deregistration.ts [chain_ws] [provider_url]
  */
 
 import assert from "node:assert";

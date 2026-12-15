@@ -239,6 +239,80 @@ export async function uploadChunk(
   return { hash, data: bytes, commit };
 }
 
+export interface DeleteDataResponse {
+  mmr_root: string;
+  start_seq: number;
+  leaf_count: number;
+  provider_signature: string;
+  nonce: number;
+}
+
+/**
+ * POST /delete — Layer 0 prune (Admin only): drops every leaf below
+ * `newStartSeq` from the bucket's MMR and returns the provider-signed
+ * post-prune commitment. The response is exactly the `ck` argument of
+ * `submitClientCheckpoint`. The deletion becomes canonical once the admin's
+ * checkpoint lands, and the provider then physically erases the pruned bytes
+ * (returning the quota headroom) once no challenge is pending — see the
+ * composed `pruneAndCheckpoint`. Frozen buckets are refused (403).
+ */
+export async function deleteData(
+  providerUrl: string,
+  bucketId: bigint | number,
+  newStartSeq: bigint | number,
+  signer: ChainSigner,
+): Promise<DeleteDataResponse> {
+  return providerFetch(providerUrl, "/delete", {
+    method: "POST",
+    body: {
+      bucket_id: Number(bucketId),
+      new_start_seq: Number(newStartSeq),
+    },
+    sign: { signer: signer.signer, bucketId },
+  });
+}
+
+export interface BucketUsage {
+  /**
+   * Bytes physically on the provider's disk and charged to this bucket,
+   * including pruned data stashed until its checkpoint lands. Decreases
+   * when the GC physically erases.
+   */
+  usedBytes: bigint;
+  /** Quota from the chain agreement (meaningful only when `quotaSynced`). */
+  maxBytes: bigint;
+  /**
+   * False while the provider still reports the unlimited sentinel
+   * (`u64::MAX`), i.e. it has not yet synced a quota from an agreement.
+   */
+  quotaSynced: boolean;
+}
+
+/**
+ * Read one bucket's usage against its paid quota from `GET /usage`.
+ * `signer` authenticates the request: the read is Reader-gated on private
+ * buckets (anonymous works only while the bucket is public). Throws if the
+ * provider does not know the bucket.
+ */
+export async function fetchBucketUsage(
+  providerUrl: string,
+  bucketId: bigint | number,
+  signer?: ChainSigner,
+): Promise<BucketUsage> {
+  const bucket = await providerFetch(providerUrl, "/usage", {
+    params: { bucket_id: bucketId },
+    sign: signer ? { signer: signer.signer, bucketId } : undefined,
+  });
+  // u64::MAX survives JSON as an imprecise float; anything >= 2^63 can only
+  // be the sentinel (real quotas are far below 2^53, where JSON is exact).
+  const quotaSynced = Number(bucket.max_bytes) < 2 ** 63;
+  return {
+    usedBytes: BigInt(bucket.used_bytes),
+    maxBytes: BigInt(bucket.max_bytes),
+    quotaSynced,
+  };
+}
+
 /**
  * Download a node by hash and verify it: a chunk's bytes must hash as a leaf,
  * and an internal node's two children must hash as a node over them. Returns

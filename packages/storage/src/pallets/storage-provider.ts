@@ -17,6 +17,7 @@ export { signedTermsBucketId };
 
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
+  deleteData,
   getProviderNodeInfo,
   type ProviderCommit,
 } from "../provider-http.js";
@@ -438,6 +439,38 @@ export async function submitClientCheckpoint(
     label: "checkpoint",
     ...opts,
   });
+}
+
+/**
+ * Prune a bucket's history below `newStartSeq` and make it canonical:
+ * `POST /delete` on the provider (Admin-signed), then submit the returned
+ * provider-signed commitment via `checkpoint`, which the bucket admin
+ * submits. The checkpoint raises `start_seq`; once it lands and no challenge
+ * is pending, the provider physically erases the pruned bytes and the quota
+ * headroom returns.
+ *
+ * Bundled because a prune alone leaves the deletion in limbo: without the
+ * checkpoint the on-chain liability never shrinks and the erasure
+ * conditions can never be met, so the two calls are one logical operation.
+ * The pieces stay exported individually for flows this helper cannot serve,
+ * notably multi-primary buckets, where `checkpoint` needs `minProviders`
+ * signatures: call `deleteData` per provider and submit one aggregate
+ * checkpoint. This helper is the single-primary path.
+ *
+ * `client` must be a bucket Admin: only an admin can raise `start_seq`.
+ * `provider` is the primary whose signature backs the checkpoint.
+ */
+export async function pruneAndCheckpoint(
+  api: ParachainApi,
+  providerUrl: string,
+  client: ChainSigner,
+  provider: ChainSigner | { address: string },
+  bucketId: bigint,
+  newStartSeq: bigint | number,
+  opts: SubmitOpts = {},
+) {
+  const ck = await deleteData(providerUrl, bucketId, newStartSeq, client);
+  return submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }], opts);
 }
 
 /**

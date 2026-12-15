@@ -9,7 +9,7 @@
  * The provider node answers every challenge against Alice by itself; the
  * tests wait for its `ChallengeDefended`.
  *
- * Usage: node e2e/05-checkpoint-and-challenges.js [chain_ws] [provider_url]
+ * Usage: node --import tsx e2e/05-checkpoint-and-challenges.ts [chain_ws] [provider_url]
  */
 
 import assert from "node:assert";
