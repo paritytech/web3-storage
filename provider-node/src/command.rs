@@ -3,6 +3,7 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
+    agreement_claims_job,
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -203,6 +204,9 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.rpc.public_multiaddr.as_deref(),
             )
             .await;
+        if let Some(interval) = cli.agreement_claims.interval() {
+            agreement_claims_job::start(chain_client.clone(), interval);
+        }
     }
 
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
