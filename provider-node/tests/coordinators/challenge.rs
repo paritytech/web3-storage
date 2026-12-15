@@ -2,13 +2,13 @@
 
 //! Integration tests for the challenge responder.
 
-use super::{alice_account, proof_source, signed_receipt, test_storage_with_data, wait_for};
+use super::{alice_account, proof_source, test_storage_with_data, wait_for};
 use provider_storage::{temp_rocksdb, ChunkTreeNode};
 use sp_core::H256;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use storage_primitives::{hash_leaf, BucketId, MmrLeaf};
-use storage_provider_node::challenge_responder::ChallengeError;
+use storage_provider_node::challenge_responder::{ChallengeError, ChallengeKind};
 use storage_provider_node::{
     ChallengeChainClient, ChallengeProofSource, ChallengeResponder, ChallengeResponderConfig,
     ChallengeResponse, ChallengeResponseResult, DetectedChallenge,
@@ -17,8 +17,11 @@ use storage_provider_node::{
 struct MockChallengeChainClient {
     challenges: Mutex<Vec<DetectedChallenge>>,
     submitted: Mutex<Vec<((u32, u16), ChallengeResponse)>>,
-    deleted_submitted: Mutex<Vec<((u32, u16), u64)>>,
+    /// Kind and snapshot `start_seq` the chain reports for every challenge.
+    kind: Option<ChallengeKind>,
+    snapshot_start_seq: Option<u64>,
     submit_error: Mutex<Option<String>>,
+    cancel_on_submit: bool,
 }
 
 impl MockChallengeChainClient {
@@ -26,8 +29,10 @@ impl MockChallengeChainClient {
         Self {
             challenges: Mutex::new(Vec::new()),
             submitted: Mutex::new(Vec::new()),
-            deleted_submitted: Mutex::new(Vec::new()),
+            kind: None,
+            snapshot_start_seq: None,
             submit_error: Mutex::new(None),
+            cancel_on_submit: false,
         }
     }
 
@@ -38,9 +43,28 @@ impl MockChallengeChainClient {
         }
     }
 
+    /// The bucket's snapshot on chain starts at `start_seq`, and every
+    /// challenge was created by a call of `kind`.
+    fn with_snapshot(self, kind: ChallengeKind, start_seq: u64) -> Self {
+        Self {
+            kind: Some(kind),
+            snapshot_start_seq: Some(start_seq),
+            ..self
+        }
+    }
+
     fn with_submit_error(self, err: String) -> Self {
         Self {
             submit_error: Mutex::new(Some(err)),
+            ..self
+        }
+    }
+
+    /// The challenger cancels the challenge before the response lands, so the
+    /// chain rejects the response and the challenge is gone.
+    fn with_cancel_on_submit(self) -> Self {
+        Self {
+            cancel_on_submit: true,
             ..self
         }
     }
@@ -66,6 +90,21 @@ impl ChallengeChainClient for MockChallengeChainClient {
             .cloned())
     }
 
+    async fn fetch_challenge_kind(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError> {
+        Ok(self.kind)
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        Ok(self.snapshot_start_seq)
+    }
+
     async fn submit_response(
         &self,
         challenge_id: (u32, u16),
@@ -75,23 +114,20 @@ impl ChallengeChainClient for MockChallengeChainClient {
             .lock()
             .unwrap()
             .push((challenge_id, response));
+        if self.cancel_on_submit {
+            self.challenges
+                .lock()
+                .unwrap()
+                .retain(|c| (c.deadline, c.index) != challenge_id);
+            return Err(ChallengeError::Chain {
+                reason: "Invalid Transaction: Transaction is outdated".to_string(),
+            });
+        }
         if let Some(err) = self.submit_error.lock().unwrap().as_ref() {
             return Err(ChallengeError::Chain {
                 reason: err.clone(),
             });
         }
-        Ok(H256::zero())
-    }
-
-    async fn submit_deleted_response(
-        &self,
-        challenge_id: (u32, u16),
-        receipt: &provider_challenge::DeletionReceipt,
-    ) -> Result<H256, ChallengeError> {
-        self.deleted_submitted
-            .lock()
-            .unwrap()
-            .push((challenge_id, receipt.new_start_seq));
         Ok(H256::zero())
     }
 }
@@ -122,14 +158,6 @@ impl ChallengeProofSource for StepTwoBackendFailure {
             reason: "simulated RocksDB outage".to_string(),
         })
     }
-
-    fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<provider_challenge::DeletionReceipt>, ChallengeError> {
-        self.0.deletion_receipt_covering(bucket_id, seq)
-    }
 }
 
 fn make_challenge(bucket_id: BucketId, deadline: u32, index: u16) -> DetectedChallenge {
@@ -154,7 +182,6 @@ fn test_challenge_responder_config_new() {
     let config = ChallengeResponderConfig::new(alice_account());
     assert_eq!(config.provider_account, alice_account());
     assert_eq!(config.poll_interval, Duration::from_secs(300));
-    assert!(config.auto_respond);
 }
 
 #[test]
@@ -175,10 +202,7 @@ async fn test_no_challenges() {
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     tokio::time::sleep(Duration::from_millis(200)).await;
 
@@ -187,95 +211,112 @@ async fn test_no_challenges() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn test_paused_skips_poll() {
-    let mock =
-        Arc::new(MockChallengeChainClient::new().with_challenges(vec![make_challenge(1, 100, 0)]));
-    let (storage, _dir) = temp_rocksdb();
-    let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_millis(50),
-        ..ChallengeResponderConfig::new(alice_account())
-    };
-    let responder =
-        ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
-
-    handle.pause().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-
-    assert!(mock.submitted.lock().unwrap().is_empty());
-
-    handle.stop().await.unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn test_stop_command() {
+async fn test_stop() {
     let mock = MockChallengeChainClient::new();
     let (storage, _dir) = temp_rocksdb();
-    let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_secs(60),
-        ..ChallengeResponderConfig::new(alice_account())
-    };
-    let responder = ChallengeResponder::new(config, proof_source(&storage), Box::new(mock));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let responder = ChallengeResponder::new(
+        ChallengeResponderConfig::new(alice_account()),
+        proof_source(&storage),
+        Box::new(mock),
+    );
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
-    assert!(handle.is_running());
     handle.stop().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!handle.is_running());
+}
+
+/// A chain client whose scan panics, standing in for a bug in the responder.
+struct PanickingChainClient;
+
+#[async_trait::async_trait]
+impl ChallengeChainClient for PanickingChainClient {
+    async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, ChallengeError> {
+        panic!("scan failed");
+    }
+
+    async fn fetch_challenge(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<DetectedChallenge>, ChallengeError> {
+        unimplemented!()
+    }
+
+    async fn fetch_challenge_kind(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError> {
+        unimplemented!()
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        unimplemented!()
+    }
+
+    async fn submit_response(
+        &self,
+        _challenge_id: (u32, u16),
+        _response: ChallengeResponse,
+    ) -> Result<H256, ChallengeError> {
+        unimplemented!()
+    }
+}
+
+/// `finished` resolves with the panic; the node then stops.
+#[tokio::test(start_paused = true)]
+async fn test_finished_on_panic() {
+    let (storage, _dir) = temp_rocksdb();
+    let responder = ChallengeResponder::new(
+        ChallengeResponderConfig::new(alice_account()),
+        proof_source(&storage),
+        Box::new(PanickingChainClient),
+    );
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
+
+    assert!(handle.finished().await.unwrap_err().is_panic());
 }
 
 // --- Tests with realistic storage data ---
 
 #[tokio::test(start_paused = true)]
-async fn erased_leaves_are_defended_with_the_deletion_receipt() {
-    // A challenge cites a commitment whose leaves were pruned, confirmed by
-    // the admin, and physically erased: the proof cannot be rebuilt, but the
-    // stored receipt defends via the Deleted response.
+async fn erased_leaves_are_answered_with_deleted_from_the_snapshot() {
+    // A challenge cites a commitment whose leaves were pruned and physically
+    // erased: the proof cannot be rebuilt, but the bucket's snapshot on chain
+    // starts past the challenged leaf, so the responder answers Deleted.
     let (storage, challenge, _dir) = test_storage_with_data();
-    let post_root = storage.delete_before(1, 1).unwrap().mmr_root;
-    storage
-        .attach_deletion_receipt(1, signed_receipt(1, post_root, 1))
-        .unwrap();
+    storage.delete_before(1, 1).unwrap();
     storage.erase_pruned_range(1, 0).unwrap();
 
     // `challenge` cites leaf 0 of the erased (pre-prune) commitment.
-    let mock = Arc::new(MockChallengeChainClient::new().with_challenges(vec![challenge]));
+    let mock = Arc::new(
+        MockChallengeChainClient::new()
+            .with_challenges(vec![challenge])
+            .with_snapshot(ChallengeKind::Checkpoint, 1),
+    );
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     let mock_ref = Arc::clone(&mock);
     assert!(
         wait_for(5, 10, || {
             let m = Arc::clone(&mock_ref);
-            async move {
-                m.deleted_submitted
-                    .lock()
-                    .unwrap()
-                    .contains(&((1000, 0), 1))
-            }
+            async move { !m.submitted.lock().unwrap().is_empty() }
         })
         .await,
-        "the Deleted response should be submitted with the stored receipt"
+        "the Deleted response should be submitted"
     );
-    assert!(
-        mock.submitted.lock().unwrap().is_empty(),
-        "no Proof response should be attempted for erased leaves"
+    assert_eq!(
+        *mock.submitted.lock().unwrap(),
+        vec![((1000, 0), ChallengeResponse::Deleted)]
     );
     handle.stop().await.unwrap();
 }
@@ -283,9 +324,9 @@ async fn erased_leaves_are_defended_with_the_deletion_receipt() {
 #[tokio::test(start_paused = true)]
 async fn live_leaf_of_an_erased_commitment_is_answered() {
     // A commitment signed before a prune covers one erased leaf and one live
-    // leaf. The receipt only defends leaves below its new_start_seq, so a
-    // challenge on the live leaf needs another response. Without one the
-    // provider is slashed although it still stores the challenged data.
+    // leaf. Deleted is valid only below the snapshot's start_seq, so a
+    // challenge on the live leaf needs a proof. Without one the provider is
+    // slashed although it still stores the challenged data.
     let (storage, first_leaf_challenge, _dir) = test_storage_with_data();
     let live_chunk = b"chunk-that-stays-after-the-prune";
     let live_chunk_hash = hash_leaf(live_chunk);
@@ -297,10 +338,7 @@ async fn live_leaf_of_an_erased_commitment_is_answered() {
         )
         .unwrap();
     let pre_prune = storage.commit(1, vec![live_chunk_hash]).unwrap();
-    let post_root = storage.delete_before(1, 1).unwrap().mmr_root;
-    storage
-        .attach_deletion_receipt(1, signed_receipt(1, post_root, 1))
-        .unwrap();
+    storage.delete_before(1, 1).unwrap();
     storage.erase_pruned_range(1, 0).unwrap();
 
     let challenge = DetectedChallenge {
@@ -315,18 +353,18 @@ async fn live_leaf_of_an_erased_commitment_is_answered() {
         },
         ..first_leaf_challenge
     };
-    let mock = Arc::new(MockChallengeChainClient::new().with_challenges(vec![challenge]));
+    let mock = Arc::new(
+        MockChallengeChainClient::new()
+            .with_challenges(vec![challenge])
+            .with_snapshot(ChallengeKind::Checkpoint, 1),
+    );
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     let mock_ref = Arc::clone(&mock);
     assert!(
@@ -338,8 +376,11 @@ async fn live_leaf_of_an_erased_commitment_is_answered() {
         "the challenge on the live leaf should be answered"
     );
     assert!(
-        mock.deleted_submitted.lock().unwrap().is_empty(),
-        "the receipt does not cover a leaf at its new_start_seq; Deleted would fail on-chain"
+        matches!(
+            mock.submitted.lock().unwrap().as_slice(),
+            [((1000, 0), ChallengeResponse::Proof { .. })]
+        ),
+        "a leaf at the snapshot's start_seq is live; Deleted would fail on-chain"
     );
     handle.stop().await.unwrap();
 }
@@ -351,15 +392,11 @@ async fn test_successful_challenge_response() {
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     let mock_ref = Arc::clone(&mock);
     assert!(
@@ -457,15 +494,11 @@ async fn test_submission_failed() {
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(
@@ -502,15 +535,11 @@ async fn test_callback_invoked_on_success() {
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(
@@ -534,41 +563,6 @@ async fn test_callback_invoked_on_success() {
         }
         other => panic!("expected Success callback, got {:?}", other),
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn test_resume_after_pause() {
-    let (storage, challenge, _dir) = test_storage_with_data();
-    let mock = Arc::new(MockChallengeChainClient::new().with_challenges(vec![challenge]));
-
-    let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_millis(50),
-        auto_respond: true,
-        ..ChallengeResponderConfig::new(alice_account())
-    };
-    let responder =
-        ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
-
-    handle.pause().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(mock.submitted.lock().unwrap().is_empty());
-
-    handle.resume().await.unwrap();
-    let mock_ref = Arc::clone(&mock);
-    assert!(
-        wait_for(5, 10, || {
-            let m = Arc::clone(&mock_ref);
-            async move { !m.submitted.lock().unwrap().is_empty() }
-        })
-        .await,
-        "timed out waiting for submission after resume"
-    );
-
-    handle.stop().await.unwrap();
 }
 
 /// Proof source that returns the real MMR proof with its leaf changed by `edit`.
@@ -595,14 +589,6 @@ impl ChallengeProofSource for EditLeaf {
     ) -> Result<(Vec<u8>, Vec<H256>), ChallengeError> {
         self.0.get_chunk_at_index(data_root, chunk_index)
     }
-
-    fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<provider_challenge::DeletionReceipt>, ChallengeError> {
-        self.0.deletion_receipt_covering(bucket_id, seq)
-    }
 }
 
 /// Runs the responder on `challenge` until it reports a result, and returns
@@ -610,6 +596,21 @@ impl ChallengeProofSource for EditLeaf {
 async fn respond_once(
     source: Arc<dyn ChallengeProofSource>,
     challenge: DetectedChallenge,
+) -> (
+    ChallengeResponseResult,
+    Vec<((u32, u16), ChallengeResponse)>,
+) {
+    respond_once_with(
+        source,
+        MockChallengeChainClient::new().with_challenges(vec![challenge]),
+    )
+    .await
+}
+
+/// [`respond_once`] against a prepared `mock`.
+async fn respond_once_with(
+    source: Arc<dyn ChallengeProofSource>,
+    mock: MockChallengeChainClient,
 ) -> (
     ChallengeResponseResult,
     Vec<((u32, u16), ChallengeResponse)>,
@@ -623,17 +624,13 @@ async fn respond_once(
         }
     });
 
-    let mock = Arc::new(MockChallengeChainClient::new().with_challenges(vec![challenge]));
+    let mock = Arc::new(mock);
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder = ChallengeResponder::new(config, source, Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(
@@ -649,6 +646,29 @@ async fn respond_once(
     let result = result.lock().unwrap().take().unwrap();
     let submitted = std::mem::take(&mut *mock.submitted.lock().unwrap());
     (result, submitted)
+}
+
+/// A response that loses the race to `cancel_challenge` is rejected before
+/// dispatch with an error that does not say why. The responder reports the
+/// challenge as closed, so a cancelled challenge is not logged as a failed
+/// submission.
+#[tokio::test(start_paused = true)]
+async fn test_response_to_cancelled_challenge_reports_closed() {
+    let (storage, challenge, _dir) = test_storage_with_data();
+    let mock = MockChallengeChainClient::new()
+        .with_challenges(vec![challenge])
+        .with_cancel_on_submit();
+
+    let (result, _) = respond_once_with(proof_source(&storage), mock).await;
+    assert!(
+        matches!(
+            result,
+            ChallengeResponseResult::ChallengeClosed {
+                challenge_id: (1000, 0)
+            }
+        ),
+        "expected ChallengeClosed, got {result:?}"
+    );
 }
 
 /// A `chunk_index` at or past the leaf's chunk count has no chunk to prove;

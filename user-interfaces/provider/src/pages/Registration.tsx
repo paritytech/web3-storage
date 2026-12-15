@@ -374,7 +374,7 @@ export function Registration() {
                 <ul className="list-disc list-inside mt-1 space-y-1">
                   <li>Locked while you have active agreements</li>
                   <li>Slashed if you fail to respond to challenges</li>
-                  <li>Returnable when you deregister (after cooldown)</li>
+                  <li>Returnable when you deregister</li>
                 </ul>
               </div>
             </div>

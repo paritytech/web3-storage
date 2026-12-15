@@ -36,7 +36,6 @@ fn genesis_provider_is_registered_with_settings_and_reserved_stake() {
             assert_eq!(provider.stake, 200);
             assert_eq!(provider.committed_bytes, 0);
             assert_eq!(provider.stats.registered_at, 0);
-            assert!(provider.deregister_at.is_none());
 
             assert_eq!(provider.settings.min_duration, 5);
             assert_eq!(provider.settings.max_duration, 50);

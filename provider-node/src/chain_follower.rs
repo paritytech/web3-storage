@@ -7,14 +7,17 @@
 //! new connection to the other chain consumers through a watch channel.
 
 use crate::chain_connection::{self, ChainHandle, ChainTransport};
-use crate::event_decoding::decode_block_contents;
-use crate::subxt_client::{fetch_current_anchor_block, subxt_account};
+use crate::event_decoding::decode_block_events;
+use crate::runtime_conversions::subxt_account;
+use crate::subxt_client::fetch_current_anchor_block;
 use provider_coordinator::{
     ChainConnection, ChainFollower, ChainStateChainClient, FinalizedBlock, FinalizedBlocks,
 };
 use provider_types::{ChainClientError, ProviderInfo, ProviderSettings, ProviderStats};
+use sp_core::H256;
 use sp_runtime::AccountId32;
-use storage_subxt::api::runtime_types::pallet_storage_provider::pallet::ProviderInfo as RuntimeProviderInfo;
+use std::time::Duration;
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderInfo as RuntimeProviderInfo;
 use subxt::{OnlineClient, PolkadotConfig};
 use tokio::sync::watch;
 
@@ -55,7 +58,6 @@ fn provider_info_from_runtime(info: RuntimeProviderInfo) -> ProviderInfo {
             challenges_received_public: info.stats.challenges_received_public,
             challenges_failed: info.stats.challenges_failed,
         },
-        deregister_at: info.deregister_at,
     }
 }
 
@@ -133,28 +135,39 @@ impl ChainStateChainClient for SubxtChainStateClient {
 /// new connection through `chain_tx`.
 pub(crate) struct SubxtChainFollower {
     transport: ChainTransport,
+    /// Time limit for each connect.
+    connect_timeout: Duration,
     chain_tx: watch::Sender<Option<ChainHandle>>,
+    /// Genesis hash of the chain the store is bound to.
+    genesis_hash: H256,
 }
 
 impl SubxtChainFollower {
     pub(crate) fn new(
         transport: ChainTransport,
+        connect_timeout: Duration,
         chain_tx: watch::Sender<Option<ChainHandle>>,
+        genesis_hash: H256,
     ) -> Self {
         Self {
             transport,
+            connect_timeout,
             chain_tx,
+            genesis_hash,
         }
     }
-}
 
-#[async_trait::async_trait]
-impl ChainFollower for SubxtChainFollower {
-    async fn connect(&self) -> Result<ChainConnection, ChainClientError> {
-        let handle = chain_connection::connect(&self.transport)
-            .await
-            .map_err(|e| ChainClientError::query("chain connection", e))?;
+    /// Check that `handle` is on the bound chain, start its block stream, and
+    /// publish it.
+    async fn accept(&self, handle: ChainHandle) -> Result<ChainConnection, ChainClientError> {
         let api = handle.api.clone();
+        let connected = H256(api.genesis_hash().0);
+        if connected != self.genesis_hash {
+            return Err(ChainClientError::ChainMismatch {
+                expected: self.genesis_hash,
+                connected,
+            });
+        }
         let blocks = api
             .stream_blocks()
             .await
@@ -168,6 +181,28 @@ impl ChainFollower for SubxtChainFollower {
             blocks: Box::new(SubxtFinalizedBlocks { blocks }),
             client: Box::new(SubxtChainStateClient { api }),
         })
+    }
+}
+
+#[async_trait::async_trait]
+impl ChainFollower for SubxtChainFollower {
+    /// One time limit covers building the connection and subscribing to its
+    /// finalized blocks.
+    async fn connect(&self) -> Result<ChainConnection, ChainClientError> {
+        let timeout = self.connect_timeout;
+        tokio::time::timeout(timeout, async {
+            let handle = chain_connection::open(&self.transport)
+                .await
+                .map_err(|e| ChainClientError::query("chain connection", e))?;
+            self.accept(handle).await
+        })
+        .await
+        .map_err(|_| {
+            ChainClientError::query(
+                "chain connection",
+                chain_connection::Error::Timeout(timeout.as_secs()),
+            )
+        })?
     }
 }
 
@@ -200,7 +235,7 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
                 return Some(FinalizedBlock {
                     number,
                     anchor_block: None,
-                    contents: None,
+                    events: None,
                 });
             }
         };
@@ -220,8 +255,8 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
             }
         };
 
-        let contents = match at.events().fetch().await {
-            Ok(events) => Some(decode_block_contents(&events, number)),
+        let events = match at.events().fetch().await {
+            Ok(events) => decode_block_events(&events, number),
             Err(e) => {
                 tracing::warn!(
                     "chain-state coordinator: failed to fetch events for block {number}: {e}"
@@ -233,7 +268,7 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
         Some(FinalizedBlock {
             number,
             anchor_block,
-            contents,
+            events,
         })
     }
 }
@@ -306,14 +341,11 @@ mod tests {
     /// A `Providers` storage value built from the generated runtime type, so a
     /// field added to `ProviderInfo` fails to compile here instead of failing
     /// to encode at test time.
-    fn runtime_provider_info(
-        replica_sync_price: Option<u128>,
-        deregister_at: Option<u32>,
-    ) -> RuntimeProviderInfo {
+    fn runtime_provider_info(replica_sync_price: Option<u128>) -> RuntimeProviderInfo {
         use storage_subxt::api::runtime_types::{
             bounded_collections::bounded_vec::BoundedVec,
             frame_support::traits::tokens::fungible::HoldConsideration,
-            pallet_storage_provider::pallet::{
+            pallet_storage_provider::types::{
                 ProviderSettings as RuntimeProviderSettings, ProviderStats as RuntimeProviderStats,
             },
         };
@@ -344,7 +376,7 @@ mod tests {
                 challenges_failed: 1,
                 lifetime_revenue: 0,
             },
-            deregister_at,
+            pending_challenges: 0,
             deposit: HoldConsideration(100),
         }
     }
@@ -362,7 +394,7 @@ mod tests {
     }
 
     /// `System::Events` bytes holding a `ProviderRegistered` (exercising the
-    /// lifecycle decoding) and a `ChallengeCreated` (exercising the fan-out
+    /// provider-lifecycle decoding) and a `ChallengeCreated` (exercising the fan-out
     /// decoding) for `provider`, encoded against the real runtime types.
     fn encoded_events(md: &subxt::Metadata, provider: &AccountId32) -> Vec<u8> {
         let provider_bytes = <AccountId32 as AsRef<[u8]>>::as_ref(provider);
@@ -452,13 +484,13 @@ mod tests {
         )
     }
 
-    /// The membership-invalidating bucket ids [`decode_block_contents`]
+    /// The membership-invalidating bucket ids [`decode_block_events`]
     /// produces from `events`, in encounter order. `BucketDeleted` and
     /// `AgreementChanged` are their own events (the GC consumes them too)
     /// but still invalidate cached membership for the bucket.
     fn membership_changed_bucket_ids(events: &subxt::events::Events<PolkadotConfig>) -> Vec<u64> {
-        decode_block_contents(events, 0)
-            .events
+        decode_block_events(events, 0)
+            .expect("events decode")
             .into_iter()
             .filter_map(|event| match event {
                 BlockEvent::BucketMembershipChanged { bucket_id }
@@ -649,7 +681,7 @@ mod tests {
     /// A `Providers` entry whose bytes don't match the runtime type must
     /// error, not decode to a half-populated `ProviderInfo`. The dynamic
     /// decoder this replaced silently defaulted `multiaddr`,
-    /// `replica_sync_price`, `deregister_at` and the two stats counters on a
+    /// `replica_sync_price` and the two stats counters on a
     /// field miss, which let a runtime mismatch degrade quietly.
     #[tokio::test]
     async fn provider_info_decode_failure_is_an_error() {
@@ -676,7 +708,7 @@ mod tests {
     async fn provider_info_round_trips_through_runtime_types() {
         let md = metadata();
         let ty = storage_value_type(&md, PALLET_NAME, "Providers");
-        let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7), Some(42)));
+        let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7)));
 
         let client = SubxtChainStateClient {
             api: mock_api(vec![(
@@ -702,13 +734,12 @@ mod tests {
         assert_eq!(info.stats.total_bytes_committed, 500);
         assert_eq!(info.stats.challenges_received_authorized, 2);
         assert_eq!(info.stats.challenges_failed, 1);
-        assert_eq!(info.deregister_at, Some(42));
     }
 
-    /// A block carrying two different lifecycle events - a settings update
-    /// and a deregistration - decodes to the provider account of each.
+    /// A block with two different provider-lifecycle events, a settings
+    /// update and a deregistration, decodes to one `ProviderChanged` for each.
     #[tokio::test]
-    async fn lifecycle_events_decode_to_their_provider_accounts() {
+    async fn lifecycle_events_decode_to_provider_changed() {
         let md = metadata();
         let account = provider_account();
         let account_bytes = <AccountId32 as AsRef<[u8]>>::as_ref(&account);
@@ -757,10 +788,85 @@ mod tests {
         let at = api.at_current_block().await.expect("block handle");
         let events = at.events().fetch().await.expect("events fetch");
 
-        assert_eq!(
-            decode_block_contents(&events, 0).lifecycle,
-            vec![account.clone(), account]
-        );
+        let decoded = decode_block_events(&events, 0).expect("events decode");
+        assert!(matches!(
+            decoded.as_slice(),
+            [
+                BlockEvent::ProviderChanged { provider: first },
+                BlockEvent::ProviderChanged { provider: second },
+            ] if *first == account && *second == account
+        ));
+    }
+
+    /// A block that stored a new runtime yields `RuntimeUpgraded`, so the
+    /// coordinator reads its chain state again instead of keeping what the old
+    /// runtime served.
+    #[tokio::test]
+    async fn code_updated_decodes_to_runtime_upgraded() {
+        use storage_subxt::api::runtime_types::{
+            frame_system::{pallet::Event as SystemEvent, EventRecord, Phase},
+            storage_paseo_runtime::RuntimeEvent,
+        };
+        let md = metadata();
+        let code_updated = EventRecord {
+            phase: Phase::Initialization,
+            event: RuntimeEvent::System(SystemEvent::CodeUpdated {
+                hash: subxt::utils::H256([1u8; 32]),
+            }),
+            topics: Vec::<subxt::utils::H256>::new(),
+        };
+        let events_ty = storage_value_type(&md, "System", "Events");
+        let events_bytes = encode_value(&md, events_ty, &vec![code_updated]);
+        let api = mock_api(vec![(
+            key_prefix("System", "Events"),
+            array_bytes::bytes2hex("0x", &events_bytes),
+        )])
+        .await;
+        let at = api.at_current_block().await.expect("block handle");
+        let events = at.events().fetch().await.expect("events fetch");
+
+        assert!(matches!(
+            decode_block_events(&events, 7)
+                .expect("events decode")
+                .as_slice(),
+            [BlockEvent::RuntimeUpgraded { at_block: 7 }]
+        ));
+    }
+
+    /// An event list that stops decoding hides every later event of the
+    /// block, so the block counts as unreadable even though an earlier event
+    /// decoded.
+    #[tokio::test]
+    async fn event_list_that_stops_decoding_yields_no_events() {
+        use storage_subxt::api::runtime_types::{
+            frame_system::{pallet::Event as SystemEvent, EventRecord, Phase},
+            storage_paseo_runtime::RuntimeEvent,
+        };
+        let md = metadata();
+        let code_updated = EventRecord {
+            phase: Phase::Initialization,
+            event: RuntimeEvent::System(SystemEvent::CodeUpdated {
+                hash: subxt::utils::H256([1u8; 32]),
+            }),
+            topics: Vec::<subxt::utils::H256>::new(),
+        };
+        let events_ty = storage_value_type(&md, "System", "Events");
+        let mut events_bytes = encode_value(&md, events_ty, &vec![code_updated]);
+        // The length prefix now announces two events, and the second one
+        // starts with a byte that is no `Phase` variant.
+        assert_eq!(events_bytes[0], 1 << 2);
+        events_bytes[0] = 2 << 2;
+        events_bytes.push(0xff);
+        let api = mock_api(vec![(
+            key_prefix("System", "Events"),
+            array_bytes::bytes2hex("0x", &events_bytes),
+        )])
+        .await;
+        let at = api.at_current_block().await.expect("block handle");
+        let events = at.events().fetch().await.expect("events fetch");
+
+        assert!(events.iter().next().expect("first event").is_ok());
+        assert!(decode_block_events(&events, 7).is_none());
     }
 
     #[tokio::test]
@@ -953,17 +1059,16 @@ mod tests {
             vec![member_set],
         )
         .await;
-        let contents = decode_block_contents(&events, 42);
+        let decoded = decode_block_events(&events, 42).expect("events decode");
 
         assert!(matches!(
-            contents.events.as_slice(),
+            decoded.as_slice(),
             [BlockEvent::MembershipScopeUnknown { at_block: 42 }]
         ));
-        assert!(contents.lifecycle.is_empty());
     }
 
     /// A lifecycle event whose fields do not match the static bindings reaches
-    /// the decode, fails it and adds no lifecycle account; the other events of
+    /// the decode, fails it and adds no `ProviderChanged`; the other events of
     /// the block still decode.
     #[tokio::test]
     async fn undecodable_lifecycle_event_is_skipped() {
@@ -985,7 +1090,7 @@ mod tests {
         .await;
 
         // The event passes the relevance check and then fails to decode, so
-        // `decode_block_contents` takes its decode-failure branch, not the
+        // `decode_block_events` takes its decode-failure branch, not the
         // skip.
         let registered = events
             .iter()
@@ -995,10 +1100,9 @@ mod tests {
         assert!(crate::event_decoding::is_other_relevant_event(&registered));
         assert!(registered.decode_as::<storage_subxt::api::Event>().is_err());
 
-        let contents = decode_block_contents(&events, 42);
-        assert!(contents.lifecycle.is_empty());
+        let decoded = decode_block_events(&events, 42).expect("events decode");
         assert!(matches!(
-            contents.events.as_slice(),
+            decoded.as_slice(),
             [BlockEvent::BucketDeleted { bucket_id: 8 }]
         ));
     }
@@ -1006,7 +1110,7 @@ mod tests {
     /// End-to-end through [`SubxtFinalizedBlocks::next`]: the anchor block
     /// must come from the `StorageProviderApi::current_anchor_block` runtime
     /// API (`4242` in this mock), never the mocked header number (`42`), and
-    /// the block's events and lifecycle events must both come through.
+    /// `FinalizedBlock::events` must contain the block's decoded events.
     #[tokio::test]
     async fn finalized_blocks_reports_the_anchor_block_and_decoded_updates() {
         let md = metadata();
@@ -1028,23 +1132,75 @@ mod tests {
             .next()
             .await
             .expect("the mock serves exactly one finalized block");
-        let contents = block.contents.expect("block should have decoded");
+        let events = block.events.expect("block should have decoded");
 
         assert_eq!(
             block.anchor_block,
             Some(4242),
             "anchor must come from the runtime API, not the header number (42)"
         );
-        assert_eq!(contents.lifecycle, vec![account.clone()]);
         assert!(matches!(
-            contents.events.as_slice(),
-            [BlockEvent::ChallengeCreated {
-                deadline: 777,
-                index: 3,
-                bucket_id: 9,
-                ref provider,
-            }] if *provider == account
+            events.as_slice(),
+            [
+                BlockEvent::ProviderChanged { provider: registered },
+                BlockEvent::ChallengeCreated {
+                    deadline: 777,
+                    index: 3,
+                    bucket_id: 9,
+                    provider,
+                },
+            ] if *registered == account && *provider == account
         ));
+    }
+
+    fn mock_genesis() -> H256 {
+        H256::from_slice(&array_bytes::hex2bytes(GENESIS_HASH).unwrap())
+    }
+
+    fn unused_transport() -> ChainTransport {
+        ChainTransport::Rpc {
+            url: "ws://127.0.0.1:1".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn accept_publishes_a_connection_to_the_bound_chain() {
+        let (chain_tx, chain_rx) = watch::channel(None);
+        let follower = SubxtChainFollower::new(
+            unused_transport(),
+            Duration::from_secs(1),
+            chain_tx,
+            mock_genesis(),
+        );
+
+        let handle = ChainHandle::from_api(mock_api(vec![]).await);
+        follower
+            .accept(handle)
+            .await
+            .expect("a connection to the bound chain is accepted");
+
+        assert!(chain_rx.borrow().is_some());
+    }
+
+    #[tokio::test]
+    async fn accept_rejects_another_chain_and_publishes_nothing() {
+        let other = H256::repeat_byte(0x77);
+        let (chain_tx, chain_rx) = watch::channel(None);
+        let follower =
+            SubxtChainFollower::new(unused_transport(), Duration::from_secs(1), chain_tx, other);
+
+        let handle = ChainHandle::from_api(mock_api(vec![]).await);
+        let err = match follower.accept(handle).await {
+            Err(e) => e,
+            Ok(_) => panic!("a connection to another chain must be rejected"),
+        };
+
+        assert!(matches!(
+            err,
+            ChainClientError::ChainMismatch { expected, connected }
+                if expected == other && connected == mock_genesis()
+        ));
+        assert!(chain_rx.borrow().is_none());
     }
 
     #[tokio::test]
@@ -1054,7 +1210,9 @@ mod tests {
             ChainTransport::Rpc {
                 url: "ws://127.0.0.1:1".to_string(),
             },
+            Duration::from_secs(5),
             chain_tx,
+            H256::zero(),
         );
 
         let err = match follower.connect().await {
@@ -1065,5 +1223,31 @@ mod tests {
             err.to_string().contains("Failed to connect to chain"),
             "unexpected error: {err}"
         );
+    }
+
+    /// A node that accepts the TCP connection and never answers: `connect`
+    /// fails at the time limit instead of hanging the reconnect loop.
+    #[tokio::test(start_paused = true)]
+    async fn subxt_chain_follower_connect_fails_at_the_time_limit() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (chain_tx, chain_rx) = watch::channel(None);
+        let follower = SubxtChainFollower::new(
+            ChainTransport::Rpc { url },
+            Duration::from_secs(1),
+            chain_tx,
+            H256::zero(),
+        );
+
+        let err = match follower.connect().await {
+            Err(e) => e,
+            Ok(_) => panic!("a node that never answers must not connect"),
+        };
+        assert!(
+            err.to_string().contains("timed out after 1s"),
+            "unexpected error: {err}"
+        );
+        assert!(chain_rx.borrow().is_none());
+        drop(listener);
     }
 }

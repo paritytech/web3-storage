@@ -17,10 +17,8 @@ export { signedTermsBucketId };
 
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
-  confirmDeletion,
   deleteData,
   getProviderNodeInfo,
-  type ChallengeResponse,
   type ProviderCommit,
 } from "../provider-http.js";
 import type { ChainSigner } from "../signers.js";
@@ -445,25 +443,22 @@ export async function submitClientCheckpoint(
 
 /**
  * Prune a bucket's history below `newStartSeq` and make it canonical:
- * `POST /delete` on the provider (Admin-signed), hand back the admin's
- * signed deletion authorization (`/delete/confirm` — the on-chain `Deleted`
- * challenge defense), then submit the returned provider-signed commitment
- * via `checkpoint`. Once the checkpoint lands and the receipt is held, the
- * provider physically erases the pruned bytes and the quota headroom
- * returns.
+ * `POST /delete` on the provider (Admin-signed), then submit the returned
+ * provider-signed commitment via `checkpoint`, which the bucket admin
+ * submits. The checkpoint raises `start_seq`; once it lands and no challenge
+ * is pending, the provider physically erases the pruned bytes and the quota
+ * headroom returns.
  *
  * Bundled because a prune alone leaves the deletion in limbo: without the
  * checkpoint the on-chain liability never shrinks and the erasure
- * conditions can never be met, and without the confirmation the receipt is
- * missing — so the three calls are one logical operation. The pieces stay
- * exported individually for flows this helper cannot serve — notably
- * multi-primary buckets, where `checkpoint` needs `minProviders`
+ * conditions can never be met, so the two calls are one logical operation.
+ * The pieces stay exported individually for flows this helper cannot serve,
+ * notably multi-primary buckets, where `checkpoint` needs `minProviders`
  * signatures: call `deleteData` per provider and submit one aggregate
  * checkpoint. This helper is the single-primary path.
  *
- * `client` must be a bucket Admin with a raw-signing keypair (the deletion
- * authorization cannot be produced by wallet-extension signers); `provider`
- * is the primary whose signature backs the checkpoint.
+ * `client` must be a bucket Admin: only an admin can raise `start_seq`.
+ * `provider` is the primary whose signature backs the checkpoint.
  */
 export async function pruneAndCheckpoint(
   api: ParachainApi,
@@ -475,10 +470,15 @@ export async function pruneAndCheckpoint(
   opts: SubmitOpts = {},
 ) {
   const ck = await deleteData(providerUrl, bucketId, newStartSeq, client);
-  await confirmDeletion(providerUrl, bucketId, ck, client);
   return submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }], opts);
 }
 
+/**
+ * Submits `challenge_offchain` on a commitment the provider signed in
+ * `/commit`. The leaf must be past the end of the bucket's snapshot, or the
+ * bucket must have no snapshot: the chain rejects a leaf that the snapshot
+ * covers (`LeafInSnapshot`). Use {@link challengeCheckpoint} for that leaf.
+ */
 export async function challengeOffchain(
   api: ParachainApi,
   client: ChainSigner,
@@ -495,7 +495,8 @@ export async function challengeOffchain(
   opts: SubmitOpts = {},
 ) {
   // Finalized: the challenge_id must survive to the respond that references it
-  // (a best-block reorg would invalidate it -> ChallengeNotFound).
+  // (a best-block reorg would invalidate it, and the chain would reject the
+  // response as `Stale`).
   const result = await submitTxFinalized(
     api.tx.StorageProvider.challenge_offchain({
       bucket_id: bucketId,
@@ -553,21 +554,16 @@ export async function challengeCheckpoint(
   ).challenge_id;
 }
 
-/** Submit `response`, as built by `fetchChallengeProof`, for `challengeId`. */
-export async function respondToChallenge(
+export async function cancelChallenge(
   api: ParachainApi,
-  provider: ChainSigner,
-  challengeId: any,
-  response: ChallengeResponse,
+  challenger: ChainSigner,
+  challengeId: { deadline: number; index: number },
   opts: SubmitOpts = {},
 ) {
   return submitTx(
-    api.tx.StorageProvider.respond_to_challenge({
-      challenge_id: challengeId,
-      response,
-    }),
-    provider.signer,
-    { label: "respond_to_challenge", ...opts },
+    api.tx.StorageProvider.cancel_challenge({ challenge_id: challengeId }),
+    challenger.signer,
+    { label: "cancel_challenge", ...opts },
   );
 }
 
@@ -637,30 +633,6 @@ export async function deregisterProvider(
   );
 }
 
-export async function completeDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.complete_deregister(),
-    provider.signer,
-    { label: "complete_deregister", ...opts },
-  );
-}
-
-export async function cancelDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.cancel_deregister(),
-    provider.signer,
-    { label: "cancel_deregister", ...opts },
-  );
-}
-
 export async function updateProviderMultiaddr(
   api: ParachainApi,
   provider: ChainSigner,
@@ -693,6 +665,14 @@ export async function setMinProviders(
   );
 }
 
+/**
+ * Collect the payment of an expired agreement that its owner did not settle.
+ * Only the agreement's provider may call it, and only for a bucket that the
+ * `claimable_agreements` runtime API lists: the owner's settlement window has
+ * passed and no challenge against the provider is open for the bucket. It
+ * pays the provider in full, removes the agreement and releases its bytes
+ * from the provider's `committed_bytes`.
+ */
 export async function claimExpiredAgreement(
   api: ParachainApi,
   caller: ChainSigner,

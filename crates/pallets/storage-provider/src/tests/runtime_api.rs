@@ -3,7 +3,7 @@
 use super::*;
 use codec::Encode;
 use sp_core::H256;
-use storage_primitives::{BucketSnapshot, ChunkLocation, Commitment};
+use storage_primitives::{ChunkLocation, Commitment};
 
 #[test]
 fn query_provider_info_returns_data() {
@@ -86,10 +86,7 @@ fn query_agreement_info_returns_data() {
         assert_eq!(response.owner, 1u64.encode());
         assert_eq!(response.provider, 2u64.encode());
         assert!(!response.extensions_blocked);
-        assert!(matches!(
-            response.role,
-            storage_primitives::ProviderRole::Primary
-        ));
+        assert!(matches!(response.role, ProviderRole::Primary));
     });
 }
 
@@ -137,6 +134,162 @@ fn query_provider_agreements_returns_data() {
         assert!(agreements.iter().all(|a| a.provider == 2u64.encode()));
         assert!(agreements.iter().any(|a| a.bucket_id == bucket_a));
         assert!(agreements.iter().any(|a| a.bucket_id == bucket_b));
+    });
+}
+
+/// Every page of `query_claimable_agreements` for `provider`, with `limit`
+/// agreements read per page.
+fn all_claimable(provider: u64, limit: u32) -> Vec<u64> {
+    let mut claimable = Vec::new();
+    let mut start_after = None;
+    loop {
+        let (page, next) =
+            StorageProvider::query_claimable_agreements(&provider, start_after, limit);
+        claimable.extend(page);
+        match next {
+            Some(bucket_id) => start_after = Some(bucket_id),
+            None => return claimable,
+        }
+    }
+}
+
+#[test]
+fn query_claimable_agreements_lists_only_what_the_claim_accepts() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let short = setup_agreement(2, 1, 50, 100);
+        let long = setup_agreement(2, 3, 50, 200);
+        let expires_at = StorageAgreements::<Test>::get(short, 2).unwrap().expires_at;
+
+        // SettlementTimeout is 50. At the last block of the window nothing is
+        // claimable.
+        run_to_block(expires_at + 50);
+        assert!(all_claimable(2, 10).is_empty());
+
+        run_to_block(expires_at + 51);
+        assert_eq!(all_claimable(2, 10), vec![short]);
+        assert!(all_claimable(99, 10).is_empty());
+
+        // With one agreement per page, the page of the agreement that is
+        // not claimable is empty and returns the cursor of the next page.
+        let (first, second_cursor) = StorageProvider::query_claimable_agreements(&2, None, 1);
+        let (second, third_cursor) =
+            StorageProvider::query_claimable_agreements(&2, second_cursor, 1);
+        assert!(second_cursor.is_some() && third_cursor.is_some());
+        let mut pages = [first, second];
+        pages.sort();
+        assert_eq!(pages, [vec![], vec![short]]);
+        assert_eq!(
+            StorageProvider::query_claimable_agreements(&2, third_cursor, 1),
+            (vec![], None)
+        );
+
+        // The extrinsic rejects the bucket that the query does not list.
+        assert_noop!(
+            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), long),
+            Error::<Test>::AgreementNotExpired
+        );
+
+        // A pending challenge on the bucket blocks the claim.
+        PendingChallengesByBucket::<Test>::insert(short, 2, 1);
+        assert!(all_claimable(2, 10).is_empty());
+        PendingChallengesByBucket::<Test>::remove(short, 2);
+
+        assert_ok!(StorageProvider::claim_expired_agreement(
+            RuntimeOrigin::signed(2),
+            short
+        ));
+        assert!(all_claimable(2, 10).is_empty());
+    });
+}
+
+#[test]
+fn query_claimable_agreements_pages_cover_every_agreement_once() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 500);
+        register_provider(4, 500);
+        let mut expected: Vec<u64> = (0..5).map(|_| setup_agreement(2, 1, 10, 100)).collect();
+        // Another provider's agreement is in the same map and not in the pages.
+        setup_agreement(4, 1, 10, 100);
+        let expires_at = StorageAgreements::<Test>::get(expected[0], 2)
+            .unwrap()
+            .expires_at;
+        run_to_block(expires_at + 60);
+        expected.sort();
+
+        for limit in [1, 2, 5, 10] {
+            let mut claimable = all_claimable(2, limit);
+            claimable.sort();
+            assert_eq!(claimable, expected, "limit {limit}");
+        }
+
+        // A page reads at most `limit` agreements and returns the cursor of the next page.
+        let (page, next) = StorageProvider::query_claimable_agreements(&2, None, 2);
+        assert_eq!(page.len(), 2);
+        assert_eq!(next, page.last().copied());
+
+        // A claim between two pages removes the cursor's agreement. The next
+        // page still starts after it.
+        assert_ok!(StorageProvider::claim_expired_agreement(
+            RuntimeOrigin::signed(2),
+            page[1]
+        ));
+        let (rest, _) = StorageProvider::query_claimable_agreements(&2, next, 10);
+        assert_eq!(rest.len(), 3);
+        assert!(!rest.contains(&page[0]) && !rest.contains(&page[1]));
+
+        // A limit of 0 reads one agreement.
+        assert_eq!(
+            StorageProvider::query_claimable_agreements(&2, None, 0)
+                .0
+                .len(),
+            1
+        );
+    });
+}
+
+#[test]
+fn query_claimable_agreements_clamps_the_limit() {
+    new_test_ext().execute_with(|| {
+        use crate::runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE;
+
+        register_provider(2, 200);
+        let bucket = setup_agreement(2, 1, 10, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket, 2).unwrap();
+        // The query reads only the agreement records, so copies under other
+        // bucket ids are enough: one more than the largest page.
+        for extra in 0..u64::from(MAX_CLAIMABLE_AGREEMENTS_PAGE) {
+            StorageAgreements::<Test>::insert(1_000 + extra, 2, agreement.clone());
+        }
+        run_to_block(agreement.expires_at + 51);
+
+        let (page, next) = StorageProvider::query_claimable_agreements(&2, None, u32::MAX);
+        assert_eq!(page.len() as u32, MAX_CLAIMABLE_AGREEMENTS_PAGE);
+        assert!(next.is_some());
+        assert_eq!(
+            all_claimable(2, u32::MAX).len() as u32,
+            MAX_CLAIMABLE_AGREEMENTS_PAGE + 1
+        );
+    });
+}
+
+#[test]
+fn query_claimable_agreements_pages_a_bucket_with_several_providers() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let shared = setup_agreement(2, 1, 10, 100);
+        let other = setup_agreement(2, 1, 10, 100);
+        let agreement = StorageAgreements::<Test>::get(shared, 2).unwrap();
+        // Two more providers have an agreement on the bucket of the cursor.
+        StorageAgreements::<Test>::insert(shared, 4, agreement.clone());
+        StorageAgreements::<Test>::insert(shared, 5, agreement.clone());
+        run_to_block(agreement.expires_at + 51);
+
+        let mut claimable = all_claimable(2, 1);
+        claimable.sort();
+        assert_eq!(claimable, vec![shared, other]);
+        assert_eq!(all_claimable(4, 1), vec![shared]);
+        assert_eq!(all_claimable(5, 1), vec![shared]);
     });
 }
 
@@ -190,6 +343,42 @@ fn can_accept_bytes_unlimited_capacity() {
         assert!(StorageProvider::query_can_accept_bytes(&2, 100));
         assert!(StorageProvider::query_can_accept_bytes(&2, 200));
         assert!(!StorageProvider::query_can_accept_bytes(&2, 201));
+    });
+}
+
+#[test]
+fn can_accept_bytes_rejects_a_sum_that_overflows() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, u64::MAX));
+        let provider = Providers::<Test>::get(2).unwrap();
+        assert_eq!(
+            StorageProvider::ensure_can_commit_bytes(&provider, u64::MAX),
+            Err(Error::<Test>::ArithmeticOverflow.into())
+        );
+    });
+}
+
+#[test]
+fn capacity_queries_reject_zero_bytes_for_a_provider_above_capacity() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 50, 100);
+        assert_eq!(
+            StorageProvider::query_providers_with_capacity(0, 0, 10).len(),
+            1
+        );
+        assert!(StorageProvider::query_can_accept_bytes(&2, 0));
+
+        // Lower the capacity below the bytes already committed.
+        Providers::<Test>::mutate(2, |provider| {
+            provider.as_mut().unwrap().settings.max_capacity = 40;
+        });
+
+        assert!(!StorageProvider::query_can_accept_bytes(&2, 0));
+        assert!(StorageProvider::query_providers_with_capacity(0, 0, 10).is_empty());
     });
 }
 
@@ -365,26 +554,13 @@ fn query_challenges_at_returns_data() {
         assert_eq!(c1.challenger, 5u64.encode());
         assert_eq!(c1.deadline, 101);
 
-        // Supersede the challenged root, then resolve sibling index 0.
-        Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
-            let bucket = maybe_bucket.as_mut().unwrap();
-            bucket.snapshot = Some(BucketSnapshot {
-                commitment: Commitment {
-                    mmr_root: H256::repeat_byte(0xCD),
-                    start_seq: 0,
-                    leaf_count: 10,
-                },
-                checkpoint_block: 1,
-                primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
-            });
-        });
-        assert_ok!(StorageProvider::respond_to_challenge(
-            RuntimeOrigin::signed(2),
-            storage_primitives::ChallengeId {
+        // Resolve sibling index 0: its challenger cancels it.
+        assert_ok!(StorageProvider::cancel_challenge(
+            RuntimeOrigin::signed(3),
+            ChallengeId {
                 deadline: 101,
                 index: 0,
             },
-            crate::ChallengeResponse::Superseded,
         ));
 
         // After removing sibling index 0, the survivor is still reported at its
@@ -530,7 +706,7 @@ fn query_challenger_challenges_empty_for_unknown() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// deregister_at propagation + challenge_candidates
+// challenge_candidates
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Give a registered provider a challenge record without running the full
@@ -560,32 +736,6 @@ fn reputation_score_matches_client_cases() {
     assert_eq!(stats(0, 10).reputation(), 0);
     // Mostly failed: floor of the defended share.
     assert_eq!(stats(3, 9).reputation(), 25);
-}
-
-#[test]
-fn query_provider_info_reports_deregister_at() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        assert_eq!(
-            StorageProvider::query_provider_info(&2)
-                .unwrap()
-                .deregister_at,
-            None
-        );
-
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            2
-        )));
-
-        let announced = Providers::<Test>::get(2).unwrap().deregister_at;
-        assert!(announced.is_some(), "announcement stamps deregister_at");
-        assert_eq!(
-            StorageProvider::query_provider_info(&2)
-                .unwrap()
-                .deregister_at,
-            announced.map(|b| b as u32),
-        );
-    });
 }
 
 #[test]
@@ -655,26 +805,6 @@ fn query_providers_reports_lifetime_revenue() {
         assert_eq!(
             listed[0].1.stats.lifetime_revenue,
             Providers::<Test>::get(2).unwrap().stats.lifetime_revenue as u128,
-        );
-    });
-}
-
-#[test]
-fn query_providers_reports_deregister_at() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            2
-        )));
-
-        let listed = StorageProvider::query_providers(0, 10);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(
-            listed[0].1.deregister_at,
-            Providers::<Test>::get(2)
-                .unwrap()
-                .deregister_at
-                .map(|b| b as u32),
         );
     });
 }

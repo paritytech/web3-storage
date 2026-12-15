@@ -67,24 +67,6 @@ pub enum Error {
     #[error("Bucket {0} is condemned")]
     BucketCondemned(u64),
 
-    /// The deletion receipt's signature is not a valid signature by its
-    /// `admin` over the deletion commitment of the bucket. The admin must sign
-    /// `CommitmentPayload(bucket_id, Commitment { mmr_root, start_seq:
-    /// new_start_seq, leaf_count: 0 })`.
-    #[error("Invalid deletion receipt for bucket {0}")]
-    InvalidDeletionReceipt(u64),
-
-    /// The deletion receipt's `mmr_root` is not the post-prune root this
-    /// provider returned from `/delete` for the range ending at the receipt's
-    /// `new_start_seq`. Sign `CommitmentPayload(bucket_id, Commitment {
-    /// mmr_root: expected, start_seq: new_start_seq, leaf_count: 0 })`.
-    #[error("Deletion receipt root mismatch for bucket {bucket_id}: expected {expected:?}, got {actual:?}")]
-    DeletionRootMismatch {
-        bucket_id: u64,
-        expected: H256,
-        actual: H256,
-    },
-
     #[error("Root not found: {0:?}")]
     RootNotFound(H256),
 
@@ -93,19 +75,14 @@ pub enum Error {
     #[error("Bucket {0} is busy")]
     BucketBusy(u64),
 
-    /// The content tree under a data root has more than `max_nodes` nodes
-    /// when every shared subtree is counted once per path that reaches it.
-    /// Deduplication lets a few stored nodes span such a tree.
+    /// A tree walk visited more than `max_nodes` nodes.
     #[error("Content tree exceeds {max_nodes} nodes")]
     TreeTooLarge { max_nodes: u64 },
 
     #[error("Invalid hash: expected {expected:?}, got {actual:?}")]
     InvalidHash { expected: H256, actual: H256 },
 
-    /// The tree under a data root is not `merkle_tree` over chunks of
-    /// `DEFAULT_CHUNK_SIZE` bytes, with only the last chunk shorter. Split the
-    /// data into such chunks and upload the nodes of
-    /// `storage_primitives::merkle_tree`.
+    /// A tree is not a canonical chunk tree.
     #[error("Non-canonical tree: {0}")]
     NonCanonicalTree(String),
 
@@ -134,4 +111,14 @@ pub enum Error {
     /// refuses rather than reporting phantom missing data.
     #[error("Incompatible on-disk format: {0}")]
     IncompatibleFormat(String),
+
+    /// The store records another chain. Connect to that chain, or use another
+    /// storage path.
+    #[error("Store belongs to chain {expected:?}, not to chain {connected:?}")]
+    ChainMismatch {
+        /// Genesis hash recorded in the store.
+        expected: H256,
+        /// Genesis hash the store was opened with.
+        connected: H256,
+    },
 }

@@ -22,9 +22,16 @@ extern crate alloc;
 
 pub use pallet::*;
 
+mod types;
+pub use types::*;
+
+mod extension;
+pub use extension::CheckChallengeResponse;
+
 /// Pallet internals: the agreement, bucket, challenge, and payment logic behind
 /// the extrinsics and runtime APIs.
 pub mod impls;
+pub mod migrations;
 pub mod runtime_api;
 pub mod weights;
 pub use weights::WeightInfo;
@@ -46,13 +53,17 @@ mod tests;
 // module level.
 #[allow(clippy::too_many_arguments)]
 pub mod pallet {
+    use crate::types::*;
+    // `crate::types::*` and `frame_system::pallet_prelude::*` both export
+    // `BlockNumberFor`. This explicit import takes precedence over both.
+    use crate::types::BlockNumberFor;
     use crate::weights::WeightInfo;
     use alloc::vec::Vec;
     use bitvec::prelude::{BitVec, Lsb0};
     use frame_support::{
         pallet_prelude::*,
         traits::{
-            fungible::{BalancedHold, Inspect, Mutate, MutateHold},
+            fungible::{BalancedHold, Mutate, MutateHold},
             Consideration, Footprint,
         },
         CloneNoBound, DebugNoBound, DefaultNoBound, EqNoBound, PartialEqNoBound,
@@ -62,46 +73,15 @@ pub mod pallet {
     pub use frame_system::pallet_prelude::BlockNumberFor as SystemBlockNumberFor;
     use frame_system::pallet_prelude::*;
     use sp_core::H256;
-    use sp_runtime::traits::{Bounded, CheckedAdd, SaturatedConversion, Saturating, Zero};
+    use sp_runtime::traits::{CheckedAdd, Saturating, Zero};
+    use sp_runtime::Percent;
     #[cfg(feature = "try-runtime")]
     use sp_runtime::TryRuntimeError;
     use storage_primitives::{
-        BucketId, BucketSnapshot, ChallengeId, ChunkLocation, Commitment, CommitmentPayload,
-        EndAction, MmrProof, ProviderRole, RemovalReason, ReplicaSyncRecord, Role, Visibility,
+        BucketId, ChunkLocation, Commitment, CommitmentPayload, EndAction, Role, Visibility,
     };
 
-    /// Balance type of the configured currency.
-    pub type BalanceOf<T> =
-        <<T as Config>::Currency as Inspect<<T as frame_system::Config>::AccountId>>::Balance;
-
-    /// A storage-deposit ticket ([`Config::StorageDeposit`]); stored in the
-    /// record it pays for and dropped when the record is removed.
-    pub type TicketOf<T> = <T as Config>::StorageDeposit;
-
-    /// The anchor clock ([`Config::BlockNumberProvider`], relay chain in
-    /// production) that every duration, deadline and expiry in this pallet is
-    /// measured against. Deliberately shadows the `frame_system` name,
-    /// treasury-style: the habitual spelling yields the correct clock, and the
-    /// parachain height is only reachable as [`SystemBlockNumberFor`] (hooks
-    /// only). The `Config` bound pins the two equal.
-    pub type BlockNumberFor<T> = <<T as Config>::BlockNumberProvider as
-        sp_runtime::traits::BlockNumberProvider>::BlockNumber;
-
-    /// Provider-signed agreement quote bound to this pallet's account, balance,
-    /// and block-number types.
-    ///
-    /// Every call that redeems a quote (`create_bucket_with_primary`,
-    /// `add_primary_provider`, `add_replica_provider`) verifies the provider's
-    /// signature, checks and advances the owner's agreement nonce, then
-    /// runs the provider/capacity/stake checks and holds the payment
-    /// before it writes the agreement.
-    pub type AgreementTermsOf<T> = storage_primitives::AgreementTerms<
-        <T as frame_system::Config>::AccountId,
-        BalanceOf<T>,
-        BlockNumberFor<T>,
-    >;
-
-    const STORAGE_VERSION: StorageVersion = StorageVersion::new(0);
+    const STORAGE_VERSION: StorageVersion = StorageVersion::new(2);
 
     #[pallet::pallet]
     #[pallet::storage_version(STORAGE_VERSION)]
@@ -131,27 +111,7 @@ pub mod pallet {
     #[pallet::hooks]
     impl<T: Config> Hooks<SystemBlockNumberFor<T>> for Pallet<T> {
         fn integrity_test() {
-            // The deregistration announcement window must be strictly longer
-            // than the challenge response timeout, so any challenge created up
-            // to the announcement block matures (and the provider stays
-            // slashable) strictly before the provider can complete
-            // deregistration.
-            assert!(
-                T::DeregisterAnnouncementPeriod::get() > T::ChallengeTimeout::get(),
-                "DeregisterAnnouncementPeriod must be > ChallengeTimeout so a \
-                challenge created at the announcement block matures while the \
-                provider is still slashable"
-            );
-            assert!(
-                T::MaxChunkSize::get() >= storage_primitives::DEFAULT_CHUNK_SIZE,
-                "MaxChunkSize must be at least DEFAULT_CHUNK_SIZE, the chunk size \
-                of leaf version 1, so every chunk of an accepted leaf fits a response"
-            );
-            assert!(
-                T::AnchorBlockTimeMillis::get() > 0,
-                "AnchorBlockTimeMillis must be non-zero; off-chain consumers \
-                convert anchor-denominated durations to wall-clock time with it"
-            );
+            frame_support::assert_ok!(Self::check_config());
         }
 
         #[cfg(feature = "try-runtime")]
@@ -254,14 +214,6 @@ pub mod pallet {
         /// that way to check holds against records.
         type StorageDeposit: Consideration<Self::AccountId, Footprint>;
 
-        /// Minimum number of relay chain blocks between announcing a
-        /// deregistration and being allowed to complete it. Must be
-        /// `> ChallengeTimeout` so any
-        /// challenge against this provider that was created up to the
-        /// announcement block matures while the provider is still slashable.
-        #[pallet::constant]
-        type DeregisterAnnouncementPeriod: Get<BlockNumberFor<Self>>;
-
         /// Maximum number of challenges that may share a single deadline
         /// (relay chain block). Bounds the per-deadline index allocator
         /// (`NextChallengeIndex`). Consecutive parachain blocks can share a
@@ -362,20 +314,9 @@ pub mod pallet {
     pub type NextChallengeIndex<T: Config> =
         StorageMap<_, Blake2_128Concat, BlockNumberFor<T>, u16, ValueQuery>;
 
-    /// Number of unresolved challenges currently outstanding against a
-    /// provider, summed across every bucket. Incremented in `create_challenge`
-    /// and decremented exactly once per resolution (defended in
-    /// `respond_to_challenge`, or timed out in `resolve_expired_challenge`).
-    /// Gates `complete_deregister`: a provider cannot exit while still
-    /// slashable for a pending challenge. An entry exists only while the
-    /// count is positive.
-    #[pallet::storage]
-    pub type PendingChallenges<T: Config> =
-        StorageMap<_, Blake2_128Concat, T::AccountId, u32, ValueQuery>;
-
     /// Number of unresolved challenges outstanding against a specific
     /// `(bucket, provider)` pair. Maintained in lockstep with
-    /// [`PendingChallenges`] and gates that bucket's agreement teardown
+    /// `ProviderInfo.pending_challenges` and gates that bucket's agreement teardown
     /// (`end_agreement`, `claim_expired_agreement`, `remove_slashed`) and
     /// bucket removal (`delete_bucket`). An entry exists only while the count
     /// is positive, so a bucket with no entry under its prefix has no open
@@ -423,7 +364,8 @@ pub mod pallet {
         /// ("0x..."); must fit `T::MaxMultiaddrLength`.
         #[serde(with = "sp_core::bytes")]
         pub multiaddr: Vec<u8>,
-        /// Raw public key bytes (32, 33 or 64), hex-encoded in JSON.
+        /// Raw public key bytes, hex-encoded in JSON; the lengths
+        /// `register_provider` accepts.
         #[serde(with = "sp_core::bytes")]
         pub public_key: Vec<u8>,
         /// Stake to hold; must be at least `T::MinProviderStake`.
@@ -480,357 +422,6 @@ pub mod pallet {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Types
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /// Provider information stored on-chain.
-    #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
-    #[scale_info(skip_type_params(T))]
-    pub struct ProviderInfo<T: Config> {
-        /// Multiaddr for connecting to this provider.
-        pub multiaddr: BoundedVec<u8, T::MaxMultiaddrLength>,
-        /// Public key for signature verification.
-        /// Stored as raw bytes to support multiple key types (Sr25519, Ed25519, Ecdsa).
-        pub public_key: BoundedVec<u8, ConstU32<64>>,
-        /// Total stake locked by this provider.
-        pub stake: BalanceOf<T>,
-        /// Total contracted bytes (sum of max_bytes across all agreements).
-        pub committed_bytes: u64,
-        /// Provider settings.
-        pub settings: ProviderSettings<T>,
-        /// Provider statistics.
-        pub stats: ProviderStats<T>,
-        /// Block at which a previously-announced deregistration becomes
-        /// finalisable via `complete_deregister`. `None` means no
-        /// announcement is in progress. During the announcement window the
-        /// provider is still on-chain and still slashable for any pending
-        /// challenge — they only get their stake back after the window.
-        pub deregister_at: Option<BlockNumberFor<T>>,
-        /// Storage deposit for this record: held on the provider at
-        /// registration, separate from the stake, released by
-        /// `complete_deregister`.
-        pub deposit: TicketOf<T>,
-    }
-
-    /// Provider settings controlling pricing and availability.
-    #[derive(
-        CloneNoBound,
-        PartialEqNoBound,
-        EqNoBound,
-        Encode,
-        Decode,
-        codec::DecodeWithMemTracking,
-        TypeInfo,
-        MaxEncodedLen,
-        DebugNoBound,
-        serde::Serialize,
-        serde::Deserialize,
-    )]
-    #[scale_info(skip_type_params(T))]
-    #[serde(
-        bound(serialize = "", deserialize = ""),
-        rename_all = "camelCase",
-        default
-    )]
-    pub struct ProviderSettings<T: Config> {
-        /// Minimum agreement duration provider will accept.
-        pub min_duration: BlockNumberFor<T>,
-        /// Maximum agreement duration provider will accept.
-        pub max_duration: BlockNumberFor<T>,
-        /// Price per byte per block for storage.
-        pub price_per_byte: BalanceOf<T>,
-        /// Whether accepting new primary agreements.
-        pub accepting_primary: bool,
-        /// Price per successful sync confirmation, or None if not accepting replicas.
-        pub replica_sync_price: Option<BalanceOf<T>>,
-        /// Whether accepting extensions on existing agreements.
-        pub accepting_extensions: bool,
-        /// Maximum storage capacity in bytes. 0 = unlimited (backward compatible).
-        /// When set, provider cannot accept agreements that would exceed this capacity.
-        pub max_capacity: u64,
-        /// Smallest agreement size, in bytes, that the provider accepts, for
-        /// primary and replica agreements. 0 = no minimum. Must not exceed a
-        /// non-zero `max_capacity`.
-        pub min_agreement_bytes: u64,
-    }
-
-    impl<T: Config> Default for ProviderSettings<T> {
-        fn default() -> Self {
-            Self {
-                min_duration: Zero::zero(),
-                max_duration: BlockNumberFor::<T>::max_value(),
-                price_per_byte: Zero::zero(),
-                accepting_primary: true,
-                replica_sync_price: None,
-                accepting_extensions: true,
-                max_capacity: 0, // 0 = unlimited (backward compatible)
-                min_agreement_bytes: 0,
-            }
-        }
-    }
-
-    /// On-chain statistics for evaluating provider quality.
-    #[derive(
-        CloneNoBound,
-        PartialEqNoBound,
-        EqNoBound,
-        Encode,
-        Decode,
-        TypeInfo,
-        MaxEncodedLen,
-        DebugNoBound,
-        DefaultNoBound,
-    )]
-    #[scale_info(skip_type_params(T))]
-    pub struct ProviderStats<T: Config> {
-        /// Block when provider registered.
-        pub registered_at: BlockNumberFor<T>,
-        /// Total agreements ever created with this provider.
-        pub agreements_total: u32,
-        /// Agreements where client chose to extend.
-        pub agreements_extended: u32,
-        /// Agreements that expired without extension.
-        pub agreements_not_extended: u32,
-        /// Agreements where client burned payment.
-        pub agreements_burned: u32,
-        /// Total bytes ever committed across all agreements.
-        pub total_bytes_committed: u64,
-        /// Challenges from authorized challengers (member/agreement owner at
-        /// challenge creation) that the provider responded to. Counted at
-        /// resolution — a challenge resolves into exactly one of
-        /// received_authorized / received_public (successfully defended) or
-        /// failed (slashed).
-        pub challenges_received_authorized: u32,
-        /// Same, for general-public challengers.
-        pub challenges_received_public: u32,
-        /// Number of challenges where provider was slashed. Tier-independent
-        /// and disjoint from the received counters.
-        pub challenges_failed: u32,
-        /// Total payment ever received by this provider for storage service:
-        /// agreement settlements, extension payments, and replica sync
-        /// payments. Monotonically increasing, never reset by a slash or
-        /// anything else. A historical record, not a live balance.
-        pub lifetime_revenue: BalanceOf<T>,
-    }
-
-    impl<T: Config> ProviderStats<T> {
-        /// Successfully defended challenges across both challenger tiers.
-        pub fn challenges_defended(&self) -> u32 {
-            self.challenges_received_authorized
-                .saturating_add(self.challenges_received_public)
-        }
-
-        /// A provider's 0–100 reputation from its on-chain challenge record:
-        /// the share of resolved challenges it defended. Both counters are
-        /// tallied at resolution, so pending challenges never count against a
-        /// provider.
-        ///
-        /// Providers with no resolved challenges score 100 — benefit of the
-        /// doubt, so a newly registered provider is not immediately
-        /// challenge-worthy.
-        pub fn reputation(&self) -> u8 {
-            let defended = self.challenges_defended();
-            let total = defended as u64 + self.challenges_failed as u64;
-            if total == 0 {
-                return 100;
-            }
-            ((defended as u64 * 100) / total).min(100) as u8
-        }
-    }
-
-    impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInfo {
-        fn from(stats: &ProviderStats<T>) -> Self {
-            Self {
-                registered_at: stats.registered_at.saturated_into::<u32>(),
-                agreements_total: stats.agreements_total,
-                agreements_extended: stats.agreements_extended,
-                agreements_not_extended: stats.agreements_not_extended,
-                agreements_burned: stats.agreements_burned,
-                total_bytes_committed: stats.total_bytes_committed,
-                challenges_received_authorized: stats.challenges_received_authorized,
-                challenges_received_public: stats.challenges_received_public,
-                challenges_failed: stats.challenges_failed,
-                lifetime_revenue: stats.lifetime_revenue.saturated_into::<u128>(),
-                reputation: stats.reputation(),
-            }
-        }
-    }
-
-    /// Bucket member with role.
-    #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
-    #[scale_info(skip_type_params(T))]
-    pub struct Member<T: Config> {
-        /// The member's account.
-        pub account: T::AccountId,
-        /// Role the member holds in the bucket.
-        pub role: Role,
-        /// The admin that added the member and paid `deposit`. Fixed for the
-        /// lifetime of the entry.
-        pub depositor: T::AccountId,
-        /// Storage deposit for this entry and its `MemberBuckets` entry, held
-        /// on `depositor` until the member or the bucket is removed.
-        pub deposit: TicketOf<T>,
-    }
-
-    /// Bucket container for data with membership and storage agreements.
-    #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
-    #[scale_info(skip_type_params(T))]
-    pub struct Bucket<T: Config> {
-        /// Members who can interact with this bucket.
-        pub members: BoundedVec<Member<T>, T::MaxMembers>,
-        /// Read visibility (see `Visibility`). On-chain, only challenge
-        /// creation reads it: `Private` restricts primary challenges to
-        /// members and primary-agreement owners.
-        pub visibility: Visibility,
-        /// If Some, bucket is append-only from this start_seq.
-        pub frozen_start_seq: Option<u64>,
-        /// Minimum primary provider signatures required for checkpoint.
-        pub min_providers: u32,
-        /// Primary provider account IDs (limited to T::MaxPrimaryProviders).
-        pub primary_providers: BoundedVec<T::AccountId, T::MaxPrimaryProviders>,
-        /// Current canonical state.
-        pub snapshot: Option<BucketSnapshot<BlockNumberFor<T>>>,
-        /// Recent snapshot commitments for replica sync validation, one per
-        /// prime-spaced position (see `update_historical_roots`). Each entry is
-        /// the full commitment, so a replica that syncs to one of these roots
-        /// records a range `challenge_replica` can bind a proof to.
-        pub historical_roots: [(u32, Commitment); 6],
-        /// Total snapshots created for this bucket.
-        pub total_snapshots: u32,
-        /// The account that created the bucket and paid `deposit`. Fixed at
-        /// creation; it gets the deposit back even if it is no longer an admin
-        /// or a member.
-        pub creator: T::AccountId,
-        /// Storage deposit for the bucket record, held on `creator`.
-        pub deposit: TicketOf<T>,
-    }
-
-    /// Storage agreement between bucket and provider.
-    #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
-    #[scale_info(skip_type_params(T))]
-    pub struct StorageAgreement<T: Config> {
-        /// Who owns this agreement (can top up, transfer ownership).
-        ///
-        /// The whole escrow is held on *this* account, whoever paid it in, and
-        /// every settlement path draws on it — so reassigning `owner` must move
-        /// the hold too.
-        pub owner: T::AccountId,
-        /// Maximum bytes (quota).
-        pub max_bytes: u64,
-        /// Payment locked for storage.
-        pub payment_locked: BalanceOf<T>,
-        /// Price per byte locked at creation/last extension.
-        pub price_per_byte: BalanceOf<T>,
-        /// Agreement expiration.
-        pub expires_at: BlockNumberFor<T>,
-        /// Whether provider has blocked extensions for this agreement.
-        pub extensions_blocked: bool,
-        /// Provider role for this bucket.
-        pub role: ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
-        /// Block when agreement became active.
-        pub started_at: BlockNumberFor<T>,
-        /// The account that opened the agreement and paid `deposit`. Fixed at
-        /// creation: a transfer moves `owner`, not the deposit, so `new_owner`
-        /// pays nothing.
-        pub depositor: T::AccountId,
-        /// Storage deposit for this record, held on `depositor` until the
-        /// agreement is removed.
-        pub deposit: TicketOf<T>,
-    }
-
-    impl<T: Config> StorageAgreement<T> {
-        /// Everything this agreement keeps under `AgreementPayment` on
-        /// `owner`: the prepaid fee plus, for a replica, the unspent sync
-        /// balance.
-        pub(crate) fn escrow(&self) -> BalanceOf<T> {
-            match &self.role {
-                ProviderRole::Replica { sync_balance, .. } => {
-                    self.payment_locked.saturating_add(*sync_balance)
-                }
-                ProviderRole::Primary => self.payment_locked,
-            }
-        }
-    }
-
-    /// Active challenge against a provider.
-    #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
-    #[scale_info(skip_type_params(T))]
-    pub struct Challenge<T: Config> {
-        /// Bucket containing the challenged data.
-        pub bucket_id: BucketId,
-        /// Provider being challenged.
-        pub provider: T::AccountId,
-        /// Account that issued the challenge.
-        pub challenger: T::AccountId,
-        /// The commitment being challenged; its `leaf_count` binds the proof
-        /// to the exact `leaf_index` in `respond_to_challenge`.
-        pub commitment: Commitment,
-        /// Leaf + chunk being challenged.
-        pub target: ChunkLocation,
-        /// Deposit locked by challenger.
-        pub deposit: BalanceOf<T>,
-        /// Whether the challenger was authorized (bucket member or agreement
-        /// owner, via `is_authorized`) at challenge creation. Snapshotted so
-        /// membership/agreement changes between creation and response cannot
-        /// alter the fee split applied in `respond_to_challenge`.
-        pub authorized: bool,
-        /// Anchor block at which the challenge was created.
-        /// `respond_to_challenge` computes the response time for the fee
-        /// split from it.
-        pub created_at: BlockNumberFor<T>,
-    }
-
-    /// Challenge response from provider.
-    #[derive(
-        CloneNoBound,
-        PartialEqNoBound,
-        EqNoBound,
-        Encode,
-        Decode,
-        codec::DecodeWithMemTracking,
-        TypeInfo,
-        DebugNoBound,
-    )]
-    #[scale_info(skip_type_params(T))]
-    pub enum ChallengeResponse<T: Config> {
-        /// Provide the chunk with proofs.
-        Proof {
-            /// Bytes of the challenged chunk.
-            chunk_data: BoundedVec<u8, T::MaxChunkSize>,
-            /// Proves the leaf is part of the committed MMR.
-            mmr_proof: MmrProof,
-            /// Proves the chunk is part of the leaf: the sibling hashes from
-            /// the chunk up to `mmr_proof.leaf.data_root`.
-            chunk_proof: Vec<H256>,
-        },
-        /// The challenged `chunk_index` is at or beyond the leaf's chunk count,
-        /// so the leaf has no such chunk. Valid when the proof is for the
-        /// challenged `leaf_index` and the leaf's chunk count (from
-        /// `data_size` and `leaf_version`) is at most the index.
-        ChunkOutOfRange {
-            /// Proves the leaf is part of the committed MMR.
-            mmr_proof: MmrProof,
-        },
-        /// Data was deleted - show newer commitment without this seq.
-        /// Primary providers only; a replica gets `InvalidDeletionClaim`.
-        Deleted {
-            /// Root of the newer commitment that no longer holds the
-            /// challenged sequence.
-            new_mmr_root: H256,
-            /// Start sequence of that commitment; must be past the
-            /// challenged one.
-            new_start_seq: u64,
-            /// Bucket admin who authorised the deletion.
-            admin: T::AccountId,
-            /// The admin's signature over the newer commitment.
-            admin_signature: sp_runtime::MultiSignature,
-        },
-        /// Challenged state has been superseded by canonical.
-        /// Primary providers only; a replica gets `InvalidSupersededClaim`.
-        Superseded,
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // Events
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -851,20 +442,6 @@ pub mod pallet {
             provider: T::AccountId,
             /// Stake unreserved to the provider.
             stake_returned: BalanceOf<T>,
-        },
-        /// Provider has announced their intention to deregister. Stake stays
-        /// reserved and the provider remains on-chain (and slashable) until
-        /// `complete_after`, at which point they may call `complete_deregister`.
-        DeregisterAnnounced {
-            /// The departing provider.
-            provider: T::AccountId,
-            /// Anchor block after which `complete_deregister` succeeds.
-            complete_after: BlockNumberFor<T>,
-        },
-        /// Provider cancelled a previously-announced deregistration.
-        DeregisterCancelled {
-            /// The provider staying on.
-            provider: T::AccountId,
         },
         /// A provider locked more stake.
         ProviderStakeAdded {
@@ -1129,8 +706,24 @@ pub mod pallet {
             challenge_id: ChallengeId<BlockNumberFor<T>>,
             /// The slashed provider.
             provider: T::AccountId,
-            /// Stake taken from the provider.
+            /// Stake taken from the provider. 0 if the provider has no stake
+            /// left or no provider record.
             slashed_amount: BalanceOf<T>,
+        },
+        /// The challenger withdrew the challenge before the provider
+        /// responded. The deposit was released to the challenger in full.
+        /// The provider's stats did not change.
+        ChallengeCancelled {
+            /// The challenge.
+            challenge_id: ChallengeId<BlockNumberFor<T>>,
+            /// Bucket holding the challenged data.
+            bucket_id: BucketId,
+            /// The provider that was challenged.
+            provider: T::AccountId,
+            /// The account that opened the challenge.
+            challenger: T::AccountId,
+            /// Deposit released back to the challenger.
+            deposit: BalanceOf<T>,
         },
     }
 
@@ -1165,7 +758,8 @@ pub mod pallet {
         ProviderNotSlashed,
         /// Cannot set max_capacity below current committed_bytes.
         CapacityBelowCommitted,
-        /// Provider capacity exceeded on accept (committed + request > max_capacity).
+        /// A new agreement or a top-up would raise the provider's
+        /// `committed_bytes` above its `max_capacity`; request fewer bytes.
         CapacityExceeded,
         /// Stake insufficient to back declared capacity.
         InsufficientStakeForCapacity,
@@ -1175,14 +769,6 @@ pub mod pallet {
         /// `max_capacity` is limited. Lower `min_agreement_bytes` or raise
         /// `max_capacity`.
         MinAgreementBytesExceedsMaxCapacity,
-        /// Provider has already announced a deregistration; the action is
-        /// rejected until they complete or cancel it.
-        DeregisterAnnounced,
-        /// Provider has no announced deregistration to complete or cancel.
-        DeregisterNotAnnounced,
-        /// `complete_deregister` called before `DeregisterAnnouncementPeriod`
-        /// elapsed.
-        DeregisterPeriodNotElapsed,
 
         // Bucket errors
         /// No bucket with this id.
@@ -1236,9 +822,13 @@ pub mod pallet {
         NotAgreementOwner,
         /// The new owner is the current owner.
         TransferToSelf,
-        /// The duration is below the provider's `min_duration`.
+        /// The duration is below the provider's `min_duration`. For an
+        /// extension the duration is `additional_duration`: extend by more
+        /// blocks.
         DurationTooShort,
-        /// The duration is above the provider's `max_duration`.
+        /// The duration is above the provider's `max_duration`. For an
+        /// extension the duration is the term remaining after the call:
+        /// extend by fewer blocks, or later.
         DurationTooLong,
         /// `price_per_byte × bytes × duration` exceeds the caller's
         /// `max_payment`.
@@ -1256,7 +846,10 @@ pub mod pallet {
         /// sync.
         SyncTooFrequent,
         /// None of the submitted roots match the bucket's current snapshot or
-        /// its recent root history.
+        /// its recent root history, or none is newer than the replica's
+        /// previous sync; submit a published root from a newer checkpoint.
+        /// `challenge_replica` returns it for a replica with no confirmed
+        /// sync.
         InvalidSyncRoot,
         /// The sync balance cannot cover one more `sync_price`; top it up with
         /// `top_up_replica_sync_balance`.
@@ -1269,7 +862,8 @@ pub mod pallet {
         SelfChallenge,
         /// No challenge with this id.
         ChallengeNotFound,
-        /// The response deadline has passed.
+        /// The response deadline has passed. Call `resolve_expired_challenge`
+        /// to settle the challenge.
         ChallengeExpired,
         /// The deadline has not passed; the provider may still respond.
         ChallengeNotExpired,
@@ -1279,26 +873,34 @@ pub mod pallet {
         /// unknown, or a `ChunkOutOfRange` response names a chunk the leaf has.
         /// The challenge stays open; respond again before the deadline.
         InvalidProof,
-        /// `new_start_seq` does not cover the challenged leaf, the admin
-        /// signature does not verify, or the responder is a replica
-        /// (`Deleted` is a primary-only defense). The challenge stays open.
+        /// `Deleted` is never valid for a `challenge_replica` challenge;
+        /// answer it with `Proof`. For any other challenge it is valid only
+        /// when the bucket's snapshot starts past the challenged leaf, which
+        /// a bucket admin's deletion checkpoint does. The challenge stays
+        /// open; answer with `Proof`, or with `Deleted` after such a
+        /// checkpoint.
         InvalidDeletionClaim,
-        /// No canonical snapshot replaces the challenged root and covers the
-        /// challenged leaf, or the responder is a replica (`Superseded` is a
-        /// primary-only defense). The challenge stays open.
+        /// `challenge_offchain` did not create the challenge, or no canonical
+        /// snapshot replaces the challenged root and covers the challenged
+        /// leaf. The challenge stays open; answer with `Proof`, or with
+        /// `Deleted` if a deletion removed the leaf and `challenge_replica`
+        /// did not create the challenge.
         InvalidSupersededClaim,
-        /// The provider did not sign the bucket's current snapshot, so there
-        /// is no on-chain commitment to challenge; use `challenge_offchain`
-        /// with a signed commitment instead. `checkpoint` and
-        /// `extend_checkpoint` return it when a signer is not a primary of
-        /// the bucket.
+        /// Only the account that created the challenge may cancel it.
+        NotChallengeCreator,
+        /// The provider did not sign the bucket's current snapshot, so it is
+        /// not liable for the leaves the snapshot covers. If you have its
+        /// signature over the snapshot's commitment, add it with
+        /// `extend_checkpoint` first. `checkpoint` and `extend_checkpoint`
+        /// return it when a signer is not a primary of the bucket.
         ProviderNotInSnapshot,
         /// `target.leaf_index` is not below the commitment's `leaf_count`: the
         /// leaf does not exist, so no proof could defend the challenge. Pick a
         /// `leaf_index` below `leaf_count`.
         LeafNotInCommitment,
-        /// A provider with unresolved challenges (`PendingChallenges > 0`)
-        /// cannot complete deregistration — they are still slashable.
+        /// A provider with unresolved challenges (`pending_challenges > 0`)
+        /// cannot deregister — they are still slashable. Resolve them with
+        /// `resolve_expired_challenge` once their deadline passes.
         ProviderHasPendingChallenges,
         /// An agreement with an unresolved challenge against this
         /// `(bucket, provider)` cannot be torn down until the challenge
@@ -1374,6 +976,15 @@ pub mod pallet {
         /// The bucket still has a storage agreement. End or claim every
         /// agreement before deleting the bucket.
         BucketNotEmpty,
+        /// The bucket's snapshot covers the leaf that `challenge_offchain`
+        /// targets. Use `challenge_checkpoint` for a primary and
+        /// `challenge_replica` for a replica.
+        LeafInSnapshot,
+        /// The leaf that `challenge_offchain` targets is below the snapshot's
+        /// `start_seq`: a deletion removed it, and no primary is liable for
+        /// it. A replica stays liable for its last sync; use
+        /// `challenge_replica`.
+        ChallengedLeafDeleted,
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1391,7 +1002,9 @@ pub mod pallet {
         ///
         /// Parameters:
         /// - `multiaddr`: Network address for clients to connect
-        /// - `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)
+        /// - `public_key`: Public key for signature verification, raw bytes: 32
+        ///   (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length
+        ///   fails with `InvalidPublicKey`.
         /// - `stake`: Initial stake to lock
         #[pallet::call_index(0)]
         #[pallet::weight(T::WeightInfo::register_provider())]
@@ -1440,99 +1053,26 @@ pub mod pallet {
             })
         }
 
-        /// Announce intent to deregister.
+        /// Remove the calling provider and return its stake and storage
+        /// deposit.
         ///
-        /// This is the first step of a two-step exit:
-        ///
-        /// 1. `deregister_provider` (this call) — marks the provider as
-        ///    leaving, freezes them from accepting new agreements or
-        ///    extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`.
-        ///    Stake stays reserved; the provider remains on-chain and fully
-        ///    slashable for any pending or freshly-created challenge.
-        /// 2. `complete_deregister` — callable once `deregister_at` has
-        ///    elapsed (by which point any challenge created up to the
-        ///    announcement block has expired, because the period must be
-        ///    `> ChallengeTimeout`; an unanswered one still has to be
-        ///    resolved with `resolve_expired_challenge`, which the provider
-        ///    may call itself).
-        ///
-        /// The two-step flow closes the slashing race where a provider
-        /// could withdraw stake between the end of their last agreement
-        /// and the deadline of a challenge created against it.
+        /// Fails with `ProviderHasActiveAgreements` while `committed_bytes` is
+        /// above 0, and with `ProviderHasPendingChallenges` while a challenge
+        /// against the provider is open. A challenge that its challenger never
+        /// resolves is cleared by `resolve_expired_challenge` after its
+        /// deadline, which the provider may call itself.
         #[pallet::call_index(2)]
         #[pallet::weight(T::WeightInfo::deregister_provider())]
         pub fn deregister_provider(origin: OriginFor<T>) -> DispatchResult {
             let who = ensure_signed(origin)?;
-            let anchor_block = Self::current_anchor_block();
-            let complete_after =
-                anchor_block.saturating_add(T::DeregisterAnnouncementPeriod::get());
-
-            Providers::<T>::try_mutate(&who, |maybe_provider| -> DispatchResult {
-                let provider = maybe_provider
-                    .as_mut()
-                    .ok_or(Error::<T>::ProviderNotFound)?;
-
-                ensure!(
-                    provider.committed_bytes == 0,
-                    Error::<T>::ProviderHasActiveAgreements
-                );
-                Self::ensure_provider_active(provider)?;
-
-                // Freeze acceptance so the provider can't soak up new
-                // agreements (and therefore new challenge surface) during
-                // the announcement window.
-                provider.settings.accepting_primary = false;
-                provider.settings.accepting_extensions = false;
-                provider.deregister_at = Some(complete_after);
-                Ok(())
-            })?;
-
-            Self::deposit_event(Event::DeregisterAnnounced {
-                provider: who,
-                complete_after,
-            });
-
-            Ok(())
-        }
-
-        /// Finalise a previously-announced deregistration.
-        ///
-        /// Callable by the provider once `DeregisterAnnouncementPeriod` has
-        /// elapsed since their `deregister_provider` call. Unreserves the
-        /// remaining stake and removes the provider record.
-        ///
-        /// Still requires `committed_bytes == 0` — if the provider somehow
-        /// re-acquired commitments mid-window (they cannot today, since
-        /// announce forces `accepting_primary = false` and
-        /// `update_provider_settings` is blocked during the window) the
-        /// caller must wait for those agreements to end first.
-        #[pallet::call_index(6)]
-        #[pallet::weight(T::WeightInfo::complete_deregister())]
-        pub fn complete_deregister(origin: OriginFor<T>) -> DispatchResult {
-            let who = ensure_signed(origin)?;
 
             let provider = Providers::<T>::get(&who).ok_or(Error::<T>::ProviderNotFound)?;
-            let deregister_at = provider
-                .deregister_at
-                .ok_or(Error::<T>::DeregisterNotAnnounced)?;
-            let anchor_block = Self::current_anchor_block();
-            ensure!(
-                anchor_block >= deregister_at,
-                Error::<T>::DeregisterPeriodNotElapsed
-            );
             ensure!(
                 provider.committed_bytes == 0,
                 Error::<T>::ProviderHasActiveAgreements
             );
-            // A provider with unresolved challenges is still slashable; they
-            // must not be able to exit and unreserve their stake before those
-            // challenges are resolved. The `DeregisterAnnouncementPeriod >
-            // ChallengeTimeout` invariant (see `integrity_test`) guarantees any
-            // challenge created up to the announcement block has expired by
-            // now; an unanswered one is resolved with
-            // `resolve_expired_challenge`, which the provider may call itself.
             ensure!(
-                PendingChallenges::<T>::get(&who) == 0,
+                provider.pending_challenges == 0,
                 Error::<T>::ProviderHasPendingChallenges
             );
 
@@ -1548,42 +1088,11 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Cancel a previously-announced deregistration.
-        ///
-        /// Restores `accepting_primary` / `accepting_extensions` to `true`
-        /// (mirroring what `deregister_provider` forced to `false` on
-        /// announce) and clears `deregister_at`. If the provider wants
-        /// different post-cancel settings they can call
-        /// `update_provider_settings` afterwards.
-        #[pallet::call_index(7)]
-        #[pallet::weight(T::WeightInfo::cancel_deregister())]
-        pub fn cancel_deregister(origin: OriginFor<T>) -> DispatchResult {
-            let who = ensure_signed(origin)?;
-
-            Providers::<T>::try_mutate(&who, |maybe_provider| -> DispatchResult {
-                let provider = maybe_provider
-                    .as_mut()
-                    .ok_or(Error::<T>::ProviderNotFound)?;
-                ensure!(
-                    provider.deregister_at.is_some(),
-                    Error::<T>::DeregisterNotAnnounced
-                );
-                provider.deregister_at = None;
-                provider.settings.accepting_primary = true;
-                provider.settings.accepting_extensions = true;
-                Ok(())
-            })?;
-
-            Self::deposit_event(Event::DeregisterCancelled { provider: who });
-            Ok(())
-        }
-
         /// Replace the calling provider's settings: accepted durations, price
         /// per byte, replica sync price, acceptance flags, capacity, and
         /// minimum agreement size.
         ///
-        /// Rejected while a deregistration is announced, if
-        /// `min_duration > max_duration`, if capacity drops below the bytes
+        /// Rejected if `min_duration > max_duration`, if capacity drops below the bytes
         /// already committed, if the stake cannot back the capacity, or if
         /// `min_agreement_bytes` exceeds a limited `max_capacity`.
         #[pallet::call_index(3)]
@@ -1602,13 +1111,6 @@ pub mod pallet {
                 let provider = maybe_provider
                     .as_mut()
                     .ok_or(Error::<T>::ProviderNotFound)?;
-
-                // While deregister announcement is in flight, settings are
-                // frozen — otherwise the provider could re-enable
-                // `accepting_primary` and start absorbing new agreements
-                // during the wait window. The caller must `cancel_deregister`
-                // first.
-                Self::ensure_provider_active(provider)?;
 
                 Self::validate_settings(&settings, provider.committed_bytes, provider.stake)?;
 
@@ -1932,7 +1434,7 @@ pub mod pallet {
         /// Returns the escrow to the agreement owner and the storage deposit
         /// to its depositor, and removes the provider from the bucket. The
         /// provider's own deposit is on its provider record and is released
-        /// by `complete_deregister`; slashing takes the stake only.
+        /// by `deregister_provider`; slashing takes the stake only.
         /// Fails with `AgreementHasPendingChallenge` while a challenge against
         /// this provider on this bucket is open: the agreement remains until
         /// every challenge on it resolves.
@@ -1972,7 +1474,7 @@ pub mod pallet {
             // Update provider committed_bytes
             Providers::<T>::mutate(&provider, |maybe_provider| {
                 if let Some(info) = maybe_provider {
-                    info.committed_bytes = info.committed_bytes.saturating_sub(agreement.max_bytes);
+                    Self::subtract_committed_bytes(info, agreement.max_bytes);
                 }
             });
 
@@ -2026,14 +1528,19 @@ pub mod pallet {
             Self::add_replica_provider_internal(&who, bucket_id, &provider, terms, &sig)
         }
 
-        /// Owner only. Settle and close an agreement, choosing whether the
-        /// remaining escrow goes to the provider or is (partly) burned.
+        /// Settle and close an agreement: pay the remaining escrow to the
+        /// provider or burn part of it.
         ///
-        /// Before expiry the owner must also be a bucket admin, and only
-        /// primary agreements can be ended early. After expiry the owner has
-        /// `SettlementTimeout` to call this; then only the provider can
-        /// settle, via `claim_expired_agreement`. Blocked while a challenge
-        /// against the agreement is pending.
+        /// - Before expiry: any bucket admin (`NotBucketAdmin`), primary
+        ///   agreements only (`CannotTerminateReplica`). The admin does not
+        ///   have to be the agreement owner.
+        /// - After expiry: the agreement owner (`NotAgreementOwner`), within
+        ///   `SettlementTimeout`; later the call fails with
+        ///   `SettlementWindowPassed` and the provider calls
+        ///   `claim_expired_agreement`.
+        ///
+        /// Fails with `AgreementHasPendingChallenge` while a challenge against
+        /// the agreement is pending.
         #[pallet::call_index(25)]
         #[pallet::weight(match action {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
@@ -2107,28 +1614,7 @@ pub mod pallet {
             let agreement = StorageAgreements::<T>::get(bucket_id, &who)
                 .ok_or(Error::<T>::AgreementNotFound)?;
 
-            // Block payout while a challenge is pending against this provider
-            // for this bucket — the provider must not claim and exit while
-            // still slashable.
-            ensure!(
-                PendingChallengesByBucket::<T>::get(bucket_id, &who) == 0,
-                Error::<T>::AgreementHasPendingChallenge
-            );
-
-            let anchor_block = Self::current_anchor_block();
-
-            ensure!(
-                anchor_block > agreement.expires_at,
-                Error::<T>::AgreementNotExpired
-            );
-
-            let settlement_deadline = agreement
-                .expires_at
-                .saturating_add(T::SettlementTimeout::get());
-            ensure!(
-                anchor_block > settlement_deadline,
-                Error::<T>::AgreementNotExpired
-            );
+            Self::ensure_claimable(bucket_id, &who, &agreement)?;
 
             // Provider claims - treat as Pay
             Self::finalize_agreement(bucket_id, &who, agreement, EndAction::Pay, false)
@@ -2138,6 +1624,10 @@ pub mod pallet {
         ///
         /// Increases max_bytes, does not change duration.
         /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
+        ///
+        /// Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the
+        /// provider's capacity or stake does not cover the added bytes, and
+        /// with `ArithmeticOverflow` if its `committed_bytes` would overflow.
         #[pallet::call_index(28)]
         #[pallet::weight(T::WeightInfo::top_up_agreement())]
         pub fn top_up_agreement(
@@ -2149,72 +1639,66 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            let provider_info =
-                Providers::<T>::get(&provider).ok_or(Error::<T>::ProviderNotFound)?;
-            Self::ensure_provider_active(&provider_info)?;
+            Providers::<T>::try_mutate(&provider, |maybe_provider| -> DispatchResult {
+                let provider_info = maybe_provider
+                    .as_mut()
+                    .ok_or(Error::<T>::ProviderNotFound)?;
+                StorageAgreements::<T>::try_mutate(
+                    bucket_id,
+                    &provider,
+                    |maybe_agreement| -> DispatchResult {
+                        let agreement = maybe_agreement
+                            .as_mut()
+                            .ok_or(Error::<T>::AgreementNotFound)?;
 
-            StorageAgreements::<T>::try_mutate(
-                bucket_id,
-                &provider,
-                |maybe_agreement| -> DispatchResult {
-                    let agreement = maybe_agreement
-                        .as_mut()
-                        .ok_or(Error::<T>::AgreementNotFound)?;
+                        ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
 
-                    ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
+                        let anchor_block = Self::current_anchor_block();
+                        let remaining_duration = if anchor_block < agreement.expires_at {
+                            agreement.expires_at.saturating_sub(anchor_block)
+                        } else {
+                            return Err(Error::<T>::AgreementExpired.into());
+                        };
 
-                    let anchor_block = Self::current_anchor_block();
-                    let remaining_duration = if anchor_block < agreement.expires_at {
-                        agreement.expires_at.saturating_sub(anchor_block)
-                    } else {
-                        return Err(Error::<T>::AgreementExpired.into());
-                    };
+                        Self::add_committed_bytes(provider_info, additional_bytes)?;
 
-                    // Calculate payment for additional bytes over remaining duration
-                    let payment = Self::calculate_payment(
-                        provider_info.settings.price_per_byte,
-                        additional_bytes,
-                        remaining_duration,
-                    )?;
+                        // Calculate payment for additional bytes over remaining duration
+                        let payment = Self::calculate_payment(
+                            provider_info.settings.price_per_byte,
+                            additional_bytes,
+                            remaining_duration,
+                        )?;
 
-                    ensure!(payment <= max_payment, Error::<T>::PaymentExceedsMax);
+                        ensure!(payment <= max_payment, Error::<T>::PaymentExceedsMax);
 
-                    // Owner-gated above, so `who == agreement.owner`; routed
-                    // through `hold_payment_from` anyway so every escrow in
-                    // the pallet reaches the owner by the same rule.
-                    Self::hold_payment_from(&who, &agreement.owner, payment)?;
+                        // Owner-gated above, so `who == agreement.owner`; routed
+                        // through `hold_payment_from` anyway so every escrow in
+                        // the pallet reaches the owner by the same rule.
+                        Self::hold_payment_from(&who, &agreement.owner, payment)?;
 
-                    // Update agreement
-                    let new_max_bytes = agreement
-                        .max_bytes
-                        .checked_add(additional_bytes)
-                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                        // Update agreement
+                        let new_max_bytes = agreement
+                            .max_bytes
+                            .checked_add(additional_bytes)
+                            .ok_or(Error::<T>::ArithmeticOverflow)?;
 
-                    agreement.max_bytes = new_max_bytes;
-                    agreement.payment_locked = agreement
-                        .payment_locked
-                        .checked_add(&payment)
-                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                        agreement.max_bytes = new_max_bytes;
+                        agreement.payment_locked = agreement
+                            .payment_locked
+                            .checked_add(&payment)
+                            .ok_or(Error::<T>::ArithmeticOverflow)?;
 
-                    // Update provider committed_bytes
-                    Providers::<T>::mutate(&provider, |maybe_provider| {
-                        if let Some(provider_info) = maybe_provider {
-                            provider_info.committed_bytes = provider_info
-                                .committed_bytes
-                                .saturating_add(additional_bytes);
-                        }
-                    });
+                        Self::deposit_event(Event::AgreementToppedUp {
+                            bucket_id,
+                            provider: provider.clone(),
+                            amount: payment,
+                            new_max_bytes,
+                        });
 
-                    Self::deposit_event(Event::AgreementToppedUp {
-                        bucket_id,
-                        provider: provider.clone(),
-                        amount: payment,
-                        new_max_bytes,
-                    });
-
-                    Ok(())
-                },
-            )
+                        Ok(())
+                    },
+                )
+            })
         }
 
         /// Transfer the agreement to `new_owner` (current owner only). The
@@ -2269,14 +1753,21 @@ pub mod pallet {
         /// `end_agreement` / `claim_expired_agreement`.
         ///
         /// This:
-        /// 1. Settles current period: releases payment to provider for elapsed time
+        /// 1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded
+        ///    down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks
+        ///    from `started_at` to now
         /// 2. Calculates and locks new payment for extension at current provider prices
-        /// 3. Updates end date to now + additional_duration
+        /// 3. Adds `additional_duration` to the end date
         /// 4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices
+        ///
+        /// Fails with `DurationTooShort` or `DurationTooLong` if the extension is
+        /// outside the provider's duration limits.
         ///
         /// Price change rules:
         /// - If provider's current price <= agreement's locked price: anyone can extend
         /// - If provider's current price > agreement's locked price: only owner can extend
+        ///   (`NotAgreementOwner`)
+        /// - For a replica the same rule also applies to the sync price
         ///
         /// This enables permissionless persistence for frozen buckets while protecting
         /// owners from unwanted price increases.
@@ -2293,7 +1784,6 @@ pub mod pallet {
 
             let provider_info =
                 Providers::<T>::get(&provider).ok_or(Error::<T>::ProviderNotFound)?;
-            Self::ensure_provider_active(&provider_info)?;
 
             // Check provider is accepting extensions
             ensure!(
@@ -2315,14 +1805,17 @@ pub mod pallet {
                         Error::<T>::AgreementExtensionsBlocked
                     );
 
-                    // Validate duration
-                    Self::validate_duration(&provider_info.settings, additional_duration)?;
-
                     let anchor_block = Self::current_anchor_block();
 
-                    // Check if price increased
-                    let price_increased =
-                        provider_info.settings.price_per_byte > agreement.price_per_byte;
+                    // Check if price increased. For a replica, the extension
+                    // also applies the provider's current sync price.
+                    let sync_price_increased = matches!(
+                        &agreement.role,
+                        ProviderRole::Replica { sync_price, .. }
+                            if provider_info.settings.replica_sync_price > Some(*sync_price)
+                    );
+                    let price_increased = sync_price_increased
+                        || provider_info.settings.price_per_byte > agreement.price_per_byte;
 
                     // If price increased, only owner can extend
                     if price_increased {
@@ -2338,22 +1831,24 @@ pub mod pallet {
                         Error::<T>::AgreementExpired
                     );
 
-                    // Settle the elapsed period at the old rate, capped at
-                    // this agreement's escrow: a mid-flight top-up raises
-                    // `max_bytes` without back-paying elapsed time, and the
-                    // hold aggregates per owner, so an uncapped settle could
-                    // drain other agreements' escrow.
-                    let elapsed = anchor_block.saturating_sub(agreement.started_at);
-                    let elapsed_payment = if !elapsed.is_zero() {
-                        Self::calculate_payment(
-                            agreement.price_per_byte,
-                            agreement.max_bytes,
-                            elapsed,
-                        )?
-                        .min(agreement.payment_locked)
-                    } else {
-                        Zero::zero()
-                    };
+                    ensure!(
+                        additional_duration >= provider_info.settings.min_duration,
+                        Error::<T>::DurationTooShort
+                    );
+
+                    // `max_duration` limits the term that remains after the
+                    // call, not `additional_duration`.
+                    let new_expires_at = agreement
+                        .expires_at
+                        .checked_add(&additional_duration)
+                        .ok_or(Error::<T>::ArithmeticOverflow)?;
+                    ensure!(
+                        new_expires_at.saturating_sub(anchor_block)
+                            <= provider_info.settings.max_duration,
+                        Error::<T>::DurationTooLong
+                    );
+
+                    let elapsed_payment = Self::elapsed_payment(agreement, anchor_block)?;
 
                     // Pay the provider for the elapsed period straight out of
                     // escrow — one atomic move, never briefly spendable.
@@ -2376,7 +1871,7 @@ pub mod pallet {
                     Self::hold_payment_from(&who, &agreement.owner, extension_payment)?;
 
                     // Update agreement
-                    agreement.expires_at = anchor_block.saturating_add(additional_duration);
+                    agreement.expires_at = new_expires_at;
                     agreement.started_at = anchor_block;
                     agreement.price_per_byte = provider_info.settings.price_per_byte;
 
@@ -2393,7 +1888,8 @@ pub mod pallet {
                         // Note: Caller should top up sync_balance separately if needed
                     }
 
-                    // Update payment_locked (subtract old remaining, add new)
+                    // Subtract the settled amount from `payment_locked` and
+                    // add the extension payment.
                     agreement.payment_locked = agreement
                         .payment_locked
                         .saturating_sub(elapsed_payment)
@@ -2432,6 +1928,10 @@ pub mod pallet {
         /// `min_providers` distinct primary providers, and at least one; a
         /// repeated signature counts once. A frozen bucket only accepts
         /// commitments that keep its `frozen_start_seq`.
+        ///
+        /// Raising `start_seq` above the current snapshot's (0 without a
+        /// snapshot) deletes the leaves before it, and only a bucket admin can
+        /// do that (`NotBucketAdmin`).
         ///
         /// A checkpoint never moves the bucket backwards. With the same start
         /// as the current snapshot, its end must be past the current end. A
@@ -2472,6 +1972,16 @@ pub mod pallet {
                         commitment.moves_forward_from(&current.commitment),
                         Error::<T>::SnapshotNotForward
                     );
+                }
+
+                // Raising `start_seq` deletes data, so it needs an admin. A
+                // bucket without a snapshot starts at 0.
+                let current_start = bucket
+                    .snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.commitment.start_seq);
+                if commitment.start_seq > current_start {
+                    Self::ensure_admin(&who, bucket)?;
                 }
 
                 // Verify signatures and build signer bitfield
@@ -2529,11 +2039,10 @@ pub mod pallet {
             })
         }
 
-        /// Writer or admin. Add signatures from primary providers that signed
-        /// the current snapshot late. A primary added after the checkpoint
-        /// becomes challengeable for this snapshot once its signature is added
-        /// here. Signers already in the bitfield are skipped without
-        /// verification.
+        /// Anyone may call. Add late signatures from primary providers to the
+        /// current snapshot; each added primary becomes challengeable for it.
+        /// Signers already recorded are skipped without verification. Emits
+        /// `BucketCheckpointed` only if a signer is added.
         #[pallet::call_index(31)]
         #[pallet::weight(T::WeightInfo::extend_checkpoint())]
         pub fn extend_checkpoint(
@@ -2544,13 +2053,10 @@ pub mod pallet {
                 T::MaxPrimaryProviders,
             >,
         ) -> DispatchResult {
-            let who = ensure_signed(origin)?;
+            ensure_signed(origin)?;
 
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
-
-                // Must be writer or admin
-                Self::ensure_writer_or_admin(&who, bucket)?;
 
                 // Must have existing snapshot
                 let snapshot = bucket.snapshot.as_mut().ok_or(Error::<T>::NoSnapshot)?;
@@ -2589,11 +2095,13 @@ pub mod pallet {
                 // Update snapshot
                 snapshot.primary_signers = primary_signers;
 
-                Self::deposit_event(Event::BucketCheckpointed {
-                    bucket_id,
-                    commitment: snapshot.commitment,
-                    providers: added_providers,
-                });
+                if !added_providers.is_empty() {
+                    Self::deposit_event(Event::BucketCheckpointed {
+                        bucket_id,
+                        commitment: snapshot.commitment,
+                        providers: added_providers,
+                    });
+                }
 
                 Ok(())
             })
@@ -2607,8 +2115,8 @@ pub mod pallet {
         /// Provider must be in current snapshot's provider list.
         ///
         /// NOTE: May race with new checkpoints in hot buckets. If the provider is
-        /// no longer in the snapshot when the transaction executes, this fails.
-        /// For hot buckets, prefer challenge_offchain with the signature you have.
+        /// no longer in the snapshot when the transaction executes, this fails
+        /// with `ProviderNotInSnapshot`.
         #[pallet::call_index(40)]
         #[pallet::weight(T::WeightInfo::challenge_checkpoint())]
         pub fn challenge_checkpoint(
@@ -2624,10 +2132,16 @@ pub mod pallet {
 
         /// Challenge off-chain commitment (requires provider signature).
         ///
-        /// Works regardless of current snapshot state - the signature proves
-        /// the provider committed to this data.
+        /// Any account may call. On a private bucket only a bucket member or
+        /// the owner of a primary agreement may challenge a primary
+        /// (`NotAuthorizedForPrivateBucket`).
         ///
-        /// Preferred for hot buckets where snapshots change frequently.
+        /// The signature proves the provider committed to this data. The
+        /// challenged leaf must be past the end of the bucket's snapshot, or
+        /// the bucket must have no snapshot. For a leaf that the snapshot
+        /// covers (`LeafInSnapshot`), use `challenge_checkpoint`, or
+        /// `challenge_replica` for a replica. A leaf below the snapshot's
+        /// `start_seq` was deleted (`ChallengedLeafDeleted`).
         #[pallet::call_index(42)]
         #[pallet::weight(T::WeightInfo::challenge_off_chain())]
         pub fn challenge_offchain(
@@ -2656,6 +2170,21 @@ pub mod pallet {
                 Error::<T>::AgreementExpired
             );
 
+            // The snapshot replaces a primary's other commitments for the
+            // leaves it covers: `challenge_checkpoint` challenges those. A
+            // replica is liable for its last sync: `challenge_replica`.
+            if let Some(snapshot) = &bucket.snapshot {
+                let challenged_seq = commitment.start_seq.saturating_add(target.leaf_index);
+                ensure!(
+                    challenged_seq >= snapshot.commitment.start_seq,
+                    Error::<T>::ChallengedLeafDeleted
+                );
+                ensure!(
+                    challenged_seq >= snapshot.range_end(),
+                    Error::<T>::LeafInSnapshot
+                );
+            }
+
             // Build the commitment payload that the provider signed.
             //
             // TODO(#316): the liveness check above is keyed `(bucket_id,
@@ -2680,6 +2209,7 @@ pub mod pallet {
                 provider,
                 &agreement.role,
                 commitment,
+                ChallengeKind::Offchain,
                 target,
             )?;
             Ok(())
@@ -2731,17 +2261,20 @@ pub mod pallet {
                 provider,
                 &agreement.role,
                 commitment,
+                ChallengeKind::Replica,
                 target,
             )?;
             Ok(())
         }
 
         /// Challenged provider only. Answer before the deadline with a chunk
-        /// proof, a proof that the leaf has no chunk at the challenged index, a
-        /// proof that the data was legitimately deleted, or a note that the
-        /// challenged state has been superseded (`Deleted` and `Superseded`:
-        /// primary providers only; a replica is liable for exactly the root
-        /// it confirmed).
+        /// proof, a proof that the leaf has no chunk at the challenged index,
+        /// `Deleted`, or a note that the challenged state has been superseded.
+        /// `Deleted` is valid when the bucket's snapshot starts past the
+        /// challenged leaf, which an admin's deletion checkpoint does. It
+        /// needs no payload. It is not valid for a `challenge_replica`
+        /// challenge: a replica is liable for exactly the root it confirmed.
+        /// `Superseded` is valid only for a `challenge_offchain` challenge.
         ///
         /// A valid response settles the deposit between challenger and
         /// provider. An invalid one is rejected (`InvalidProof`,
@@ -2754,7 +2287,7 @@ pub mod pallet {
             ChallengeResponse::ChunkOutOfRange { .. } => {
                 T::WeightInfo::respond_to_challenge_chunk_out_of_range()
             }
-            ChallengeResponse::Deleted { .. } => T::WeightInfo::respond_to_challenge_deleted(),
+            ChallengeResponse::Deleted => T::WeightInfo::respond_to_challenge_deleted(),
             ChallengeResponse::Superseded => T::WeightInfo::respond_to_challenge_superseded(),
         })]
         pub fn respond_to_challenge(
@@ -2806,56 +2339,45 @@ pub mod pallet {
                         Error::<T>::InvalidProof
                     );
                 }
-                ChallengeResponse::Deleted {
-                    new_mmr_root,
-                    new_start_seq,
-                    admin,
-                    admin_signature,
-                } => {
-                    Self::ensure_admin(&admin, &bucket)?;
-
+                ChallengeResponse::Deleted => {
+                    // A replica is liable for its last sync, not for the
+                    // canonical start.
                     ensure!(
-                        Self::responder_is_primary(&challenge),
+                        challenge.kind != ChallengeKind::Replica,
                         Error::<T>::InvalidDeletionClaim
                     );
-
+                    // Only a checkpoint can delete, and only a bucket admin
+                    // can raise `start_seq` there. Without a snapshot no
+                    // deletion happened.
+                    let snapshot = bucket
+                        .snapshot
+                        .as_ref()
+                        .ok_or(Error::<T>::InvalidDeletionClaim)?;
                     let challenged_seq = challenge
                         .commitment
                         .start_seq
                         .saturating_add(challenge.target.leaf_index);
                     ensure!(
-                        challenged_seq < new_start_seq,
-                        Error::<T>::InvalidDeletionClaim
-                    );
-                    let deletion_payload = CommitmentPayload::new(
-                        challenge.bucket_id,
-                        Commitment {
-                            mmr_root: new_mmr_root,
-                            start_seq: new_start_seq,
-                            leaf_count: 0, // not needed for deletion proof
-                        },
-                    );
-                    ensure!(
-                        Self::verify_signature(
-                            &admin_signature,
-                            &deletion_payload.encode(),
-                            &admin
-                        )
-                        .is_ok(),
+                        challenged_seq < snapshot.commitment.start_seq,
                         Error::<T>::InvalidDeletionClaim
                     );
                 }
                 ChallengeResponse::Superseded => {
+                    // Only an off-chain commitment can differ from every
+                    // canonical state. The commitment of a checkpoint
+                    // challenge was the snapshot, and the provider must keep
+                    // the leaves of a snapshot it signed. A replica is liable
+                    // for exactly its last sync.
                     ensure!(
-                        Self::responder_is_primary(&challenge),
+                        challenge.kind == ChallengeKind::Offchain,
                         Error::<T>::InvalidSupersededClaim
                     );
 
                     // Valid only when a newer canonical snapshot replaced the
                     // challenged root and still covers the challenged seq. A
                     // root equal to the canonical one means the data is live
-                    // and needs a `Proof`; a seq below `start_seq` needs the
-                    // admin-signed `Deleted` path.
+                    // and needs a `Proof`; a seq below `start_seq` needs
+                    // `Deleted`.
                     let snapshot = bucket
                         .snapshot
                         .as_ref()
@@ -2889,20 +2411,21 @@ pub mod pallet {
             //   Block 1: 90/10, 2-5: 80/20, 6-24: 70/30, 25-95: 60/40,
             //   96+: 50/50 (challenger/provider).
             let challenger_percent = if !challenge.authorized {
-                100u32
+                100u8
             } else if response_time <= BlockNumberFor::<T>::from(1u32) {
-                90u32
+                90u8
             } else if response_time <= BlockNumberFor::<T>::from(5u32) {
-                80u32
+                80u8
             } else if response_time <= BlockNumberFor::<T>::from(24u32) {
-                70u32
+                70u8
             } else if response_time <= BlockNumberFor::<T>::from(95u32) {
-                60u32
+                60u8
             } else {
-                50u32
+                50u8
             };
 
-            let challenger_share = challenge.deposit * challenger_percent.into() / 100u32.into();
+            let challenger_share =
+                Percent::from_percent(challenger_percent).mul_floor(challenge.deposit);
 
             // Pay the challenger's share to the provider for the work of
             // responding and give the rest of the deposit back to the
@@ -2945,13 +2468,52 @@ pub mod pallet {
             Ok(())
         }
 
+        /// Challenger only. Cancel an open challenge, for example after
+        /// receiving the data off-chain: the challenge is removed and the
+        /// deposit is released in full. The provider's stats do not change.
+        /// Fails with `ChallengeNotFound` once the challenge was answered,
+        /// cancelled or resolved.
+        #[pallet::call_index(44)]
+        #[pallet::weight(T::WeightInfo::cancel_challenge())]
+        pub fn cancel_challenge(
+            origin: OriginFor<T>,
+            challenge_id: ChallengeId<BlockNumberFor<T>>,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+
+            // Same shape as `respond_to_challenge`: `take` consumes exactly
+            // this challenge, and any error returned below reverts the `take`.
+            let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
+                .ok_or(Error::<T>::ChallengeNotFound)?;
+
+            ensure!(challenge.challenger == who, Error::<T>::NotChallengeCreator);
+
+            // Cancellation is a resolution: decrement the pending counters
+            // exactly once, mirroring the increment in `create_challenge`.
+            Self::decrement_pending(challenge.bucket_id, &challenge.provider);
+
+            // Nobody posted a response, so there is no cost to split: the
+            // whole deposit goes back.
+            Self::release_challenge_deposit(&who, challenge.deposit);
+
+            Self::deposit_event(Event::ChallengeCancelled {
+                challenge_id,
+                bucket_id: challenge.bucket_id,
+                provider: challenge.provider,
+                challenger: who,
+                deposit: challenge.deposit,
+            });
+
+            Ok(())
+        }
+
         /// Slash a provider whose challenge expired without a response.
         ///
         /// Anyone may call this; it is free on success. Slashes the provider's
         /// whole stake to the Treasury, refunds the challenger's deposit and
         /// clears the pending-challenge counters that block the provider's
         /// exits. A provider may call it against itself to unblock
-        /// `complete_deregister`.
+        /// `deregister_provider`.
         ///
         /// Errors: `ChallengeNotExpired` while the provider may still respond
         /// (`anchor <= deadline`); `ChallengeNotFound` once resolved.
@@ -2980,8 +2542,10 @@ pub mod pallet {
 
         /// Replica provider only. Attest, with a signature over `roots`, that
         /// the replica holds the bucket at one of them. If a root matches the
-        /// current snapshot or recent history, the replica is paid
-        /// `sync_price` from its sync balance. Rate-limited by
+        /// current snapshot or recent history and is newer than the state of
+        /// the previous sync (`InvalidSyncRoot` otherwise), the replica is
+        /// paid `sync_price` from its sync balance. With several matching
+        /// roots, the first one that is newer counts. Rate-limited by
         /// `min_sync_interval`. Fails with `AgreementExpired` once the anchor
         /// block reaches the agreement's `expires_at`.
         #[pallet::call_index(50)]
@@ -2997,8 +2561,8 @@ pub mod pallet {
             // The replica attests which roots it actually holds by signing
             // the SCALE-encoded `roots` array with its registered key.
             // There is no nonce: a replayed confirmation re-attests the same
-            // roots, and the new-root / sync-interval checks below already
-            // make that a no-op.
+            // roots. It is paid only if the sync interval has passed and one
+            // of those roots is newer than the last sync.
             Self::verify_signature(&signature, &roots.encode(), &who)?;
 
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
@@ -3038,15 +2602,11 @@ pub mod pallet {
                         ensure!(anchor_block >= min_next_block, Error::<T>::SyncTooFrequent);
                     }
 
-                    let matched = Self::find_matching_root(&bucket, &roots)?;
-
-                    // Check it's a new root
-                    if let Some(record) = last_sync {
-                        ensure!(
-                            matched.commitment.mmr_root != record.commitment.mmr_root,
-                            Error::<T>::InvalidSyncRoot
-                        );
-                    }
+                    let matched = Self::find_matching_root(
+                        &bucket,
+                        &roots,
+                        last_sync.as_ref().map(|record| &record.commitment),
+                    )?;
 
                     // Pay for sync
                     ensure!(

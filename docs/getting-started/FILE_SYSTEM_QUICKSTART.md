@@ -47,7 +47,7 @@ cargo test --workspace         # everything
 ```bash
 bash scripts/check-chain.sh   # relay (9900) + parachain (2222) + current block
 just health                   # provider node /health
-just stats                    # provider storage stats
+just stats                    # local provider's storage totals, from its metrics
 ```
 
 ## Network endpoints (defaults)

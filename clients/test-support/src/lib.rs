@@ -289,18 +289,21 @@ async fn start_provider(resolver: StaticMembershipResolver) -> String {
     let deps = ProviderDeps {
         storage,
         auth: Arc::new(Authenticator::new(resolver)),
+        version: "test",
     };
     let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is a valid SURI");
     publish_matching_registration(&state);
     publish_anchor_block(&state);
-    let app = create_router(Arc::new(state));
+    let app = create_router(Arc::new(state), None);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
 
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
+    tokio::spawn(provider_http::server::serve(
+        listener,
+        app,
+        provider_http::server::ServeConfig::default(),
+    ));
 
     tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
     format!("http://{addr}")
@@ -345,7 +348,6 @@ fn publish_matching_registration(state: &ProviderState) {
                 min_agreement_bytes: 0,
             },
             stats: Default::default(),
-            deregister_at: None,
         });
 }
 

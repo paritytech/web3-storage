@@ -36,17 +36,16 @@ import {
   downloadChunk,
   endAgreement,
   ensureProviderRegistered,
-  fetchChallengeProof,
   getProviderNodeInfo,
   makeSigner,
   READ_OPTS,
-  respondToChallenge,
   sameAddress,
   setMinProviders,
   submitClientCheckpoint,
   submitTx,
   updateProviderMultiaddr,
   uploadChunk,
+  waitForChallengeDefended,
   waitForRelayBlock,
   type CommitResponse,
   type ParachainApi,
@@ -123,13 +122,10 @@ async function main() {
     return { first: a, second: b };
   }
 
-  /** //Charlie answers a `challenge_checkpoint` on `leafIndex` from its own node. */
+  /** //Charlie's node answers a `challenge_checkpoint` on `leafIndex`. */
   async function secondDefendsChallenge(bucketId: bigint, leafIndex: number) {
     const challengeId = await challengeCheckpoint(api, client, second, bucketId, leafIndex);
-    const proof = await fetchChallengeProof(api, SECOND_PROVIDER_URL, challengeId, second);
-    const result = await respondToChallenge(api, second, challengeId, proof);
-    const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-    assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+    await waitForChallengeDefended(api, challengeId);
   }
 
   async function getBucket(bucketId: bigint) {

@@ -7,7 +7,6 @@
 //! - Managing bucket members and permissions
 //! - Extending / topping up / terminating agreements
 //! - Freezing buckets
-//! - Deleting old data
 
 use crate::agreement::SignedTerms;
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
@@ -20,7 +19,7 @@ use sp_core::H256;
 use sp_runtime::AccountId32;
 use storage_primitives::{BucketId, Commitment, EndAction, Role};
 use storage_subxt::api;
-use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 
 /// Client for bucket administrators.
 pub struct AdminClient {
@@ -407,28 +406,6 @@ impl AdminClient {
     // ═════════════════════════════════════════════════════════════════════════
     // Data Management
     // ═════════════════════════════════════════════════════════════════════════
-
-    /// Delete old data before a sequence number.
-    ///
-    /// This reduces storage costs by removing data you no longer need.
-    /// Cannot delete data before `frozen_start_seq` if bucket is frozen.
-    ///
-    /// Note: deletion is enforced off-chain. The admin signs a deletion payload and
-    /// provides it to providers out-of-band. Providers include the admin signature
-    /// in challenge responses to prove legitimate deletion. There is no direct
-    /// on-chain extrinsic for this operation.
-    pub async fn delete_before(
-        &self,
-        _bucket_id: BucketId,
-        _new_start_seq: u64,
-        _signature: Vec<u8>,
-    ) -> ClientResult<()> {
-        Err(ClientError::Chain(
-            "delete_before is enforced off-chain: sign a deletion payload and provide it to \
-             providers directly. There is no on-chain extrinsic for this operation."
-                .to_string(),
-        ))
-    }
 
     /// Submit a checkpoint with provider signatures.
     ///

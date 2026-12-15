@@ -127,12 +127,33 @@ fn extend_checkpoint_works_after_initial_checkpoint() {
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
-        // extend_checkpoint with no additional sigs is valid (just no-ops)
+        // A call with no signatures from a non-member succeeds and emits no
+        // event.
+        System::set_block_number(1);
+        System::reset_events();
         assert_ok!(StorageProvider::extend_checkpoint(
-            RuntimeOrigin::signed(1),
+            RuntimeOrigin::signed(9),
             bucket_id,
             Default::default(),
         ));
+        assert!(System::events().is_empty());
+
+        // The same holds when every submitted signer is already recorded.
+        let signers = || {
+            Buckets::<Test>::get(bucket_id)
+                .unwrap()
+                .snapshot
+                .unwrap()
+                .primary_signers
+        };
+        let signers_before = signers();
+        assert_ok!(StorageProvider::extend_checkpoint(
+            RuntimeOrigin::signed(9),
+            bucket_id,
+            sign_commitment(bucket_id, commitment, &[2]),
+        ));
+        assert!(System::events().is_empty());
+        assert_eq!(signers(), signers_before);
     });
 }
 
@@ -252,7 +273,7 @@ fn zero_min_providers_in_state_still_needs_one_signature() {
 
         // Nor can it freeze a snapshot no provider signed.
         Buckets::<Test>::mutate(bucket_id, |b| {
-            b.as_mut().unwrap().snapshot = Some(storage_primitives::BucketSnapshot {
+            b.as_mut().unwrap().snapshot = Some(BucketSnapshot {
                 commitment: Commitment {
                     mmr_root: H256::repeat_byte(0xAA),
                     start_seq: 0,

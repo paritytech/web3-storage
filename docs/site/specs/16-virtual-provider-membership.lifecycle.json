@@ -1,0 +1,268 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Virtual Provider Membership",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1000,
+      700
+    ],
+    "views": [
+      {
+        "id": "virtual",
+        "label": "Virtual provider",
+        "focus": [
+          "physical",
+          "below-k",
+          "accepting",
+          "empty",
+          "dissolved"
+        ],
+        "note": "The virtual accepts agreements only while members.len() >= k. Without members it is terminal."
+      },
+      {
+        "id": "entry",
+        "label": "Member entry",
+        "focus": [
+          "physical",
+          "entry-active",
+          "entry-leaving",
+          "entry-removed"
+        ],
+        "note": "Each member has one ProviderVirtuals entry per virtual. The entry sets the minimum for set_stake."
+      },
+      {
+        "id": "end",
+        "label": "Dissolution",
+        "focus": [
+          "accepting",
+          "empty",
+          "dissolved",
+          "entry-removed"
+        ],
+        "note": "dissolve_virtual needs committed_bytes == 0 and pending_challenges == 0."
+      }
+    ],
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Virtual provider (synthetic account)"
+    },
+    {
+      "id": "entry",
+      "label": "Member's ProviderVirtuals entry"
+    },
+    {
+      "id": "terminal",
+      "label": "Entry removal"
+    }
+  ],
+  "states": [
+    {
+      "id": "physical",
+      "type": "start",
+      "label": "Physical provider",
+      "sublabel": "stake >= per_provider_stake",
+      "lane": "main",
+      "col": 0,
+      "step": "01"
+    },
+    {
+      "id": "below-k",
+      "type": "waiting",
+      "label": "Below k",
+      "sublabel": "members.len() < k",
+      "lane": "main",
+      "col": 1,
+      "step": "02",
+      "tag": "VirtualBelowThreshold"
+    },
+    {
+      "id": "accepting",
+      "type": "active",
+      "label": "Accepting agreements",
+      "sublabel": "members.len() >= k",
+      "lane": "main",
+      "col": 2,
+      "step": "03",
+      "tag": "k = stake / per_provider_stake"
+    },
+    {
+      "id": "empty",
+      "type": "failure",
+      "label": "Empty",
+      "sublabel": "no members, terminal",
+      "lane": "main",
+      "col": 3,
+      "step": "04"
+    },
+    {
+      "id": "dissolved",
+      "type": "neutral",
+      "label": "Dissolved",
+      "sublabel": "VirtualDissolved",
+      "lane": "main",
+      "col": 4,
+      "step": "05"
+    },
+    {
+      "id": "entry-active",
+      "type": "active",
+      "label": "Active",
+      "sublabel": "in the live set since",
+      "lane": "entry",
+      "col": 0,
+      "tag": "seniority accrues"
+    },
+    {
+      "id": "entry-leaving",
+      "type": "waiting",
+      "label": "Leaving",
+      "sublabel": "until, stake_at_risk",
+      "lane": "entry",
+      "col": 2,
+      "tag": "seniority frozen"
+    },
+    {
+      "id": "entry-removed",
+      "type": "success",
+      "label": "Entry removed",
+      "sublabel": "deposit released",
+      "lane": "terminal",
+      "col": 2
+    }
+  ],
+  "transitions": [
+    {
+      "id": "create",
+      "from": "physical",
+      "to": "below-k",
+      "label": "create_virtual",
+      "labelDy": -25
+    },
+    {
+      "id": "fill",
+      "from": "below-k",
+      "to": "accepting",
+      "label": "join_virtual",
+      "labelDy": 53
+    },
+    {
+      "id": "last-out",
+      "from": "accepting",
+      "to": "empty",
+      "label": "last member leaves",
+      "variant": "security",
+      "labelDy": -25
+    },
+    {
+      "id": "under-k",
+      "from": "accepting",
+      "to": "below-k",
+      "label": "a member leaves the live set",
+      "variant": "dashed",
+      "route": "top-channel"
+    },
+    {
+      "id": "dissolve-empty",
+      "from": "empty",
+      "to": "dissolved",
+      "label": "dissolve_virtual",
+      "labelDy": -25
+    },
+    {
+      "id": "entry-created",
+      "from": "physical",
+      "to": "entry-active",
+      "label": "create or join: entry created",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "leave",
+      "from": "entry-active",
+      "to": "entry-leaving",
+      "label": "leave, kick, auto-removal",
+      "variant": "security"
+    },
+    {
+      "id": "prune",
+      "from": "entry-leaving",
+      "to": "entry-removed",
+      "label": "pruned once inactive",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "dissolve-entry",
+      "from": "entry-active",
+      "to": "entry-removed",
+      "label": "dissolve_virtual",
+      "fromSide": "bottom",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Model",
+      "items": [
+        "Synthetic account: PalletId + virtual-provider id. Buckets, agreements and challenges name it. It has no key, no endpoint and no balance",
+        "Members: up to MaxPhysicalMembers (4) registered Physical providers; a provider is in at most MaxVirtualsPerProvider (2) virtuals",
+        "per_provider_stake: the amount each member risks out of its own ProviderStake hold; no additional hold",
+        "stake: a multiple of per_provider_stake, at least MinProviderStake; k = stake / per_provider_stake",
+        "k is a strict majority (k > members.len() / 2), so two sets of k signers share a member",
+        "Each agreement snapshots the member set and per_provider_stake (VirtualSnapshot); later membership changes do not change it"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Create and join",
+      "items": [
+        "create_virtual(stake, per_provider_stake, coordination channel): the caller is the sole member and pays the records deposit",
+        "join_virtual: the candidate submits it with a seniority-majority approval; rejected if k would not be a strict majority, for a Virtual candidate, and for an empty virtual",
+        "A rejoin sets a Leaving entry back to Active and resumes its seniority",
+        "Agreements and replacements are rejected while members.len() < k (VirtualBelowThreshold); that state is normal right after creation"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Leaving the live set",
+      "items": [
+        "leave_virtual: the member alone, no approval (VirtualMemberLeft)",
+        "kick_member: seniority majority; the target's weight counts in the total (VirtualMemberKicked)",
+        "Auto-removal: after a slash or a raise of per_provider_stake, a member whose stake is below per_provider_stake; recorded as a leave",
+        "k and stake stay. Below k, the virtual accepts again after a join or after set_virtual_settings lowers stake",
+        "Leaving: until = the virtual's cur_until, stake_at_risk = per_provider_stake or an active higher_pps_lock; the member signs and stays liable for every agreement that snapshots it",
+        "An entry blocks set_stake below the owed amount and deregister_provider until its time has passed and the virtual has no open challenge",
+        "A member leaving bumps the virtual's version; a join does not"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Seniority-majority governance",
+      "items": [
+        "Weight: the anchor blocks a member has been Active in this virtual",
+        "A change passes when its approvers contain more than half of the current members' total weight",
+        "Applies to join_virtual, kick_member, set_virtual_settings, dissolve_virtual, refund_agreement and set_extensions_blocked",
+        "Approvals sign the virtual account, governance_nonce and the change; every change increments the nonce"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Empty and dissolved",
+      "items": [
+        "An empty virtual accepts no agreements and no joins; its live agreements run to expiry on their snapshots",
+        "dissolve_virtual needs committed_bytes == 0 and pending_challenges == 0: a seniority majority, or anyone for an empty virtual",
+        "It removes the VirtualProviders entry, the synthetic ProviderInfo and the members' Active entries, and releases the records deposit to the creator",
+        "Leaving entries remain and are inactive; the member's next create_virtual, join_virtual, set_stake or deregister_provider prunes them"
+      ]
+    }
+  ]
+}

@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"setup","label":"Bucket setup","focus":["client","primaries","pallet","bucket"],"note":"create_bucket makes an empty bucket; a primary joins when the admin redeems its signed quote from POST /negotiate."},{"id":"write-path","label":"Write path","focus":["client","primaries","pallet","bucket"],"note":"The client uploads and commits to primaries off-chain, then submits their signatures in a checkpoint."},{"id":"redundancy","label":"Read redundancy","focus":["funder","client","primaries","replica","pallet"],"note":"Any account adds a replica with add_replica_provider; the replica syncs and calls confirm_replica_sync to get paid."},{"id":"enforcement","label":"Enforcement","focus":["funder","pallet","stake","primaries","replica"],"note":"A challenge requires an on-chain response; no response by the deadline slashes the full stake."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"setup","label":"Bucket setup","focus":["client","primaries","pallet","bucket"],"note":"create_bucket makes an empty bucket; a primary joins when a bucket admin redeems the quote it signed in POST /negotiate."},{"id":"write-path","label":"Write path","focus":["client","primaries","pallet","bucket"],"note":"The client uploads and commits to each primary off-chain, then submits the provider signatures in checkpoint."},{"id":"redundancy","label":"Read redundancy","focus":["funder","client","primaries","replica","pallet"],"note":"Any account adds a replica with add_replica_provider; the replica syncs and calls confirm_replica_sync, which pays it."},{"id":"enforcement","label":"Enforcement","focus":["funder","pallet","stake","primaries","replica"],"note":"A challenge requires an on-chain response. After the deadline, resolve_expired_challenge slashes the provider."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -205,7 +205,7 @@
         <!-- Connection paths (before components for correct z-order) -->
         <path data-edge-from="client" data-edge-to="podot" data-edge-label="lock DOT for identity" data-edge-key="0" data-edge-id="podot-id" data-composition-points="235,130;235,82" d="M 235 130 L 235 82" class="a-dashed" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="client" data-edge-to="primaries" data-edge-label="POST /negotiate, upload, commit" data-edge-key="1" data-edge-id="client-write" data-composition-points="235,222;235,290" d="M 235 222 L 235 290" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="replica" data-edge-to="primaries" data-edge-label="sync peaks and nodes" data-edge-key="2" data-edge-id="replica-sync" data-composition-points="235,450;235,382" d="M 235 450 L 235 382" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="replica" data-edge-to="primaries" data-edge-label="sync MMR and chunk-tree nodes" data-edge-key="2" data-edge-id="replica-sync" data-composition-points="235,450;235,382" d="M 235 450 L 235 382" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         <path data-edge-from="client" data-edge-to="replica" data-edge-label="read and verify" data-edge-key="3" data-edge-id="client-read" data-composition-points="140,176;116,176;116,496;140,496" d="M 140 176 L 124 176 Q 116 176 116 184 L 116 488 Q 116 496 124 496 L 140 496" class="a-dashed" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="client" data-edge-to="pallet" data-edge-label="create_bucket, add_primary_provider, checkpoint" data-edge-key="4" data-edge-id="client-checkpoint" data-composition-points="330,176;628,176;628,290" d="M 330 176 L 620 176 Q 628 176 628 184 L 628 290" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="primaries" data-edge-to="pallet" data-edge-label="respond_to_challenge" data-edge-key="5" data-edge-id="provider-response" data-composition-points="330,338;520,338" d="M 330 338 L 520 338" class="a-security" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
@@ -243,20 +243,20 @@
         <text data-detail="fine" x="235" y="214" class="t-frontend" font-size="7" text-anchor="middle">uploads, reads, verifies hashes</text>
         </g>
 
-        <g id="node-primaries" data-node-id="primaries" data-node-label="Primary Providers" tabindex="0" role="button" aria-label="Focus Primary Providers, receive writes, sign checkpoints, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="receive writes, sign checkpoints" data-node-tag="admin or bucket creator, max 5" data-node-context="Architecture component">
-          <title>Primary Providers · receive writes, sign checkpoints · Architecture component · admin or bucket creator, max 5</title>
+        <g id="node-primaries" data-node-id="primaries" data-node-label="Primary Providers" tabindex="0" role="button" aria-label="Focus Primary Providers, receive writes, sign commitments, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="receive writes, sign commitments" data-node-tag="max MaxPrimarySlots signing slots" data-node-context="Architecture component">
+          <title>Primary Providers · receive writes, sign commitments · Architecture component · max MaxPrimarySlots signing slots</title>
           <rect x="140" y="290" width="190" height="92" rx="6" class="c-mask"/>
           <rect x="140" y="290" width="190" height="92" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(146 296) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="235" y="334" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Primary Providers</text>
-        <text data-detail="context" x="235" y="350" class="t-muted" font-size="9" text-anchor="middle">receive writes, sign checkpoints</text>
-        <text data-detail="fine" x="235" y="374" class="t-backend" font-size="7" text-anchor="middle">admin or bucket creator, max 5</text>
+        <text data-detail="context" x="235" y="350" class="t-muted" font-size="9" text-anchor="middle">receive writes, sign commitments</text>
+        <text data-detail="fine" x="235" y="374" class="t-backend" font-size="7" text-anchor="middle">max MaxPrimarySlots signing slots</text>
         </g>
 
-        <g id="node-replica" data-node-id="replica" data-node-label="Replica Providers" tabindex="0" role="button" aria-label="Focus Replica Providers, permissionless, serve everyone, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="permissionless, serve everyone" data-node-tag="permissionless" data-node-context="Architecture component">
-          <title>Replica Providers · permissionless, serve everyone · Architecture component · permissionless</title>
+        <g id="node-replica" data-node-id="replica" data-node-label="Replica Providers" tabindex="0" role="button" aria-label="Focus Replica Providers, permissionless, serve everyone, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="permissionless, serve everyone" data-node-tag="sync from primaries or replicas" data-node-context="Architecture component">
+          <title>Replica Providers · permissionless, serve everyone · Architecture component · sync from primaries or replicas</title>
           <rect x="140" y="450" width="190" height="92" rx="6" class="c-mask"/>
           <rect x="140" y="450" width="190" height="92" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(146 456) scale(0.6875)">
@@ -264,7 +264,7 @@
           </g>
           <text data-node-label="" data-detail-anchor="" x="235" y="494" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Replica Providers</text>
         <text data-detail="context" x="235" y="510" class="t-muted" font-size="9" text-anchor="middle">permissionless, serve everyone</text>
-        <text data-detail="fine" x="235" y="534" class="t-backend" font-size="7" text-anchor="middle">permissionless</text>
+        <text data-detail="fine" x="235" y="534" class="t-backend" font-size="7" text-anchor="middle">sync from primaries or replicas</text>
         </g>
 
         <g id="node-funder" data-node-id="funder" data-node-label="Any Account" tabindex="0" role="button" aria-label="Focus Any Account, funds replicas, challenges, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="funds replicas, challenges" data-node-tag="member, agreement owner, or public" data-node-context="Architecture component">
@@ -337,9 +337,9 @@
           <rect x="155.60000000000002" y="226" width="158.79999999999998" height="14" rx="3" class="c-mask"/>
           <text x="235" y="236" class="t-backend" font-size="8" text-anchor="middle">POST /negotiate, upload, commit</text>
         </g>
-        <g data-detail="context" data-edge-from="replica" data-edge-to="primaries" data-edge-label="sync peaks and nodes" data-edge-key="2" data-edge-id="replica-sync">
-          <rect x="182" y="430" width="106" height="14" rx="3" class="c-mask"/>
-          <text x="235" y="440" class="t-muted" font-size="8" text-anchor="middle">sync peaks and nodes</text>
+        <g data-detail="context" data-edge-from="replica" data-edge-to="primaries" data-edge-label="sync MMR and chunk-tree nodes" data-edge-key="2" data-edge-id="replica-sync">
+          <rect x="160.4" y="430" width="149.2" height="14" rx="3" class="c-mask"/>
+          <text x="235" y="440" class="t-muted" font-size="8" text-anchor="middle">sync MMR and chunk-tree nodes</text>
         </g>
         <g data-detail="context" data-edge-from="client" data-edge-to="replica" data-edge-label="read and verify" data-edge-key="3" data-edge-id="client-read">
           <rect x="75" y="276" width="82" height="14" rx="3" class="c-mask"/>
@@ -576,7 +576,8 @@
         <ul>
           <li>&bull; Writes, reads and replica sync do not use the chain</li>
           <li>&bull; Private bucket: primaries serve members only; replicas serve everyone</li>
-          <li>&bull; POST /negotiate quotes name the bucket</li>
+          <li>&bull; A provider-signed commitment is the client&#39;s guarantee before any checkpoint</li>
+          <li>&bull; A replica accepts no writes, commits or deletes</li>
         </ul>
       </div>
 
@@ -586,9 +587,23 @@
           <h3>On-chain only when needed</h3>
         </div>
         <ul>
-          <li>&bull; create_bucket, then providers join by signed terms</li>
-          <li>&bull; A bucket remains after its last agreement ends</li>
-          <li>&bull; Checkpoints, sync confirmations, disputes</li>
+          <li>&bull; Bucket creation, one agreement per provider, checkpoints, sync confirmations, disputes</li>
+          <li>&bull; A provider joins a bucket when the client redeems a quote the provider signed; the quote names the bucket</li>
+          <li>&bull; A bucket remains after its last agreement ends, until delete_bucket</li>
+          <li>&bull; The pallet measures every duration and deadline in anchor blocks</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>Virtual providers</h3>
+        </div>
+        <ul>
+          <li>&bull; A virtual provider is a group of physical providers with one synthetic account; a bucket lists that account like any provider</li>
+          <li>&bull; Clients reach it through its members; a commitment is valid with at least k member signatures</li>
+          <li>&bull; Each agreement snapshots the members it holds liable; any of them may respond to a challenge</li>
+          <li>&bull; In a checkpoint a virtual primary has one signing slot per snapshotted member</li>
         </ul>
       </div>
 
@@ -598,9 +613,9 @@
           <h3>Enforcement</h3>
         </div>
         <ul>
-          <li>&bull; An unanswered challenge slashes the entire stake</li>
-          <li>&bull; Private bucket: members and primary-agreement owners challenge primaries</li>
-          <li>&bull; Counterparty challenges cost the provider part of the response fee</li>
+          <li>&bull; A challenge without a valid response by the deadline slashes the entire stake of a physical provider, or per_provider_stake of each liable member of a virtual provider</li>
+          <li>&bull; Private bucket: only members can challenge a primary; any account can challenge a replica</li>
+          <li>&bull; A challenge from a bucket member or the agreement owner costs the provider part of the response fee; any other challenger pays the full fee</li>
         </ul>
       </div>
     </div>

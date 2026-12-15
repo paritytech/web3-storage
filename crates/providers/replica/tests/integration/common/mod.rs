@@ -2,10 +2,6 @@
 
 //! Shared harness for the crate's integration tests: a storage fixture and a
 //! mock primary provider.
-//!
-//! Each test binary compiles this module separately and uses part of it, so
-//! unused items here are expected.
-#![allow(dead_code)]
 
 use axum::extract::Query;
 use axum::http::{header, StatusCode};

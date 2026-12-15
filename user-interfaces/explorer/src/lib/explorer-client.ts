@@ -67,7 +67,6 @@ export interface ProviderRow {
   availableCapacity: bigint | undefined
   settings: ProviderSettings
   stats: ProviderStats
-  deregisterAt: number | undefined
 }
 
 export interface AgreementRow {
@@ -199,7 +198,6 @@ async function fetchProviders(opts: ReadOptions): Promise<ProviderRow[]> {
           lifetimeRevenue: info.stats.lifetime_revenue,
           reputation: info.stats.reputation,
         },
-        deregisterAt: info.deregister_at ?? undefined,
       })
     }
 

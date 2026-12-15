@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"add","label":"Add new primary","focus":["admin","new","pallet"],"note":"The admin redeems terms that the new primary signed for the existing bucket."},{"id":"move","label":"Move the data","focus":["admin","old","new"],"note":"The client downloads from a provider that has the data and uploads to the new primary."},{"id":"handover","label":"Checkpoint and end","focus":["admin","old","pallet"],"note":"The new primary signs a checkpoint before the old agreement ends."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"add","label":"Add new primary","focus":["admin","new","pallet"],"note":"The admin redeems a quote that the new primary signed for the existing bucket."},{"id":"move","label":"Move the data","focus":["admin","old","new"],"note":"The client downloads from a provider that has the data, uploads to the new primary and commits from the empty MMR."},{"id":"handover","label":"Checkpoint and expiry","focus":["admin","old","pallet"],"note":"The new primary signs a checkpoint before the old agreement expires."},{"id":"replacement","label":"Virtual provider replacement","focus":["admin","successor","pallet"],"note":"The owner of a virtual provider's agreement replaces its member set. The successor activates at a checkpoint."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -174,7 +174,7 @@
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="WEB3 STORAGE / PLATE 04">
-      <svg viewBox="0 0 1060 860" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase">
+      <svg viewBox="0 0 1060 1135" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase">
         <title id="archify-diagram-title">Changing a Primary Provider</title>
         <desc id="archify-diagram-description">A sequence diagram.</desc>
         <!-- Definitions -->
@@ -206,51 +206,62 @@
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="2" x="48" y="580" width="964" height="190" rx="10" class="c-lane" stroke-width="1"/>
 
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="3" x="48" y="790" width="964" height="255" rx="10" class="c-lane" stroke-width="1"/>
+
         <!-- Lifelines -->
-        <path d="M 157 142 L 157 795" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 413 142 L 413 795" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 669 142 L 669 795" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 925 142 L 925 795" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 143.5 142 L 143.5 1070" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 342.25 142 L 342.25 1070" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 541 142 L 541 1070" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 739.75 142 L 739.75 1070" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 938.5 142 L 938.5 1070" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
 
         <!-- Activations -->
-        <rect x="664" y="180" width="10" height="47" rx="3" class="c-mask"/>
-        <rect x="664" y="180" width="10" height="47" rx="3" class="c-backend" stroke-width="1"/>
-        <rect x="920" y="257" width="10" height="50" rx="3" class="c-mask"/>
-        <rect x="920" y="257" width="10" height="50" rx="3" class="c-backend" stroke-width="1"/>
-        <rect x="408" y="380" width="10" height="47" rx="3" class="c-mask"/>
-        <rect x="408" y="380" width="10" height="47" rx="3" class="c-backend" stroke-width="1"/>
-        <rect x="664" y="457" width="10" height="85" rx="3" class="c-mask"/>
-        <rect x="664" y="457" width="10" height="85" rx="3" class="c-backend" stroke-width="1"/>
-        <rect x="920" y="610" width="10" height="135" rx="3" class="c-mask"/>
-        <rect x="920" y="610" width="10" height="135" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="536" y="180" width="10" height="47" rx="3" class="c-mask"/>
+        <rect x="536" y="180" width="10" height="47" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="933.5" y="257" width="10" height="50" rx="3" class="c-mask"/>
+        <rect x="933.5" y="257" width="10" height="50" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="337.25" y="380" width="10" height="47" rx="3" class="c-mask"/>
+        <rect x="337.25" y="380" width="10" height="47" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="536" y="457" width="10" height="85" rx="3" class="c-mask"/>
+        <rect x="536" y="457" width="10" height="85" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="933.5" y="610" width="10" height="47" rx="3" class="c-mask"/>
+        <rect x="933.5" y="610" width="10" height="47" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="933.5" y="695" width="10" height="50" rx="3" class="c-mask"/>
+        <rect x="933.5" y="695" width="10" height="50" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="933.5" y="820" width="10" height="47" rx="3" class="c-mask"/>
+        <rect x="933.5" y="820" width="10" height="47" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="734.75" y="897" width="10" height="48" rx="3" class="c-mask"/>
+        <rect x="734.75" y="897" width="10" height="48" rx="3" class="c-backend" stroke-width="1"/>
+        <rect x="933.5" y="975" width="10" height="47" rx="3" class="c-mask"/>
+        <rect x="933.5" y="975" width="10" height="47" rx="3" class="c-backend" stroke-width="1"/>
 
         <!-- Messages -->
         <g data-edge-from="admin" data-edge-to="new" data-edge-label="POST /negotiate (bucket = bucket_id, nonce)" data-edge-key="0" data-edge-id="negotiate">
-          <path data-composition-edge-from="admin" data-composition-edge-to="new" data-composition-edge-id="negotiate" data-composition-points="164,185;662,185" d="M 164 185 L 662 185" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+          <path data-composition-edge-from="admin" data-composition-edge-to="new" data-composition-edge-id="negotiate" data-composition-points="150.5,185;534,185" d="M 150.5 185 L 534 185" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="295.2" y="165" width="235.6" height="16" rx="3" class="c-mask"/>
-          <text x="413" y="175" class="t-backend" font-size="9" text-anchor="middle">POST /negotiate (bucket = bucket_id, nonce)</text>
+          <rect x="224.45" y="165" width="235.6" height="16" rx="3" class="c-mask"/>
+          <text x="342.25" y="175" class="t-backend" font-size="9" text-anchor="middle">POST /negotiate (bucket = bucket_id, nonce)</text>
         </g>
         </g>
 
-        <g data-edge-from="new" data-edge-to="admin" data-edge-label="AgreementTerms, BucketTarget::Existing + signature" data-edge-key="1" data-edge-id="terms">
-          <path data-composition-edge-from="new" data-composition-edge-to="admin" data-composition-edge-id="terms" data-composition-points="662,222;164,222" d="M 662 222 L 164 222" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="new" data-edge-to="admin" data-edge-label="AgreementTerms, provider_signatures" data-edge-key="1" data-edge-id="terms">
+          <path data-composition-edge-from="new" data-composition-edge-to="admin" data-composition-edge-id="terms" data-composition-points="534,222;150.5,222" d="M 534 222 L 150.5 222" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="277" y="202" width="272" height="16" rx="3" class="c-mask"/>
-          <text x="413" y="212" class="t-muted" font-size="9" text-anchor="middle">AgreementTerms, BucketTarget::Existing + signature</text>
+          <rect x="245.25" y="202" width="194" height="16" rx="3" class="c-mask"/>
+          <text x="342.25" y="212" class="t-muted" font-size="9" text-anchor="middle">AgreementTerms, provider_signatures</text>
         </g>
         </g>
 
-        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="add_primary_provider(bucket_id, provider, terms, sig)" data-edge-key="2" data-edge-id="add">
-          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="add" data-composition-points="164,262;918,262" d="M 164 262 L 918 262" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="add_primary_provider(bucket_id, provider, terms, sigs, expected_version)" data-edge-key="2" data-edge-id="add">
+          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="add" data-composition-points="150.5,262;931.5,262" d="M 150.5 262 L 931.5 262" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <g data-detail="context">
-          <rect x="397.2" y="242" width="287.6" height="16" rx="3" class="c-mask"/>
-          <text x="541" y="252" class="t-backend" font-size="9" text-anchor="middle">add_primary_provider(bucket_id, provider, terms, sig)</text>
+          <rect x="347.79999999999995" y="242" width="386.40000000000003" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="252" class="t-backend" font-size="9" text-anchor="middle">add_primary_provider(bucket_id, provider, terms, sigs, expected_version)</text>
         </g>
         </g>
 
         <g data-edge-from="pallet" data-edge-to="admin" data-edge-label="ProviderAddedToBucket, StorageAgreementEstablished" data-edge-key="3" data-edge-id="added">
-          <path data-composition-edge-from="pallet" data-composition-edge-to="admin" data-composition-edge-id="added" data-composition-points="918,302;164,302" d="M 918 302 L 164 302" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+          <path data-composition-edge-from="pallet" data-composition-edge-to="admin" data-composition-edge-id="added" data-composition-points="931.5,302;150.5,302" d="M 931.5 302 L 150.5 302" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
           <rect x="405" y="282" width="272" height="16" rx="3" class="c-mask"/>
           <text x="541" y="292" class="t-muted" font-size="9" text-anchor="middle">ProviderAddedToBucket, StorageAgreementEstablished</text>
@@ -258,74 +269,122 @@
         </g>
 
         <g data-edge-from="admin" data-edge-to="old" data-edge-label="GET /node (skip with a local copy)" data-edge-key="4" data-edge-id="download">
-          <path data-composition-edge-from="admin" data-composition-edge-to="old" data-composition-edge-id="download" data-composition-points="164,385;406,385" d="M 164 385 L 406 385" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+          <path data-composition-edge-from="admin" data-composition-edge-to="old" data-composition-edge-id="download" data-composition-points="150.5,385;335.25,385" d="M 150.5 385 L 335.25 385" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
         <g data-detail="context">
-          <rect x="190.6" y="365" width="188.8" height="16" rx="3" class="c-mask"/>
-          <text x="285" y="375" class="t-messagebus" font-size="9" text-anchor="middle">GET /node (skip with a local copy)</text>
+          <rect x="148.475" y="365" width="188.8" height="16" rx="3" class="c-mask"/>
+          <text x="242.875" y="375" class="t-messagebus" font-size="9" text-anchor="middle">GET /node (skip with a local copy)</text>
         </g>
         </g>
 
         <g data-edge-from="old" data-edge-to="admin" data-edge-label="nodes, checked against data roots" data-edge-key="5" data-edge-id="nodes">
-          <path data-composition-edge-from="old" data-composition-edge-to="admin" data-composition-edge-id="nodes" data-composition-points="406,422;164,422" d="M 406 422 L 164 422" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+          <path data-composition-edge-from="old" data-composition-edge-to="admin" data-composition-edge-id="nodes" data-composition-points="335.25,422;150.5,422" d="M 335.25 422 L 150.5 422" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="193.2" y="402" width="183.6" height="16" rx="3" class="c-mask"/>
-          <text x="285" y="412" class="t-muted" font-size="9" text-anchor="middle">nodes, checked against data roots</text>
+          <rect x="151.075" y="402" width="183.6" height="16" rx="3" class="c-mask"/>
+          <text x="242.875" y="412" class="t-muted" font-size="9" text-anchor="middle">nodes, checked against data roots</text>
         </g>
         </g>
 
         <g data-edge-from="admin" data-edge-to="new" data-edge-label="PUT /node, bottom-up" data-edge-key="6" data-edge-id="upload">
-          <path data-composition-edge-from="admin" data-composition-edge-to="new" data-composition-edge-id="upload" data-composition-points="164,462;662,462" d="M 164 462 L 662 462" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+          <path data-composition-edge-from="admin" data-composition-edge-to="new" data-composition-edge-id="upload" data-composition-points="150.5,462;534,462" d="M 150.5 462 L 534 462" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="355" y="442" width="116" height="16" rx="3" class="c-mask"/>
-          <text x="413" y="452" class="t-backend" font-size="9" text-anchor="middle">PUT /node, bottom-up</text>
+          <rect x="284.25" y="442" width="116" height="16" rx="3" class="c-mask"/>
+          <text x="342.25" y="452" class="t-backend" font-size="9" text-anchor="middle">PUT /node, bottom-up</text>
         </g>
         </g>
 
-        <g data-edge-from="admin" data-edge-to="new" data-edge-label="POST /commit(data_roots)" data-edge-key="7" data-edge-id="commit">
-          <path data-composition-edge-from="admin" data-composition-edge-to="new" data-composition-edge-id="commit" data-composition-points="164,500;662,500" d="M 164 500 L 662 500" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="admin" data-edge-to="new" data-edge-label="POST /commit (base: empty MMR, data_roots)" data-edge-key="7" data-edge-id="commit">
+          <path data-composition-edge-from="admin" data-composition-edge-to="new" data-composition-edge-id="commit" data-composition-points="150.5,500;534,500" d="M 150.5 500 L 534 500" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="344.6" y="480" width="136.8" height="16" rx="3" class="c-mask"/>
-          <text x="413" y="490" class="t-backend" font-size="9" text-anchor="middle">POST /commit(data_roots)</text>
+          <rect x="227.05" y="480" width="230.4" height="16" rx="3" class="c-mask"/>
+          <text x="342.25" y="490" class="t-backend" font-size="9" text-anchor="middle">POST /commit (base: empty MMR, data_roots)</text>
         </g>
         </g>
 
-        <g data-edge-from="new" data-edge-to="admin" data-edge-label="provider_signature" data-edge-key="8" data-edge-id="signed">
-          <path data-composition-edge-from="new" data-composition-edge-to="admin" data-composition-edge-id="signed" data-composition-points="662,537;164,537" d="M 662 537 L 164 537" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="new" data-edge-to="admin" data-edge-label="provider_signatures" data-edge-key="8" data-edge-id="signed">
+          <path data-composition-edge-from="new" data-composition-edge-to="admin" data-composition-edge-id="signed" data-composition-points="534,537;150.5,537" d="M 534 537 L 150.5 537" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="360.2" y="517" width="105.60000000000001" height="16" rx="3" class="c-mask"/>
-          <text x="413" y="527" class="t-muted" font-size="9" text-anchor="middle">provider_signature</text>
+          <rect x="286.85" y="517" width="110.8" height="16" rx="3" class="c-mask"/>
+          <text x="342.25" y="527" class="t-muted" font-size="9" text-anchor="middle">provider_signatures</text>
         </g>
         </g>
 
-        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="checkpoint or extend_checkpoint with new signature" data-edge-key="9" data-edge-id="checkpoint">
-          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="checkpoint" data-composition-points="164,615;918,615" d="M 164 615 L 918 615" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="checkpoint or extend_checkpoint with the new primary&#39;s slot signature" data-edge-key="9" data-edge-id="checkpoint">
+          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="checkpoint" data-composition-points="150.5,615;931.5,615" d="M 150.5 615 L 931.5 615" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <g data-detail="context">
-          <rect x="405" y="595" width="272" height="16" rx="3" class="c-mask"/>
-          <text x="541" y="605" class="t-backend" font-size="9" text-anchor="middle">checkpoint or extend_checkpoint with new signature</text>
+          <rect x="355.6" y="595" width="370.8" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="605" class="t-backend" font-size="9" text-anchor="middle">checkpoint or extend_checkpoint with the new primary&#39;s slot signature</text>
         </g>
         </g>
 
-        <g data-edge-from="pallet" data-edge-to="admin" data-edge-label="new primary in snapshot.primary_signers" data-edge-key="10" data-edge-id="signer">
-          <path data-composition-edge-from="pallet" data-composition-edge-to="admin" data-composition-edge-id="signer" data-composition-points="918,652;164,652" d="M 918 652 L 164 652" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="pallet" data-edge-to="admin" data-edge-label="new primary&#39;s bit set in snapshot.primary_signers" data-edge-key="10" data-edge-id="signer">
+          <path data-composition-edge-from="pallet" data-composition-edge-to="admin" data-composition-edge-id="signer" data-composition-points="931.5,652;150.5,652" d="M 931.5 652 L 150.5 652" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="433.6" y="632" width="214.8" height="16" rx="3" class="c-mask"/>
-          <text x="541" y="642" class="t-muted" font-size="9" text-anchor="middle">new primary in snapshot.primary_signers</text>
+          <rect x="407.6" y="632" width="266.8" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="642" class="t-muted" font-size="9" text-anchor="middle">new primary&#39;s bit set in snapshot.primary_signers</text>
         </g>
         </g>
 
-        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="end_agreement(old): early, or after expires_at" data-edge-key="11" data-edge-id="end">
-          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="end" data-composition-points="164,700;918,700" d="M 164 700 L 918 700" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="end_agreement(bucket_id, old, Pay | Burn) after expires_at" data-edge-key="11" data-edge-id="end">
+          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="end" data-composition-points="150.5,700;931.5,700" d="M 150.5 700 L 931.5 700" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
         <g data-detail="context">
-          <rect x="415.4" y="680" width="251.20000000000002" height="16" rx="3" class="c-mask"/>
-          <text x="541" y="690" class="t-security" font-size="9" text-anchor="middle">end_agreement(old): early, or after expires_at</text>
+          <rect x="384.2" y="680" width="313.6" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="690" class="t-security" font-size="9" text-anchor="middle">end_agreement(bucket_id, old, Pay | Burn) after expires_at</text>
         </g>
         </g>
 
-        <g data-edge-from="pallet" data-edge-to="old" data-edge-label="AgreementEnded or PrimaryAgreementEndedEarly" data-edge-key="12" data-edge-id="removed">
-          <path data-composition-edge-from="pallet" data-composition-edge-to="old" data-composition-edge-id="removed" data-composition-points="918,740;420,740" d="M 918 740 L 420 740" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="pallet" data-edge-to="old" data-edge-label="AgreementEnded" data-edge-key="12" data-edge-id="removed">
+          <path data-composition-edge-from="pallet" data-composition-edge-to="old" data-composition-edge-id="removed" data-composition-points="931.5,740;349.25,740" d="M 931.5 740 L 349.25 740" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="548.6" y="720" width="240.8" height="16" rx="3" class="c-mask"/>
-          <text x="669" y="730" class="t-muted" font-size="9" text-anchor="middle">AgreementEnded or PrimaryAgreementEndedEarly</text>
+          <rect x="597.975" y="720" width="84.8" height="16" rx="3" class="c-mask"/>
+          <text x="640.375" y="730" class="t-muted" font-size="9" text-anchor="middle">AgreementEnded</text>
+        </g>
+        </g>
+
+        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="create_replacement(bucket_id, provider, additional_duration, expected_version)" data-edge-key="13" data-edge-id="replace">
+          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="replace" data-composition-points="150.5,825;931.5,825" d="M 150.5 825 L 931.5 825" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <g data-detail="context">
+          <rect x="332.2" y="805" width="417.6" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="815" class="t-backend" font-size="9" text-anchor="middle">create_replacement(bucket_id, provider, additional_duration, expected_version)</text>
+        </g>
+        </g>
+
+        <g data-edge-from="pallet" data-edge-to="admin" data-edge-label="ReplacementCreated (successor agreement_id)" data-edge-key="14" data-edge-id="replacement-created">
+          <path data-composition-edge-from="pallet" data-composition-edge-to="admin" data-composition-edge-id="replacement-created" data-composition-points="931.5,862;150.5,862" d="M 931.5 862 L 150.5 862" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-detail="context">
+          <rect x="423.2" y="842" width="235.6" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="852" class="t-muted" font-size="9" text-anchor="middle">ReplacementCreated (successor agreement_id)</text>
+        </g>
+        </g>
+
+        <g data-edge-from="admin" data-edge-to="successor" data-edge-label="POST /commit (successor agreement_id, base: empty MMR)" data-edge-key="15" data-edge-id="catch-up">
+          <path data-composition-edge-from="admin" data-composition-edge-to="successor" data-composition-edge-id="catch-up" data-composition-points="150.5,902;732.75,902" d="M 150.5 902 L 732.75 902" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <g data-detail="context">
+          <rect x="295.225" y="882" width="292.8" height="16" rx="3" class="c-mask"/>
+          <text x="441.625" y="892" class="t-backend" font-size="9" text-anchor="middle">POST /commit (successor agreement_id, base: empty MMR)</text>
+        </g>
+        </g>
+
+        <g data-edge-from="successor" data-edge-to="admin" data-edge-label="provider_signatures of at least k successor members" data-edge-key="16" data-edge-id="successor-signed">
+          <path data-composition-edge-from="successor" data-composition-edge-to="admin" data-composition-edge-id="successor-signed" data-composition-points="732.75,940;150.5,940" d="M 732.75 940 L 150.5 940" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-detail="context">
+          <rect x="303.025" y="920" width="277.2" height="16" rx="3" class="c-mask"/>
+          <text x="441.625" y="930" class="t-muted" font-size="9" text-anchor="middle">provider_signatures of at least k successor members</text>
+        </g>
+        </g>
+
+        <g data-edge-from="admin" data-edge-to="pallet" data-edge-label="checkpoint with signatures in the successor&#39;s pending slots" data-edge-key="17" data-edge-id="activate">
+          <path data-composition-edge-from="admin" data-composition-edge-to="pallet" data-composition-edge-id="activate" data-composition-points="150.5,980;931.5,980" d="M 150.5 980 L 931.5 980" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <g data-detail="context">
+          <rect x="381.6" y="960" width="318.8" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="970" class="t-backend" font-size="9" text-anchor="middle">checkpoint with signatures in the successor&#39;s pending slots</text>
+        </g>
+        </g>
+
+        <g data-edge-from="pallet" data-edge-to="admin" data-edge-label="ReplacementActivated" data-edge-key="18" data-edge-id="activated">
+          <path data-composition-edge-from="pallet" data-composition-edge-to="admin" data-composition-edge-id="activated" data-composition-points="931.5,1017;150.5,1017" d="M 931.5 1017 L 150.5 1017" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-detail="context">
+          <rect x="483" y="997" width="116" height="16" rx="3" class="c-mask"/>
+          <text x="541" y="1007" class="t-muted" font-size="9" text-anchor="middle">ReplacementActivated</text>
         </g>
         </g>
 
@@ -339,78 +398,93 @@
           <text x="62" y="341" class="t-dim" font-size="9" font-weight="600">Client moves the data</text>
         </g>
         <g data-graph-role="segment-label" data-segment-id="2">
-          <rect x="56" y="558" width="211.6" height="18" rx="3" class="c-mask"/>
-          <text x="62" y="571" class="t-dim" font-size="9" font-weight="600">Checkpoint, then end the old agreement</text>
+          <rect x="56" y="558" width="268.8" height="18" rx="3" class="c-mask"/>
+          <text x="62" y="571" class="t-dim" font-size="9" font-weight="600">Checkpoint; settle the old agreement after expiry</text>
+        </g>
+        <g data-graph-role="segment-label" data-segment-id="3">
+          <rect x="56" y="768" width="310.40000000000003" height="18" rx="3" class="c-mask"/>
+          <text x="62" y="781" class="t-dim" font-size="9" font-weight="600">Virtual provider: replace the member set of one agreement</text>
         </g>
 
         <!-- Participants -->
         <g id="node-admin" data-node-id="admin" data-node-label="Admin / Client" tabindex="0" role="button" aria-label="Focus Admin / Client, bucket admin, Sequence participant" aria-pressed="false" data-node-kind="external" data-node-sublabel="bucket admin" data-node-context="Sequence participant">
           <title>Admin / Client · bucket admin · Sequence participant</title>
-          <rect x="62" y="72" width="190" height="54" rx="6" class="c-mask"/>
-          <rect x="62" y="72" width="190" height="54" rx="6" class="c-external" stroke-width="1.5"/>
+          <rect x="62" y="72" width="163" height="54" rx="6" class="c-mask"/>
+          <rect x="62" y="72" width="163" height="54" rx="6" class="c-external" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(68 78) scale(0.6875)">
             <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="157" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Admin / Client</text>
-          <text data-detail="context" x="157" y="111" class="t-muted" font-size="7" text-anchor="middle">bucket admin</text>
+          <text data-node-label="" data-detail-anchor="" x="143.5" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Admin / Client</text>
+          <text data-detail="context" x="143.5" y="111" class="t-muted" font-size="7" text-anchor="middle">bucket admin</text>
         </g>
 
         <g id="node-old" data-node-id="old" data-node-label="Old Primary" tabindex="0" role="button" aria-label="Focus Old Primary, node HTTP, Sequence participant" aria-pressed="false" data-node-kind="backend" data-node-sublabel="node HTTP" data-node-context="Sequence participant">
           <title>Old Primary · node HTTP · Sequence participant</title>
-          <rect x="318" y="72" width="190" height="54" rx="6" class="c-mask"/>
-          <rect x="318" y="72" width="190" height="54" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(324 78) scale(0.6875)">
+          <rect x="260.75" y="72" width="163" height="54" rx="6" class="c-mask"/>
+          <rect x="260.75" y="72" width="163" height="54" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(266.75 78) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="413" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Old Primary</text>
-          <text data-detail="context" x="413" y="111" class="t-muted" font-size="7" text-anchor="middle">node HTTP</text>
+          <text data-node-label="" data-detail-anchor="" x="342.25" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Old Primary</text>
+          <text data-detail="context" x="342.25" y="111" class="t-muted" font-size="7" text-anchor="middle">node HTTP</text>
         </g>
 
         <g id="node-new" data-node-id="new" data-node-label="New Primary" tabindex="0" role="button" aria-label="Focus New Primary, node HTTP, Sequence participant" aria-pressed="false" data-node-kind="backend" data-node-sublabel="node HTTP" data-node-context="Sequence participant">
           <title>New Primary · node HTTP · Sequence participant</title>
-          <rect x="574" y="72" width="190" height="54" rx="6" class="c-mask"/>
-          <rect x="574" y="72" width="190" height="54" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(580 78) scale(0.6875)">
+          <rect x="459.5" y="72" width="163" height="54" rx="6" class="c-mask"/>
+          <rect x="459.5" y="72" width="163" height="54" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(465.5 78) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="669" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">New Primary</text>
-          <text data-detail="context" x="669" y="111" class="t-muted" font-size="7" text-anchor="middle">node HTTP</text>
+          <text data-node-label="" data-detail-anchor="" x="541" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">New Primary</text>
+          <text data-detail="context" x="541" y="111" class="t-muted" font-size="7" text-anchor="middle">node HTTP</text>
+        </g>
+
+        <g id="node-successor" data-node-id="successor" data-node-label="Successor Member" tabindex="0" role="button" aria-label="Focus Successor Member, virtual provider node, Sequence participant" aria-pressed="false" data-node-kind="backend" data-node-sublabel="virtual provider node" data-node-context="Sequence participant">
+          <title>Successor Member · virtual provider node · Sequence participant</title>
+          <rect x="658.25" y="72" width="163" height="54" rx="6" class="c-mask"/>
+          <rect x="658.25" y="72" width="163" height="54" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(664.25 78) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="739.75" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Successor Member</text>
+          <text data-detail="context" x="739.75" y="111" class="t-muted" font-size="7" text-anchor="middle">virtual provider node</text>
         </g>
 
         <g id="node-pallet" data-node-id="pallet" data-node-label="Storage Pallet" tabindex="0" role="button" aria-label="Focus Storage Pallet, extrinsic, Sequence participant" aria-pressed="false" data-node-kind="backend" data-node-sublabel="extrinsic" data-node-context="Sequence participant">
           <title>Storage Pallet · extrinsic · Sequence participant</title>
-          <rect x="830" y="72" width="190" height="54" rx="6" class="c-mask"/>
-          <rect x="830" y="72" width="190" height="54" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(836 78) scale(0.6875)">
+          <rect x="857" y="72" width="163" height="54" rx="6" class="c-mask"/>
+          <rect x="857" y="72" width="163" height="54" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(863 78) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="925" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Storage Pallet</text>
-          <text data-detail="context" x="925" y="111" class="t-muted" font-size="7" text-anchor="middle">extrinsic</text>
+          <text data-node-label="" data-detail-anchor="" x="938.5" y="94" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Storage Pallet</text>
+          <text data-detail="context" x="938.5" y="111" class="t-muted" font-size="7" text-anchor="middle">extrinsic</text>
         </g>
 
         <!-- Legend -->
         <g data-legend="">
-          <text x="40" y="786" class="t-primary" font-size="12" font-weight="650">Legend</text>
-          <g data-legend-semantic-kind="emphasis" data-legend-x="40" data-legend-baseline="806" data-legend-width="78">
-            <path d="M 40 803 L 74 803" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-            <text x="83" y="806" class="t-muted" font-size="10" font-weight="500">request</text>
+          <text x="40" y="1061" class="t-primary" font-size="12" font-weight="650">Legend</text>
+          <g data-legend-semantic-kind="emphasis" data-legend-x="40" data-legend-baseline="1081" data-legend-width="78">
+            <path d="M 40 1078 L 74 1078" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+            <text x="83" y="1081" class="t-muted" font-size="10" font-weight="500">request</text>
           </g>
-          <g data-legend-semantic-kind="return" data-legend-x="140" data-legend-baseline="806" data-legend-width="73">
-            <path d="M 140 803 L 174 803" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
-            <text x="183" y="806" class="t-muted" font-size="10" font-weight="500">return</text>
+          <g data-legend-semantic-kind="return" data-legend-x="140" data-legend-baseline="1081" data-legend-width="73">
+            <path d="M 140 1078 L 174 1078" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+            <text x="183" y="1081" class="t-muted" font-size="10" font-weight="500">return</text>
           </g>
-          <g data-legend-semantic-kind="security" data-legend-x="235" data-legend-baseline="806" data-legend-width="83">
-            <path d="M 235 803 L 269 803" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-            <text x="278" y="806" class="t-muted" font-size="10" font-weight="500">security</text>
+          <g data-legend-semantic-kind="security" data-legend-x="235" data-legend-baseline="1081" data-legend-width="83">
+            <path d="M 235 1078 L 269 1078" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+            <text x="278" y="1081" class="t-muted" font-size="10" font-weight="500">security</text>
           </g>
-          <g data-legend-semantic-kind="dashed" data-legend-x="340" data-legend-baseline="806" data-legend-width="98">
-            <path d="M 340 803 L 374 803" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-            <text x="383" y="806" class="t-muted" font-size="10" font-weight="500">async trace</text>
+          <g data-legend-semantic-kind="dashed" data-legend-x="340" data-legend-baseline="1081" data-legend-width="98">
+            <path d="M 340 1078 L 374 1078" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+            <text x="383" y="1081" class="t-muted" font-size="10" font-weight="500">async trace</text>
           </g>
-          <g data-legend-semantic-kind="default" data-legend-x="460" data-legend-baseline="806" data-legend-width="118">
-            <path d="M 460 803 L 494 803" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-            <text x="503" y="806" class="t-muted" font-size="10" font-weight="500">default message</text>
+          <g data-legend-semantic-kind="default" data-legend-x="460" data-legend-baseline="1081" data-legend-width="118">
+            <path d="M 460 1078 L 494 1078" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+            <text x="503" y="1081" class="t-muted" font-size="10" font-weight="500">default message</text>
           </g>
         </g>
       </svg>
@@ -605,9 +679,10 @@
           <h3>No downtime</h3>
         </div>
         <ul>
-          <li>&bull; Both primaries are in bucket.primary_providers until the old agreement ends</li>
+          <li>&bull; Both primaries are in bucket.primary_providers until the old agreement is settled</li>
           <li>&bull; The new primary signs a checkpoint while the old one is still bound</li>
-          <li>&bull; A free slot under MaxPrimaryProviders is required</li>
+          <li>&bull; The bucket&#39;s slot layout stays within MaxPrimarySlots (MaxPrimarySlotsExceeded); a virtual primary fills one signing slot per member</li>
+          <li>&bull; No account is in two primaries of the bucket (DuplicateSigner); two virtual providers need disjoint member sets</li>
         </ul>
       </div>
 
@@ -618,8 +693,10 @@
         </div>
         <ul>
           <li>&bull; Primaries do not sync with each other</li>
-          <li>&bull; A client that keeps a local copy only uploads</li>
-          <li>&bull; Otherwise the change costs a full download and a full upload</li>
+          <li>&bull; A client that keeps a local copy only uploads; otherwise the change costs a full download and a full upload</li>
+          <li>&bull; The client commits from the empty MMR at the snapshot&#39;s start_seq and appends the snapshot&#39;s leaves again in order, so the new primary builds the full MMR</li>
+          <li>&bull; A catch-up can use several commits, each with the previous result as base; only the last result, which reaches the snapshot&#39;s length, needs the provider&#39;s signatures</li>
+          <li>&bull; POST /commit names the new agreement&#39;s agreement_id; the client verifies the signatures against the commitment it computed</li>
         </ul>
       </div>
 
@@ -629,20 +706,35 @@
           <h3>Ending the old agreement</h3>
         </div>
         <ul>
-          <li>&bull; After expires_at: owner settles with end_agreement, or the provider calls claim_expired_agreement after SettlementTimeout</li>
-          <li>&bull; Before expiry: the admin ends it with end_agreement; the full remaining payment is paid or burned</li>
-          <li>&bull; Blocked while a challenge against the old primary is unresolved</li>
+          <li>&bull; An agreement with a physical provider has no early end; the old agreement stays binding until expires_at, and the owner does not extend it</li>
+          <li>&bull; After expires_at the owner settles with end_agreement (Pay or Burn) within SettlementTimeout; after that anyone calls claim_expired_agreement, which pays the provider</li>
+          <li>&bull; Settlement removes the old provider from primary_providers and proceeds while a challenge is open</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>Virtual provider: replacement agreement</h3>
+        </div>
+        <ul>
+          <li>&bull; create_replacement: agreement owner only, virtual providers only (NotVirtual); it stores a pending successor with a new agreement_id and the provider&#39;s current member set, and needs no new quote</li>
+          <li>&bull; The client uploads no data: a successor member fetches the chunk trees it lacks from the nodes of the old and the successor member sets</li>
+          <li>&bull; The first checkpoint that a bucket admin submits with at least k successor signatures in the pending slots activates the successor; extend_checkpoint never does</li>
+          <li>&bull; Activation voids every commitment under the old agreement_id, pays the old members for the elapsed period and moves the unelapsed payment to the successor</li>
+          <li>&bull; While the successor is pending, extend_agreement, top_up_agreement and transfer_agreement_ownership fail (ReplacementPending), and the owner cannot cancel the successor</li>
+          <li>&bull; If the old agreement expires first, the successor does not activate: its payment returns to the owner (ReplacementExpired)</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div class="card-dot slate"></div>
-          <h3>Not current behaviour</h3>
+          <h3>Provider-to-provider fetch</h3>
         </div>
         <ul>
-          <li>&bull; Provider-to-provider fetch is a Future Direction in the design</li>
-          <li>&bull; Today the new primary gets the data only from the client</li>
+          <li>&bull; A fetch between two primaries is a Future Direction in the design, not part of the protocol</li>
+          <li>&bull; A primary added with add_primary_provider gets the data only from the client</li>
         </ul>
       </div>
     </div>
