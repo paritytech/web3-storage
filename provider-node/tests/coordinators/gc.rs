@@ -8,7 +8,9 @@
 
 use parking_lot::Mutex;
 use provider_events::EVENT_CHANNEL_CAPACITY;
-use provider_garbage_collector::{CanonicalBucketState, GcChainClient, GcError};
+use provider_garbage_collector::{
+    AgreementRole, CanonicalBucketState, GcAgreement, GcChainClient, GcError,
+};
 use provider_garbage_collector::{GcCoordinator, GcCoordinatorConfig, GcCoordinatorHandle};
 use provider_http::ProviderState;
 use provider_storage::{ChunkTreeNode, GarbageCollectorConfiguration};
@@ -20,11 +22,11 @@ use std::time::Duration;
 use storage_primitives::{hash_leaf, BucketId};
 use storage_provider_node::{BackendGcStorage, BlockEventGcSource};
 
-use super::{signed_receipt, test_state, wait_for};
+use super::{test_state, wait_for};
 
 struct MockGcChainClient {
     buckets: Mutex<HashMap<BucketId, CanonicalBucketState>>,
-    agreements: Mutex<HashMap<BucketId, u64>>,
+    agreements: Mutex<HashMap<BucketId, GcAgreement>>,
     pending: Mutex<HashSet<BucketId>>,
     /// Block the next read reports; advances by `block_step` after each read.
     block_number: AtomicU64,
@@ -78,13 +80,41 @@ impl MockGcChainClient {
     }
 
     fn with_agreement(self, bucket_id: BucketId, max_bytes: u64) -> Self {
-        self.agreements.lock().insert(bucket_id, max_bytes);
+        self.agreements
+            .lock()
+            .insert(bucket_id, primary_agreement(max_bytes));
         self
+    }
+
+    /// A replica agreement whose last confirmed sync has a commitment that
+    /// starts at `last_sync_start_seq`; `None` when it never synced.
+    fn with_replica_agreement(self, bucket_id: BucketId, last_sync_start_seq: Option<u64>) -> Self {
+        self.set_replica_sync(bucket_id, last_sync_start_seq);
+        self
+    }
+
+    fn set_replica_sync(&self, bucket_id: BucketId, last_sync_start_seq: Option<u64>) {
+        self.agreements.lock().insert(
+            bucket_id,
+            GcAgreement {
+                max_bytes: u64::MAX,
+                role: AgreementRole::Replica {
+                    last_sync_start_seq,
+                },
+            },
+        );
     }
 
     fn with_pending_challenge(self, bucket_id: BucketId) -> Self {
         self.pending.lock().insert(bucket_id);
         self
+    }
+}
+
+fn primary_agreement(max_bytes: u64) -> GcAgreement {
+    GcAgreement {
+        max_bytes,
+        role: AgreementRole::Primary,
     }
 }
 
@@ -110,7 +140,7 @@ impl GcChainClient for MockGcChainClient {
         })
     }
 
-    async fn fetch_agreement_max_bytes(&self, bucket_id: BucketId) -> Result<Option<u64>, GcError> {
+    async fn fetch_agreement(&self, bucket_id: BucketId) -> Result<Option<GcAgreement>, GcError> {
         Ok(self.agreements.lock().get(&bucket_id).copied())
     }
 
@@ -136,20 +166,12 @@ fn seed_bucket(state: &Arc<ProviderState>, bucket_id: BucketId, n: u8) -> Vec<H2
         .collect()
 }
 
-/// Prune to `new_start_seq` and attach an admin deletion receipt for it
-/// signed by the test admin.
-fn prune_with_receipt(state: &Arc<ProviderState>, bucket_id: BucketId, new_start_seq: u64) {
-    let mmr_root = state
-        .storage()
-        .delete_before(bucket_id, new_start_seq)
-        .unwrap()
-        .mmr_root;
+/// Prune the bucket's leaves below `new_start_seq`; the pruned range stays
+/// on disk until the GC erases it.
+fn prune(state: &Arc<ProviderState>, bucket_id: BucketId, new_start_seq: u64) {
     state
         .storage()
-        .attach_deletion_receipt(
-            bucket_id,
-            signed_receipt(bucket_id, mmr_root, new_start_seq),
-        )
+        .delete_before(bucket_id, new_start_seq)
         .unwrap();
 }
 
@@ -189,14 +211,13 @@ fn start_gc_shared(
 }
 
 #[tokio::test]
-async fn erases_after_canonical_checkpoint_with_receipt() {
+async fn primary_erases_once_canonical_start_seq_reaches_the_range_end() {
     let (state, _dir) = test_state();
     let hashes = seed_bucket(&state, 1, 2);
     let used_before = 16;
 
-    // Prune the first leaf, hold the admin's receipt; the chain has
-    // checkpointed the prune.
-    prune_with_receipt(&state, 1, 1);
+    // Prune the first leaf; the chain has checkpointed the prune.
+    prune(&state, 1, 1);
 
     let mock = MockGcChainClient::new()
         .with_bucket(1, Some(1))
@@ -214,32 +235,64 @@ async fn erases_after_canonical_checkpoint_with_receipt() {
     // Quota credited exactly for the erased leaf; the live one stays charged.
     assert_eq!(state.storage().stats().bytes, used_before - 8);
     assert!(state.storage().get_node(&hashes[1]).unwrap().is_some());
-    // The receipt outlives the erasure — it is the permanent defense.
-    assert!(state
-        .storage()
-        .deletion_receipt_covering(1, 0)
-        .unwrap()
-        .is_some());
     handle.stop();
 }
 
-#[tokio::test(start_paused = true)]
-async fn missing_receipt_blocks_erasure() {
+/// Design v2.9: a replica stays liable for its last synced commitment, so it
+/// erases a range only once that commitment starts at or past the range's end,
+/// whatever the canonical snapshot says.
+#[tokio::test]
+async fn replica_erases_only_once_its_last_sync_passes_the_range() {
     let (state, _dir) = test_state();
-    seed_bucket(&state, 1, 2);
-    // Prune without confirming: no admin receipt held.
-    state.storage().delete_before(1, 1).unwrap();
+    let hashes = seed_bucket(&state, 1, 2);
+    prune(&state, 1, 1);
 
-    let mock = MockGcChainClient::new()
-        .with_bucket(1, Some(1))
-        .with_agreement(1, u64::MAX);
-    let (handle, _tx) = start_gc(state.clone(), mock);
+    let mock = Arc::new(
+        MockGcChainClient::new()
+            .with_bucket(1, Some(1))
+            .with_replica_agreement(1, Some(0)),
+    );
+    let (handle, _tx, mock) = start_gc_shared(state.clone(), mock);
 
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(mock.wait_for_reads(4).await);
     assert_eq!(
         state.storage().pruned_ranges(1).unwrap().len(),
         1,
-        "stash must survive until the admin's deletion receipt is held"
+        "range must stay while the last synced commitment starts before its end"
+    );
+    assert!(state.storage().get_node(&hashes[0]).unwrap().is_some());
+
+    mock.set_replica_sync(1, Some(1));
+
+    assert!(
+        wait_for(5, 25, || async {
+            state.storage().pruned_ranges(1).unwrap().is_empty()
+                && state.storage().get_node(&hashes[0]).unwrap().is_none()
+        })
+        .await,
+        "range should be erased once the last sync starts at the range end"
+    );
+    handle.stop();
+}
+
+#[tokio::test]
+async fn replica_that_never_synced_keeps_the_range() {
+    let (state, _dir) = test_state();
+    seed_bucket(&state, 1, 2);
+    prune(&state, 1, 1);
+
+    let mock = Arc::new(
+        MockGcChainClient::new()
+            .with_bucket(1, Some(1))
+            .with_replica_agreement(1, None),
+    );
+    let (handle, _tx, mock) = start_gc_shared(state.clone(), mock);
+
+    assert!(mock.wait_for_reads(4).await);
+    assert_eq!(
+        state.storage().pruned_ranges(1).unwrap().len(),
+        1,
+        "no confirmed sync means the replica has no commitment to compare"
     );
     handle.stop();
 }
@@ -248,7 +301,7 @@ async fn missing_receipt_blocks_erasure() {
 async fn canonical_behind_blocks_erasure() {
     let (state, _dir) = test_state();
     seed_bucket(&state, 1, 2);
-    prune_with_receipt(&state, 1, 1);
+    prune(&state, 1, 1);
 
     // Chain snapshot still at start_seq 0: the prune was never checkpointed.
     let mock = MockGcChainClient::new()
@@ -269,7 +322,7 @@ async fn canonical_behind_blocks_erasure() {
 async fn pending_challenge_blocks_erasure() {
     let (state, _dir) = test_state();
     seed_bucket(&state, 1, 2);
-    prune_with_receipt(&state, 1, 1);
+    prune(&state, 1, 1);
 
     let mock = MockGcChainClient::new()
         .with_bucket(1, Some(1))
@@ -293,7 +346,7 @@ async fn missing_chain_row_condemns_and_erases_bucket() {
 
     // The mock knows nothing about bucket 1: the chain row is gone (a missed
     // one-shot BucketDeleted) — the rescan alone must recover it. With the
-    // obligation gone, no receipt is needed: nothing is challengeable.
+    // obligation gone: nothing is challengeable.
     let mock = MockGcChainClient::new();
     let (handle, _tx) = start_gc(state.clone(), mock);
 
@@ -465,7 +518,7 @@ async fn bucket_the_chain_had_not_created_yet_is_not_condemned() {
 async fn chain_state_older_than_one_already_read_does_not_erase_a_pruned_range() {
     let (state, _dir) = test_state();
     let hashes = seed_bucket(&state, 1, 2);
-    prune_with_receipt(&state, 1, 1);
+    prune(&state, 1, 1);
     set_last_scanned_block(&state, 100);
 
     // Everything an erasure needs is present, but the read is at block 50.
@@ -546,7 +599,9 @@ async fn obligation_that_reappears_resets_the_erase_confirmation() {
             ..CanonicalBucketState::default()
         },
     );
-    mock.agreements.lock().insert(1, u64::MAX);
+    mock.agreements
+        .lock()
+        .insert(1, primary_agreement(u64::MAX));
     mock.freeze_at(11);
     assert!(
         wait_for(5, 25, || async { last_scanned_block(&state) == 11 }).await,
@@ -628,9 +683,15 @@ async fn converges_local_prune_on_canonical_start_seq() {
         .await,
         "local start_seq should converge on the canonical prune"
     );
-    // The converged prune is stashed like any other; without an admin
-    // receipt it stays stashed.
-    assert_eq!(state.storage().pruned_ranges(1).unwrap().len(), 1);
+    // The converged prune is erased like a local one: the canonical
+    // start_seq reached the range's end.
+    assert!(
+        wait_for(5, 25, || async {
+            state.storage().pruned_ranges(1).unwrap().is_empty()
+        })
+        .await,
+        "the converged range should be erased"
+    );
     handle.stop();
 }
 
@@ -666,7 +727,7 @@ async fn top_up_raises_the_enforced_quota() {
     );
 
     // Top-up on chain, announced by its agreement event.
-    mock.agreements.lock().insert(1, 100);
+    mock.agreements.lock().insert(1, primary_agreement(100));
     let _ = tx.send(provider_events::BlockEvent::AgreementChanged {
         bucket_id: 1,
         provider: sp_runtime::AccountId32::new([0u8; 32]),

@@ -18,6 +18,30 @@ pub struct CanonicalBucketState {
     pub canonical_start_seq: Option<u64>,
 }
 
+/// The provider's role in its agreement on a bucket, as far as erasure is
+/// concerned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgreementRole {
+    /// A primary provider: liable for the commitments it signed, until the
+    /// bucket's snapshot passes them.
+    Primary,
+    /// A replica: liable for its last confirmed sync until its next sync.
+    Replica {
+        /// `start_seq` of the commitment of the last confirmed sync; `None`
+        /// when the replica has not confirmed a sync yet.
+        last_sync_start_seq: Option<u64>,
+    },
+}
+
+/// This provider's agreement on a bucket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GcAgreement {
+    /// Quota in bytes.
+    pub max_bytes: u64,
+    /// Primary or replica.
+    pub role: AgreementRole,
+}
+
 /// Chain reads the GC depends on - bucket row, our agreement, pending
 /// challenges: everything an erasure decision needs. `Err` means "could
 /// not read", and the caller must skip or refuse rather than assume.
@@ -29,9 +53,8 @@ pub trait GcChainClient: Send + Sync {
         bucket_id: BucketId,
     ) -> Result<CanonicalBucketState, GcError>;
 
-    /// This provider's agreement `max_bytes` on the bucket;
-    /// `Ok(None)` = no agreement row.
-    async fn fetch_agreement_max_bytes(&self, bucket_id: BucketId) -> Result<Option<u64>, GcError>;
+    /// This provider's agreement on the bucket; `Ok(None)` = no agreement row.
+    async fn fetch_agreement(&self, bucket_id: BucketId) -> Result<Option<GcAgreement>, GcError>;
 
     /// Whether any pending challenge targets this provider on the bucket.
     async fn has_pending_challenges(&self, bucket_id: BucketId) -> Result<bool, GcError>;
@@ -46,8 +69,6 @@ pub struct PrunedRange {
     pub end_seq: u64,
     /// The start_seq the prune advanced the bucket to.
     pub new_start_seq: u64,
-    /// Whether an admin-signed deletion receipt covering this range is held.
-    pub has_receipt: bool,
 }
 
 /// Result of physically erasing one pruned range.

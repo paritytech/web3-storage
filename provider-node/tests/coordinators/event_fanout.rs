@@ -63,6 +63,21 @@ impl ChallengeChainClient for MockChallengeClient {
         }
     }
 
+    async fn fetch_challenge_kind(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<provider_challenge::ChallengeKind>, ChallengeError> {
+        unimplemented!("event_fanout tests never fail a proof")
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        unimplemented!("event_fanout tests never fail a proof")
+    }
+
     async fn submit_response(
         &self,
         challenge_id: (u32, u16),
@@ -70,14 +85,6 @@ impl ChallengeChainClient for MockChallengeClient {
     ) -> Result<H256, ChallengeError> {
         self.submitted.lock().unwrap().push(challenge_id);
         Ok(H256::zero())
-    }
-
-    async fn submit_deleted_response(
-        &self,
-        _challenge_id: (u32, u16),
-        _receipt: &provider_challenge::DeletionReceipt,
-    ) -> Result<H256, provider_challenge::ChallengeError> {
-        unimplemented!("event_fanout tests never submit Deleted responses")
     }
 }
 

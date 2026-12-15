@@ -2,13 +2,13 @@
 
 //! Integration tests for the challenge responder.
 
-use super::{alice_account, proof_source, signed_receipt, test_storage_with_data, wait_for};
+use super::{alice_account, proof_source, test_storage_with_data, wait_for};
 use provider_storage::{temp_rocksdb, ChunkTreeNode};
 use sp_core::H256;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use storage_primitives::{hash_leaf, BucketId, MmrLeaf};
-use storage_provider_node::challenge_responder::ChallengeError;
+use storage_provider_node::challenge_responder::{ChallengeError, ChallengeKind};
 use storage_provider_node::{
     ChallengeChainClient, ChallengeProofSource, ChallengeResponder, ChallengeResponderConfig,
     ChallengeResponse, ChallengeResponseResult, DetectedChallenge,
@@ -17,7 +17,9 @@ use storage_provider_node::{
 struct MockChallengeChainClient {
     challenges: Mutex<Vec<DetectedChallenge>>,
     submitted: Mutex<Vec<((u32, u16), ChallengeResponse)>>,
-    deleted_submitted: Mutex<Vec<((u32, u16), u64)>>,
+    /// Kind and snapshot `start_seq` the chain reports for every challenge.
+    kind: Option<ChallengeKind>,
+    snapshot_start_seq: Option<u64>,
     submit_error: Mutex<Option<String>>,
     cancel_on_submit: bool,
 }
@@ -27,7 +29,8 @@ impl MockChallengeChainClient {
         Self {
             challenges: Mutex::new(Vec::new()),
             submitted: Mutex::new(Vec::new()),
-            deleted_submitted: Mutex::new(Vec::new()),
+            kind: None,
+            snapshot_start_seq: None,
             submit_error: Mutex::new(None),
             cancel_on_submit: false,
         }
@@ -36,6 +39,16 @@ impl MockChallengeChainClient {
     fn with_challenges(self, challenges: Vec<DetectedChallenge>) -> Self {
         Self {
             challenges: Mutex::new(challenges),
+            ..self
+        }
+    }
+
+    /// The bucket's snapshot on chain starts at `start_seq`, and every
+    /// challenge was created by a call of `kind`.
+    fn with_snapshot(self, kind: ChallengeKind, start_seq: u64) -> Self {
+        Self {
+            kind: Some(kind),
+            snapshot_start_seq: Some(start_seq),
             ..self
         }
     }
@@ -77,6 +90,21 @@ impl ChallengeChainClient for MockChallengeChainClient {
             .cloned())
     }
 
+    async fn fetch_challenge_kind(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError> {
+        Ok(self.kind)
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        Ok(self.snapshot_start_seq)
+    }
+
     async fn submit_response(
         &self,
         challenge_id: (u32, u16),
@@ -100,18 +128,6 @@ impl ChallengeChainClient for MockChallengeChainClient {
                 reason: err.clone(),
             });
         }
-        Ok(H256::zero())
-    }
-
-    async fn submit_deleted_response(
-        &self,
-        challenge_id: (u32, u16),
-        receipt: &provider_challenge::DeletionReceipt,
-    ) -> Result<H256, ChallengeError> {
-        self.deleted_submitted
-            .lock()
-            .unwrap()
-            .push((challenge_id, receipt.new_start_seq));
         Ok(H256::zero())
     }
 }
@@ -141,14 +157,6 @@ impl ChallengeProofSource for StepTwoBackendFailure {
         Err(ChallengeError::Storage {
             reason: "simulated RocksDB outage".to_string(),
         })
-    }
-
-    fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<provider_challenge::DeletionReceipt>, ChallengeError> {
-        self.0.deletion_receipt_covering(bucket_id, seq)
     }
 }
 
@@ -233,6 +241,21 @@ impl ChallengeChainClient for PanickingChainClient {
         unimplemented!()
     }
 
+    async fn fetch_challenge_kind(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError> {
+        unimplemented!()
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        unimplemented!()
+    }
+
     async fn submit_response(
         &self,
         _challenge_id: (u32, u16),
@@ -259,49 +282,41 @@ async fn test_finished_on_panic() {
 // --- Tests with realistic storage data ---
 
 #[tokio::test(start_paused = true)]
-async fn erased_leaves_are_defended_with_the_deletion_receipt() {
-    // A challenge cites a commitment whose leaves were pruned, confirmed by
-    // the admin, and physically erased: the proof cannot be rebuilt, but the
-    // stored receipt defends via the Deleted response.
+async fn erased_leaves_are_answered_with_deleted_from_the_snapshot() {
+    // A challenge cites a commitment whose leaves were pruned and physically
+    // erased: the proof cannot be rebuilt, but the bucket's snapshot on chain
+    // starts past the challenged leaf, so the responder answers Deleted.
     let (storage, challenge, _dir) = test_storage_with_data();
-    let post_root = storage.delete_before(1, 1).unwrap().mmr_root;
-    storage
-        .attach_deletion_receipt(1, signed_receipt(1, post_root, 1))
-        .unwrap();
+    storage.delete_before(1, 1).unwrap();
     storage.erase_pruned_range(1, 0).unwrap();
 
     // `challenge` cites leaf 0 of the erased (pre-prune) commitment.
-    let mock = Arc::new(MockChallengeChainClient::new().with_challenges(vec![challenge]));
+    let mock = Arc::new(
+        MockChallengeChainClient::new()
+            .with_challenges(vec![challenge])
+            .with_snapshot(ChallengeKind::Checkpoint, 1),
+    );
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     let mock_ref = Arc::clone(&mock);
     assert!(
         wait_for(5, 10, || {
             let m = Arc::clone(&mock_ref);
-            async move {
-                m.deleted_submitted
-                    .lock()
-                    .unwrap()
-                    .contains(&((1000, 0), 1))
-            }
+            async move { !m.submitted.lock().unwrap().is_empty() }
         })
         .await,
-        "the Deleted response should be submitted with the stored receipt"
+        "the Deleted response should be submitted"
     );
-    assert!(
-        mock.submitted.lock().unwrap().is_empty(),
-        "no Proof response should be attempted for erased leaves"
+    assert_eq!(
+        *mock.submitted.lock().unwrap(),
+        vec![((1000, 0), ChallengeResponse::Deleted)]
     );
     handle.stop().await.unwrap();
 }
@@ -309,9 +324,9 @@ async fn erased_leaves_are_defended_with_the_deletion_receipt() {
 #[tokio::test(start_paused = true)]
 async fn live_leaf_of_an_erased_commitment_is_answered() {
     // A commitment signed before a prune covers one erased leaf and one live
-    // leaf. The receipt only defends leaves below its new_start_seq, so a
-    // challenge on the live leaf needs another response. Without one the
-    // provider is slashed although it still stores the challenged data.
+    // leaf. Deleted is valid only below the snapshot's start_seq, so a
+    // challenge on the live leaf needs a proof. Without one the provider is
+    // slashed although it still stores the challenged data.
     let (storage, first_leaf_challenge, _dir) = test_storage_with_data();
     let live_chunk = b"chunk-that-stays-after-the-prune";
     let live_chunk_hash = hash_leaf(live_chunk);
@@ -323,10 +338,7 @@ async fn live_leaf_of_an_erased_commitment_is_answered() {
         )
         .unwrap();
     let pre_prune = storage.commit(1, vec![live_chunk_hash]).unwrap();
-    let post_root = storage.delete_before(1, 1).unwrap().mmr_root;
-    storage
-        .attach_deletion_receipt(1, signed_receipt(1, post_root, 1))
-        .unwrap();
+    storage.delete_before(1, 1).unwrap();
     storage.erase_pruned_range(1, 0).unwrap();
 
     let challenge = DetectedChallenge {
@@ -341,18 +353,18 @@ async fn live_leaf_of_an_erased_commitment_is_answered() {
         },
         ..first_leaf_challenge
     };
-    let mock = Arc::new(MockChallengeChainClient::new().with_challenges(vec![challenge]));
+    let mock = Arc::new(
+        MockChallengeChainClient::new()
+            .with_challenges(vec![challenge])
+            .with_snapshot(ChallengeKind::Checkpoint, 1),
+    );
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     let mock_ref = Arc::clone(&mock);
     assert!(
@@ -364,8 +376,11 @@ async fn live_leaf_of_an_erased_commitment_is_answered() {
         "the challenge on the live leaf should be answered"
     );
     assert!(
-        mock.deleted_submitted.lock().unwrap().is_empty(),
-        "the receipt does not cover a leaf at its new_start_seq; Deleted would fail on-chain"
+        matches!(
+            mock.submitted.lock().unwrap().as_slice(),
+            [((1000, 0), ChallengeResponse::Proof { .. })]
+        ),
+        "a leaf at the snapshot's start_seq is live; Deleted would fail on-chain"
     );
     handle.stop().await.unwrap();
 }
@@ -573,14 +588,6 @@ impl ChallengeProofSource for EditLeaf {
         chunk_index: u64,
     ) -> Result<(Vec<u8>, Vec<H256>), ChallengeError> {
         self.0.get_chunk_at_index(data_root, chunk_index)
-    }
-
-    fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<provider_challenge::DeletionReceipt>, ChallengeError> {
-        self.0.deletion_receipt_covering(bucket_id, seq)
     }
 }
 

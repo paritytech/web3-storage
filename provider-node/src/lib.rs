@@ -31,9 +31,9 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-", env!("PROVIDER
 pub use challenge_proofs::StorageProofSource;
 pub use garbage_collector::{BackendGcStorage, BlockEventGcSource};
 pub use provider_challenge::{
-    self as challenge_responder, ChallengeChainClient, ChallengeError, ChallengeProofSource,
-    ChallengeResponder, ChallengeResponderConfig, ChallengeResponderHandle, ChallengeResponse,
-    ChallengeResponseResult, DetectedChallenge, ProofTarget,
+    self as challenge_responder, ChallengeChainClient, ChallengeError, ChallengeKind,
+    ChallengeProofSource, ChallengeResponder, ChallengeResponderConfig, ChallengeResponderHandle,
+    ChallengeResponse, ChallengeResponseResult, DetectedChallenge, ProofTarget,
 };
 /// The chain-state coordinator lives in the `provider-coordinator` crate; keep
 /// the old module path working for existing consumers.
