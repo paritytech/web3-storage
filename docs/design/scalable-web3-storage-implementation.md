@@ -580,9 +580,9 @@ pub struct Member<T: Config> {
     /// lifetime of the entry.
     pub depositor: T::AccountId,
     /// Storage deposit, released to `depositor` when the member or the bucket
-    /// is removed. Footprint: two items, the `BucketMembers` entry and the
-    /// `MemberBuckets` entry. Each item counts at the maximum encoded length
-    /// of its keys and value.
+    /// is removed. Footprint: one item, the maximum encoded length of an
+    /// account, a `Member` and a bucket id. It covers the `BucketMembers`
+    /// entry and the `MemberBuckets` entry.
     pub deposit: T::StorageDeposit,
 }
 

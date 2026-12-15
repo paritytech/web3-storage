@@ -287,6 +287,20 @@ pub mod pallet {
         StorageAgreement<T>,
     >;
 
+    /// Number of agreements an account owns on a bucket. An entry exists only
+    /// while the count is above zero. It makes the challenger tier a point
+    /// read.
+    #[pallet::storage]
+    pub type AgreementOwners<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        BucketId,
+        Blake2_128Concat,
+        T::AccountId,
+        u32,
+        ValueQuery,
+    >;
+
     /// Pending challenges indexed by `(deadline block, stable per-deadline
     /// index)`. The index is allocated by [`NextChallengeIndex`] and never
     /// reused for a given deadline, so a `ChallengeId { deadline, index }`
@@ -330,6 +344,18 @@ pub mod pallet {
         T::AccountId,
         u32,
         ValueQuery,
+    >;
+
+    /// Members of a bucket, keyed by bucket and account. A bucket has at most
+    /// `MaxMembers` entries (`Bucket::member_count`).
+    #[pallet::storage]
+    pub type BucketMembers<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        BucketId,
+        Blake2_128Concat,
+        T::AccountId,
+        crate::types::Member<T>,
     >;
 
     /// Reverse index: account → bucket IDs they are a member of.
@@ -788,7 +814,10 @@ pub mod pallet {
         /// first.
         LastAdminCannotBeRemoved,
         /// The bucket already has `MaxMembers` members.
-        MaxMembersReached,
+        TooManyMembers,
+        /// `delete_bucket` needs the caller to be the bucket's only member.
+        /// Remove every other member with `remove_member` first.
+        BucketHasMembers,
         /// The bucket already has `MaxPrimaryProviders` primary providers.
         MaxPrimaryProvidersReached,
         /// The current snapshot carries fewer provider signatures than the
@@ -1223,19 +1252,22 @@ pub mod pallet {
         }
 
         /// Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)
-        /// and no open challenges (`BucketHasPendingChallenge`). Releases the
-        /// bucket deposit to its creator and each member deposit to the admin
-        /// that added the member, and removes the bucket from each member's
-        /// reverse index.
+        /// and no open challenges (`BucketHasPendingChallenge`).
+        ///
+        /// The caller must be the bucket's only member. If other members
+        /// exist the call fails with `BucketHasMembers`; remove each of them
+        /// with [`Pallet::remove_member`] first.
+        ///
+        /// Releases the bucket deposit to its creator and the caller's member
+        /// deposit to the admin that added the caller, and removes the bucket
+        /// from the caller's reverse index.
         #[pallet::call_index(19)]
-        #[pallet::weight(T::WeightInfo::delete_bucket(T::MaxMembers::get()))]
-        pub fn delete_bucket(
-            origin: OriginFor<T>,
-            bucket_id: BucketId,
-        ) -> DispatchResultWithPostInfo {
+        #[pallet::weight(T::WeightInfo::delete_bucket())]
+        pub fn delete_bucket(origin: OriginFor<T>, bucket_id: BucketId) -> DispatchResult {
             let who = ensure_signed(origin)?;
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-            Self::ensure_admin(&who, &bucket)?;
+            Self::ensure_admin(&who, bucket_id)?;
+            ensure!(bucket.member_count == 1, Error::<T>::BucketHasMembers);
             ensure!(
                 StorageAgreements::<T>::iter_key_prefix(bucket_id)
                     .next()
@@ -1243,9 +1275,7 @@ pub mod pallet {
                 Error::<T>::BucketNotEmpty
             );
             Self::ensure_no_pending_challenge(bucket_id)?;
-            let member_count = bucket.members.len() as u32;
-            Self::remove_bucket_internal(bucket_id, bucket)?;
-            Ok(Some(T::WeightInfo::delete_bucket(member_count)).into())
+            Self::remove_bucket_internal(bucket_id, bucket, &who)
         }
 
         /// Redeem provider-signed primary terms. Equivalent to
@@ -1315,7 +1345,7 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                Self::ensure_admin(&who, bucket)?;
+                Self::ensure_admin(&who, bucket_id)?;
 
                 ensure!(
                     min_providers >= 1 && min_providers <= bucket.primary_providers.len() as u32,
@@ -1338,7 +1368,7 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                Self::ensure_admin(&who, bucket)?;
+                Self::ensure_admin(&who, bucket_id)?;
 
                 ensure!(bucket.frozen_start_seq.is_none(), Error::<T>::BucketFrozen);
 
@@ -1382,7 +1412,7 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                Self::ensure_admin(&who, bucket)?;
+                Self::ensure_admin(&who, bucket_id)?;
 
                 bucket.visibility = visibility;
 
@@ -1569,8 +1599,11 @@ pub mod pallet {
 
             if is_early_termination {
                 // Only admin can early-terminate, and only primaries
-                let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-                Self::ensure_admin(&who, &bucket)?;
+                ensure!(
+                    Buckets::<T>::contains_key(bucket_id),
+                    Error::<T>::BucketNotFound
+                );
+                Self::ensure_admin(&who, bucket_id)?;
 
                 ensure!(
                     matches!(agreement.role, ProviderRole::Primary),
@@ -1735,6 +1768,8 @@ pub mod pallet {
             Self::transfer_payment_on_hold(&who, &new_owner, escrow)?;
             agreement.owner = new_owner.clone();
             StorageAgreements::<T>::insert(bucket_id, &provider, agreement);
+            Self::remove_agreement_owner(bucket_id, &who);
+            Self::add_agreement_owner(bucket_id, &new_owner);
 
             Self::deposit_event(Event::AgreementOwnershipTransferred {
                 bucket_id,
@@ -1948,7 +1983,7 @@ pub mod pallet {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
                 // Must be writer or admin
-                Self::ensure_writer_or_admin(&who, bucket)?;
+                Self::ensure_writer_or_admin(&who, bucket_id)?;
 
                 // Frozen buckets are append-only: start_seq is pinned to the
                 // frozen value exactly — only leaf_count may grow. `>=` here
@@ -2328,7 +2363,7 @@ pub mod pallet {
                     admin,
                     admin_signature,
                 } => {
-                    Self::ensure_admin(&admin, &bucket)?;
+                    Self::ensure_admin(&admin, challenge.bucket_id)?;
 
                     ensure!(
                         challenge.kind != ChallengeKind::Replica,
