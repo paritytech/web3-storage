@@ -333,9 +333,9 @@ impl GcCoordinator {
         block_number > first_block
     }
 
-    /// The erasure rule for a live bucket. A primary is liable for leaves of
-    /// the snapshot only, so the canonical `start_seq` must reach the end of
-    /// the range. A replica is liable for its last confirmed sync, whatever
+    /// The erasure rule for a live bucket. A challenge on a leaf below the
+    /// snapshot's `start_seq` is answered with `Deleted`, so a primary may
+    /// erase once the canonical `start_seq` reaches the end of the range. A replica is liable for its last confirmed sync, whatever
     /// the snapshot is, so that sync must start at or past the end of the
     /// range. A replica without a confirmed sync keeps the range until it has
     /// one.

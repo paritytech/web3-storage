@@ -23,7 +23,6 @@ provider-types = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
 sp-core = { workspace = true, features = ["std"] }
-sp-runtime = { workspace = true, features = ["std"] }
 storage-primitives = { workspace = true, features = ["serde", "std"] }
 substrate-prometheus-endpoint = { workspace = true }
 thiserror = { workspace = true }
@@ -41,6 +40,7 @@ provider-auth = { workspace = true, features = ["test-helpers"] }
 provider-storage = { workspace = true, features = ["test-helpers"] }
 reqwest = { workspace = true }
 sp-crypto-hashing = { workspace = true, features = ["std"] }
+sp-runtime = { workspace = true, features = ["std"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }

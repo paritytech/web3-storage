@@ -299,7 +299,7 @@ impl IntoResponse for Error {
                 ),
             },
             Error::BucketFrozen { bucket_id } => (
-                StatusCode::FORBIDDEN,
+                StatusCode::CONFLICT,
                 ErrorResponse {
                     error: "bucket_frozen".to_string(),
                     details: Some(serde_json::json!({ "bucket_id": bucket_id })),
@@ -631,7 +631,7 @@ mod tests {
         );
         assert_eq!(
             status_of(Error::BucketFrozen { bucket_id: 1 }),
-            StatusCode::FORBIDDEN
+            StatusCode::CONFLICT
         );
         assert_eq!(
             status_of(Error::from(provider_storage::Error::BucketCondemned(1))),

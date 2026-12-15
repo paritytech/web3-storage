@@ -49,8 +49,9 @@ pub enum ProofTarget {
 pub enum ChallengeError {
     /// The requested proof data is absent from local storage, or does not
     /// match the challenged commitment. Unless the data is restored before
-    /// the deadline, the provider's entire stake is slashed. Retrying will
-    /// not help.
+    /// the deadline, or the leaf is below the bucket snapshot's `start_seq`
+    /// (answered with `Deleted`), the provider's entire stake is slashed.
+    /// Retrying will not help.
     #[error("proof data is missing: {target:?}")]
     ProofDataMissing {
         /// What could not be found.
@@ -184,8 +185,9 @@ pub enum ChallengeResponseResult {
         block_hash: H256,
     },
     /// Gathering proof data failed or timed out for a reason other than the
-    /// data being missing (e.g. the storage backend itself errored).
-    /// Retryable: the responder scans again after `retry_interval`.
+    /// data being missing (e.g. the storage backend itself errored), or the
+    /// data is missing and the chain reads that decide whether it was deleted
+    /// failed. Retryable: the responder scans again after `retry_interval`.
     ProofGenerationFailed {
         challenge_id: (u32, u16),
         error: String,
@@ -969,8 +971,10 @@ mod tests {
         kind: Option<ChallengeKind>,
         /// `start_seq` of the bucket's snapshot; `None` reads as no snapshot.
         snapshot_start_seq: Option<u64>,
-        /// Reading the kind or the snapshot fails.
-        read_fails: bool,
+        /// Reading the challenge kind fails.
+        kind_read_fails: bool,
+        /// Reading the bucket snapshot fails.
+        snapshot_read_fails: bool,
         /// The responses the chain received, in order.
         responses: Mutex<Vec<ChallengeResponse>>,
     }
@@ -999,7 +1003,7 @@ mod tests {
             _deadline: u32,
             _index: u16,
         ) -> Result<Option<ChallengeKind>, ChallengeError> {
-            if self.read_fails {
+            if self.kind_read_fails {
                 return Err(ChallengeError::Chain {
                     reason: "state read failed".to_string(),
                 });
@@ -1011,7 +1015,7 @@ mod tests {
             &self,
             _bucket_id: BucketId,
         ) -> Result<Option<u64>, ChallengeError> {
-            if self.read_fails {
+            if self.snapshot_read_fails {
                 return Err(ChallengeError::Chain {
                     reason: "state read failed".to_string(),
                 });
@@ -1716,28 +1720,52 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_snapshot_read_is_retryable_and_submits_nothing() {
+    async fn failed_kind_read_is_retryable_and_submits_nothing() {
         let c = challenge(1);
 
         let (result, chain) = respond_on_chain(
             Lookup::Missing,
             MockChainClient {
-                read_fails: true,
+                kind_read_fails: true,
+                snapshot_start_seq: Some(8),
                 ..Default::default()
             },
             &c,
         )
         .await;
 
+        assert_state_read_failed(&result);
+        assert!(chain.submitted.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_snapshot_read_is_retryable_and_submits_nothing() {
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            MockChainClient {
+                kind: Some(ChallengeKind::Checkpoint),
+                snapshot_read_fails: true,
+                ..Default::default()
+            },
+            &c,
+        )
+        .await;
+
+        assert_state_read_failed(&result);
+        assert!(chain.submitted.lock().expect("lock").is_empty());
+    }
+
+    fn assert_state_read_failed(result: &ChallengeResponseResult) {
         assert!(
             matches!(
                 result,
-                ChallengeResponseResult::ProofGenerationFailed { challenge_id, ref error }
-                    if challenge_id == (100, 1) && error.contains("state read failed")
+                ChallengeResponseResult::ProofGenerationFailed { challenge_id, error }
+                    if *challenge_id == (100, 1) && error.contains("state read failed")
             ),
             "unexpected result: {result:?}"
         );
-        assert!(chain.submitted.lock().expect("lock").is_empty());
     }
 
     #[tokio::test]

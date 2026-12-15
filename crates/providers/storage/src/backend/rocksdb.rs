@@ -17,7 +17,7 @@ use crate::error::Error;
 use codec::{DecodeAll, Encode};
 use rocksdb::{
     Direction, ErrorKind, IteratorMode, Options, Transaction, TransactionDB, TransactionDBOptions,
-    TransactionOptions, WriteOptions,
+    TransactionOptions, WriteOptions, DB,
 };
 use sp_core::H256;
 use std::collections::HashMap;
@@ -212,6 +212,7 @@ impl DiskStorage {
     /// the same runtime and genesis config passes. Use a new storage path for
     /// it.
     pub fn open(path: impl AsRef<Path>, genesis_hash: Option<H256>) -> Result<Self, Error> {
+        Self::reject_other_format_before_creating_families(path.as_ref())?;
         let mut txn_db_opts = TransactionDBOptions::default();
         txn_db_opts.set_txn_lock_timeout(BUCKET_LOCK_TIMEOUT_MS);
         txn_db_opts.set_default_lock_timeout(BUCKET_LOCK_TIMEOUT_MS);
@@ -327,6 +328,38 @@ impl DiskStorage {
             }
         }
         Ok(())
+    }
+
+    /// Fails with [`Error::IncompatibleFormat`] when the database at `path`
+    /// records another format version, before the read-write open adds this
+    /// build's column families. A database that gained families this build
+    /// created cannot be opened again by the build that wrote it, which would
+    /// block a rollback.
+    ///
+    /// Anything else (no database, no metadata family, no or an unreadable
+    /// version) is left to [`Self::check_format_version`].
+    fn reject_other_format_before_creating_families(path: &Path) -> Result<(), Error> {
+        let Ok(existing) = DB::list_cf(&Self::db_options(), path) else {
+            return Ok(());
+        };
+        if !existing.iter().any(|name| name == CF_METADATA) {
+            return Ok(());
+        }
+        let db = DB::open_cf_for_read_only(&Self::db_options(), path, existing, false)?;
+        let cf = db
+            .cf_handle(CF_METADATA)
+            .ok_or(Error::ColumnFamilyMissing(CF_METADATA))?;
+        let stored = db
+            .get_cf(&cf, KEY_FORMAT_VERSION)?
+            .and_then(|raw| <[u8; 4]>::try_from(raw.as_slice()).ok())
+            .map(u32::from_le_bytes);
+        match stored {
+            Some(stored) if stored != FORMAT_VERSION => Err(Error::IncompatibleFormat(format!(
+                "database format version {stored} is incompatible with this build \
+                 (expects {FORMAT_VERSION}); a migration is required"
+            ))),
+            _ => Ok(()),
+        }
     }
 
     /// Verify the on-disk format version, seeding it on a genuinely fresh
@@ -817,8 +850,8 @@ impl DiskStorage {
     ///
     /// The removed leaves stay in the leaf store and a pruned range record
     /// queues them for erasure — the provider must stay able to prove
-    /// commitments covering them until the canonical checkpoint has passed
-    /// the range, at which point the GC calls
+    /// commitments covering them until liability for the range has ended
+    /// (see [`StorageBackend::delete_before`]), at which point the GC calls
     /// [`erase_pruned_range`](Self::erase_pruned_range). Quota (`used_bytes`)
     /// is not credited here: it tracks disk actually consumed.
     pub fn delete_before(
@@ -2308,6 +2341,30 @@ mod tests {
             DiskStorage::open(dir.path(), None),
             Err(Error::IncompatibleFormat(_))
         ));
+    }
+
+    /// Rolling back to the build that wrote the database must still work: a
+    /// rejected open adds no column family.
+    #[test]
+    fn a_rejected_open_leaves_the_column_families_unchanged() {
+        let dir = TempDir::new().unwrap();
+        let older_families = [CF_METADATA, CF_BUCKETS];
+        let db = DB::open_cf(&DiskStorage::db_options(), dir.path(), older_families).unwrap();
+        let cf = db.cf_handle(CF_METADATA).unwrap();
+        db.put_cf(&cf, KEY_FORMAT_VERSION, (FORMAT_VERSION - 1).to_le_bytes())
+            .unwrap();
+        drop(db);
+        let families_before = DB::list_cf(&DiskStorage::db_options(), dir.path()).unwrap();
+
+        assert!(matches!(
+            DiskStorage::open(dir.path(), None),
+            Err(Error::IncompatibleFormat(_))
+        ));
+
+        assert_eq!(
+            DB::list_cf(&DiskStorage::db_options(), dir.path()).unwrap(),
+            families_before
+        );
     }
 
     #[test]

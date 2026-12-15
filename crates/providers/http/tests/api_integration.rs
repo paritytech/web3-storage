@@ -1507,7 +1507,7 @@ impl provider_http::FrozenBucketCheck for StubFrozenCheck {
 }
 
 #[tokio::test]
-async fn test_delete_on_frozen_bucket_is_forbidden() {
+async fn test_delete_on_frozen_bucket_is_a_conflict() {
     let server = TestServer::start(|deps| {
         ProviderState::with_seed(deps, server::PROVIDER_SEED)
             .expect("valid SURI")
@@ -1525,7 +1525,7 @@ async fn test_delete_on_frozen_bucket_is_forbidden() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "bucket_frozen");
 }

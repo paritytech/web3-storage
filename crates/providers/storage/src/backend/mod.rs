@@ -410,7 +410,8 @@ pub trait StorageBackend: Send + Sync {
     ///
     /// The pruned leaves are moved into a retention stash, not erased: the
     /// provider stays able to prove challenges against commitments covering
-    /// them until the canonical checkpoint has passed the range.
+    /// them until liability for the range has ended: the canonical checkpoint
+    /// has passed it (primary), or the last confirmed sync has (replica).
     fn delete_before(&self, bucket_id: BucketId, new_start_seq: u64) -> Result<Commitment, Error>;
 
     /// Set the quota of `bucket_id`, creating the bucket if it does not exist.
@@ -444,7 +445,8 @@ pub trait StorageBackend: Send + Sync {
     /// bucket's records once no live leaf and no unerased range remains.
     ///
     /// Callers are responsible for checking that liability has passed
-    /// (canonical checkpoint past the range, no pending challenges).
+    /// (canonical checkpoint past the range for a primary, last confirmed sync
+    /// past it for a replica, and no pending challenges).
     fn erase_pruned_range(
         &self,
         bucket_id: BucketId,
