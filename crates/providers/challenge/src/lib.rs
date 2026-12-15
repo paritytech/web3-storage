@@ -49,8 +49,9 @@ pub enum ProofTarget {
 pub enum ChallengeError {
     /// The requested proof data is absent from local storage, or does not
     /// match the challenged commitment. Unless the data is restored before
-    /// the deadline, or the leaf is below the bucket snapshot's `start_seq`
-    /// (answered with `Deleted`), the provider's entire stake is slashed.
+    /// the deadline, or the challenge is not a replica challenge and the leaf
+    /// is below the bucket snapshot's `start_seq` (answered with `Deleted`),
+    /// the provider's entire stake is slashed.
     /// Retrying will not help.
     #[error("proof data is missing: {target:?}")]
     ProofDataMissing {
