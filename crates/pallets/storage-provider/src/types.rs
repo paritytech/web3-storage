@@ -529,24 +529,13 @@ pub enum ChallengeResponse<T: Config> {
         /// Proves the leaf is part of the committed MMR.
         mmr_proof: MmrProof,
     },
-    /// The bucket admin signed a commitment that starts after the challenged
-    /// sequence number.
+    /// The bucket's current snapshot starts after the challenged sequence
+    /// number, so the leaf was deleted. A deletion is a checkpoint by a
+    /// bucket admin that raises `start_seq`; the response needs no payload
+    /// and no signature, because the chain checks the snapshot itself.
     /// Not valid for a `challenge_replica` challenge
     /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
-    Deleted {
-        /// Root of the newer commitment that no longer contains the
-        /// challenged sequence number.
-        new_mmr_root: H256,
-        /// Start sequence number of that commitment; must be greater than
-        /// the challenged sequence number.
-        new_start_seq: u64,
-        /// Bucket admin who authorized the deletion.
-        admin: T::AccountId,
-        /// The admin's signature over the SCALE-encoded
-        /// `CommitmentPayload::new(bucket_id, Commitment { mmr_root:
-        /// new_mmr_root, start_seq: new_start_seq, leaf_count: 0 })`.
-        admin_signature: sp_runtime::MultiSignature,
-    },
+    Deleted,
     /// The bucket's current snapshot has a different root from the challenged
     /// commitment and covers the challenged sequence number.
     /// Valid only for a `challenge_offchain` challenge
@@ -555,7 +544,8 @@ pub enum ChallengeResponse<T: Config> {
     /// newer than the challenge. The commitment of a `challenge_checkpoint`
     /// challenge was the snapshot. `Proof` against that commitment answers
     /// after any later checkpoint, so the provider keeps the leaves of a
-    /// snapshot it signed while a challenge on it is open. If a later
-    /// checkpoint deletes the leaf, `Deleted` also answers.
+    /// snapshot it signed while a challenge on it is open. A snapshot whose
+    /// `start_seq` is past the leaf is a deletion, and `Deleted` answers
+    /// instead.
     Superseded,
 }

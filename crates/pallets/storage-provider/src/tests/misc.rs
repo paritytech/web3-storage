@@ -497,32 +497,6 @@ fn remove_slashed_waits_for_open_challenge() {
 }
 
 #[test]
-fn plain_account_signature_verifies_against_the_account_key_bytes() {
-    use sp_core::Pair as _;
-
-    // The `Deleted` defense's signer is the bucket admin — a plain,
-    // unregistered account. On AccountId32 runtimes the account's SCALE
-    // encoding IS its public key, so a signature by the account's own
-    // key must verify against exactly those bytes.
-    let pair = sp_core::sr25519::Pair::from_seed(&[42u8; 32]);
-    let message = b"deletion payload";
-    let sig = sp_runtime::MultiSignature::Sr25519(pair.sign(message));
-    let key_bytes = pair.public().0; // == AccountId32::from(pair.public()).encode()
-
-    use crate::impls::signatures::plain_account_verifies;
-    assert!(plain_account_verifies(&sig, message, &key_bytes));
-    assert!(!plain_account_verifies(&sig, b"tampered", &key_bytes));
-    // An account whose encoding is not 32 bytes has no plain-account
-    // identity to verify against (e.g. this mock's u64 AccountId, whose
-    // SCALE encoding is its 8 LE bytes).
-    assert!(!plain_account_verifies(
-        &sig,
-        message,
-        &999u64.to_le_bytes()
-    ));
-}
-
-#[test]
 fn verify_signature_rejects_unregistered_signer() {
     new_test_ext().execute_with(|| {
         let sig = sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from([0u8; 64]));

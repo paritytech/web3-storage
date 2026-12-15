@@ -873,10 +873,11 @@ pub mod pallet {
         /// unknown, or a `ChunkOutOfRange` response names a chunk the leaf has.
         /// The challenge stays open; respond again before the deadline.
         InvalidProof,
-        /// `new_start_seq` does not cover the challenged leaf, the admin
-        /// signature does not verify, or `challenge_replica` created the
-        /// challenge. The challenge stays open; answer a `challenge_replica`
-        /// challenge with `Proof`.
+        /// `Deleted` needs a bucket snapshot whose `start_seq` is past the
+        /// challenged leaf, and `challenge_replica` did not create the
+        /// challenge. No snapshot, or a snapshot that starts at or before the
+        /// leaf, is rejected. The challenge stays open; answer with `Proof`,
+        /// or wait for a bucket admin's deletion checkpoint.
         InvalidDeletionClaim,
         /// `challenge_offchain` did not create the challenge, or no canonical
         /// snapshot replaces the challenged root and covers the challenged
@@ -1927,6 +1928,10 @@ pub mod pallet {
         /// repeated signature counts once. A frozen bucket only accepts
         /// commitments that keep its `frozen_start_seq`.
         ///
+        /// Raising `start_seq` above the current snapshot's (0 without a
+        /// snapshot) deletes the leaves before it, and only a bucket admin can
+        /// do that (`NotBucketAdmin`).
+        ///
         /// A checkpoint never moves the bucket backwards. With the same start
         /// as the current snapshot, its end must be past the current end. A
         /// deletion moves the start forward and keeps the end, so with a later
@@ -1966,6 +1971,16 @@ pub mod pallet {
                         commitment.moves_forward_from(&current.commitment),
                         Error::<T>::SnapshotNotForward
                     );
+                }
+
+                // Raising `start_seq` deletes data, so it needs an admin. A
+                // bucket without a snapshot starts at 0.
+                let current_start = bucket
+                    .snapshot
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.commitment.start_seq);
+                if commitment.start_seq > current_start {
+                    Self::ensure_admin(&who, bucket)?;
                 }
 
                 // Verify signatures and build signer bitfield
@@ -2252,12 +2267,13 @@ pub mod pallet {
         }
 
         /// Challenged provider only. Answer before the deadline with a chunk
-        /// proof, a proof that the leaf has no chunk at the challenged index, a
-        /// proof that the data was legitimately deleted, or a note that the
-        /// challenged state has been superseded. `Superseded` is valid only
-        /// for a `challenge_offchain` challenge. `Deleted` is not valid for a
-        /// `challenge_replica` challenge: a replica is liable for exactly the
-        /// root it confirmed.
+        /// proof, a proof that the leaf has no chunk at the challenged index,
+        /// `Deleted`, or a note that the challenged state has been superseded.
+        /// `Deleted` is valid when the bucket's snapshot starts past the
+        /// challenged leaf, which an admin's deletion checkpoint does. It
+        /// needs no payload. It is not valid for a `challenge_replica`
+        /// challenge: a replica is liable for exactly the root it confirmed.
+        /// `Superseded` is valid only for a `challenge_offchain` challenge.
         ///
         /// A valid response settles the deposit between challenger and
         /// provider. An invalid one is rejected (`InvalidProof`,
@@ -2270,7 +2286,7 @@ pub mod pallet {
             ChallengeResponse::ChunkOutOfRange { .. } => {
                 T::WeightInfo::respond_to_challenge_chunk_out_of_range()
             }
-            ChallengeResponse::Deleted { .. } => T::WeightInfo::respond_to_challenge_deleted(),
+            ChallengeResponse::Deleted => T::WeightInfo::respond_to_challenge_deleted(),
             ChallengeResponse::Superseded => T::WeightInfo::respond_to_challenge_superseded(),
         })]
         pub fn respond_to_challenge(
@@ -2322,41 +2338,26 @@ pub mod pallet {
                         Error::<T>::InvalidProof
                     );
                 }
-                ChallengeResponse::Deleted {
-                    new_mmr_root,
-                    new_start_seq,
-                    admin,
-                    admin_signature,
-                } => {
-                    Self::ensure_admin(&admin, &bucket)?;
-
+                ChallengeResponse::Deleted => {
+                    // A replica is liable for its last sync, not for the
+                    // canonical start.
                     ensure!(
                         challenge.kind != ChallengeKind::Replica,
                         Error::<T>::InvalidDeletionClaim
                     );
-
+                    // Only a checkpoint can delete, and only a bucket admin
+                    // can raise `start_seq` there. Without a snapshot no
+                    // deletion happened.
+                    let snapshot = bucket
+                        .snapshot
+                        .as_ref()
+                        .ok_or(Error::<T>::InvalidDeletionClaim)?;
                     let challenged_seq = challenge
                         .commitment
                         .start_seq
                         .saturating_add(challenge.target.leaf_index);
                     ensure!(
-                        challenged_seq < new_start_seq,
-                        Error::<T>::InvalidDeletionClaim
-                    );
-                    let deletion_payload = CommitmentPayload::new(
-                        challenge.bucket_id,
-                        Commitment {
-                            mmr_root: new_mmr_root,
-                            start_seq: new_start_seq,
-                            leaf_count: 0, // not needed for deletion proof
-                        },
-                    );
-                    ensure!(
-                        Self::verify_account_signature(
-                            &admin_signature,
-                            &deletion_payload.encode(),
-                            &admin
-                        ),
+                        challenged_seq < snapshot.commitment.start_seq,
                         Error::<T>::InvalidDeletionClaim
                     );
                 }
@@ -2374,8 +2375,8 @@ pub mod pallet {
                     // Valid only when a newer canonical snapshot replaced the
                     // challenged root and still covers the challenged seq. A
                     // root equal to the canonical one means the data is live
-                    // and needs a `Proof`; a seq below `start_seq` needs the
-                    // admin-signed `Deleted` path.
+                    // and needs a `Proof`; a seq below `start_seq` needs
+                    // `Deleted`.
                     let snapshot = bucket
                         .snapshot
                         .as_ref()

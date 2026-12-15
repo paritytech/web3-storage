@@ -728,6 +728,7 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	/// Proof: `Balances::Holds` (`max_values`: None, `max_size`: Some(211), added: 2686, mode: `MaxEncodedLen`)
 	/// Storage: `System::Account` (r:2 w:1)
 	/// Proof: `System::Account` (`max_values`: None, `max_size`: Some(128), added: 2603, mode: `MaxEncodedLen`)
+	// TODO: needs re-benchmarking: the cost fell with the unit `Deleted` (#704).
 	fn respond_to_challenge_deleted() -> Weight {
 		// Proof Size summary in bytes:
 		//  Measured:  `2044`
@@ -1505,6 +1506,7 @@ impl WeightInfo for () {
 	/// Proof: `Balances::Holds` (`max_values`: None, `max_size`: Some(211), added: 2686, mode: `MaxEncodedLen`)
 	/// Storage: `System::Account` (r:2 w:1)
 	/// Proof: `System::Account` (`max_values`: None, `max_size`: Some(128), added: 2603, mode: `MaxEncodedLen`)
+	// TODO: needs re-benchmarking: the cost fell with the unit `Deleted` (#704).
 	fn respond_to_challenge_deleted() -> Weight {
 		// Proof Size summary in bytes:
 		//  Measured:  `2044`

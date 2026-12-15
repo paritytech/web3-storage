@@ -1531,12 +1531,7 @@ fn responses_to_one_challenge_share_a_pool_tag() {
         let bucket_id = setup_with_snapshot(2, 1);
         open_challenge(3, bucket_id);
         open_challenge(4, bucket_id);
-        let deleted = ChallengeResponse::<Test>::Deleted {
-            new_mmr_root: H256::repeat_byte(0x77),
-            new_start_seq: 1,
-            admin: 1,
-            admin_signature: sp_runtime::MultiSignature::Sr25519([0u8; 64].into()),
-        };
+        let deleted = ChallengeResponse::<Test>::Deleted;
 
         let tags = |index, response| validate_response(2, index, response).unwrap().provides;
         assert_eq!(
@@ -2329,9 +2324,22 @@ mod challenge_tests {
         });
     }
 
-    /// A `Deleted` claim must cover the challenged leaf and carry a valid
-    /// admin signature; anything else is rejected and the challenge stays
-    /// open.
+    /// Respond to the challenge at `(101, 0)` as provider 2.
+    fn respond_as_provider(response: ChallengeResponse<Test>) -> DispatchResult {
+        StorageProvider::respond_to_challenge(
+            RuntimeOrigin::signed(2),
+            ChallengeId {
+                deadline: 101u64,
+                index: 0u16,
+            },
+            response,
+        )
+    }
+
+    /// `Deleted` needs the snapshot's `start_seq` past the challenged leaf.
+    /// A provider that lost the data cannot claim a deletion that no
+    /// checkpoint made: the response is rejected, the challenge stays open and
+    /// the provider is slashed at expiry.
     #[test]
     fn deleted_claim_is_rejected() {
         new_test_ext().execute_with(|| {
@@ -2347,39 +2355,201 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            let deleted = |new_start_seq: u64| ChallengeResponse::<Test>::Deleted {
-                new_mmr_root: H256::repeat_byte(0x77),
-                new_start_seq,
-                admin: 1,
-                admin_signature: sp_runtime::MultiSignature::Sr25519([0u8; 64].into()),
-            };
 
-            // `new_start_seq` 0 does not cover the challenged seq 0.
+            // The snapshot starts at 0, so no deletion covers seq 0.
             assert_noop!(
-                StorageProvider::respond_to_challenge(
-                    RuntimeOrigin::signed(2),
-                    ChallengeId {
-                        deadline: 101u64,
-                        index: 0u16,
-                    },
-                    deleted(0),
-                ),
+                respond_as_provider(ChallengeResponse::Deleted),
                 Error::<Test>::InvalidDeletionClaim
             );
-            // Covers the leaf, but the signature does not verify.
+            assert_challenge_still_open();
+
+            System::set_block_number(102);
+            assert_ok!(StorageProvider::resolve_expired_challenge(
+                RuntimeOrigin::signed(3),
+                ChallengeId {
+                    deadline: 101u64,
+                    index: 0u16,
+                },
+            ));
+            assert_eq!(Providers::<Test>::get(2).unwrap().stake, 0);
+        });
+    }
+
+    /// A bucket without a snapshot has no deletion either.
+    #[test]
+    fn deleted_claim_is_rejected_without_a_snapshot() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
+            setup_primary_with_snapshot(mmr_root, 0, 1);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
+            Buckets::<Test>::mutate(0u64, |bucket| bucket.as_mut().unwrap().snapshot = None);
+
             assert_noop!(
                 StorageProvider::respond_to_challenge(
                     RuntimeOrigin::signed(2),
-                    ChallengeId {
-                        deadline: 101u64,
-                        index: 0u16,
-                    },
-                    deleted(1),
+                    id,
+                    ChallengeResponse::Deleted,
                 ),
                 Error::<Test>::InvalidDeletionClaim
             );
             assert_challenge_still_open();
         });
+    }
+
+    /// An off-chain challenge on a leaf at or past the snapshot's `start_seq`
+    /// cannot be answered with `Deleted`, even when the snapshot starts later
+    /// than 0.
+    #[test]
+    fn deleted_claim_is_rejected_for_an_offchain_leaf_past_the_snapshot_start() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
+            setup_primary_with_snapshot(mmr_root, 0, 1);
+            // The challenged seq is 5.
+            let offchain = Commitment {
+                mmr_root: H256::repeat_byte(0xEE),
+                start_seq: 0,
+                leaf_count: 10,
+            };
+            let id = open_offchain_challenge(offchain, 5);
+            // A deletion of seq 0..5 stops at the challenged leaf.
+            set_snapshot(Commitment {
+                mmr_root,
+                start_seq: 5,
+                leaf_count: 1,
+            });
+
+            assert_noop!(
+                StorageProvider::respond_to_challenge(
+                    RuntimeOrigin::signed(2),
+                    id,
+                    ChallengeResponse::Deleted,
+                ),
+                Error::<Test>::InvalidDeletionClaim
+            );
+            assert_challenge_still_open();
+        });
+    }
+
+    /// After the admin's deletion checkpoint, `Deleted` answers a challenge on
+    /// a deleted leaf and the provider keeps its stake.
+    #[test]
+    fn deleted_is_accepted_after_the_admins_deletion_checkpoint() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
+            setup_primary_with_snapshot(mmr_root, 0, 1);
+            assert_ok!(StorageProvider::challenge_checkpoint(
+                RuntimeOrigin::signed(3),
+                0,
+                2,
+                ChunkLocation {
+                    leaf_index: 0,
+                    chunk_index: 0,
+                },
+            ));
+            let deletion = Commitment {
+                mmr_root: H256::zero(),
+                start_seq: 1,
+                leaf_count: 0,
+            };
+            assert_ok!(StorageProvider::checkpoint(
+                RuntimeOrigin::signed(1),
+                0,
+                deletion,
+                sign_commitment(0, deletion, &[2]),
+            ));
+
+            assert_ok!(respond_as_provider(ChallengeResponse::Deleted));
+            assert!(Challenges::<Test>::get(101, 0).is_none());
+            assert_eq!(Providers::<Test>::get(2).unwrap().stake, 200);
+        });
+    }
+
+    /// Only a bucket admin can raise `start_seq`: a writer cannot, also on the
+    /// first checkpoint, and a provider that is no member gets
+    /// `NotBucketWriter` first.
+    #[test]
+    fn only_an_admin_can_raise_start_seq() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            register_provider(2, 200);
+            assert_eq!(setup_agreement(2, 1, 50, 200), 0);
+            assert_ok!(StorageProvider::set_member(
+                RuntimeOrigin::signed(1),
+                0,
+                5,
+                Role::Writer
+            ));
+
+            // No snapshot yet counts as `start_seq` 0.
+            let jump = Commitment {
+                mmr_root: H256::repeat_byte(0xAB),
+                start_seq: 1000,
+                leaf_count: 0,
+            };
+            assert_noop!(
+                StorageProvider::checkpoint(
+                    RuntimeOrigin::signed(5),
+                    0,
+                    jump,
+                    sign_commitment(0, jump, &[2])
+                ),
+                Error::<Test>::NotBucketAdmin
+            );
+
+            // A writer can append with the same start.
+            let first = Commitment {
+                mmr_root: H256::repeat_byte(0xAA),
+                start_seq: 0,
+                leaf_count: 15,
+            };
+            assert_ok!(StorageProvider::checkpoint(
+                RuntimeOrigin::signed(5),
+                0,
+                first,
+                sign_commitment(0, first, &[2])
+            ));
+
+            let deletion = Commitment {
+                mmr_root: H256::repeat_byte(0xBB),
+                start_seq: 10,
+                leaf_count: 5,
+            };
+            assert_noop!(
+                StorageProvider::checkpoint(
+                    RuntimeOrigin::signed(5),
+                    0,
+                    deletion,
+                    sign_commitment(0, deletion, &[2])
+                ),
+                Error::<Test>::NotBucketAdmin
+            );
+            assert_noop!(
+                StorageProvider::checkpoint(
+                    RuntimeOrigin::signed(2),
+                    0,
+                    deletion,
+                    sign_commitment(0, deletion, &[2])
+                ),
+                Error::<Test>::NotBucketWriter
+            );
+            assert_ok!(StorageProvider::checkpoint(
+                RuntimeOrigin::signed(1),
+                0,
+                deletion,
+                sign_commitment(0, deletion, &[2])
+            ));
+        });
+    }
+
+    /// `Deleted` encodes as the single byte 0x02: its index stays between
+    /// `ChunkOutOfRange` and `Superseded`.
+    #[test]
+    fn deleted_encodes_as_one_byte() {
+        use codec::Encode;
+        assert_eq!(ChallengeResponse::<Test>::Deleted.encode(), vec![2u8]);
     }
 
     /// A later checkpoint does not answer a checkpoint challenge. The
@@ -2538,7 +2708,7 @@ mod challenge_tests {
     }
 
     /// A leaf below the snapshot's `start_seq` was deleted. The response for
-    /// it is the admin-signed `Deleted`, not `Superseded`, also when the
+    /// it is `Deleted`, not `Superseded`, also when the
     /// snapshot's root differs from the challenged one.
     #[test]
     fn superseded_is_rejected_when_seq_below_canonical_start() {

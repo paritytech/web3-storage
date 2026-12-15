@@ -1100,21 +1100,12 @@ mod benchmarks {
         respond_to_challenge(RawOrigin::Signed(provider), challenge_id, response);
     }
 
-    /// `Deleted` response — admin check + sr25519 signature verification on the deletion payload.
+    /// `Deleted` response — snapshot lookup after an admin's deletion checkpoint.
     #[benchmark]
     fn respond_to_challenge_deleted() {
         let admin = funded_account::<T>("admin", 0);
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
-
-        // Worst case: the admin's account key fails, then its provider key verifies.
-        let _ = Pallet::<T>::register_provider(
-            RawOrigin::Signed(admin.clone()).into(),
-            b"/ip4/127.0.0.1/tcp/3001".to_vec().try_into().unwrap(),
-            [0u8; 32].to_vec().try_into().unwrap(),
-            T::MinProviderStake::get(),
-        );
-        let admin_key = register_sr25519_key::<T>(&admin, KEY_TYPE, u32::MAX);
 
         let challenge_id = insert_challenge::<T>(
             bucket_id,
@@ -1131,27 +1122,20 @@ mod benchmarks {
             },
         );
 
-        let new_mmr_root = H256::repeat_byte(0xEF);
-        let new_start_seq: u64 = 1; // must be > challenge.commitment.start_seq (0) + leaf_index (0)
-        let payload = storage_primitives::CommitmentPayload::new(
+        // The admin deletes seq 0 by moving `start_seq` to 1.
+        checkpoint_signed_by::<T>(
+            &admin,
             bucket_id,
+            &provider,
+            0,
             Commitment {
-                mmr_root: new_mmr_root,
-                start_seq: new_start_seq,
+                mmr_root: H256::repeat_byte(0xEF),
+                start_seq: 1,
                 leaf_count: 0,
             },
         );
-        let encoded = codec::Encode::encode(&payload);
-        let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, &admin_key, &encoded)
-            .expect("signing should work");
-        let admin_signature = sp_runtime::MultiSignature::Sr25519(sig);
 
-        let response: ChallengeResponse<T> = ChallengeResponse::Deleted {
-            new_mmr_root,
-            new_start_seq,
-            admin: admin.clone(),
-            admin_signature,
-        };
+        let response: ChallengeResponse<T> = ChallengeResponse::Deleted;
 
         #[extrinsic_call]
         respond_to_challenge(RawOrigin::Signed(provider), challenge_id, response);

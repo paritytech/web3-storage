@@ -3,24 +3,6 @@
 use crate::*;
 use frame_support::pallet_prelude::*;
 
-/// Verify a signature against a bare account's own key bytes: on
-/// AccountId32 runtimes the SCALE-encoded AccountId IS the public key,
-/// and `MultiSignature::verify` handles every scheme against it.
-/// `false` when the encoding is not 32 bytes - such a runtime has no
-/// plain-account identity to verify against.
-pub(crate) fn plain_account_verifies(
-    signature: &sp_runtime::MultiSignature,
-    message: &[u8],
-    encoded_signer: &[u8],
-) -> bool {
-    use sp_runtime::traits::Verify;
-
-    let Ok(bytes) = <[u8; 32]>::try_from(encoded_signer) else {
-        return false;
-    };
-    signature.verify(message, &sp_runtime::AccountId32::new(bytes))
-}
-
 impl<T: Config> Pallet<T> {
     /// Derive the `AccountId32` that `MultiSignature::verify` compares
     /// against, from the provider's registered raw public key. The signature
@@ -68,20 +50,6 @@ impl<T: Config> Pallet<T> {
             Error::<T>::InvalidSignature
         );
         Ok(())
-    }
-
-    /// Verify a signature by an account that may also be a registered
-    /// provider, such as a bucket admin: accept the account's own key or its
-    /// registered provider key.
-    pub(crate) fn verify_account_signature(
-        signature: &sp_runtime::MultiSignature,
-        message: &[u8],
-        signer: &T::AccountId,
-    ) -> bool {
-        plain_account_verifies(signature, message, &signer.encode())
-            || Providers::<T>::get(signer).is_some_and(|provider| {
-                Self::verifies_with_key(signature, message, &provider.public_key).unwrap_or(false)
-            })
     }
 
     /// Whether `signature` over `message` verifies against `public_key`.
