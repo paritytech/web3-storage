@@ -7,7 +7,6 @@
 //! - Managing bucket members and permissions
 //! - Extending / topping up / terminating agreements
 //! - Freezing buckets
-//! - Deleting old data
 
 use crate::agreement::SignedTerms;
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
