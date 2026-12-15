@@ -2550,6 +2550,7 @@ mod challenge_tests {
     fn deleted_encodes_as_one_byte() {
         use codec::Encode;
         assert_eq!(ChallengeResponse::<Test>::Deleted.encode(), vec![2u8]);
+        assert_eq!(ChallengeResponse::<Test>::Superseded.encode(), vec![3u8]);
     }
 
     /// A later checkpoint does not answer a checkpoint challenge. The

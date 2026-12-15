@@ -873,11 +873,12 @@ pub mod pallet {
         /// unknown, or a `ChunkOutOfRange` response names a chunk the leaf has.
         /// The challenge stays open; respond again before the deadline.
         InvalidProof,
-        /// `Deleted` needs a bucket snapshot whose `start_seq` is past the
-        /// challenged leaf, and `challenge_replica` did not create the
-        /// challenge. No snapshot, or a snapshot that starts at or before the
-        /// leaf, is rejected. The challenge stays open; answer with `Proof`,
-        /// or wait for a bucket admin's deletion checkpoint.
+        /// `Deleted` is never valid for a `challenge_replica` challenge;
+        /// answer it with `Proof`. For any other challenge it is valid only
+        /// when the bucket's snapshot starts past the challenged leaf, which
+        /// a bucket admin's deletion checkpoint does. The challenge stays
+        /// open; answer with `Proof`, or with `Deleted` after such a
+        /// checkpoint.
         InvalidDeletionClaim,
         /// `challenge_offchain` did not create the challenge, or no canonical
         /// snapshot replaces the challenged root and covers the challenged
