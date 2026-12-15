@@ -13,7 +13,8 @@ use crate::agreement::SignedTerms;
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
 use crate::convert;
 use crate::substrate::{
-    created_bucket_id, extrinsics, fetch_bucket, fetch_member_bucket_ids, SubstrateClient,
+    created_bucket_id, extrinsics, fetch_bucket, fetch_bucket_agreements, fetch_member_bucket_ids,
+    SubstrateClient,
 };
 use crate::Signer;
 use sp_core::H256;
@@ -511,17 +512,7 @@ impl AdminClient {
 
         let at = chain.at_current_block().await?;
 
-        let agreements = at
-            .runtime_apis()
-            .call(
-                api::runtime_apis()
-                    .storage_provider_api()
-                    .bucket_agreements(bucket_id),
-            )
-            .await
-            .map_err(|e| {
-                ClientError::Chain(format!("bucket_agreements runtime API failed: {e}"))
-            })?;
+        let agreements = fetch_bucket_agreements(&at, bucket_id).await?;
 
         Ok(agreements
             .into_iter()

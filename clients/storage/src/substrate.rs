@@ -549,6 +549,119 @@ where
     Ok(crate::convert::unbounded(bucket_ids))
 }
 
+/// Parse a libp2p multiaddr to an HTTP(S) base URL.
+///
+/// Handles the two forms the provider node registers on chain:
+/// - `/ip4/<host>/tcp/<port>` (also `ip6`/`dns4`/`dns6`/`dns`)
+///   → `http://<host>:<port>`
+/// - `/dns4/<host>/tcp/443/tls/http/http-path/<path>`
+///   → `https://<host>/<path>`
+///
+/// A `tls` (or `https`/`wss`) segment selects `https`; the default port for
+/// the scheme (`443` https, `80` http) is elided; an `http-path/<segment>`
+/// appends a percent-decoded path; `ip6` hosts are bracketed.
+///
+/// Deliberately narrow: it covers the addresses this system writes, not the
+/// full multiaddr grammar (a bare `tcp/443` stays http, a trailing
+/// `/p2p/...` is ignored), so it is not a drop-in match for the TS side.
+pub(crate) fn parse_multiaddr_to_http(multiaddr_bytes: &[u8]) -> Result<String, ClientError> {
+    /// Minimal percent-decoder for `http-path` segments (`%XX`).
+    fn percent_decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    let multiaddr_str = String::from_utf8(multiaddr_bytes.to_vec())
+        .map_err(|e| ClientError::Chain(format!("Invalid multiaddr encoding: {e}")))?;
+
+    let parts: Vec<&str> = multiaddr_str.split('/').filter(|s| !s.is_empty()).collect();
+
+    // Minimum shape is `<proto>/<host>/tcp/<port>`.
+    if parts.len() < 4 {
+        return Err(ClientError::Chain(format!(
+            "Invalid multiaddr format: {multiaddr_str}"
+        )));
+    }
+
+    let host = match parts[0] {
+        "ip4" | "dns4" | "dns6" | "dns" => parts[1].to_string(),
+        "ip6" => format!("[{}]", parts[1]),
+        other => {
+            return Err(ClientError::Chain(format!(
+                "Unsupported multiaddr protocol: {other}"
+            )));
+        }
+    };
+
+    if parts[2] != "tcp" {
+        return Err(ClientError::Chain(format!(
+            "Unsupported multiaddr transport: {}",
+            parts[2]
+        )));
+    }
+    let port: u16 = parts[3]
+        .parse()
+        .map_err(|_| ClientError::Chain(format!("Invalid multiaddr port: {}", parts[3])))?;
+
+    // Segments after `tcp/<port>` select the scheme and an optional path.
+    let rest = &parts[4..];
+    let tls = rest.iter().any(|p| matches!(*p, "tls" | "https" | "wss"));
+    let scheme = if tls { "https" } else { "http" };
+
+    let path = match rest.iter().position(|p| *p == "http-path") {
+        Some(idx) => {
+            let raw = rest.get(idx + 1).ok_or_else(|| {
+                ClientError::Chain("Missing value for http-path in multiaddr".to_string())
+            })?;
+            format!("/{}", percent_decode(raw).trim_start_matches('/'))
+        }
+        None => String::new(),
+    };
+
+    let default_port = if tls { 443 } else { 80 };
+    let port_suffix = if port == default_port {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    Ok(format!("{scheme}://{host}{port_suffix}{path}"))
+}
+
+/// The bucket's agreements, primary and replica, from the `bucket_agreements`
+/// runtime API at `at`.
+pub async fn fetch_bucket_agreements<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+) -> Result<
+    Vec<storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse>,
+    ClientError,
+>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    at.runtime_apis()
+        .call(
+            storage_subxt::api::runtime_apis()
+                .storage_provider_api()
+                .bucket_agreements(bucket_id),
+        )
+        .await
+        .map_err(|e| ClientError::Chain(format!("bucket_agreements runtime API failed: {e}")))
+}
+
 /// Decode a provider-emitted signature — `0x`-prefixed hex of a SCALE-encoded
 /// [`sp_runtime::MultiSignature`], the wire format every provider-node signing
 /// endpoint uses — back into the typed value.

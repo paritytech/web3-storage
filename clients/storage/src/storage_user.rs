@@ -58,6 +58,54 @@ impl StorageUserClient {
         )
     }
 
+    /// Connect to the chain. With no configured `provider_urls`, later reads
+    /// take the bucket's providers from chain.
+    pub async fn connect_chain(&mut self) -> ClientResult<()> {
+        self.base.connect_chain().await
+    }
+
+    /// Run `request` against the bucket's read providers in order and return
+    /// the first result that is not an error. The function skips a provider
+    /// that fails (no connection, an error status, data that fails
+    /// verification). The next read queries the provider that served this
+    /// read first.
+    ///
+    /// When every provider fails, returns the last error. Unless every
+    /// provider answered 404 (no provider has the data), the function also
+    /// clears the bucket's provider list, so that the next read takes it from
+    /// the configuration or the chain again.
+    async fn read_from_providers<T, F, Fut>(
+        &self,
+        bucket_id: BucketId,
+        request: F,
+    ) -> ClientResult<T>
+    where
+        F: Fn(String) -> Fut,
+        Fut: std::future::Future<Output = ClientResult<T>>,
+    {
+        let urls = self.base.read_provider_urls(bucket_id).await?;
+        let mut last_error = None;
+        let mut only_not_found = true;
+        for url in urls.iter() {
+            match request(url.clone()).await {
+                Ok(value) => {
+                    self.base.move_read_provider_to_front(bucket_id, url);
+                    return Ok(value);
+                }
+                Err(e) => {
+                    tracing::warn!("Read of bucket {bucket_id} from {url} failed: {e}");
+                    only_not_found &= matches!(e, ClientError::HttpStatus { status: 404, .. });
+                    last_error = Some(e);
+                }
+            }
+        }
+        if !only_not_found {
+            self.base.clear_read_providers(bucket_id);
+        }
+        Err(last_error
+            .unwrap_or_else(|| ClientError::Config("No provider URLs configured".to_string())))
+    }
+
     /// Attach the signed `Authorization` header (`method` = upper-case HTTP verb).
     fn sign(
         &self,
@@ -167,6 +215,11 @@ impl StorageUserClient {
     }
 
     /// Upload data to multiple providers for redundancy.
+    ///
+    /// Uploads to the first provider only. The other URLs are logged, not
+    /// written to.
+    // TODO: upload to every provider, or remove this method (it has no
+    // callers).
     pub async fn upload_replicated(
         &self,
         bucket_id: BucketId,
@@ -238,15 +291,20 @@ impl StorageUserClient {
         let chunk_size = u64::from(DEFAULT_CHUNK_SIZE);
         let start_chunk = offset / chunk_size;
         let end_chunk = offset.saturating_add(length).div_ceil(chunk_size);
+        let chunk_count = size.div_ceil(chunk_size);
         let mut data = self
-            .read_chunks(
-                bucket_id,
-                data_root,
-                start_chunk,
-                end_chunk,
-                Some(chunk_size),
-                Some(size.div_ceil(chunk_size)),
-            )
+            .read_from_providers(bucket_id, |url| async move {
+                self.read_chunks_from(
+                    &url,
+                    bucket_id,
+                    data_root,
+                    start_chunk,
+                    end_chunk,
+                    Some(chunk_size),
+                    Some(chunk_count),
+                )
+                .await
+            })
             .await?
             .data;
 
@@ -277,9 +335,14 @@ impl StorageUserClient {
         data_root: &H256,
     ) -> ClientResult<Vec<u8>> {
         let read = self
-            .read_chunks(bucket_id, data_root, 0, u64::MAX, None, None)
+            .read_from_providers(bucket_id, |url| async move {
+                let read = self
+                    .read_chunks_from(&url, bucket_id, data_root, 0, u64::MAX, None, None)
+                    .await?;
+                check_root(&read, data_root)?;
+                Ok(read)
+            })
             .await?;
-        check_root(&read, data_root)?;
         self.decrypt(read.data)
     }
 
@@ -296,31 +359,41 @@ impl StorageUserClient {
     ) -> ClientResult<Vec<u8>> {
         let chunk_size = u64::from(DEFAULT_CHUNK_SIZE);
         let limit = max.saturating_add(1);
+        let end_chunk = limit.div_ceil(chunk_size);
         let mut read = self
-            .read_chunks(
-                bucket_id,
-                data_root,
-                0,
-                limit.div_ceil(chunk_size),
-                Some(chunk_size),
-                None,
-            )
+            .read_from_providers(bucket_id, |url| async move {
+                let read = self
+                    .read_chunks_from(
+                        &url,
+                        bucket_id,
+                        data_root,
+                        0,
+                        end_chunk,
+                        Some(chunk_size),
+                        None,
+                    )
+                    .await?;
+                if read.hashes.len() as u64 == read.chunk_count {
+                    check_root(&read, data_root)?;
+                }
+                Ok(read)
+            })
             .await?;
-        if read.hashes.len() as u64 == read.chunk_count {
-            check_root(&read, data_root)?;
-        }
         read.data.truncate(limit.try_into().unwrap_or(usize::MAX));
         self.decrypt(read.data)
     }
 
-    /// Read chunks `start_chunk..end_chunk` of `data_root` in as many `/read`
-    /// requests as needed, each continuing after the last returned chunk.
-    /// `chunk_size` is the size of every chunk but the last; without it, the
-    /// read must start at chunk 0 and takes the size from the first chunk.
-    /// Fails on an incomplete or inconsistent response, another chunk size,
-    /// or a chunk count other than `chunk_count`.
-    async fn read_chunks(
+    /// Read chunks `start_chunk..end_chunk` of `data_root` from
+    /// `provider_url` in as many `/read` requests as needed, each continuing
+    /// after the last returned chunk. `chunk_size` is the size of every chunk
+    /// but the last; without it, the read must start at chunk 0 and takes the
+    /// size from the first chunk. Fails on an incomplete or inconsistent
+    /// response, another chunk size, or a chunk count other than
+    /// `chunk_count`.
+    #[allow(clippy::too_many_arguments)]
+    async fn read_chunks_from(
         &self,
+        provider_url: &str,
         bucket_id: BucketId,
         data_root: &H256,
         start_chunk: u64,
@@ -336,12 +409,15 @@ impl StorageUserClient {
         let mut end = end_chunk;
         loop {
             let size = chunk_size.unwrap_or(u64::from(DEFAULT_CHUNK_SIZE));
+            let offset = next.saturating_mul(size);
+            let length = end.saturating_sub(next).saturating_mul(size);
             let page = self
                 .read_page(
+                    provider_url,
                     bucket_id,
                     data_root,
-                    next.saturating_mul(size),
-                    end.saturating_sub(next).saturating_mul(size),
+                    offset,
+                    length,
                     &mut read,
                 )
                 .await?;
@@ -376,18 +452,18 @@ impl StorageUserClient {
         }
     }
 
-    /// Send one `/read` for `length` bytes from `offset`, verify each chunk's
-    /// hash and proof, and append the chunk bytes and hashes to `read`.
+    /// Send one `/read` for `length` bytes from `offset` to `provider_url`,
+    /// verify each chunk's hash and proof, and append the chunk bytes and
+    /// hashes to `read`.
     async fn read_page(
         &self,
+        provider_url: &str,
         bucket_id: BucketId,
         data_root: &H256,
         offset: u64,
         length: u64,
         read: &mut ChunkRead,
     ) -> ClientResult<ReadPage> {
-        let provider_url = self.base.get_provider_url()?;
-
         let response = self
             .base
             .http
@@ -446,7 +522,9 @@ impl StorageUserClient {
         })
     }
 
-    /// Read a single node by its hash.
+    /// Read a single node by its hash, from the first of the bucket's read
+    /// providers that answers. Does not check that the node hashes to `hash`;
+    /// [`Self::read_node_verified`] does.
     ///
     /// Returns a chunk with its bytes, or an internal node with its two child
     /// hashes.
@@ -464,7 +542,19 @@ impl StorageUserClient {
     /// # }
     /// ```
     pub async fn read_node(&self, bucket_id: BucketId, hash: &H256) -> ClientResult<Node> {
-        let provider_url = self.base.get_provider_url()?;
+        self.read_from_providers(bucket_id, |url| async move {
+            self.read_node_from(&url, bucket_id, hash).await
+        })
+        .await
+    }
+
+    /// Read a node by its hash from `provider_url`.
+    async fn read_node_from(
+        &self,
+        provider_url: &str,
+        bucket_id: BucketId,
+        hash: &H256,
+    ) -> ClientResult<Node> {
         let hash_hex = format!("{:#x}", hash);
 
         let response = self
@@ -507,14 +597,17 @@ impl StorageUserClient {
         Node::from_wire(data, children)
     }
 
-    /// Read a node and verify that it hashes to `hash`.
+    /// Read a node and verify that it hashes to `hash`. The read continues on
+    /// the next provider when a provider returns a node with another hash.
     pub async fn read_node_verified(&self, bucket_id: BucketId, hash: &H256) -> ClientResult<Node> {
-        let node = self.read_node(bucket_id, hash).await?;
-        if &node.hash() != hash {
-            return Err(ClientError::VerificationFailed);
-        }
-
-        Ok(node)
+        self.read_from_providers(bucket_id, |url| async move {
+            let node = self.read_node_from(&url, bucket_id, hash).await?;
+            if &node.hash() != hash {
+                return Err(ClientError::VerificationFailed);
+            }
+            Ok(node)
+        })
+        .await
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -883,8 +976,12 @@ impl ProviderReadAccess for StorageUserClient {
         chunk_index: u64,
         chunk_count: u64,
     ) -> Result<Vec<u8>, crate::ClientError> {
+        // A spot check measures one provider, so it does not fall back to the
+        // bucket's other providers.
+        let provider_url = self.base.get_provider_url()?;
         let read = self
-            .read_chunks(
+            .read_chunks_from(
+                provider_url,
                 bucket_id,
                 data_root,
                 chunk_index,
@@ -1006,7 +1103,7 @@ struct ReadResponse {
     chunks: Vec<ChunkWithProof>,
 }
 
-/// Chunks read with [`StorageUserClient::read_chunks`].
+/// Chunks read with [`StorageUserClient::read_chunks_from`].
 #[derive(Default)]
 struct ChunkRead {
     /// The chunk bytes, in order.
@@ -1188,6 +1285,75 @@ mod tests {
         );
     }
 
+    fn client_for_providers(provider_urls: Vec<String>) -> StorageUserClient {
+        StorageUserClient::new(
+            ClientConfig {
+                provider_urls,
+                ..Default::default()
+            },
+            Signer::from_seed("//Alice").unwrap(),
+        )
+        .unwrap()
+    }
+
+    async fn read_providers(client: &StorageUserClient) -> Vec<String> {
+        client.base.read_provider_urls(1).await.unwrap()
+    }
+
+    /// Responses that pass the per-chunk checks and fail the checks on the
+    /// whole read: no chunks, a wrong first chunk index, a smaller chunk
+    /// count.
+    #[tokio::test]
+    async fn download_full_reads_from_the_next_provider_after_an_inconsistent_response() {
+        let faulty: [fn(u64) -> String; 3] = [
+            |start| read_body(start, 3, &[]),
+            |_| read_body(1, 3, &[1]),
+            |start| read_body(start, 0, &[]),
+        ];
+        for body in faulty {
+            let faulty = serve_read(body).await;
+            let other = serve_read(|start| read_body(start, 3, &[start as usize])).await;
+            let complete = serve_read(|start| read_body(start, 3, &[0, 1, 2])).await;
+            let client =
+                client_for_providers(vec![faulty.clone(), other.clone(), complete.clone()]);
+
+            let data = client.download_full(1, &tree_root()).await.unwrap();
+
+            assert_eq!(data, b"aaaaabbbbbcc");
+            // The provider that served the read is first; the others keep
+            // their order.
+            assert_eq!(read_providers(&client).await, [other, faulty, complete]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_that_every_provider_fails_restores_the_configured_order() {
+        let first = serve_read(|start| read_body(start, 3, &[])).await;
+        let second = serve_read(|start| read_body(start, 3, &[start as usize])).await;
+        let client = client_for_providers(vec![first.clone(), second.clone()]);
+        client.download_full(1, &tree_root()).await.unwrap();
+        assert_eq!(
+            read_providers(&client).await,
+            [second.clone(), first.clone()]
+        );
+
+        // No provider has this root.
+        let result = client.download_full(1, &H256::repeat_byte(9)).await;
+
+        assert_verification_failed(result);
+        assert_eq!(read_providers(&client).await, [first, second]);
+    }
+
+    #[tokio::test]
+    async fn a_read_without_provider_urls_needs_a_chain_connection() {
+        let client = client_for_providers(vec![]);
+        let result = client.download_full(1, &tree_root()).await;
+        assert!(
+            matches!(result, Err(ClientError::Config(_))),
+            "got {result:?}"
+        );
+    }
+
     /// One chunk per response: the client continues after each one and
     /// rebuilds the root.
     #[tokio::test]
@@ -1249,7 +1415,15 @@ mod tests {
         let client =
             StorageUserClient::for_provider(&url, Signer::from_seed("//Alice").unwrap()).unwrap();
         let read = client
-            .read_chunks(1, &tree_root(), start, end, Some(chunk_size), chunk_count)
+            .read_chunks_from(
+                &url,
+                1,
+                &tree_root(),
+                start,
+                end,
+                Some(chunk_size),
+                chunk_count,
+            )
             .await?;
         Ok(read.data)
     }
@@ -1362,7 +1536,7 @@ mod tests {
             StorageUserClient::for_provider(&url, Signer::from_seed("//Alice").unwrap()).unwrap();
         let leaves: Vec<H256> = MIXED.iter().map(|c| hash_leaf(c)).collect();
         let read = client
-            .read_chunks(1, &merkle_root(&leaves), 0, 3, Some(5), Some(3))
+            .read_chunks_from(&url, 1, &merkle_root(&leaves), 0, 3, Some(5), Some(3))
             .await
             .map(|read| read.data);
         assert_verification_failed(read);

@@ -7,7 +7,8 @@
 //! here — see the end-to-end demo in `justfile` for those.
 
 use client_test_support::{
-    make_client, start_test_provider, start_test_provider_without_agreement,
+    make_client, make_client_with_providers, start_test_provider,
+    start_test_provider_without_agreement,
 };
 use sp_core::H256;
 use std::num::NonZeroU64;
@@ -279,6 +280,81 @@ async fn test_upload_commit_download_roundtrip() {
         .unwrap();
 
     assert_eq!(retrieved, original);
+}
+
+/// Upload and commit `data` to a new provider. Returns the provider URL and
+/// the data root.
+async fn provider_with_data(data: &[u8]) -> (String, H256) {
+    let url = start_test_provider().await;
+    let client = make_client(url.clone());
+    let data_root = client
+        .upload(1, data, ChunkingStrategy::default())
+        .await
+        .unwrap();
+    client.commit(1, vec![data_root]).await.unwrap();
+    (url, data_root)
+}
+
+/// A URL that accepts no connection.
+const UNREACHABLE_PROVIDER: &str = "http://127.0.0.1:1";
+
+#[tokio::test]
+async fn test_download_queries_the_next_provider_when_one_is_unreachable() {
+    let original = b"served by the second provider";
+    let (url, data_root) = provider_with_data(original).await;
+    let reader = make_client_with_providers(vec![UNREACHABLE_PROVIDER.to_string(), url]);
+
+    let retrieved = reader.download_full(1, &data_root).await.unwrap();
+
+    assert_eq!(retrieved, original);
+}
+
+#[tokio::test]
+async fn test_download_queries_the_next_provider_after_an_error_status() {
+    // More than one `/read` page, so the read continues on the second provider.
+    let original = vec![7u8; (PAGE_CHUNKS + 1) * DEFAULT_CHUNK_SIZE as usize];
+    let (url, data_root) = provider_with_data(&original).await;
+    let without_agreement = start_test_provider_without_agreement().await;
+    let without_data = start_test_provider().await;
+    let reader = make_client_with_providers(vec![without_agreement, without_data, url]);
+
+    let retrieved = reader.download_full(1, &data_root).await.unwrap();
+
+    assert_eq!(retrieved, original);
+}
+
+#[tokio::test]
+async fn test_read_node_queries_the_next_provider() {
+    let data = b"node on the second provider";
+    let (url, data_root) = provider_with_data(data).await;
+    let without_data = start_test_provider().await;
+    let reader = make_client_with_providers(vec![without_data, url]);
+
+    let node = reader.read_node_verified(1, &data_root).await.unwrap();
+
+    assert_eq!(node, Node::Chunk(data.to_vec()));
+    assert_eq!(reader.read_node(1, &data_root).await.unwrap(), node);
+}
+
+#[tokio::test]
+async fn test_download_returns_the_last_error_when_every_provider_fails() {
+    let (_, data_root) = provider_with_data(b"on no queried provider").await;
+    let without_agreement = start_test_provider_without_agreement().await;
+    let reader =
+        make_client_with_providers(vec![UNREACHABLE_PROVIDER.to_string(), without_agreement]);
+
+    let result = reader.download_full(1, &data_root).await;
+
+    assert!(
+        matches!(
+            result,
+            Err(ClientError::HttpStatus {
+                request: "GET /read",
+                status: 403
+            })
+        ),
+        "got {result:?}"
+    );
 }
 
 #[tokio::test]

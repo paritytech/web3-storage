@@ -7,7 +7,7 @@ import {
   commitDataRoots,
   getCommitment,
   getMmrProof,
-  readBlob,
+  readBlobFromProviders,
   uploadBlob,
   type ChainSigner,
   type ProviderHttpOpts,
@@ -24,6 +24,11 @@ export interface BucketBlobStore extends BlobStore {
  * {@link BlobStore} over the provider's HTTP API. `signer` signs writes and
  * the root lookup of a private bucket (`GET /commitment`, `GET /mmr_proof`).
  *
+ * Writes and the root lookup use `providerUrl`. Before every blob read the
+ * store calls `readUrls`, queries the returned providers in order until one
+ * serves the blob, and moves that provider to the front of the returned
+ * array. The default returns `providerUrl` only.
+ *
  * A read of unknown length requests up to `length + 1` bytes, so that the tree
  * can reject a longer blob. The tree checks the MMR proof of the last leaf
  * against the provider's commitment.
@@ -33,6 +38,7 @@ export function providerBlobStore(
   bucketId: bigint,
   signer: ChainSigner | null,
   http: ProviderHttpOpts = {},
+  readUrls: () => Promise<string[]> = async () => [providerUrl],
 ): BucketBlobStore {
   const reads = { ...http, signer: signer ?? undefined };
   const requireSigner = () => {
@@ -41,8 +47,13 @@ export function providerBlobStore(
   };
   return {
     bucketId,
-    getBlob: (cid, length, exact) =>
-      readBlob(providerUrl, bucketId, cid, exact ? { ...http, size: length } : { ...http, maxSize: Number(length) + 1 }),
+    getBlob: async (cid, length, exact) =>
+      readBlobFromProviders(
+        await readUrls(),
+        bucketId,
+        cid,
+        exact ? { ...http, size: length } : { ...http, maxSize: Number(length) + 1 },
+      ),
     async putBlob(bytes) {
       const result = await uploadBlob(providerUrl, bucketId, bytes, requireSigner(), http);
       return hexToBytes(result.dataRoot);
