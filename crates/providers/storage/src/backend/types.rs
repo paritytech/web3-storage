@@ -10,7 +10,7 @@ use sp_core::H256;
 use storage_primitives::{hash_children, DEFAULT_CHUNK_SIZE};
 
 /// Version of the on-disk encoding of the records in this module.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 1;
 
 /// One pruned leaf range. Erasure deletes the range's nodes but keeps its
 /// leaves: a commitment signed before the prune also covers later leaves the
