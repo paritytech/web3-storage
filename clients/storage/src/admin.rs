@@ -426,7 +426,7 @@ impl AdminClient {
     ) -> ClientResult<()> {
         Err(ClientError::Chain(
             "delete_before is not implemented: a deletion is a checkpoint by a bucket admin \
-             that raises start_seq. Submit it with submit_checkpoint."
+             that raises start_seq. Submit a checkpoint extrinsic as a bucket admin."
                 .to_string(),
         ))
     }

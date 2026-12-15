@@ -245,7 +245,7 @@ async fn test_list_my_buckets_contains_setup_bucket() {
 
 // ─── delete_before returns informative error ──────────────────────────────────
 
-/// `delete_before` is intentionally off-chain; the client should return a
+/// `delete_before` is not implemented; the client should return a
 /// descriptive error rather than panicking or hanging.
 #[tokio::test]
 async fn test_delete_before_returns_error() {
@@ -267,12 +267,12 @@ async fn test_delete_before_returns_error() {
 
     assert!(
         result.is_err(),
-        "delete_before should return Err (off-chain operation)"
+        "delete_before should return Err (not implemented)"
     );
 
     let err_msg = result.unwrap_err().to_string();
     assert!(
-        err_msg.contains("off-chain") || err_msg.contains("deletion"),
-        "error message should explain off-chain nature, got: {err_msg}"
+        err_msg.contains("deletion"),
+        "error message should explain how to delete, got: {err_msg}"
     );
 }
