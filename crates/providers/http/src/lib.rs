@@ -10,11 +10,14 @@
 pub mod api;
 mod auth;
 pub mod error;
+pub mod metrics;
 pub mod negotiate;
+pub mod server;
 pub mod types;
 
 pub use api::create_router;
 pub use error::Error;
+pub use metrics::HttpMetrics;
 pub use negotiate::{AgreementTermsOf, NegotiateRequest, SignedTerms};
 pub use provider_types::ChainState;
 pub use types::*;
@@ -28,6 +31,7 @@ use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair};
 use std::sync::Arc;
 use storage_primitives::BucketId;
+use tokio::sync::Semaphore;
 
 /// Chain read for the `/delete` frozen check. `Err` means the chain could not
 /// be read; the handler rejects the request instead of assuming "not frozen".
@@ -38,12 +42,18 @@ pub trait FrozenBucketCheck: Send + Sync {
     async fn is_frozen(&self, bucket_id: BucketId) -> Result<bool, ChainClientError>;
 }
 
+/// Storage calls allowed on the blocking pool at once: half of tokio's default
+/// blocking-thread limit, so requests cannot take every blocking thread.
+const MAX_BLOCKING_STORAGE_CALLS: usize = 256;
+
 /// Everything a servable [`ProviderState`] requires.
 pub struct ProviderDeps {
     /// Local storage backend.
     pub storage: Arc<dyn StorageBackend>,
     /// Verifies signed requests and enforces bucket roles.
     pub auth: Arc<provider_auth::Authenticator>,
+    /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
+    pub version: &'static str,
 }
 
 /// Limits on one `/read` response, which the provider builds in memory.
@@ -95,18 +105,21 @@ impl Default for ReadLimits {
 /// Provider node state shared across handlers.
 pub struct ProviderState {
     storage: Arc<dyn StorageBackend>,
+    /// Permits for [`Self::blocking_storage`].
+    blocking_permits: Arc<Semaphore>,
     provider_id: String,
     signer: Option<Arc<ProviderSigner>>,
     /// Verifies signed requests and enforces bucket roles.
     auth: Arc<provider_auth::Authenticator>,
-    /// Browser origins allowed via CORS. `None` (the default) keeps the
-    /// permissive policy; `Some(list)` restricts to exactly those origins.
-    cors_allowed_origins: Option<Vec<String>>,
     /// Limits on one `/read` response.
     read_limits: ReadLimits,
     chain_state: Arc<ChainState>,
     /// Read-only chain client for the `/delete` frozen check.
     frozen_check: Option<Arc<dyn FrozenBucketCheck>>,
+    /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
+    version: &'static str,
+    /// Prometheus metrics; `None` disables recording.
+    metrics: Option<HttpMetrics>,
 }
 
 impl ProviderState {
@@ -117,18 +130,24 @@ impl ProviderState {
         provider_id: String,
         keypair: Option<ProviderKeypair>,
     ) -> Self {
-        let ProviderDeps { storage, auth } = deps;
+        let ProviderDeps {
+            storage,
+            auth,
+            version,
+        } = deps;
         let chain_state = Arc::new(ChainState::default());
         Self {
             storage,
+            blocking_permits: Arc::new(Semaphore::new(MAX_BLOCKING_STORAGE_CALLS)),
             provider_id,
             signer: keypair
                 .map(|keypair| Arc::new(ProviderSigner::new(keypair, Arc::clone(&chain_state)))),
             auth,
-            cors_allowed_origins: None,
             read_limits: ReadLimits::default(),
             chain_state,
             frozen_check: None,
+            version,
+            metrics: None,
         }
     }
 
@@ -193,13 +212,6 @@ impl ProviderState {
         &self.chain_state
     }
 
-    /// Restrict the browser origins allowed via CORS. `None` (the default) keeps
-    /// the permissive policy; `Some(list)` restricts to exactly those origins.
-    pub fn with_cors_origins(mut self, origins: Option<Vec<String>>) -> Self {
-        self.cors_allowed_origins = origins;
-        self
-    }
-
     /// Attach the chain read used by the `/delete` frozen check.
     /// Without it the check is skipped.
     pub fn with_frozen_check(mut self, frozen_check: Option<Arc<dyn FrozenBucketCheck>>) -> Self {
@@ -213,6 +225,12 @@ impl ProviderState {
             max_bytes: limits.max_bytes.max(1),
             max_chunks: limits.max_chunks.max(1),
         };
+        self
+    }
+
+    /// Record HTTP metrics. Without them (the default) nothing is recorded.
+    pub fn with_metrics(mut self, metrics: Option<HttpMetrics>) -> Self {
+        self.metrics = metrics;
         self
     }
 
@@ -231,18 +249,25 @@ impl ProviderState {
 
     /// Run `work` against the storage backend on the blocking thread pool.
     /// Storage calls do RocksDB I/O, walk content trees and wait for other
-    /// writers; none of that may stall an async worker thread.
+    /// writers; none of that may stall an async worker thread. Fails with
+    /// [`Error::StorageBusy`] while [`MAX_BLOCKING_STORAGE_CALLS`] calls run.
     pub async fn blocking_storage<T: Send + 'static>(
         &self,
         work: impl FnOnce(&dyn StorageBackend) -> T + Send + 'static,
     ) -> Result<T, Error> {
+        let permit = Arc::clone(&self.blocking_permits)
+            .try_acquire_owned()
+            .map_err(|_| Error::StorageBusy)?;
         let storage = Arc::clone(&self.storage);
-        tokio::task::spawn_blocking(move || work(&*storage))
-            .await
-            .map_err(|join_error| {
-                tracing::error!(error = %join_error, "storage task failed");
-                Error::StorageTaskFailed(join_error.to_string())
-            })
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work(&*storage)
+        })
+        .await
+        .map_err(|join_error| {
+            tracing::error!(error = %join_error, "storage task failed");
+            Error::StorageTaskFailed(join_error.to_string())
+        })
     }
 }
 
@@ -262,6 +287,7 @@ mod tests {
             auth: Arc::new(Authenticator::new(
                 provider_auth::StaticMembershipResolver::private(vec![]),
             )),
+            version: "test",
         };
         (deps, dir)
     }
@@ -286,7 +312,6 @@ mod tests {
                 min_agreement_bytes: 0,
             },
             stats: Default::default(),
-            deregister_at: None,
         }
     }
 
@@ -317,6 +342,67 @@ mod tests {
             result,
             Err(crate::error::Error::StorageTaskFailed(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn blocking_storage_fails_fast_when_every_permit_is_taken() {
+        let (deps, _dir) = test_deps();
+        let state = ProviderState::with_provider_id(deps, "provider".to_string());
+        let _taken = state
+            .blocking_permits
+            .acquire_many(MAX_BLOCKING_STORAGE_CALLS as u32)
+            .await
+            .unwrap();
+
+        let result = state.blocking_storage(|_| ()).await;
+
+        assert!(matches!(result, Err(crate::error::Error::StorageBusy)));
+    }
+
+    /// A client that disconnects drops the caller, but the storage call keeps
+    /// its blocking thread until it returns. The permit must stay with the
+    /// call, or disconnecting clients could start more calls than the limit.
+    #[tokio::test]
+    async fn a_storage_call_keeps_its_permit_after_the_caller_is_dropped() {
+        let (deps, _dir) = test_deps();
+        let state = Arc::new(ProviderState::with_provider_id(
+            deps,
+            "provider".to_string(),
+        ));
+        let (start_sender, start_receiver) = tokio::sync::oneshot::channel();
+        let (finish_sender, finish_receiver) = std::sync::mpsc::channel::<()>();
+        let caller = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move {
+                state
+                    .blocking_storage(move |_| {
+                        start_sender.send(()).unwrap();
+                        finish_receiver.recv().unwrap();
+                    })
+                    .await
+            }
+        });
+        start_receiver.await.unwrap();
+
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert_eq!(
+            state.blocking_permits.available_permits(),
+            MAX_BLOCKING_STORAGE_CALLS - 1
+        );
+
+        finish_sender.send(()).unwrap();
+        let every_permit = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            state
+                .blocking_permits
+                .acquire_many(MAX_BLOCKING_STORAGE_CALLS as u32),
+        )
+        .await;
+        assert!(
+            every_permit.is_ok(),
+            "the finished call did not return its permit"
+        );
     }
 
     /// The getters return what the constructor stored.

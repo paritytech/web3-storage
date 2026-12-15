@@ -171,8 +171,14 @@ jobs:
           shared-key: release-provider-linux
           save-if: ${{ startsWith(github.ref, 'refs/tags/') }}
 
+      - name: Allow git to read the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Build storage-provider-node (production)
         run: cargo build --profile production -p storage-provider-node --locked
+
+      - name: Check the binary reports the commit of the checkout
+        run: scripts/check-provider-commit.sh target/production/storage-provider-node
 
       - name: Strip binary
         run: strip target/production/storage-provider-node
@@ -240,6 +246,9 @@ jobs:
 
       - name: Build storage-provider-node (production, aarch64-apple-darwin)
         run: cargo build --profile production -p storage-provider-node --locked --target aarch64-apple-darwin
+
+      - name: Check the binary reports the commit of the checkout
+        run: scripts/check-provider-commit.sh target/aarch64-apple-darwin/production/storage-provider-node
 
       - name: Strip binary
         run: strip -x target/aarch64-apple-darwin/production/storage-provider-node

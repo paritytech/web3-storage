@@ -3,7 +3,7 @@
 use crate::*;
 use alloc::vec::Vec;
 use frame_support::pallet_prelude::*;
-use sp_runtime::traits::SaturatedConversion;
+use sp_runtime::traits::{SaturatedConversion, Saturating};
 use storage_primitives::BucketId;
 
 fn challenge_to_response<T: Config>(
@@ -106,7 +106,6 @@ impl<T: Config> Pallet<T> {
                 max_capacity,
                 min_agreement_bytes: info.settings.min_agreement_bytes,
                 available_capacity,
-                deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
                 stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
             }
         })
@@ -147,7 +146,6 @@ impl<T: Config> Pallet<T> {
                         max_capacity,
                         min_agreement_bytes: info.settings.min_agreement_bytes,
                         available_capacity,
-                        deregister_at: info.deregister_at.map(|b| b.saturated_into::<u32>()),
                         stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
                     },
                 )
@@ -232,6 +230,97 @@ impl<T: Config> Pallet<T> {
                 agreement_to_response::<T>(bucket_id, provider, agreement)
             })
             .collect()
+    }
+
+    /// Check that `provider` can claim `agreement` on `bucket_id` now: the
+    /// owner's settlement window has passed and no challenge against the
+    /// provider is pending for the bucket.
+    pub(crate) fn ensure_claimable(
+        bucket_id: BucketId,
+        provider: &T::AccountId,
+        agreement: &StorageAgreement<T>,
+    ) -> DispatchResult {
+        Self::ensure_claimable_at(
+            bucket_id,
+            provider,
+            agreement,
+            Self::current_anchor_block(),
+            T::SettlementTimeout::get(),
+        )
+    }
+
+    /// Check [`Self::ensure_claimable`] against `anchor_block` and
+    /// `settlement_timeout`. A caller that checks many agreements reads both
+    /// values once and passes them in.
+    fn ensure_claimable_at(
+        bucket_id: BucketId,
+        provider: &T::AccountId,
+        agreement: &StorageAgreement<T>,
+        anchor_block: BlockNumberFor<T>,
+        settlement_timeout: BlockNumberFor<T>,
+    ) -> DispatchResult {
+        // The provider must not claim and leave while it can still be slashed.
+        ensure!(
+            PendingChallengesByBucket::<T>::get(bucket_id, provider) == 0,
+            Error::<T>::AgreementHasPendingChallenge
+        );
+        let settlement_deadline = agreement.expires_at.saturating_add(settlement_timeout);
+        ensure!(
+            anchor_block > settlement_deadline,
+            Error::<T>::AgreementNotExpired
+        );
+        Ok(())
+    }
+
+    /// Query one page of the buckets whose agreement `provider` can claim
+    /// now with `claim_expired_agreement`.
+    ///
+    /// Reads at most `limit` agreements of the provider, starting after the
+    /// bucket `start_after`, and returns the claimable ones. The second value
+    /// is the `start_after` of the next page, `None` after the last page. A
+    /// page can be empty before the last page. `limit` is clamped to
+    /// `1..=MAX_CLAIMABLE_AGREEMENTS_PAGE`.
+    ///
+    /// The page order is the storage key order, not the bucket id order.
+    pub fn query_claimable_agreements(
+        provider: &T::AccountId,
+        start_after: Option<BucketId>,
+        limit: u32,
+    ) -> (Vec<BucketId>, Option<BucketId>) {
+        let limit = limit.clamp(1, crate::runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE) as usize;
+        // TODO(#507): this iterates the agreements of every provider and
+        // filters by `provider`. Iterate the provider's buckets from the
+        // `ProviderBuckets` index instead.
+        let agreements = match start_after {
+            Some(bucket_id) => StorageAgreements::<T>::iter_from(
+                StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
+            ),
+            None => StorageAgreements::<T>::iter(),
+        };
+        let page: Vec<_> = agreements
+            .filter(|(_, p, _)| p == provider)
+            .take(limit)
+            .collect();
+        let next = (page.len() == limit)
+            .then(|| page.last().map(|(bucket_id, _, _)| *bucket_id))
+            .flatten();
+        let anchor_block = Self::current_anchor_block();
+        let settlement_timeout = T::SettlementTimeout::get();
+        let claimable = page
+            .into_iter()
+            .filter(|(bucket_id, _, agreement)| {
+                Self::ensure_claimable_at(
+                    *bucket_id,
+                    provider,
+                    agreement,
+                    anchor_block,
+                    settlement_timeout,
+                )
+                .is_ok()
+            })
+            .map(|(bucket_id, _, _)| bucket_id)
+            .collect();
+        (claimable, next)
     }
 
     /// Query challenges expiring at a specific deadline. `block` is an anchor

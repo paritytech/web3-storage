@@ -3553,7 +3553,7 @@ GET /info
 Response:
 {
   "status": "healthy",
-  "version": "0.1.0",
+  "version": "0.5.2-378804c25e3",  // crate version and build commit
   "leaf_versions": [1]   // MmrLeaf.leaf_version values /commit accepts
 }
 
@@ -3785,22 +3785,17 @@ Health Check
 GET /health
 
 Response (200 OK):
-{ "status": "healthy", "version": "0.1.0" }
+{ "status": "healthy", "version": "0.5.2-378804c25e3" }
 
-Stats
-─────
-GET /stats
+`version` is the crate version and the 11-character commit the binary was
+built from, as `--version` prints it. The commit is `unknown` when the build
+could not read it from git.
 
-Response:
-{
-  "provider_id": "5G...",            // SS58 address
-  "total_buckets": 3,
-  "total_nodes": 1234,
-  "total_bytes": 42949672960
-}
-
-Note: Public observability endpoint (operators, the Prometheus/Grafana setup
-in `docs/`). Aggregate totals only — a per-bucket breakdown would let anyone
+Storage totals
+──────────────
+No HTTP endpoint. The node exports its buckets, nodes and stored bytes as
+Prometheus metrics on its metrics port, localhost-only by default. Aggregate
+totals only — a per-bucket breakdown would let anyone who reads the metrics
 enumerate the node's buckets, sidestepping the per-bucket read gates.
 ```
 

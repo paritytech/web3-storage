@@ -1823,7 +1823,6 @@ checksum = "3a822ea5bc7590f9d40f1ba12c0dc3c2760f3482c6984db1573ad11031420831"
 name = "client-test-support"
 version = "0.1.0"
 dependencies = [
- "axum",
  "provider-auth",
  "provider-http",
  "provider-storage",
@@ -7121,6 +7120,9 @@ dependencies = [
  "axum",
  "base64",
  "clap",
+ "futures",
+ "http-body-util",
+ "hyper-util",
  "parity-scale-codec",
  "provider-auth",
  "provider-negotiation",
@@ -7133,10 +7135,12 @@ dependencies = [
  "sp-crypto-hashing",
  "sp-runtime",
  "storage-primitives",
+ "substrate-prometheus-endpoint",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-rate-limit",
+ "tower",
  "tower-http",
  "tracing",
 ]
@@ -10082,7 +10086,7 @@ dependencies = [
 
 [[package]]
 name = "storage-provider-node"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "array-bytes 6.2.3",
  "async-trait",
@@ -10106,6 +10110,7 @@ dependencies = [
  "sp-runtime",
  "storage-primitives",
  "storage-subxt",
+ "substrate-prometheus-endpoint",
  "subxt 0.50.2",
  "subxt-rpcs 0.50.2",
  "subxt-signer 0.50.2",

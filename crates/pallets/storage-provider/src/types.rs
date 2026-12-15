@@ -63,15 +63,12 @@ pub struct ProviderInfo<T: Config> {
     pub settings: ProviderSettings<T>,
     /// Agreement and challenge counters.
     pub stats: ProviderStats<T>,
-    /// Earliest block at which `complete_deregister` can succeed. It also
-    /// requires no agreements and no pending challenges. `None` means no
-    /// deregistration is announced. Until `complete_deregister` succeeds, the
-    /// provider stays registered, a failed challenge still slashes it, and its
-    /// stake stays held.
-    pub deregister_at: Option<BlockNumberFor<T>>,
+    /// Open challenges against this provider. While it is above 0,
+    /// `deregister_provider` fails with `ProviderHasPendingChallenges`.
+    pub pending_challenges: u32,
     /// Storage deposit for this record: held on the provider at
     /// registration, separate from the stake, released by
-    /// `complete_deregister`.
+    /// `deregister_provider`.
     pub deposit: TicketOf<T>,
 }
 
@@ -97,10 +94,11 @@ pub struct ProviderInfo<T: Config> {
 )]
 pub struct ProviderSettings<T: Config> {
     /// Minimum duration, in anchor blocks, that the provider accepts for a new
-    /// agreement or an `extend_agreement` call.
+    /// agreement and for the `additional_duration` of `extend_agreement`.
     pub min_duration: BlockNumberFor<T>,
     /// Maximum duration, in anchor blocks, that the provider accepts for a new
-    /// agreement or an `extend_agreement` call.
+    /// agreement. For `extend_agreement`, the maximum number of blocks from
+    /// the current block to the new expiry.
     pub max_duration: BlockNumberFor<T>,
     /// Price per byte per block for storage.
     pub price_per_byte: BalanceOf<T>,
@@ -459,6 +457,9 @@ pub struct Challenge<T: Config> {
     /// The commitment being challenged; its `leaf_count` binds the proof
     /// to the exact `leaf_index` in `respond_to_challenge`.
     pub commitment: Commitment,
+    /// The call that created the challenge. It decides which responses are
+    /// valid: `Superseded` only for `Offchain`, `Deleted` not for `Replica`.
+    pub kind: ChallengeKind,
     /// Leaf index and chunk index that the challenge targets.
     pub target: ChunkLocation,
     /// Challenger's deposit, held under `HoldReason::ChallengeDeposit`.
@@ -472,6 +473,28 @@ pub struct Challenge<T: Config> {
     /// `respond_to_challenge` computes the response time for the fee
     /// split from it.
     pub created_at: BlockNumberFor<T>,
+}
+
+/// The call that created a `Challenge`.
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Encode,
+    Decode,
+    DecodeWithMemTracking,
+    TypeInfo,
+    MaxEncodedLen,
+    Debug,
+)]
+pub enum ChallengeKind {
+    /// `challenge_checkpoint`: the bucket's snapshot at creation.
+    Checkpoint,
+    /// `challenge_offchain`: a commitment that the provider signed off chain.
+    Offchain,
+    /// `challenge_replica`: the replica's last confirmed sync.
+    Replica,
 }
 
 /// Challenge response from provider.
@@ -506,25 +529,23 @@ pub enum ChallengeResponse<T: Config> {
         /// Proves the leaf is part of the committed MMR.
         mmr_proof: MmrProof,
     },
-    /// The bucket admin signed a commitment that starts after the challenged
-    /// sequence number.
-    /// Primary providers only; a replica gets `InvalidDeletionClaim`.
-    Deleted {
-        /// Root of the newer commitment that no longer contains the
-        /// challenged sequence number.
-        new_mmr_root: H256,
-        /// Start sequence number of that commitment; must be greater than
-        /// the challenged sequence number.
-        new_start_seq: u64,
-        /// Bucket admin who authorized the deletion.
-        admin: T::AccountId,
-        /// The admin's signature over the SCALE-encoded
-        /// `CommitmentPayload::new(bucket_id, Commitment { mmr_root:
-        /// new_mmr_root, start_seq: new_start_seq, leaf_count: 0 })`.
-        admin_signature: sp_runtime::MultiSignature,
-    },
+    /// The bucket's current snapshot starts after the challenged sequence
+    /// number, so the leaf was deleted. A deletion is a checkpoint by a
+    /// bucket admin that raises `start_seq`; the response needs no payload
+    /// and no signature, because the chain checks the snapshot itself.
+    /// Not valid for a `challenge_replica` challenge
+    /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
+    Deleted,
     /// The bucket's current snapshot has a different root from the challenged
-    /// commitment and still covers the challenged sequence number.
-    /// Primary providers only; a replica gets `InvalidSupersededClaim`.
+    /// commitment and covers the challenged sequence number.
+    /// Valid only for a `challenge_offchain` challenge
+    /// (`InvalidSupersededClaim` otherwise). `challenge_offchain` rejects a
+    /// leaf that the snapshot covers, so a snapshot that covers the leaf is
+    /// newer than the challenge. The commitment of a `challenge_checkpoint`
+    /// challenge was the snapshot. `Proof` against that commitment answers
+    /// after any later checkpoint, so the provider keeps the leaves of a
+    /// snapshot it signed while a challenge on it is open. A snapshot whose
+    /// `start_seq` is past the leaf is a deletion, and `Deleted` answers
+    /// instead.
     Superseded,
 }

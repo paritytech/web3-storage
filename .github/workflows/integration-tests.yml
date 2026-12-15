@@ -95,8 +95,14 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Allow git to read the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Build provider
         run: just build-provider
+
+      - name: Check the binary reports the commit of the checkout
+        run: scripts/check-provider-commit.sh target/release/storage-provider-node
 
       # Upload only what the test jobs consume: provider binary + the final
       # compressed wasm per runtime. NOT the full wbuild tree (~900 MiB Cargo
@@ -361,7 +367,10 @@ jobs:
         with:
           seed: "//Charlie"
           port: "3334"
+          prometheus-port: "9621"
           label: second
+          # Short, so e2e workflow 17 does not wait 12 hours for a claim.
+          claim-interval: "10"
 
       # The tracked metadata snapshot in packages/papi is the single descriptor
       # source for the whole workspace (UIs, sdk, examples). Re-fetch metadata
@@ -932,7 +941,7 @@ jobs:
 
   integration-tests-complete:
     name: Integration Tests
-    needs: [changes, build, integration-tests, e2e-integration-tests, sc-integration-tests, ui-integration-tests, utils-integration-tests, coverage-gate]
+    needs: [set-image, changes, build, integration-tests, e2e-integration-tests, sc-integration-tests, ui-integration-tests, utils-integration-tests, coverage-gate]
     if: always()
     runs-on: ubuntu-latest
     steps:

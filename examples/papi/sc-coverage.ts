@@ -9,9 +9,9 @@
  * Each selector gets one happy-path invocation, and the script asserts the
  * pallet's storage or events were updated as expected. Preconditions
  * (bucket existence, accepted agreement, checkpoint) are chained where
- * necessary; provider-side ops (`accept_agreement`, `respond_to_challenge`,
- * `submitClientCheckpoint`) stay on the substrate side via existing
- * `api.js` helpers since the precompile only covers the client surface.
+ * necessary; provider-side ops (`accept_agreement`, `submitClientCheckpoint`)
+ * stay on the substrate side via existing `api.js` helpers since the
+ * precompile only covers the client surface.
  *
  * Prerequisites:
  *   - Chain at ws://127.0.0.1:2222 with pallet_revive wired in.
@@ -28,18 +28,17 @@ import { fileURLToPath } from "node:url";
 import {
   connect,
   ensureProviderRegistered,
-  fetchChallengeProof,
   fetchCheckpointSignature,
   hexToBytes,
   makeSigner,
   READ_OPTS,
-  respondToChallenge,
   sameAddress,
   submitClientCheckpoint,
   toHex,
   uploadChunk,
   waitForBlockProduction,
   waitForChainReady,
+  waitForChallengeDefended,
   waitForNextBlock,
   type ChainSigner,
   type ParachainApi,
@@ -298,9 +297,8 @@ async function main() {
       /ContractReverted/,
     );
 
-    console.log("    [substrate] respondToChallenge");
-    const proof = await fetchChallengeProof(api, providerUrl, challenge.challenge_id, provider);
-    await respondToChallenge(api, provider, challenge.challenge_id, proof);
+    console.log("    [substrate] the provider node answers the challenge");
+    await waitForChallengeDefended(api, challenge.challenge_id);
 
     console.log("\n[10] IWeb3Storage.freezeBucket(bucketC)");
     r = await callPrecompile(api, client, WEB3_STORAGE_ADDR, iWeb3, "freezeBucket", [bucketC]);

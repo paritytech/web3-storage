@@ -341,7 +341,6 @@ mod tests {
                     leaf_version: LEAF_VERSION,
                     data_root: H256::repeat_byte(0xcd),
                     data_size: 111,
-                    total_size: 222,
                 },
                 concat!(
                     // leaf_version: u8 = 1
@@ -350,8 +349,6 @@ mod tests {
                     "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
                     // data_size: u64 = 111 (little-endian)
                     "6f00000000000000",
-                    // total_size: u64 = 222
-                    "de00000000000000",
                 ),
             );
         }

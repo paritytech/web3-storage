@@ -4,7 +4,9 @@
 //! private-bucket challenge gate, and the tier snapshotted at challenge
 //! creation.
 
-use super::challenge::{advance_snapshot_root, setup_with_snapshot};
+use super::challenge::{
+    advance_snapshot_root, challenge_offchain_past_snapshot, setup_with_snapshot,
+};
 use super::*;
 use crate::ChallengeResponse;
 use sp_core::H256;
@@ -12,6 +14,13 @@ use storage_primitives::{ChunkLocation, Commitment, Role, Visibility};
 
 const CHUNK: ChunkLocation = ChunkLocation {
     leaf_index: 0,
+    chunk_index: 0,
+};
+
+/// The first leaf past the end of the snapshot that `setup_with_snapshot`
+/// inserts (seq 0..10).
+const PAST_SNAPSHOT: ChunkLocation = ChunkLocation {
+    leaf_index: 10,
     chunk_index: 0,
 };
 
@@ -143,11 +152,12 @@ fn private_bucket_gates_offchain_challenges() {
         ));
 
         // A genuine provider-signed off-chain commitment: the gate must fire
-        // even when everything else about the challenge is valid.
+        // even when everything else about the challenge is valid. The
+        // challenged leaf is past the snapshot's end (seq 10).
         let commitment = Commitment {
             mmr_root: H256::repeat_byte(0xAB),
             start_seq: 0,
-            leaf_count: 10,
+            leaf_count: 11,
         };
         let sig = sign_commitment_by(2, bucket_id, commitment);
 
@@ -157,7 +167,7 @@ fn private_bucket_gates_offchain_challenges() {
                 bucket_id,
                 2,
                 commitment,
-                CHUNK,
+                PAST_SNAPSHOT,
                 sig.clone()
             ),
             Error::<Test>::NotAuthorizedForPrivateBucket
@@ -169,7 +179,7 @@ fn private_bucket_gates_offchain_challenges() {
             bucket_id,
             2,
             commitment,
-            CHUNK,
+            PAST_SNAPSHOT,
             sig
         ));
     });
@@ -177,7 +187,7 @@ fn private_bucket_gates_offchain_challenges() {
 
 /// Insert a replica agreement (owner 4, provider 5) with a synced record so
 /// `challenge_replica` has an on-chain commitment to challenge.
-fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
+pub(super) fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
     register_provider(provider, 200);
     crate::StorageAgreements::<Test>::insert(
         bucket_id,
@@ -269,12 +279,7 @@ fn tier_is_snapshotted_at_creation() {
         let bucket_id = setup_with_snapshot(2, 1);
 
         let challenger_balance_before = Balances::free_balance(3);
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            CHUNK
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         // Becoming a member after creation does not upgrade the open
         // challenge: settlement still uses the snapshotted public tier.

@@ -268,6 +268,13 @@ pub struct DeleteConfirmResponse {
 /// Provider info response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InfoResponse {
+    /// `healthy` whenever the node answers.
+    pub status: String,
+    /// Release version and commit of the node binary.
+    pub version: String,
+    /// `MmrLeaf::leaf_version` values `/commit` accepts. `/commit` takes no
+    /// version yet and writes `storage_primitives::LEAF_VERSION`.
+    pub leaf_versions: Vec<u8>,
     pub provider_id: String,
     pub provider_registration_info: Option<ProviderInfo>,
     /// Readiness of the signing-bound endpoints (e.g. `/negotiate`). A
@@ -284,27 +291,15 @@ pub struct ProviderReadiness {
     pub signing_configured: bool,
     /// On-chain provider registration info has been loaded.
     pub provider_info_loaded: bool,
-    /// The provider has announced deregistration; `/negotiate` is disabled and
-    /// returns 503 even when every other flag is `true`.
-    pub deregistering: bool,
 }
 
 /// Health check response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealthResponse {
+    /// `healthy` whenever the node answers.
     pub status: String,
+    /// Release version and commit of the node binary.
     pub version: String,
-}
-
-/// Provider statistics: node-wide totals only. `GET /stats` is
-/// unauthenticated, so a per-bucket breakdown would list the bucket ids that
-/// the per-bucket read gates hide.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StatsResponse {
-    pub provider_id: String,
-    pub total_buckets: usize,
-    pub total_nodes: u64,
-    pub total_bytes: u64,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

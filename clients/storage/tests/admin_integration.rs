@@ -242,37 +242,3 @@ async fn test_list_my_buckets_contains_setup_bucket() {
 
     println!("list_my_buckets returned {} bucket(s)", my_buckets.len());
 }
-
-// ─── delete_before returns informative error ──────────────────────────────────
-
-/// `delete_before` is intentionally off-chain; the client should return a
-/// descriptive error rather than panicking or hanging.
-#[tokio::test]
-async fn test_delete_before_returns_error() {
-    let _guard = chain_guard().await;
-
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_delete_before_returns_error");
-            return;
-        }
-    };
-
-    let admin = alice_admin()
-        .await
-        .expect("chain was already reachable in chain_setup");
-
-    let result = admin.delete_before(setup.bucket_id, 100, vec![]).await;
-
-    assert!(
-        result.is_err(),
-        "delete_before should return Err (off-chain operation)"
-    );
-
-    let err_msg = result.unwrap_err().to_string();
-    assert!(
-        err_msg.contains("off-chain") || err_msg.contains("deletion"),
-        "error message should explain off-chain nature, got: {err_msg}"
-    );
-}

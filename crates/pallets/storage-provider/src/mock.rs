@@ -81,6 +81,7 @@ parameter_types! {
         RuntimeHoldReason::StorageProvider(pallet_storage_provider::HoldReason::StorageDeposit);
     /// A static so a test can change it while a challenge is open.
     pub static ChallengeTimeout: u64 = 100;
+    pub static SettlementTimeout: u64 = 50;
 }
 
 impl pallet_storage_provider::Config for Test {
@@ -102,13 +103,12 @@ impl pallet_storage_provider::Config for Test {
     type MaxChunkSize = ConstU32<{ storage_primitives::DEFAULT_CHUNK_SIZE }>;
     type ChallengeTimeout = ChallengeTimeout;
     type ChallengeDeposit = ConstU64<100>; // same value as pre-fix hardcoded constant — keeps existing tests' math intact
-    type SettlementTimeout = ConstU64<50>;
+    type SettlementTimeout = SettlementTimeout;
     type RequestTimeout = ConstU64<50>;
     type MaxBucketsPerMember = ConstU32<100>;
     // Must be > ChallengeTimeout (100) per the pallet's `integrity_test`.
     // 150 gives headroom beyond that; small enough that tests can advance
     // past the period quickly.
-    type DeregisterAnnouncementPeriod = ConstU64<150>;
     // Small cap so the cap-enforcement test can hit it without creating
     // thousands of challenges.
     type MaxChallengesPerDeadline = ConstU16<5>;
@@ -268,7 +268,6 @@ pub fn sign_sync_roots(
 }
 
 /// Helper: `provider`'s signature over `commitment` for `bucket_id`.
-#[allow(dead_code)]
 pub fn sign_commitment_by(
     provider: u64,
     bucket_id: u64,
@@ -486,7 +485,6 @@ pub fn setup_added_primary(
 /// Helper: register providers 2 and 3, open a primary agreement for 2 with
 /// admin 1 and checkpoint the bucket with 2's signature. Provider 3 is free
 /// for `setup_added_primary`.
-#[allow(dead_code)]
 pub fn setup_signed_checkpoint() -> (u64, storage_primitives::Commitment) {
     use frame_support::assert_ok;
     run_to_block(1);

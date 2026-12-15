@@ -14,6 +14,8 @@ axum = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true, optional = true, features = ["derive", "env"] }
 codec = { workspace = true, features = ["std"] }
+http-body-util = { workspace = true }
+hyper-util = { workspace = true }
 provider-auth = { workspace = true }
 provider-negotiation = { workspace = true }
 provider-storage = { workspace = true }
@@ -23,6 +25,7 @@ serde_json = { workspace = true }
 sp-core = { workspace = true, features = ["std"] }
 sp-runtime = { workspace = true, features = ["std"] }
 storage-primitives = { workspace = true, features = ["serde", "std"] }
+substrate-prometheus-endpoint = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-rate-limit = { workspace = true }
@@ -33,8 +36,11 @@ tracing = { workspace = true, features = ["std"] }
 clap = ["dep:clap"]
 
 [dev-dependencies]
+futures = { workspace = true }
 provider-auth = { workspace = true, features = ["test-helpers"] }
 provider-storage = { workspace = true, features = ["test-helpers"] }
 reqwest = { workspace = true }
 sp-crypto-hashing = { workspace = true, features = ["std"] }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true, features = ["util"] }

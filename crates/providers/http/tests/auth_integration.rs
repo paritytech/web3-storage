@@ -82,13 +82,14 @@ impl AuthTestServer {
         let deps = ProviderDeps {
             storage: storage.clone(),
             auth: Arc::new(authenticator),
+            version: "test",
         };
         let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is valid");
         common::publish_matching_registration(&state);
         common::publish_anchor_block(&state);
         let chain_state = state.chain_state().clone();
 
-        let (addr, _) = common::serve(state).await;
+        let addr = common::serve(state).await;
 
         Self {
             addr,
@@ -264,19 +265,7 @@ async fn upload_without_agreement_is_rejected() {
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "no_agreement");
-    assert_eq!(
-        server
-            .client
-            .get(server.url("/stats"))
-            .send()
-            .await
-            .unwrap()
-            .json::<Value>()
-            .await
-            .unwrap()["total_bytes"],
-        0,
-        "nothing was written"
-    );
+    assert_eq!(server.storage.stats().bytes, 0, "nothing was written");
 }
 
 /// A resolver whose answer a test replaces to stand in for a chain change,

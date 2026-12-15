@@ -11,7 +11,7 @@ use super::types::{NodeKind, RefcountEntry, FORMAT_VERSION};
 use super::{
     canonical_size, BucketInfo, BucketState, ChunkTreeNode, CommitOutcome, DeletionReceipt,
     EraseOutcome, GarbageCollectorConfiguration, NodeShape, PrunedRange, PrunedRangeInfo,
-    StorageBackend, StorageStats,
+    StatsTotals, StorageBackend, StorageStats,
 };
 use crate::error::Error;
 use codec::{DecodeAll, Encode};
@@ -86,6 +86,11 @@ const BUCKET_LOCK_TIMEOUT_MS: i64 = 30_000;
 /// forms a batch of its own, the same per-leaf bound `commit` uses.
 const ERASE_BATCH_NODES: usize = 1 << 16;
 
+/// Most files RocksDB keeps open. Its default keeps every table file open, so
+/// a large store could use all of the process's file descriptors. A store
+/// with more table files than this reopens them when it reads them.
+pub const MAX_OPEN_FILES: i32 = 256;
+
 /// Disk-based storage backend using RocksDB.
 ///
 /// The read-modify-write paths (`init_bucket`, `store_node`, `commit`,
@@ -98,6 +103,18 @@ pub struct DiskStorage {
     db: Arc<TransactionDB>,
     max_tree_walk_visits: u64,
     erase_batch_nodes: usize,
+    /// The sum of the bucket rows' counters: summed by `open`, then changed
+    /// by each write after it commits.
+    totals: StatsTotals,
+}
+
+impl StorageStats {
+    /// Add one bucket row and its counters.
+    fn count_row(&mut self, row: &BucketState) {
+        self.buckets = self.buckets.saturating_add(1);
+        self.nodes = self.nodes.saturating_add(row.node_count);
+        self.bytes = self.bytes.saturating_add(row.used_bytes);
+    }
 }
 
 /// What `erase_pruned_range` learns from walking a stashed range before it
@@ -218,11 +235,19 @@ impl DiskStorage {
             Self::bind_chain(&db, path.as_ref(), genesis_hash)?;
         }
 
-        Ok(Self {
+        let storage = Self {
             db: Arc::new(db),
             max_tree_walk_visits: super::MAX_TREE_WALK_VISITS,
             erase_batch_nodes: ERASE_BATCH_NODES,
-        })
+            totals: StatsTotals::default(),
+        };
+        let StorageStats {
+            buckets,
+            nodes,
+            bytes,
+        } = storage.sum_bucket_rows();
+        storage.totals.add(buckets, nodes, bytes);
+        Ok(storage)
     }
 
     /// Read a CF_NODE_REFS entry outside a transaction:
@@ -280,6 +305,7 @@ impl DiskStorage {
         let mut opts = Options::default();
         opts.create_if_missing(true);
         opts.create_missing_column_families(true);
+        opts.set_max_open_files(MAX_OPEN_FILES);
         opts
     }
 
@@ -374,6 +400,7 @@ impl DiskStorage {
         }
         self.put_bucket(&txn, bucket_id, &BucketState::new(max_bytes))?;
         txn.commit()?;
+        self.totals.add(1, 0, 0);
         Ok(())
     }
 
@@ -528,7 +555,7 @@ impl DiskStorage {
     }
 
     /// Iterate over all buckets, applying a mapping function to each.
-    fn iter_buckets<T>(&self, f: impl Fn(BucketId, &BucketState) -> T) -> Vec<T> {
+    fn iter_buckets<T>(&self, mut f: impl FnMut(BucketId, &BucketState) -> T) -> Vec<T> {
         let cf = match self.db.cf_handle(CF_BUCKETS) {
             Some(cf) => cf,
             None => return vec![],
@@ -558,19 +585,17 @@ impl DiskStorage {
         self.iter_buckets(|bucket_id, _| bucket_id)
     }
 
-    /// Totals across all buckets, summed from the per-bucket counters in
-    /// CF_BUCKETS. Cost is one pass over the bucket rows, independent of how
-    /// many nodes are stored.
+    /// Totals across all buckets, read from memory.
     pub fn stats(&self) -> StorageStats {
-        self.iter_buckets(|_, state| (state.node_count, state.used_bytes))
-            .into_iter()
-            .fold(StorageStats::default(), |totals, (nodes, bytes)| {
-                StorageStats {
-                    buckets: totals.buckets + 1,
-                    nodes: totals.nodes.saturating_add(nodes),
-                    bytes: totals.bytes.saturating_add(bytes),
-                }
-            })
+        self.totals.get()
+    }
+
+    /// Totals summed from the per-bucket counters in CF_BUCKETS, in one pass
+    /// over the bucket rows.
+    fn sum_bucket_rows(&self) -> StorageStats {
+        let mut totals = StorageStats::default();
+        self.iter_buckets(|_, state| totals.count_row(state));
+        totals
     }
 
     /// Store a node under the hash the caller claims for it.
@@ -655,6 +680,7 @@ impl DiskStorage {
                 .map_err(|error| bucket_write_error(bucket_id, error))?;
             self.put_bucket(&txn, bucket_id, &bucket)?;
             txn.commit()?;
+            self.totals.add(0, 1, charge);
         }
 
         Ok(())
@@ -725,23 +751,24 @@ impl DiskStorage {
         self.apply_commit(bucket_id, walk)
     }
 
-    /// Check the trees under `data_roots` outside any transaction.
+    /// Check the trees under `data_roots` outside any transaction. All walks
+    /// share one visit budget.
     fn walk_commit_roots(&self, data_roots: Vec<H256>) -> Result<CommitWalk, Error> {
-        // Verify all roots exist
         for root in &data_roots {
             if !self.has_node(root)? {
                 return Err(Error::RootNotFound(*root));
             }
         }
 
-        // Walk each root once: reject a missing node or a non-canonical tree
-        // before the MMR changes, measure the data size, and gather the
-        // refcount increments this commit adds.
+        // Reject a missing node or a non-canonical tree before the MMR
+        // changes, measure the data size, and gather the refcount increments
+        // this commit adds.
+        let mut visited = 0u64;
         let mut increments: HashMap<H256, u64> = HashMap::new();
         let mut data_sizes = Vec::with_capacity(data_roots.len());
         for root in &data_roots {
             let mut leaves = Vec::new();
-            self.walk_tree(*root, &mut |hash, shape| {
+            self.walk_tree(*root, &mut visited, &mut |hash, shape| {
                 *increments.entry(hash).or_default() += 1;
                 if let NodeShape::Chunk { size } = shape {
                     leaves.push((hash, *size as usize));
@@ -777,27 +804,15 @@ impl DiskStorage {
         let mut leaf_indices = Vec::new();
 
         let cf_leaves = self.cf(CF_LEAVES)?;
-        let mut total_size = 0;
-        if bucket.leaf_count > 0 {
-            let last_seq = bucket.end_seq() - 1;
-            let value = txn
-                .get_cf(cf_leaves, seq_key(bucket_id, last_seq))
-                .map_err(|error| bucket_write_error(bucket_id, error))?
-                .ok_or_else(|| leaves_not_held(&bucket, last_seq, 1))?;
-            total_size = MmrLeaf::decode_all(&mut &value[..])?.total_size;
-        }
-
         // Add new leaves
         for (data_root, data_size) in data_roots.iter().zip(data_sizes) {
             let leaf_index = bucket.leaf_count;
             leaf_indices.push(leaf_index);
 
-            total_size = total_size.saturating_add(data_size);
             let leaf = MmrLeaf {
                 leaf_version: storage_primitives::LEAF_VERSION,
                 data_root: *data_root,
                 data_size,
-                total_size,
             };
             mmr::append(&mut bucket.peaks, leaf_index, &leaf)?;
             txn.put_cf(
@@ -923,16 +938,19 @@ impl DiskStorage {
         max_bytes: u64,
     ) -> Result<(), Error> {
         let txn = self.transaction();
-        let bucket = match self.bucket_for_update(&txn, bucket_id)? {
+        let (bucket, created) = match self.bucket_for_update(&txn, bucket_id)? {
             Some(bucket) if bucket.max_bytes == max_bytes => return Ok(()),
             Some(mut bucket) => {
                 bucket.max_bytes = max_bytes;
-                bucket
+                (bucket, false)
             }
-            None => BucketState::new(max_bytes),
+            None => (BucketState::new(max_bytes), true),
         };
         self.put_bucket(&txn, bucket_id, &bucket)?;
         txn.commit()?;
+        if created {
+            self.totals.add(1, 0, 0);
+        }
         Ok(())
     }
 
@@ -1164,6 +1182,10 @@ impl DiskStorage {
                 .map_err(|error| bucket_write_error(bucket_id, error))?;
         }
         txn.commit()?;
+        if !more {
+            // Uploaded but uncommitted nodes leave the totals with the row.
+            self.totals.sub(1, bucket.node_count, bucket.used_bytes);
+        }
         Ok(more)
     }
 
@@ -1343,12 +1365,17 @@ impl DiskStorage {
         let bytes_freed: u64 = credits_by_bucket.values().map(|(_, bytes)| bytes).sum();
 
         // Apply quota credits; the erasing bucket's own row may be credited.
+        // The totals change by the counters of these rows before minus after.
+        let mut before = StorageStats::default();
+        let mut after = StorageStats::default();
         let mut rows: HashMap<BucketId, BucketState> = HashMap::new();
+        before.count_row(&bucket);
         rows.insert(bucket_id, bucket);
         for (credited, (nodes, bytes)) in credits_by_bucket {
             if let std::collections::hash_map::Entry::Vacant(entry) = rows.entry(credited) {
                 match self.bucket_for_update(&txn, credited)? {
                     Some(state) => {
+                        before.count_row(&state);
                         entry.insert(state);
                     }
                     None => {
@@ -1370,10 +1397,17 @@ impl DiskStorage {
         let fully_gone =
             own.condemned && own.leaf_count == 0 && !self.has_pruned_range(&txn, bucket_id)?;
         for (id, state) in rows {
+            after.count_row(&state);
             self.put_bucket(&txn, id, &state)?;
         }
 
         txn.commit()?;
+        // A row that `remove_bucket` deletes next leaves the totals there.
+        self.totals.sub(
+            before.buckets.saturating_sub(after.buckets),
+            before.nodes.saturating_sub(after.nodes),
+            before.bytes.saturating_sub(after.bytes),
+        );
         if fully_gone {
             // The erase is committed; `condemn_bucket` resumes a failed removal.
             if let Err(error) = self.remove_bucket(bucket_id) {
@@ -1718,6 +1752,29 @@ mod tests {
         storage
             .read_decoded(CF_PRUNED_RANGES, &seq_key(bucket_id, first_seq))
             .unwrap()
+    }
+
+    /// RocksDB keeps every table file open unless the store sets a limit, and
+    /// the node sizes its HTTP connection limit against this one.
+    #[test]
+    fn the_store_limits_the_files_rocksdb_keeps_open() {
+        let dir = TempDir::new().unwrap();
+        let _storage = DiskStorage::open(dir.path(), None).unwrap();
+
+        let options_file = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                name.starts_with("OPTIONS-")
+            })
+            .expect("RocksDB wrote no OPTIONS file");
+        let options = std::fs::read_to_string(options_file).unwrap();
+
+        assert!(
+            options.contains(&format!("max_open_files={MAX_OPEN_FILES}\n")),
+            "{options}"
+        );
     }
 
     /// A database with bucket 1 of `quota` bytes.
@@ -2161,6 +2218,123 @@ mod tests {
     }
 
     #[test]
+    fn stats_match_the_bucket_rows_after_every_write() {
+        let dir = TempDir::new().unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
+        let check = |storage: &DiskStorage, step: &str| {
+            assert_eq!(storage.stats(), storage.sum_bucket_rows(), "after {step}");
+        };
+        let chunk = |byte: u8| {
+            let data = vec![byte; 16];
+            (hash_leaf(&data), ChunkTreeNode::Chunk(data))
+        };
+
+        storage.init_bucket(1, u64::MAX).unwrap();
+        storage.init_bucket(1, u64::MAX).unwrap();
+        storage.init_bucket_or_set_quota(2, u64::MAX).unwrap();
+        storage.init_bucket_or_set_quota(2, u64::MAX - 1).unwrap();
+        storage.init_bucket_or_set_quota(2, u64::MAX - 1).unwrap();
+        storage.init_bucket_or_set_quota(3, u64::MAX).unwrap();
+        storage.init_bucket(4, 1).unwrap();
+        check(&storage, "bucket creation");
+
+        // A rejected store changes nothing.
+        let (too_big, node) = chunk(4);
+        assert!(matches!(
+            storage.store_node(4, too_big, node),
+            Err(Error::QuotaExceeded { .. })
+        ));
+        check(&storage, "rejected store_node");
+
+        // Bucket 2 stores a node bucket 1 stored first, and one of its own.
+        let (shared, node) = chunk(1);
+        storage.store_node(1, shared, node.clone()).unwrap();
+        storage.store_node(2, shared, node).unwrap();
+        let (own, node) = chunk(2);
+        storage.store_node(2, own, node).unwrap();
+        // Bucket 3 uploads a node it never commits.
+        let (uncommitted, node) = chunk(3);
+        storage.store_node(3, uncommitted, node).unwrap();
+        check(&storage, "store_node");
+
+        storage.commit(1, vec![shared]).unwrap();
+        storage.commit(2, vec![shared, own]).unwrap();
+        storage.delete_before(1, 1).unwrap();
+        check(&storage, "commit and delete_before");
+
+        // Bucket 1's range: the shared node stays, bucket 2 still has it.
+        storage.erase_pruned_range(1, 0).unwrap();
+        check(&storage, "erase of a shared node");
+        // The range is gone: a second erase changes nothing.
+        storage.erase_pruned_range(1, 0).unwrap();
+        check(&storage, "repeated erase");
+
+        // Bucket 3 has nothing committed: the row goes, with its upload.
+        storage.condemn_bucket(3).unwrap();
+        assert!(storage.get_bucket(3).unwrap().is_none());
+        check(&storage, "condemn without a stash");
+
+        // Bucket 2 goes: erasing its stash erases both nodes and the row.
+        storage.condemn_bucket(2).unwrap();
+        storage.erase_pruned_range(2, 0).unwrap();
+        assert!(storage.get_bucket(2).unwrap().is_none());
+        check(&storage, "condemn and erase");
+        assert_eq!(
+            storage.stats(),
+            StorageStats {
+                buckets: 2,
+                nodes: 0,
+                bytes: 0,
+            }
+        );
+
+        // Reopening rebuilds the same totals from the rows.
+        let stats = storage.stats();
+        drop(storage);
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
+        assert_eq!(storage.stats(), stats);
+    }
+
+    #[test]
+    fn stats_match_the_bucket_rows_when_an_erase_credits_a_removed_bucket() {
+        let dir = TempDir::new().unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
+        storage.init_bucket(1, u64::MAX).unwrap();
+        storage.init_bucket(2, u64::MAX).unwrap();
+
+        // Bucket 1 uploads the node first and is charged for it; only
+        // bucket 2 commits it.
+        let data = vec![5u8; 16];
+        let hash = hash_leaf(&data);
+        storage
+            .store_node(1, hash, ChunkTreeNode::Chunk(data.clone()))
+            .unwrap();
+        storage
+            .store_node(2, hash, ChunkTreeNode::Chunk(data))
+            .unwrap();
+        storage.commit(2, vec![hash]).unwrap();
+
+        // Bucket 1's row goes with the charge.
+        storage.condemn_bucket(1).unwrap();
+        assert!(storage.get_bucket(1).unwrap().is_none());
+        assert_eq!(storage.stats(), storage.sum_bucket_rows());
+
+        // Erasing bucket 2's range deletes the node; its credit is dropped.
+        storage.delete_before(2, 1).unwrap();
+        storage.erase_pruned_range(2, 0).unwrap();
+        assert!(storage.get_node(&hash).unwrap().is_none());
+        assert_eq!(storage.stats(), storage.sum_bucket_rows());
+        assert_eq!(
+            storage.stats(),
+            StorageStats {
+                buckets: 1,
+                nodes: 0,
+                bytes: 0,
+            }
+        );
+    }
+
+    #[test]
     fn store_node_rejects_a_zero_child() {
         let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
         let c0 = store_chunk(&storage, 1);
@@ -2497,7 +2671,7 @@ mod tests {
         assert_eq!(outcome.leaf_indices, vec![0]);
         assert_eq!(
             outcome.mmr_root,
-            "1ea55ee1bc91a98868211d99dbe4ddf1e42b21655f5d76360cd09f0bfc53535a"
+            "0dcbee62aebae35b1006ba2bf2a436c05cc84ed0b93a6e0fcf38d1b0ef4fb0b2"
                 .parse::<H256>()
                 .unwrap()
         );
@@ -4355,6 +4529,40 @@ mod tests {
             hash = parent;
         }
         hash
+    }
+
+    /// All roots of a commit share one visit budget.
+    #[test]
+    fn commit_shares_one_visit_budget_across_roots() {
+        let (storage, _dir) = storage_with_bucket(u64::MAX);
+        // 31 and 15 visits: each fits the budget of 40, both together do not.
+        let large = diamond_tree(&storage, BUCKET, 4);
+        let small = diamond_tree(&storage, BUCKET, 3);
+        let storage = storage.with_max_tree_walk_visits(40);
+
+        assert!(matches!(
+            storage.commit(BUCKET, vec![large, small]),
+            Err(Error::TreeTooLarge { max_nodes: 40 })
+        ));
+        // A repeated root is walked again and uses budget again.
+        assert!(matches!(
+            storage.commit(BUCKET, vec![large, large]),
+            Err(Error::TreeTooLarge { max_nodes: 40 })
+        ));
+        assert_eq!(storage.commit(BUCKET, vec![large]).unwrap().leaf_count, 1);
+
+        // A repeated root within the budget (2 × 15 visits) adds one leaf and
+        // one reference per occurrence.
+        let refs_before = storage.refcount_entry(&small).unwrap().unwrap().0;
+        assert_eq!(
+            storage
+                .commit(BUCKET, vec![small, small])
+                .unwrap()
+                .leaf_count,
+            3
+        );
+        let refs_after = storage.refcount_entry(&small).unwrap().unwrap().0;
+        assert_eq!(refs_after, refs_before + 2);
     }
 
     /// `data_size` is the logical size: reads and challenge chunk indices
