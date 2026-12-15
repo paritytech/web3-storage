@@ -63,6 +63,21 @@ impl ChallengeChainClient for MockChallengeClient {
         }
     }
 
+    async fn fetch_challenge_kind(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<provider_challenge::ChallengeKind>, ChallengeError> {
+        unimplemented!("event_fanout tests never fail a proof")
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        _bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        unimplemented!("event_fanout tests never fail a proof")
+    }
+
     async fn submit_response(
         &self,
         challenge_id: (u32, u16),
@@ -384,14 +399,20 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
 
     // A client checkpoint on a bucket we do NOT hold is irrelevant.
     events_tx
-        .send(BlockEvent::BucketCheckpointed { bucket_id: 999 })
+        .send(BlockEvent::BucketCheckpointed {
+            bucket_id: 999,
+            start_seq: 0,
+        })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(mock.duty_passes.load(Ordering::SeqCst), 0);
 
     // One on bucket 7 drives the full duty pass.
     events_tx
-        .send(BlockEvent::BucketCheckpointed { bucket_id: 7 })
+        .send(BlockEvent::BucketCheckpointed {
+            bucket_id: 7,
+            start_seq: 0,
+        })
         .unwrap();
     let results_ref = Arc::clone(&results);
     assert!(

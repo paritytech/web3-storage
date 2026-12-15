@@ -585,6 +585,20 @@ async fn delete_data(
     require_role(&state, &headers, "POST", request.bucket_id, Role::Admin).await?;
     require_agreement(&state, request.bucket_id, Role::Admin).await?;
 
+    // - Frozen buckets are append-only by design
+    // - If chain truth cannot be read, the prune is rejected as retryable (503)
+    if let Some(frozen_check) = &state.frozen_check {
+        let frozen = frozen_check
+            .is_frozen(request.bucket_id)
+            .await
+            .map_err(|e| Error::ChainStateUnavailable(e.to_string()))?;
+        if frozen {
+            return Err(Error::BucketFrozen {
+                bucket_id: request.bucket_id,
+            });
+        }
+    }
+
     let (bucket_id, new_start_seq) = (request.bucket_id, request.new_start_seq);
     let commitment = state
         .blocking_storage(move |storage| storage.delete_before(bucket_id, new_start_seq))

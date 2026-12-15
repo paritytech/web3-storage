@@ -39,6 +39,10 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
     event.is::<pallet_events::ChallengeCreated>()
         || event.is::<pallet_events::ReplicaAgreementEstablished>()
         || event.is::<pallet_events::BucketCheckpointed>()
+        || event.is::<pallet_events::StorageAgreementEstablished>()
+        || event.is::<pallet_events::AgreementToppedUp>()
+        || event.is::<pallet_events::AgreementExtended>()
+        || event.is::<pallet_events::AgreementEnded>()
         || event.is::<pallet_events::ProviderRegistered>()
         || event.is::<pallet_events::ProviderSettingsUpdated>()
         || event.is::<pallet_events::ProviderMultiaddrUpdated>()
@@ -148,24 +152,39 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
             }),
             Some(provider),
         ),
-        StorageProviderEvent::BucketCheckpointed { bucket_id, .. } => {
-            (Some(BlockEvent::BucketCheckpointed { bucket_id }), None)
+        StorageProviderEvent::BucketCheckpointed {
+            bucket_id,
+            commitment,
+            ..
+        } => (
+            Some(BlockEvent::BucketCheckpointed {
+                bucket_id,
+                start_seq: commitment.start_seq,
+            }),
+            None,
+        ),
+        StorageProviderEvent::BucketDeleted { bucket_id } => {
+            (Some(BlockEvent::BucketDeleted { bucket_id }), None)
         }
         StorageProviderEvent::BucketCreated { bucket_id, .. }
         | StorageProviderEvent::MemberSet { bucket_id, .. }
         | StorageProviderEvent::MemberRemoved { bucket_id, .. }
-        | StorageProviderEvent::BucketDeleted { bucket_id }
-        | StorageProviderEvent::BucketVisibilityChanged { bucket_id, .. }
-        | StorageProviderEvent::AgreementExtended { bucket_id, .. } => (
+        | StorageProviderEvent::BucketVisibilityChanged { bucket_id, .. } => (
             Some(BlockEvent::BucketMembershipChanged { bucket_id }),
             None,
         ),
-        StorageProviderEvent::SlashedProviderRemoved {
+        StorageProviderEvent::AgreementExtended {
             bucket_id,
             provider,
             ..
-        }
-        | StorageProviderEvent::StorageAgreementEstablished {
+        } => (
+            Some(BlockEvent::AgreementChanged {
+                bucket_id,
+                provider: AccountId32::new(provider.0),
+            }),
+            None,
+        ),
+        StorageProviderEvent::StorageAgreementEstablished {
             bucket_id,
             provider,
             ..
@@ -176,6 +195,17 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
             ..
         }
         | StorageProviderEvent::AgreementEnded {
+            bucket_id,
+            provider,
+            ..
+        } => (
+            Some(BlockEvent::AgreementChanged {
+                bucket_id,
+                provider: AccountId32::new(provider.0),
+            }),
+            Some(provider),
+        ),
+        StorageProviderEvent::SlashedProviderRemoved {
             bucket_id,
             provider,
             ..
@@ -237,6 +267,13 @@ mod tests {
 
     fn membership_changed(bucket_id: u64) -> BlockEvent {
         BlockEvent::BucketMembershipChanged { bucket_id }
+    }
+
+    fn agreement_changed(bucket_id: u64, account_byte: u8) -> BlockEvent {
+        BlockEvent::AgreementChanged {
+            bucket_id,
+            provider: AccountId32::new([account_byte; 32]),
+        }
     }
 
     fn provider_changed(account_byte: u8) -> BlockEvent {
@@ -327,19 +364,22 @@ mod tests {
     }
 
     #[test]
-    fn bucket_checkpointed_maps_bucket_id() {
+    fn bucket_checkpointed_maps_bucket_id_and_start_seq() {
         let checkpointed = StorageProviderEvent::BucketCheckpointed {
             bucket_id: 22,
             commitment: Commitment {
                 mmr_root: subxt::utils::H256([1u8; 32]),
-                start_seq: 0,
+                start_seq: 5,
                 leaf_count: 1,
             },
             providers: vec![subxt::utils::AccountId32([4u8; 32])],
         };
         assert_eq!(
             block_events(checkpointed),
-            [BlockEvent::BucketCheckpointed { bucket_id: 22 }]
+            [BlockEvent::BucketCheckpointed {
+                bucket_id: 22,
+                start_seq: 5
+            }]
         );
     }
 
@@ -399,7 +439,10 @@ mod tests {
     #[test]
     fn bucket_deleted_maps_bucket_id() {
         let ev = StorageProviderEvent::BucketDeleted { bucket_id: 8 };
-        assert_eq!(block_events(ev), [membership_changed(8)]);
+        assert_eq!(
+            block_events(ev),
+            [BlockEvent::BucketDeleted { bucket_id: 8 }]
+        );
     }
 
     #[test]
@@ -460,11 +503,16 @@ mod tests {
 
         for (event, bucket_id) in events.into_iter().zip(13u64..) {
             // Every event here but `AgreementExtended` (bucket 17) changes the
-            // provider's `committed_bytes`.
+            // provider's `committed_bytes`. `SlashedProviderRemoved` (bucket
+            // 13) invalidates membership; the others are agreement changes.
+            let changed = match bucket_id {
+                13 => membership_changed(bucket_id),
+                _ => agreement_changed(bucket_id, 3),
+            };
             let expected = if bucket_id == 17 {
-                vec![membership_changed(bucket_id)]
+                vec![changed]
             } else {
-                vec![membership_changed(bucket_id), provider_changed(3)]
+                vec![changed, provider_changed(3)]
             };
             assert_eq!(block_events(event), expected, "bucket {bucket_id}");
         }

@@ -49,8 +49,10 @@ pub enum ProofTarget {
 pub enum ChallengeError {
     /// The requested proof data is absent from local storage, or does not
     /// match the challenged commitment. Unless the data is restored before
-    /// the deadline, the provider's entire stake is slashed. Retrying will
-    /// not help.
+    /// the deadline, or the challenge is not a replica challenge and the leaf
+    /// is below the bucket snapshot's `start_seq` (answered with `Deleted`),
+    /// the provider's entire stake is slashed.
+    /// Retrying will not help.
     #[error("proof data is missing: {target:?}")]
     ProofDataMissing {
         /// What could not be found.
@@ -184,8 +186,9 @@ pub enum ChallengeResponseResult {
         block_hash: H256,
     },
     /// Gathering proof data failed or timed out for a reason other than the
-    /// data being missing (e.g. the storage backend itself errored).
-    /// Retryable: the responder scans again after `retry_interval`.
+    /// data being missing (e.g. the storage backend itself errored), or the
+    /// data is missing and the chain reads that decide whether it was deleted
+    /// failed. Retryable: the responder scans again after `retry_interval`.
     ProofGenerationFailed {
         challenge_id: (u32, u16),
         error: String,
@@ -232,6 +235,18 @@ impl ChallengeResponseResult {
     }
 }
 
+/// The call that created a challenge. It decides which responses are valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChallengeKind {
+    /// `challenge_checkpoint`: the bucket's snapshot at creation.
+    Checkpoint,
+    /// `challenge_offchain`: a commitment that the provider signed off chain.
+    Offchain,
+    /// `challenge_replica`: the replica's last confirmed sync. The chain
+    /// rejects the `Deleted` response for it.
+    Replica,
+}
+
 /// Trait abstracting chain interactions for the challenge responder.
 #[async_trait::async_trait]
 pub trait ChallengeChainClient: Send + Sync {
@@ -247,6 +262,20 @@ pub trait ChallengeChainClient: Send + Sync {
         deadline: u32,
         index: u16,
     ) -> Result<Option<DetectedChallenge>, ChallengeError>;
+
+    /// The kind of the challenge at `(deadline, index)`, `None` if it is gone.
+    async fn fetch_challenge_kind(
+        &self,
+        deadline: u32,
+        index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError>;
+
+    /// `start_seq` of the bucket's current snapshot; `None` if the bucket has
+    /// no snapshot.
+    async fn fetch_snapshot_start_seq(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError>;
 
     /// Submit a challenge response transaction.
     async fn submit_response(
@@ -269,6 +298,10 @@ pub enum ChallengeResponse {
     /// The challenged `chunk_index` is at or beyond the leaf's chunk count, so
     /// only the leaf's MMR proof goes on chain.
     ChunkOutOfRange { mmr_proof: MmrProof },
+    /// The bucket's snapshot starts past the challenged leaf, so a deletion
+    /// removed it. The chain checks the snapshot itself; the response has no
+    /// payload.
+    Deleted,
 }
 
 #[async_trait::async_trait]
@@ -283,6 +316,21 @@ impl<T: ChallengeChainClient> ChallengeChainClient for Arc<T> {
         index: u16,
     ) -> Result<Option<DetectedChallenge>, ChallengeError> {
         self.as_ref().fetch_challenge(deadline, index).await
+    }
+
+    async fn fetch_challenge_kind(
+        &self,
+        deadline: u32,
+        index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError> {
+        self.as_ref().fetch_challenge_kind(deadline, index).await
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        self.as_ref().fetch_snapshot_start_seq(bucket_id).await
     }
 
     async fn submit_response(
@@ -316,8 +364,21 @@ impl ChallengeResponderHandle {
     }
 }
 
+/// Why gathering a proof failed.
+enum ProofFailure {
+    /// A storage read failed: `what` names the step. The leaf may have been
+    /// deleted, which the responder checks against the bucket's snapshot.
+    Unprovable {
+        what: &'static str,
+        error: ChallengeError,
+    },
+    /// A failure that has no deletion explanation, already mapped to the
+    /// result to report.
+    Other(ChallengeResponseResult),
+}
+
 /// A proof-gathering task on the blocking pool.
-type ProofTask = tokio::task::JoinHandle<Result<ChallengeResponse, ChallengeResponseResult>>;
+type ProofTask = tokio::task::JoinHandle<Result<ChallengeResponse, ProofFailure>>;
 
 /// Challenge responder service.
 pub struct ChallengeResponder {
@@ -515,6 +576,61 @@ impl ChallengeResponder {
         }
     }
 
+    /// The response for a challenge whose proof could not be gathered: `Deleted`
+    /// when the challenge is not a replica challenge and the bucket's snapshot
+    /// starts past the challenged leaf, the same check the chain makes.
+    /// Otherwise the result that reports the proof failure.
+    async fn deleted_response(
+        &self,
+        challenge: &DetectedChallenge,
+        what: &str,
+        proof_error: &ChallengeError,
+    ) -> Result<ChallengeResponse, ChallengeResponseResult> {
+        let challenge_id = (challenge.deadline, challenge.index);
+        let read_failed = |read: &str, error: ChallengeError| {
+            generation_failed(
+                challenge_id,
+                format!("{what}: {proof_error}; and {read} failed: {error}"),
+            )
+        };
+
+        // The two reads can land on different blocks. The chain decides on
+        // submission, so a stale answer only changes what a retry does.
+        let kind = with_timeout(
+            "fetch_challenge_kind",
+            self.config.read_timeout,
+            self.chain_client
+                .fetch_challenge_kind(challenge.deadline, challenge.index),
+        )
+        .await
+        .map_err(|error| read_failed("reading the challenge kind", error))?;
+        // A replica is liable for its last sync, deleted or not. A challenge
+        // that is gone needs no response.
+        if kind.is_none_or(|kind| kind == ChallengeKind::Replica) {
+            return Err(proof_failure(challenge, what, proof_error));
+        }
+
+        let snapshot_start_seq = with_timeout(
+            "fetch_snapshot_start_seq",
+            self.config.read_timeout,
+            self.chain_client
+                .fetch_snapshot_start_seq(challenge.bucket_id),
+        )
+        .await
+        .map_err(|error| read_failed("reading the bucket snapshot", error))?;
+        let challenged_seq = challenge
+            .commitment
+            .start_seq
+            .saturating_add(challenge.target.leaf_index);
+        if snapshot_start_seq.is_some_and(|start_seq| challenged_seq < start_seq) {
+            tracing::info!(
+                "Challenge {challenge_id:?} targets leaf {challenged_seq}, which the bucket's snapshot (start_seq {snapshot_start_seq:?}) deleted; responding with Deleted"
+            );
+            return Ok(ChallengeResponse::Deleted);
+        }
+        Err(proof_failure(challenge, what, proof_error))
+    }
+
     /// Respond to a specific challenge.
     async fn respond_to_challenge(
         &mut self,
@@ -537,7 +653,13 @@ impl ChallengeResponder {
         });
         let response = match tokio::time::timeout(self.config.proof_timeout, &mut task).await {
             Ok(Ok(Ok(response))) => response,
-            Ok(Ok(Err(failure))) => return failure,
+            Ok(Ok(Err(ProofFailure::Other(result)))) => return result,
+            Ok(Ok(Err(ProofFailure::Unprovable { what, error }))) => {
+                match self.deleted_response(challenge, what, &error).await {
+                    Ok(response) => response,
+                    Err(result) => return result,
+                }
+            }
             Ok(Err(join_error)) => return generation_failed(challenge_id, join_error.to_string()),
             Err(_) => {
                 self.proof_tasks.insert(challenge_id, task);
@@ -624,7 +746,7 @@ impl ChallengeResponder {
 fn build_response(
     proof_source: &dyn ChallengeProofSource,
     challenge: &DetectedChallenge,
-) -> Result<ChallengeResponse, ChallengeResponseResult> {
+) -> Result<ChallengeResponse, ProofFailure> {
     // Step 1: Generate MMR proof (includes the leaf with data_root).
     // The challenged leaf_index is relative to the cited commitment's
     // start_seq, and the cited root may predate later commits or prunes,
@@ -635,23 +757,29 @@ fn build_response(
             &challenge.commitment,
             challenge.target.leaf_index,
         )
-        .map_err(|e| proof_failure(challenge, "Failed to generate MMR proof", &e))?;
+        .map_err(|error| ProofFailure::Unprovable {
+            what: "Failed to generate MMR proof",
+            error,
+        })?;
 
     // Step 2: a chunk index at or past the leaf's chunk count has no chunk
     // to prove, so the leaf's MMR proof alone answers it. Otherwise fetch
     // the chunk and its Merkle proof under the leaf's data_root.
     let Some(chunk_count) = mmr_proof.leaf.chunk_count() else {
-        return Err(generation_failed(
+        return Err(ProofFailure::Other(generation_failed(
             (challenge.deadline, challenge.index),
             format!("unknown leaf version {}", mmr_proof.leaf.leaf_version),
-        ));
+        )));
     };
     if challenge.target.chunk_index >= chunk_count {
         return Ok(ChallengeResponse::ChunkOutOfRange { mmr_proof });
     }
     let (chunk_data, chunk_proof) = proof_source
         .get_chunk_at_index(mmr_proof.leaf.data_root, challenge.target.chunk_index)
-        .map_err(|e| proof_failure(challenge, "Failed to get chunk data", &e))?;
+        .map_err(|error| ProofFailure::Unprovable {
+            what: "Failed to get chunk data",
+            error,
+        })?;
     Ok(ChallengeResponse::Proof {
         chunk_data,
         mmr_proof,
@@ -839,6 +967,17 @@ mod tests {
         /// any index.
         challenge_open: bool,
         scans: AtomicUsize,
+        /// Kind `fetch_challenge_kind` reports; `None` reads as a challenge
+        /// that is gone.
+        kind: Option<ChallengeKind>,
+        /// `start_seq` of the bucket's snapshot; `None` reads as no snapshot.
+        snapshot_start_seq: Option<u64>,
+        /// Reading the challenge kind fails.
+        kind_read_fails: bool,
+        /// Reading the bucket snapshot fails.
+        snapshot_read_fails: bool,
+        /// The responses the chain received, in order.
+        responses: Mutex<Vec<ChallengeResponse>>,
     }
 
     #[async_trait::async_trait]
@@ -860,11 +999,37 @@ mod tests {
             Ok(self.challenge_open.then(|| challenge(index)))
         }
 
+        async fn fetch_challenge_kind(
+            &self,
+            _deadline: u32,
+            _index: u16,
+        ) -> Result<Option<ChallengeKind>, ChallengeError> {
+            if self.kind_read_fails {
+                return Err(ChallengeError::Chain {
+                    reason: "state read failed".to_string(),
+                });
+            }
+            Ok(self.kind)
+        }
+
+        async fn fetch_snapshot_start_seq(
+            &self,
+            _bucket_id: BucketId,
+        ) -> Result<Option<u64>, ChallengeError> {
+            if self.snapshot_read_fails {
+                return Err(ChallengeError::Chain {
+                    reason: "state read failed".to_string(),
+                });
+            }
+            Ok(self.snapshot_start_seq)
+        }
+
         async fn submit_response(
             &self,
             challenge_id: (u32, u16),
-            _response: ChallengeResponse,
+            response: ChallengeResponse,
         ) -> Result<H256, ChallengeError> {
+            self.responses.lock().expect("lock").push(response);
             self.submitted.lock().expect("lock").push(challenge_id);
             let transport_failed = self
                 .transport_failures
@@ -1066,6 +1231,21 @@ mod tests {
                 std::future::pending::<()>().await;
             }
             Ok(Some(challenge(index)))
+        }
+
+        async fn fetch_challenge_kind(
+            &self,
+            deadline: u32,
+            index: u16,
+        ) -> Result<Option<ChallengeKind>, ChallengeError> {
+            self.inner.fetch_challenge_kind(deadline, index).await
+        }
+
+        async fn fetch_snapshot_start_seq(
+            &self,
+            bucket_id: BucketId,
+        ) -> Result<Option<u64>, ChallengeError> {
+            self.inner.fetch_snapshot_start_seq(bucket_id).await
         }
 
         async fn submit_response(
@@ -1408,5 +1588,201 @@ mod tests {
             "unexpected result: {result:?}"
         );
         assert!(submitted.is_empty());
+    }
+
+    /// Runs `respond_to_challenge` for `c` on a chain with the given kind
+    /// and snapshot; the proof lookups fail with `mmr`.
+    async fn respond_on_chain(
+        mmr: Lookup,
+        chain: MockChainClient,
+        c: &DetectedChallenge,
+    ) -> (ChallengeResponseResult, Arc<MockChainClient>) {
+        let chain = Arc::new(chain);
+        let mut responder = ChallengeResponder::new(
+            ChallengeResponderConfig::new(AccountId32::new([1u8; 32])),
+            Arc::new(MockProofSource {
+                mmr,
+                chunk: Lookup::Found,
+            }),
+            Box::new(chain.clone()),
+        );
+        let result = responder.respond_to_challenge(c).await;
+        (result, chain)
+    }
+
+    fn deleted_chain(kind: ChallengeKind, snapshot_start_seq: Option<u64>) -> MockChainClient {
+        MockChainClient {
+            kind: Some(kind),
+            snapshot_start_seq,
+            ..Default::default()
+        }
+    }
+
+    /// Design v2.9: a provider answers a challenge on data a deletion removed
+    /// with `Deleted`, which the chain checks against the bucket snapshot.
+    #[tokio::test]
+    async fn leaf_below_the_snapshot_start_is_answered_with_deleted() {
+        // The challenge targets seq 0 + leaf 7; the snapshot starts at 8.
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            deleted_chain(ChallengeKind::Checkpoint, Some(8)),
+            &c,
+        )
+        .await;
+
+        assert!(
+            matches!(result, ChallengeResponseResult::Success { .. }),
+            "unexpected result: {result:?}"
+        );
+        assert_eq!(
+            *chain.responses.lock().expect("lock"),
+            vec![ChallengeResponse::Deleted]
+        );
+    }
+
+    #[tokio::test]
+    async fn leaf_at_the_snapshot_start_is_not_deleted() {
+        // Seq 7 is the first leaf the snapshot keeps.
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            deleted_chain(ChallengeKind::Checkpoint, Some(7)),
+            &c,
+        )
+        .await;
+
+        assert_data_not_found(&result, &chain.submitted.lock().expect("lock"), &c);
+    }
+
+    #[tokio::test]
+    async fn offchain_challenge_below_the_snapshot_start_is_answered_with_deleted() {
+        let c = challenge(1);
+
+        let (_, chain) = respond_on_chain(
+            Lookup::Missing,
+            deleted_chain(ChallengeKind::Offchain, Some(8)),
+            &c,
+        )
+        .await;
+
+        assert_eq!(
+            *chain.responses.lock().expect("lock"),
+            vec![ChallengeResponse::Deleted]
+        );
+    }
+
+    #[tokio::test]
+    async fn replica_challenge_is_never_answered_with_deleted() {
+        // The chain rejects `Deleted` for a replica challenge.
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            deleted_chain(ChallengeKind::Replica, Some(8)),
+            &c,
+        )
+        .await;
+
+        assert_data_not_found(&result, &chain.submitted.lock().expect("lock"), &c);
+    }
+
+    #[tokio::test]
+    async fn challenge_that_is_gone_needs_no_deleted_response() {
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            MockChainClient {
+                snapshot_start_seq: Some(8),
+                ..Default::default()
+            },
+            &c,
+        )
+        .await;
+
+        assert_data_not_found(&result, &chain.submitted.lock().expect("lock"), &c);
+    }
+
+    #[tokio::test]
+    async fn bucket_without_a_snapshot_is_not_deleted() {
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            deleted_chain(ChallengeKind::Checkpoint, None),
+            &c,
+        )
+        .await;
+
+        assert_data_not_found(&result, &chain.submitted.lock().expect("lock"), &c);
+    }
+
+    #[tokio::test]
+    async fn failed_kind_read_is_retryable_and_submits_nothing() {
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            MockChainClient {
+                kind_read_fails: true,
+                snapshot_start_seq: Some(8),
+                ..Default::default()
+            },
+            &c,
+        )
+        .await;
+
+        assert_state_read_failed(&result);
+        assert!(chain.submitted.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_snapshot_read_is_retryable_and_submits_nothing() {
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            MockChainClient {
+                kind: Some(ChallengeKind::Checkpoint),
+                snapshot_read_fails: true,
+                ..Default::default()
+            },
+            &c,
+        )
+        .await;
+
+        assert_state_read_failed(&result);
+        assert!(chain.submitted.lock().expect("lock").is_empty());
+    }
+
+    fn assert_state_read_failed(result: &ChallengeResponseResult) {
+        assert!(
+            matches!(
+                result,
+                ChallengeResponseResult::ProofGenerationFailed { challenge_id, error }
+                    if *challenge_id == (100, 1) && error.contains("state read failed")
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn intact_data_is_proven_even_below_the_snapshot_start() {
+        let c = challenge(1);
+
+        let (_, chain) = respond_on_chain(
+            Lookup::Found,
+            deleted_chain(ChallengeKind::Checkpoint, Some(8)),
+            &c,
+        )
+        .await;
+
+        assert!(matches!(
+            chain.responses.lock().expect("lock").as_slice(),
+            [ChallengeResponse::Proof { .. }]
+        ));
     }
 }

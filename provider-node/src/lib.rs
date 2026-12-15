@@ -15,6 +15,7 @@ pub mod challenge_proofs;
 pub mod cli;
 pub mod command;
 pub(crate) mod event_decoding;
+pub mod garbage_collector;
 pub mod membership;
 pub(crate) mod metrics;
 pub(crate) mod runtime_conversions;
@@ -28,10 +29,11 @@ pub(crate) mod subxt_client;
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-", env!("PROVIDER_NODE_COMMIT"));
 
 pub use challenge_proofs::StorageProofSource;
+pub use garbage_collector::{BackendGcStorage, BlockEventGcSource};
 pub use provider_challenge::{
-    self as challenge_responder, ChallengeChainClient, ChallengeError, ChallengeProofSource,
-    ChallengeResponder, ChallengeResponderConfig, ChallengeResponderHandle, ChallengeResponse,
-    ChallengeResponseResult, DetectedChallenge, ProofTarget,
+    self as challenge_responder, ChallengeChainClient, ChallengeError, ChallengeKind,
+    ChallengeProofSource, ChallengeResponder, ChallengeResponderConfig, ChallengeResponderHandle,
+    ChallengeResponse, ChallengeResponseResult, DetectedChallenge, ProofTarget,
 };
 /// The chain-state coordinator lives in the `provider-coordinator` crate; keep
 /// the old module path working for existing consumers.

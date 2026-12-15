@@ -484,14 +484,18 @@ mod tests {
         )
     }
 
-    /// The `BucketMembershipChanged` bucket ids [`decode_block_events`]
-    /// produces from `events`, in encounter order.
+    /// The membership-invalidating bucket ids [`decode_block_events`]
+    /// produces from `events`, in encounter order. `BucketDeleted` and
+    /// `AgreementChanged` are their own events (the GC consumes them too)
+    /// but still invalidate cached membership for the bucket.
     fn membership_changed_bucket_ids(events: &subxt::events::Events<PolkadotConfig>) -> Vec<u64> {
         decode_block_events(events, 0)
             .expect("events decode")
             .into_iter()
             .filter_map(|event| match event {
-                BlockEvent::BucketMembershipChanged { bucket_id } => Some(bucket_id),
+                BlockEvent::BucketMembershipChanged { bucket_id }
+                | BlockEvent::BucketDeleted { bucket_id }
+                | BlockEvent::AgreementChanged { bucket_id, .. } => Some(bucket_id),
                 _ => None,
             })
             .collect()
@@ -1099,7 +1103,7 @@ mod tests {
         let decoded = decode_block_events(&events, 42).expect("events decode");
         assert!(matches!(
             decoded.as_slice(),
-            [BlockEvent::BucketMembershipChanged { bucket_id: 8 }]
+            [BlockEvent::BucketDeleted { bucket_id: 8 }]
         ));
     }
 

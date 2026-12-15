@@ -6,8 +6,11 @@
 
 mod challenge;
 mod event_fanout;
+mod gc;
 mod membership;
 
+use provider_auth::{Authenticator, StaticMembershipResolver};
+use provider_http::{ProviderDeps, ProviderState};
 use provider_storage::{build_merkle_tree, temp_rocksdb, ChunkTreeNode, StorageBackend};
 use sp_runtime::AccountId32;
 use std::str::FromStr;
@@ -22,6 +25,28 @@ pub const ALICE_SS58: &str = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 /// [`ALICE_SS58`] decoded to an [`AccountId32`].
 pub fn alice_account() -> AccountId32 {
     AccountId32::from_str(ALICE_SS58).unwrap()
+}
+
+/// Standard test dependencies around the given backend: an empty static
+/// membership set.
+pub fn test_deps(storage: Arc<dyn StorageBackend>) -> ProviderDeps {
+    ProviderDeps {
+        storage,
+        auth: Arc::new(Authenticator::new(StaticMembershipResolver::private(
+            vec![],
+        ))),
+        version: "test",
+    }
+}
+
+/// Create a standard test `ProviderState` for coordinator tests.
+pub fn test_state() -> (Arc<ProviderState>, TempDir) {
+    let (storage, dir) = temp_rocksdb();
+    let state = Arc::new(ProviderState::with_provider_id(
+        test_deps(storage),
+        ALICE_SS58.to_string(),
+    ));
+    (state, dir)
 }
 
 /// Challenge proof source over `storage`, as the node wires it.

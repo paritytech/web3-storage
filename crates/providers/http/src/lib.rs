@@ -24,11 +24,23 @@ pub use types::*;
 
 use codec::Encode;
 use provider_storage::StorageBackend;
-use provider_types::{KeyScheme, ProviderKeypair, ProviderSigner, SigningRefused};
+use provider_types::{
+    ChainClientError, KeyScheme, ProviderKeypair, ProviderSigner, SigningRefused,
+};
 use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair};
 use std::sync::Arc;
+use storage_primitives::BucketId;
 use tokio::sync::Semaphore;
+
+/// Chain read for the `/delete` frozen check. `Err` means the chain could not
+/// be read; the handler rejects the request instead of assuming "not frozen".
+#[async_trait::async_trait]
+pub trait FrozenBucketCheck: Send + Sync {
+    /// Fresh read of whether `bucket_id` is frozen on chain
+    /// (`Bucket::frozen_start_seq` is set). A missing bucket row is not frozen.
+    async fn is_frozen(&self, bucket_id: BucketId) -> Result<bool, ChainClientError>;
+}
 
 /// Storage calls allowed on the blocking pool at once: half of tokio's default
 /// blocking-thread limit, so requests cannot take every blocking thread.
@@ -102,6 +114,8 @@ pub struct ProviderState {
     /// Limits on one `/read` response.
     read_limits: ReadLimits,
     chain_state: Arc<ChainState>,
+    /// Read-only chain client for the `/delete` frozen check.
+    frozen_check: Option<Arc<dyn FrozenBucketCheck>>,
     /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
     version: &'static str,
     /// Prometheus metrics; `None` disables recording.
@@ -131,6 +145,7 @@ impl ProviderState {
             auth,
             read_limits: ReadLimits::default(),
             chain_state,
+            frozen_check: None,
             version,
             metrics: None,
         }
@@ -195,6 +210,13 @@ impl ProviderState {
     /// Chain state, updated by the chain-state coordinator.
     pub fn chain_state(&self) -> &Arc<ChainState> {
         &self.chain_state
+    }
+
+    /// Attach the chain read used by the `/delete` frozen check.
+    /// Without it the check is skipped.
+    pub fn with_frozen_check(mut self, frozen_check: Option<Arc<dyn FrozenBucketCheck>>) -> Self {
+        self.frozen_check = frozen_check;
+        self
     }
 
     /// Set the limits on one `/read` response. A limit of 0 counts as 1.

@@ -12,13 +12,17 @@
 
 use crate::chain_connection::{self, ChainWatch};
 use crate::challenge_responder::{
-    ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
+    ChallengeChainClient, ChallengeError, ChallengeKind, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
     bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
     provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
     to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
+use provider_garbage_collector::{
+    AgreementRole, CanonicalBucketState, GcAgreement, GcChainClient, GcError,
+};
+use provider_http::FrozenBucketCheck;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
 use provider_types::ChainClientError;
@@ -31,7 +35,8 @@ use storage_primitives::BucketId;
 use storage_subxt::api::runtime_types::bounded_collections::bounded_vec::BoundedVec;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
     Bucket as OnChainBucket, ChallengeId as RuntimeChallengeId,
-    ChallengeResponse as RuntimeChallengeResponse, ProviderRole,
+    ChallengeKind as RuntimeChallengeKind, ChallengeResponse as RuntimeChallengeResponse,
+    ProviderRole,
 };
 use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSuccessError};
 
@@ -434,6 +439,114 @@ impl SubxtChainClient {
 }
 
 #[async_trait::async_trait]
+impl GcChainClient for SubxtChainClient {
+    async fn fetch_canonical_bucket(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<CanonicalBucketState, GcError> {
+        // `unvalidated`: see the `storage-subxt` crate docs.
+        let storage_address = storage_subxt::api::storage()
+            .storage_provider()
+            .buckets()
+            .unvalidated();
+
+        let at = self.at_current_block().await.map_err(GcError::chain)?;
+        let block_number = at.block_number();
+        let next_bucket_id = at
+            .storage()
+            .fetch(
+                storage_subxt::api::storage()
+                    .storage_provider()
+                    .next_bucket_id()
+                    .unvalidated(),
+                (),
+            )
+            .await
+            .map_err(|e| GcError::chain(ChainClientError::query("next bucket id", e)))?
+            .decode()
+            .map_err(|e| GcError::chain(ChainClientError::decode("next bucket id", e)))?;
+
+        let Some(value) = at
+            .storage()
+            .try_fetch(storage_address, (bucket_id,))
+            .await
+            .map_err(|e| GcError::chain(ChainClientError::query("bucket", e)))?
+        else {
+            // Authoritative "no bucket row" — distinct from a fetch failure,
+            // which propagates as Err (the GC fails closed on it).
+            return Ok(CanonicalBucketState {
+                block_number,
+                next_bucket_id,
+                ..CanonicalBucketState::default()
+            });
+        };
+
+        let bucket = value
+            .decode()
+            .map_err(|e| GcError::chain(ChainClientError::decode("bucket", e)))?;
+
+        Ok(CanonicalBucketState {
+            block_number,
+            exists: true,
+            next_bucket_id,
+            frozen_start_seq: bucket.frozen_start_seq,
+            canonical_start_seq: bucket.snapshot.map(|s| s.commitment.start_seq),
+        })
+    }
+
+    async fn fetch_agreement(&self, bucket_id: BucketId) -> Result<Option<GcAgreement>, GcError> {
+        // `unvalidated`: see the `storage-subxt` crate docs.
+        let storage_address = storage_subxt::api::storage()
+            .storage_provider()
+            .storage_agreements()
+            .unvalidated();
+
+        let at = self.at_current_block().await.map_err(GcError::chain)?;
+
+        let our_account = subxt::utils::AccountId32(self.signer.public_key().0);
+        let Some(value) = at
+            .storage()
+            .try_fetch(storage_address, (bucket_id, our_account))
+            .await
+            .map_err(|e| GcError::chain(ChainClientError::query("storage agreement", e)))?
+        else {
+            return Ok(None);
+        };
+
+        let agreement = value
+            .decode()
+            .map_err(|e| GcError::chain(ChainClientError::decode("storage agreement", e)))?;
+        let role = match agreement.role {
+            ProviderRole::Primary => AgreementRole::Primary,
+            ProviderRole::Replica { last_sync, .. } => AgreementRole::Replica {
+                last_sync_start_seq: last_sync.map(|sync| sync.commitment.start_seq),
+            },
+        };
+        Ok(Some(GcAgreement {
+            max_bytes: agreement.max_bytes,
+            role,
+        }))
+    }
+
+    async fn has_pending_challenges(&self, bucket_id: BucketId) -> Result<bool, GcError> {
+        let challenges = ChallengeChainClient::poll_challenges(self)
+            .await
+            .map_err(|e| GcError::chain(ChainClientError::query("pending challenges", e)))?;
+        Ok(challenges.iter().any(|c| c.bucket_id == bucket_id))
+    }
+}
+
+#[async_trait::async_trait]
+impl FrozenBucketCheck for SubxtChainClient {
+    async fn is_frozen(&self, bucket_id: BucketId) -> Result<bool, ChainClientError> {
+        Ok(self
+            .fetch_bucket(bucket_id)
+            .await?
+            .is_some_and(|bucket| bucket.frozen_start_seq.is_some()))
+    }
+}
+
+#[async_trait::async_trait]
 impl ReplicaSyncChainClient for SubxtChainClient {
     async fn get_current_block(&self) -> Result<u64, ChainClientError> {
         self.current_anchor_block().await
@@ -656,6 +769,53 @@ impl ChallengeChainClient for SubxtChainClient {
         Ok(detected_challenge(deadline, index, challenge, &our_bytes))
     }
 
+    async fn fetch_challenge_kind(
+        &self,
+        deadline: u32,
+        index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError> {
+        let storage_address = storage_subxt::api::storage()
+            .storage_provider()
+            .challenges()
+            .unvalidated();
+        let at = self
+            .at_current_block()
+            .await
+            .map_err(|e| ChallengeError::Chain {
+                reason: e.to_string(),
+            })?;
+        let Some(value) = at
+            .storage()
+            .try_fetch(storage_address, (deadline, index))
+            .await
+            .map_err(|e| ChallengeError::Chain {
+                reason: format!("Failed to fetch challenge: {e}"),
+            })?
+        else {
+            return Ok(None);
+        };
+        let challenge = value.decode().map_err(|e| ChallengeError::Chain {
+            reason: format!("Failed to decode challenge at {deadline}/{index}: {e}"),
+        })?;
+        Ok(Some(match challenge.kind {
+            RuntimeChallengeKind::Checkpoint => ChallengeKind::Checkpoint,
+            RuntimeChallengeKind::Offchain => ChallengeKind::Offchain,
+            RuntimeChallengeKind::Replica => ChallengeKind::Replica,
+        }))
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        let state = GcChainClient::fetch_canonical_bucket(self, bucket_id)
+            .await
+            .map_err(|e| ChallengeError::Chain {
+                reason: e.to_string(),
+            })?;
+        Ok(state.canonical_start_seq)
+    }
+
     async fn submit_response(
         &self,
         challenge_id: (u32, u16),
@@ -677,6 +837,7 @@ impl ChallengeChainClient for SubxtChainClient {
                     mmr_proof: to_runtime_mmr_proof(mmr_proof),
                 }
             }
+            ChallengeResponse::Deleted => RuntimeChallengeResponse::Deleted,
         };
 
         let tx = storage_subxt::api::tx()

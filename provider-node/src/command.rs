@@ -12,13 +12,14 @@ use crate::{
     metrics,
     storage::{chain_mismatch_message, open_storage},
     subxt_client::SubxtChainClient,
-    ChainStateCoordinatorHandle, ChallengeResponder, ChallengeResponderConfig,
-    ChallengeResponderHandle, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,
-    ReplicaSyncCoordinatorHandle, StorageProofSource,
+    BackendGcStorage, BlockEventGcSource, ChainStateCoordinatorHandle, ChallengeResponder,
+    ChallengeResponderConfig, ChallengeResponderHandle, ReplicaSyncCoordinator,
+    ReplicaSyncCoordinatorConfig, ReplicaSyncCoordinatorHandle, StorageProofSource,
 };
 use clap::Parser;
 use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
+use provider_garbage_collector::{GcCoordinator, GcCoordinatorConfig, GcCoordinatorHandle};
 use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
 use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
 use provider_types::ChainClientError;
@@ -50,7 +51,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                "storage_provider_node=debug,provider_http=debug,tower_http=debug".into()
+                "storage_provider_node=debug,provider_garbage_collector=debug,provider_http=debug,tower_http=debug".into()
             }),
         )
         .with(tracing_subscriber::fmt::layer())
@@ -158,8 +159,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     .with_read_limits(cli.read_limits)
     .with_metrics(http_metrics.clone());
 
-    let state = Arc::new(state);
-
     // The signing chain client shared by every coordinator: one signer (the
     // provider's own account) over the shared watch connection; coordinators
     // each get a cheap clone. Requires a signing key, so this is only
@@ -174,10 +173,21 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
 
+    // The /delete frozen check reads chain state through the same client;
+    // nodes without one skip the check.
+    let state = Arc::new(
+        state.with_frozen_check(
+            chain_client
+                .as_ref()
+                .map(|c| Arc::new(c.clone()) as Arc<dyn provider_http::FrozenBucketCheck>),
+        ),
+    );
+
     // Subscribe the coordinators before the follower starts, so none of them
     // can miss the initial `Resubscribed` bootstrap event.
     let replica_events = events_tx.subscribe();
     let challenge_events = events_tx.subscribe();
+    let gc_events = events_tx.subscribe();
 
     let follower = Arc::new(SubxtChainFollower::new(
         transport,
@@ -192,6 +202,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .await;
     let challenge_responder_handle =
         start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone());
+    let _gc_handle = start_gc_coordinator(&cli, chain_client.as_ref(), gc_events, state.clone());
 
     // Sync the on-chain multiaddr. Runs only with a signing key. Advertise the
     // public multiaddr when configured, otherwise derive one from the bind
@@ -297,6 +308,33 @@ fn start_chain_state_coordinator(
 
     tracing::info!("Chain-state coordinator started (retries until the chain is reachable)");
     Some(coordinator.start())
+}
+
+/// Start the GC coordinator, which physically erases pruned/torn-down data
+/// once on-chain liability has passed and keeps bucket quotas synced from
+/// agreements. Chainless nodes (no signing key/connection) run without it:
+/// nothing can be checkpointed or challenged, so stashes simply persist.
+fn start_gc_coordinator(
+    cli: &Cli,
+    chain_client: Option<&SubxtChainClient>,
+    events_rx: BlockEventRx,
+    state: Arc<ProviderState>,
+) -> Option<GcCoordinatorHandle> {
+    let chain_client = chain_client?.clone();
+
+    let config = GcCoordinatorConfig {
+        scan_interval: Duration::from_secs(cli.garbage_collector.gc_scan_interval),
+    };
+    let gc_coordinator = GcCoordinator::new(
+        config,
+        Arc::new(BackendGcStorage(state.storage().clone())),
+        Arc::new(chain_client),
+    );
+    tracing::info!(
+        scan_interval_secs = cli.garbage_collector.gc_scan_interval,
+        "GC coordinator started"
+    );
+    Some(gc_coordinator.start(Box::new(BlockEventGcSource(events_rx))))
 }
 
 async fn start_replica_sync_coordinator(

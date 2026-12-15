@@ -206,6 +206,78 @@ async fn test_check_exists() {
         .any(|h| h.as_str().unwrap() == non_existent_hash));
 }
 
+/// Upload `data` as a leaf chunk of bucket 1 and return its hash.
+async fn upload_chunk(server: &TestServer, data: &[u8]) -> (H256, reqwest::Response) {
+    let hash = storage_primitives::hash_leaf(data);
+    let response = server
+        .client
+        .put(server.url("/node"))
+        .json(&json!({
+            "bucket_id": 1,
+            "hash": format!("{hash:#x}"),
+            "data": BASE64.encode(data),
+            "children": null
+        }))
+        .send()
+        .await
+        .unwrap();
+    (hash, response)
+}
+
+#[tokio::test]
+async fn upload_and_commit_on_condemned_bucket_return_gone() {
+    let mut storage = None;
+    let server = TestServer::start(|deps| {
+        storage = Some(deps.storage.clone());
+        ProviderState::with_seed(deps, server::PROVIDER_SEED).expect("//Alice is a valid SURI")
+    })
+    .await;
+    let storage = storage.unwrap();
+
+    let (stored, response) = upload_chunk(&server, b"stored before condemnation").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (late, response) = upload_chunk(&server, b"stored, committed too late").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = server
+        .client
+        .post(server.url("/commit"))
+        .json(&json!({ "bucket_id": 1, "data_roots": [format!("{stored:#x}")] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    storage.condemn_bucket(1).unwrap();
+    let leaf_count = |server: &TestServer| {
+        let request = server.client.get(server.url("/commitment?bucket_id=1"));
+        async move {
+            let body: Value = request.send().await.unwrap().json().await.unwrap();
+            body["leaf_count"].clone()
+        }
+    };
+    let before = leaf_count(&server).await;
+
+    let (_, response) = upload_chunk(&server, b"uploaded after condemnation").await;
+    assert_eq!(response.status(), StatusCode::GONE);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"], "bucket_condemned");
+    assert_eq!(body["details"]["bucket_id"], 1);
+
+    let response = server
+        .client
+        .post(server.url("/commit"))
+        .json(&json!({ "bucket_id": 1, "data_roots": [format!("{late:#x}")] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::GONE);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"], "bucket_condemned");
+    assert_eq!(body["details"]["bucket_id"], 1);
+
+    assert_eq!(leaf_count(&server).await, before);
+}
+
 #[tokio::test]
 async fn test_commit_and_get_commitment() {
     let server = TestServer::new().await;
@@ -1409,6 +1481,77 @@ async fn test_replica_sync_status_endpoint() {
     assert!(body["local_mmr_root"].is_string());
     assert!(body["local_leaf_count"].as_u64().unwrap() > 0);
     assert_eq!(body["syncing"], false);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Delete refusals: frozen buckets and unreadable chain state
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Scripted chain truth for the `/delete` refusal tests.
+struct StubFrozenCheck {
+    frozen: bool,
+    fail: bool,
+}
+
+#[async_trait::async_trait]
+impl provider_http::FrozenBucketCheck for StubFrozenCheck {
+    async fn is_frozen(&self, _bucket_id: u64) -> Result<bool, provider_types::ChainClientError> {
+        if self.fail {
+            return Err(provider_types::ChainClientError::Query {
+                what: "bucket",
+                reason: "chain down".into(),
+            });
+        }
+        Ok(self.frozen)
+    }
+}
+
+#[tokio::test]
+async fn test_delete_on_frozen_bucket_is_a_conflict() {
+    let server = TestServer::start(|deps| {
+        ProviderState::with_seed(deps, server::PROVIDER_SEED)
+            .expect("valid SURI")
+            .with_frozen_check(Some(std::sync::Arc::new(StubFrozenCheck {
+                frozen: true,
+                fail: false,
+            })))
+    })
+    .await;
+
+    let resp = server
+        .client
+        .post(server.url("/delete"))
+        .json(&json!({ "bucket_id": 1, "new_start_seq": 1, "nonce": 0u64 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"], "bucket_frozen");
+}
+
+#[tokio::test]
+async fn test_delete_fails_closed_when_chain_unreadable() {
+    let server = TestServer::start(|deps| {
+        ProviderState::with_seed(deps, server::PROVIDER_SEED)
+            .expect("valid SURI")
+            .with_frozen_check(Some(std::sync::Arc::new(StubFrozenCheck {
+                frozen: false,
+                fail: true,
+            })))
+    })
+    .await;
+
+    let resp = server
+        .client
+        .post(server.url("/delete"))
+        .json(&json!({ "bucket_id": 1, "new_start_seq": 1, "nonce": 0u64 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"], "chain_state_unavailable");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

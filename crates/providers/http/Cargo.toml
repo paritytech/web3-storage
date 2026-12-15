@@ -9,6 +9,7 @@ description = "Provider HTTP API: axum handlers for uploads, downloads, negotiat
 
 [dependencies]
 array-bytes = { workspace = true }
+async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true, optional = true, features = ["derive", "env"] }
@@ -34,7 +35,6 @@ tracing = { workspace = true, features = ["std"] }
 clap = ["dep:clap"]
 
 [dev-dependencies]
-async-trait = { workspace = true }
 futures = { workspace = true }
 provider-auth = { workspace = true, features = ["test-helpers"] }
 provider-storage = { workspace = true, features = ["test-helpers"] }
