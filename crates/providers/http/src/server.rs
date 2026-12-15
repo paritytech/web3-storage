@@ -14,11 +14,14 @@ use std::{
     collections::HashMap,
     convert::Infallible,
     io,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::{OwnedSemaphorePermit, Semaphore},
+};
 use tower_http::add_extension::AddExtension;
 
 /// Connection limits and timeouts of [`serve`].
@@ -151,8 +154,9 @@ pub async fn serve(
         .http1()
         .timer(TokioTimer::new())
         .header_read_timeout(config.header_read_timeout);
+
     loop {
-        // Warn once each time the limit is reached.
+        // 1. Warn once each time the global limit is reached.
         let full = connections.available_permits() == 0;
         if full && !warned_full {
             tracing::warn!(
@@ -161,55 +165,80 @@ pub async fn serve(
             );
         }
         warned_full = full;
+
+        // 2. Wait for a global slot before `accept`: while every slot is in
+        //    use, new clients wait in the kernel queue without a file descriptor.
         let permit = Arc::clone(&connections)
             .acquire_owned()
             .await
             .map_err(|error| {
                 io::Error::other(format!("HTTP server cannot accept connections: {error}"))
             })?;
-        let (stream, peer) = match listener.accept().await {
-            Ok(connection) => connection,
-            Err(error) if is_connection_error(&error) => continue,
-            Err(error) => {
-                // As `axum::serve`: likely out of file descriptors, so wait
-                // for some to close.
-                tracing::error!("accept error: {error}");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                continue;
-            }
+
+        // 3. Accept the connection. On an error, `continue` frees the slot.
+        let Some((stream, peer)) = accept_connection(&listener).await else {
+            continue;
         };
-        let slot = if trusted_proxies.contains(peer.ip()) {
-            None
+
+        // 4. Take a per-IP slot, or close the connection by dropping it.
+        let limit = if trusted_proxies.contains(peer.ip()) {
+            // no limitation applied, return an outbound value
+            config.max_connections
         } else {
-            match PeerSlot::take(&peers, client_key(peer.ip()), config.max_connections_per_ip) {
-                Some(slot) => Some(slot),
-                // Over the limit: dropping the stream closes it.
-                None => {
-                    if let Some(metrics) = &config.metrics {
-                        metrics.count_connection_over_client_limit();
-                    }
-                    continue;
-                }
-            }
+            config.max_connections_per_ip
         };
-        let service = AddExtension::new(app.clone(), ConnectInfo(peer));
-        let builder = builder.clone();
-        let lifetime = config.max_connection_lifetime;
-        tokio::spawn(async move {
-            let _permit = permit;
-            let _slot = slot;
-            let connection =
-                builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
-            tokio::pin!(connection);
-            // An error means the client closed the connection or timed out.
-            if tokio::time::timeout(lifetime, connection.as_mut())
-                .await
-                .is_err()
-            {
-                connection.as_mut().graceful_shutdown();
-                let _ = tokio::time::timeout(CLOSE_GRACE, connection).await;
+        let Some(slot) = PeerSlot::take(&peers, client_key(peer.ip()), limit) else {
+            if let Some(metrics) = &config.metrics {
+                metrics.count_connection_over_client_limit();
             }
-        });
+            continue;
+        };
+
+        // 5. Serve the connection in its own task, which frees both slots when
+        //    it ends.
+        let service = AddExtension::new(app.clone(), ConnectInfo(peer));
+        tokio::spawn(serve_connection(
+            builder.clone(),
+            stream,
+            service,
+            config.max_connection_lifetime,
+            (permit, slot),
+        ));
+    }
+}
+
+/// Accept the next connection, or return `None` after an accept error.
+async fn accept_connection(listener: &TcpListener) -> Option<(TcpStream, SocketAddr)> {
+    match listener.accept().await {
+        Ok(connection) => Some(connection),
+        Err(error) if is_connection_error(&error) => None,
+        Err(error) => {
+            tracing::error!("accept error: {error}");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            None
+        }
+    }
+}
+
+/// Serve one connection for at most `lifetime` plus [`CLOSE_GRACE`].
+/// Dropping `_slots` when this returns frees the connection's slots.
+async fn serve_connection(
+    builder: Builder<TokioExecutor>,
+    stream: TcpStream,
+    service: AddExtension<Router, ConnectInfo<SocketAddr>>,
+    lifetime: Duration,
+    _slots: (OwnedSemaphorePermit, PeerSlot),
+) {
+    let connection =
+        builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
+    tokio::pin!(connection);
+    // An error means the client closed the connection or timed out.
+    if tokio::time::timeout(lifetime, connection.as_mut())
+        .await
+        .is_err()
+    {
+        connection.as_mut().graceful_shutdown();
+        let _ = tokio::time::timeout(CLOSE_GRACE, connection).await;
     }
 }
 
