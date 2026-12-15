@@ -27757,11 +27757,12 @@ pub mod api {
                     #[doc = "The challenge stays open; respond again before the deadline."]
                     InvalidProof,
                     #[codec(index = 48)]
-                    #[doc = "`Deleted` needs a bucket snapshot whose `start_seq` is past the"]
-                    #[doc = "challenged leaf, and `challenge_replica` did not create the"]
-                    #[doc = "challenge. No snapshot, or a snapshot that starts at or before the"]
-                    #[doc = "leaf, is rejected. The challenge stays open; answer with `Proof`,"]
-                    #[doc = "or wait for a bucket admin's deletion checkpoint."]
+                    #[doc = "`Deleted` is never valid for a `challenge_replica` challenge;"]
+                    #[doc = "answer it with `Proof`. For any other challenge it is valid only"]
+                    #[doc = "when the bucket's snapshot starts past the challenged leaf, which"]
+                    #[doc = "a bucket admin's deletion checkpoint does. The challenge stays"]
+                    #[doc = "open; answer with `Proof`, or with `Deleted` after such a"]
+                    #[doc = "checkpoint."]
                     InvalidDeletionClaim,
                     #[codec(index = 49)]
                     #[doc = "`challenge_offchain` did not create the challenge, or no canonical"]
