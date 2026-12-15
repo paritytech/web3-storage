@@ -9,9 +9,9 @@
 
 use super::types::{NodeKind, RefcountEntry, FORMAT_VERSION};
 use super::{
-    canonical_size, BucketInfo, BucketState, ChunkTreeNode, CommitOutcome, DeletionReceipt,
-    EraseOutcome, GarbageCollectorConfiguration, NodeShape, PrunedRange, PrunedRangeInfo,
-    StatsTotals, StorageBackend, StorageStats,
+    canonical_size, BucketInfo, BucketState, ChunkTreeNode, CommitOutcome, EraseOutcome,
+    GarbageCollectorConfiguration, NodeShape, PrunedRange, PrunedRangeInfo, StatsTotals,
+    StorageBackend, StorageStats,
 };
 use crate::error::Error;
 use codec::{DecodeAll, Encode};
@@ -41,16 +41,10 @@ const CF_LEAVES: &str = "leaves";
 /// Pruned ranges whose nodes are not all deleted, keyed by [`seq_key`] with
 /// the range's first sequence number. Value: SCALE(`PrunedRange`).
 const CF_PRUNED_RANGES: &str = "pruned_ranges";
-/// Admin deletion receipts, keyed by [`seq_key`] with the receipt's
-/// `new_start_seq`. Value: SCALE(`DeletionReceipt`).
-const CF_DELETION_RECEIPTS: &str = "deletion_receipts";
-/// Post-prune MMR root of each pruned range, keyed by [`seq_key`] with the
-/// range's `new_start_seq`. Value: the raw 32-byte root.
-const CF_PRUNED_ROOTS: &str = "pruned_roots";
 /// Settings and progress of the garbage collector, one key per value.
 const CF_GC_CONFIGURATION: &str = "garbage_collector_configuration";
 /// Every column family this engine opens.
-const COLUMN_FAMILIES: [&str; 10] = [
+const COLUMN_FAMILIES: [&str; 8] = [
     CF_NODES,
     CF_BUCKETS,
     CF_ROOT_TO_BUCKET,
@@ -58,8 +52,6 @@ const COLUMN_FAMILIES: [&str; 10] = [
     CF_METADATA,
     CF_LEAVES,
     CF_PRUNED_RANGES,
-    CF_DELETION_RECEIPTS,
-    CF_PRUNED_ROOTS,
     CF_GC_CONFIGURATION,
 ];
 
@@ -468,44 +460,6 @@ impl DiskStorage {
         Ok(first.is_some_and(|(key, _)| seq_of(bucket_id, &key).is_some()))
     }
 
-    /// The post-prune root recorded for the range of `bucket_id` ending at
-    /// `new_start_seq`, as `txn` sees it. `None` for a range pruned before
-    /// roots were recorded.
-    fn pruned_root(
-        &self,
-        txn: &Transaction<'_, TransactionDB>,
-        bucket_id: BucketId,
-        new_start_seq: u64,
-    ) -> Result<Option<H256>, Error> {
-        let raw = txn
-            .get_cf(self.cf(CF_PRUNED_ROOTS)?, seq_key(bucket_id, new_start_seq))
-            .map_err(|error| bucket_write_error(bucket_id, error))?;
-        Ok(raw.map(|bytes| H256::from_slice(&bytes)))
-    }
-
-    /// Whether a pruned range of the bucket ends at `new_start_seq`, as `txn` sees
-    /// it.
-    fn range_ends_at(
-        &self,
-        txn: &Transaction<'_, TransactionDB>,
-        bucket_id: BucketId,
-        new_start_seq: u64,
-    ) -> Result<bool, Error> {
-        for item in txn.iterator_cf(
-            self.cf(CF_PRUNED_RANGES)?,
-            IteratorMode::From(&seq_key(bucket_id, 0), Direction::Forward),
-        ) {
-            let (key, value) = item?;
-            if seq_of(bucket_id, &key).is_none() {
-                break;
-            }
-            if PrunedRange::decode_all(&mut &value[..])?.new_start_seq == new_start_seq {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// The retained leaves of `bucket`, oldest first.
     #[cfg(test)]
     fn retained_leaves(
@@ -863,8 +817,8 @@ impl DiskStorage {
     ///
     /// The removed leaves stay in the leaf store and a pruned range record
     /// queues them for erasure — the provider must stay able to prove
-    /// commitments covering them until an admin deletion receipt is held and
-    /// the canonical checkpoint passed the range, at which point the GC calls
+    /// commitments covering them until the canonical checkpoint has passed
+    /// the range, at which point the GC calls
     /// [`erase_pruned_range`](Self::erase_pruned_range). Quota (`used_bytes`)
     /// is not credited here: it tracks disk actually consumed.
     pub fn delete_before(
@@ -917,13 +871,6 @@ impl DiskStorage {
             }
             // TODO(enhancement): turn this into background job for large MMR tree
             (bucket.mmr_root, bucket.peaks) = mmr::peaks(&leaves)?;
-            txn.put_cf(
-                self.cf(CF_PRUNED_ROOTS)?,
-                seq_key(bucket_id, new_start_seq),
-                bucket.mmr_root.as_bytes(),
-            )
-            .map_err(|error| bucket_write_error(bucket_id, error))?;
-
             self.put_bucket(&txn, bucket_id, &bucket)?;
             txn.commit()?;
         }
@@ -959,7 +906,6 @@ impl DiskStorage {
         if self.get_bucket(bucket_id)?.is_none() {
             return Ok(Vec::new());
         }
-        let cf_receipts = self.cf(CF_DELETION_RECEIPTS)?;
         let mut infos = Vec::new();
         for item in self.db.iterator_cf(
             self.cf(CF_PRUNED_RANGES)?,
@@ -974,10 +920,6 @@ impl DiskStorage {
                 first_seq,
                 end_seq: range.new_start_seq,
                 new_start_seq: range.new_start_seq,
-                has_receipt: self
-                    .db
-                    .get_cf(cf_receipts, seq_key(bucket_id, range.new_start_seq))?
-                    .is_some(),
             });
         }
         Ok(infos)
@@ -1018,79 +960,6 @@ impl DiskStorage {
             KEY_LAST_SCANNED_BLOCK,
             configuration.last_scanned_block.to_le_bytes(),
         )?)
-    }
-
-    /// Store an admin-signed deletion receipt for a pruned range (matched
-    /// by `new_start_seq`); replaces a previous receipt for the same range.
-    /// A receipt whose signature does not verify is rejected with
-    /// [`Error::InvalidDeletionReceipt`].
-    pub fn attach_deletion_receipt(
-        &self,
-        bucket_id: BucketId,
-        receipt: DeletionReceipt,
-    ) -> Result<(), Error> {
-        if !receipt.verifies(bucket_id) {
-            return Err(Error::InvalidDeletionReceipt(bucket_id));
-        }
-        let txn = self.transaction();
-        let bucket = self
-            .bucket_for_update(&txn, bucket_id)?
-            .ok_or(Error::BucketNotFound(bucket_id))?;
-        if bucket.condemned {
-            return Err(Error::BucketCondemned(bucket_id));
-        }
-        let key = seq_key(bucket_id, receipt.new_start_seq);
-        let cf_receipts = self.cf(CF_DELETION_RECEIPTS)?;
-        let replaces_receipt = txn
-            .get_cf(cf_receipts, key)
-            .map_err(|error| bucket_write_error(bucket_id, error))?
-            .is_some();
-        if !replaces_receipt && !self.range_ends_at(&txn, bucket_id, receipt.new_start_seq)? {
-            return Err(Error::InvalidStartSeq {
-                requested: receipt.new_start_seq,
-                current: bucket.start_seq,
-                end: bucket.end_seq(),
-            });
-        }
-        if let Some(expected) = self.pruned_root(&txn, bucket_id, receipt.new_start_seq)? {
-            if expected != receipt.mmr_root {
-                return Err(Error::DeletionRootMismatch {
-                    bucket_id,
-                    expected,
-                    actual: receipt.mmr_root,
-                });
-            }
-        }
-        txn.put_cf(cf_receipts, key, receipt.encode())
-            .map_err(|error| bucket_write_error(bucket_id, error))?;
-        txn.commit()?;
-        Ok(())
-    }
-
-    /// The stored receipt with the smallest `new_start_seq` strictly greater
-    /// than `seq`, if any.
-    pub fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<DeletionReceipt>, Error> {
-        let Some(after) = seq.checked_add(1) else {
-            return Ok(None);
-        };
-        let first = self
-            .db
-            .iterator_cf(
-                self.cf(CF_DELETION_RECEIPTS)?,
-                IteratorMode::From(&seq_key(bucket_id, after), Direction::Forward),
-            )
-            .next()
-            .transpose()?;
-        match first {
-            Some((key, value)) if seq_of(bucket_id, &key).is_some() => {
-                Ok(Some(DeletionReceipt::decode_all(&mut &value[..])?))
-            }
-            _ => Ok(None),
-        }
     }
 
     /// Bucket teardown, first half: queue all remaining leaves as one pruned
@@ -1157,7 +1026,7 @@ impl DiskStorage {
 
         let mut doomed = Vec::new();
         let mut more = false;
-        'scan: for name in [CF_LEAVES, CF_DELETION_RECEIPTS, CF_PRUNED_ROOTS] {
+        'scan: for name in [CF_LEAVES] {
             for item in txn.iterator_cf(
                 self.cf(name)?,
                 IteratorMode::From(&seq_key(bucket_id, 0), Direction::Forward),
@@ -1555,22 +1424,6 @@ impl StorageBackend for DiskStorage {
         self.delete_before(bucket_id, new_start_seq)
     }
 
-    fn attach_deletion_receipt(
-        &self,
-        bucket_id: BucketId,
-        receipt: DeletionReceipt,
-    ) -> Result<(), Error> {
-        self.attach_deletion_receipt(bucket_id, receipt)
-    }
-
-    fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<DeletionReceipt>, Error> {
-        self.deletion_receipt_covering(bucket_id, seq)
-    }
-
     fn init_bucket_or_set_quota(&self, bucket_id: BucketId, max_bytes: u64) -> Result<(), Error> {
         self.init_bucket_or_set_quota(bucket_id, max_bytes)
     }
@@ -1625,7 +1478,6 @@ mod tests {
     use super::*;
     use crate::backend::{build_merkle_tree, MAX_TREE_DEPTH};
     use rocksdb::DB;
-    use sp_core::Pair as _;
     use std::sync::atomic::{AtomicU64, Ordering};
     use storage_primitives::{hash_leaf, verify_merkle_proof, MmrProof};
     use tempfile::TempDir;
@@ -1688,16 +1540,6 @@ mod tests {
             unreachable!("read-only")
         }
         fn delete_before(&self, _: BucketId, _: u64) -> Result<Commitment, Error> {
-            unreachable!("read-only")
-        }
-        fn attach_deletion_receipt(&self, _: BucketId, _: DeletionReceipt) -> Result<(), Error> {
-            unreachable!("read-only")
-        }
-        fn deletion_receipt_covering(
-            &self,
-            _: BucketId,
-            _: u64,
-        ) -> Result<Option<DeletionReceipt>, Error> {
             unreachable!("read-only")
         }
         fn init_bucket_or_set_quota(&self, _: BucketId, _: u64) -> Result<(), Error> {
@@ -1803,8 +1645,6 @@ mod tests {
                 "metadata",
                 "leaves",
                 "pruned_ranges",
-                "deletion_receipts",
-                "pruned_roots",
                 "garbage_collector_configuration"
             ],
             "column-family names locate every record on disk",
@@ -1912,7 +1752,7 @@ mod tests {
              01"
         );
 
-        // CF_LEAVES, CF_PRUNED_RANGES, CF_DELETION_RECEIPTS: key = bucket_id
+        // CF_LEAVES, CF_PRUNED_RANGES: key = bucket_id
         // then seq, both u64 big-endian.
         storage.commit(bucket_id, vec![chunk_hash]).unwrap();
         let leaf_key = [1u8, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -1920,14 +1760,14 @@ mod tests {
         let raw = storage.db.get_cf(&cf, leaf_key).unwrap().unwrap();
         assert_eq!(
             array_bytes::bytes2hex("", &raw),
-            // SCALE(MmrLeaf): leaf_version, data_root, data_size = 5, total_size = 5
+            // SCALE(MmrLeaf): leaf_version, data_root, data_size = 5
             format!(
-                "01{}05000000000000000500000000000000",
+                "01{}0500000000000000",
                 array_bytes::bytes2hex("", chunk_hash)
             )
         );
 
-        let mmr_root = storage.delete_before(bucket_id, 1).unwrap().mmr_root;
+        storage.delete_before(bucket_id, 1).unwrap();
         let cf = storage.db.cf_handle(CF_PRUNED_RANGES).unwrap();
         let raw = storage.db.get_cf(&cf, leaf_key).unwrap().unwrap();
         // SCALE(PrunedRange): first_seq = 0, new_start_seq = 1, erased_leaves = 0
@@ -1935,27 +1775,6 @@ mod tests {
             array_bytes::bytes2hex("", &raw),
             "000000000000000001000000000000000000000000000000"
         );
-
-        // CF_PRUNED_ROOTS: key = bucket_id then new_start_seq, value = the raw root.
-        let cf = storage.db.cf_handle(CF_PRUNED_ROOTS).unwrap();
-        let raw = storage
-            .db
-            .get_cf(&cf, [1u8, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 1])
-            .unwrap()
-            .unwrap();
-        assert_eq!(raw, mmr_root.as_bytes());
-
-        let receipt = signed_receipt(bucket_id, mmr_root, 1, &admin_pair());
-        storage
-            .attach_deletion_receipt(bucket_id, receipt.clone())
-            .unwrap();
-        let cf = storage.db.cf_handle(CF_DELETION_RECEIPTS).unwrap();
-        let raw = storage
-            .db
-            .get_cf(&cf, [1u8, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 1])
-            .unwrap()
-            .unwrap();
-        assert_eq!(raw, receipt.encode());
     }
 
     const BUCKET: BucketId = 1;
@@ -3553,16 +3372,7 @@ mod tests {
                 storage.commit(BUCKET, vec![hash]).unwrap();
                 total_leaves += 1;
             }
-            let mmr_root = storage
-                .delete_before(BUCKET, total_leaves)
-                .unwrap()
-                .mmr_root;
-            storage
-                .attach_deletion_receipt(
-                    BUCKET,
-                    signed_receipt(BUCKET, mmr_root, total_leaves, &admin_pair()),
-                )
-                .unwrap();
+            storage.delete_before(BUCKET, total_leaves).unwrap();
             storage
                 .erase_pruned_range(BUCKET, total_leaves - 100)
                 .unwrap();
@@ -3652,298 +3462,6 @@ mod tests {
                 "leaf {seq}"
             );
         }
-    }
-
-    #[test]
-    fn a_receipt_is_stored_under_its_new_start_seq() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-
-        let receipt = receipt_for(&storage, 2);
-        storage.attach_deletion_receipt(1, receipt.clone()).unwrap();
-
-        assert_eq!(
-            raw(&storage, CF_DELETION_RECEIPTS, &seq_key(1, 2)),
-            Some(receipt.encode())
-        );
-    }
-
-    fn admin_pair() -> sp_core::sr25519::Pair {
-        sp_core::sr25519::Pair::from_seed(&[7u8; 32])
-    }
-
-    /// A receipt for `bucket_id` that `signer` signed over the deletion
-    /// commitment, the way the pallet's `Deleted` defense verifies it.
-    fn signed_receipt(
-        bucket_id: BucketId,
-        mmr_root: H256,
-        new_start_seq: u64,
-        signer: &sp_core::sr25519::Pair,
-    ) -> DeletionReceipt {
-        let payload = storage_primitives::CommitmentPayload::new(
-            bucket_id,
-            Commitment {
-                mmr_root,
-                start_seq: new_start_seq,
-                leaf_count: 0,
-            },
-        );
-        DeletionReceipt {
-            mmr_root,
-            new_start_seq,
-            admin: signer.public().0.into(),
-            signature: signer.sign(&payload.encode()).into(),
-        }
-    }
-
-    /// A receipt for bucket 1 signed by the test admin over the bucket's
-    /// current root, which is the post-prune root when nothing was committed
-    /// after the prune.
-    fn receipt_for(storage: &DiskStorage, new_start_seq: u64) -> DeletionReceipt {
-        let root = storage.get_mmr_peaks(1).unwrap().0;
-        signed_receipt(1, root, new_start_seq, &admin_pair())
-    }
-
-    fn forged_receipt(storage: &DiskStorage, new_start_seq: u64) -> DeletionReceipt {
-        DeletionReceipt {
-            signature: sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from(
-                [0u8; 64],
-            )),
-            ..receipt_for(storage, new_start_seq)
-        }
-    }
-
-    #[test]
-    fn a_forged_receipt_is_rejected_and_not_stored() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-
-        let err = storage
-            .attach_deletion_receipt(1, forged_receipt(&storage, 2))
-            .unwrap_err();
-
-        assert!(
-            matches!(err, Error::InvalidDeletionReceipt(1)),
-            "got {err:?}"
-        );
-        assert_eq!(raw(&storage, CF_DELETION_RECEIPTS, &seq_key(1, 2)), None);
-        assert!(!storage.pruned_ranges(1).unwrap()[0].has_receipt);
-    }
-
-    #[test]
-    fn a_receipt_signed_by_another_key_is_rejected() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-        let other = sp_core::sr25519::Pair::from_seed(&[8u8; 32]);
-        let receipt = DeletionReceipt {
-            admin: admin_pair().public().0.into(),
-            ..signed_receipt(1, H256::repeat_byte(1), 2, &other)
-        };
-
-        let err = storage.attach_deletion_receipt(1, receipt).unwrap_err();
-
-        assert!(
-            matches!(err, Error::InvalidDeletionReceipt(1)),
-            "got {err:?}"
-        );
-    }
-
-    #[test]
-    fn a_receipt_signed_for_another_bucket_or_range_is_rejected() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-        let admin = admin_pair();
-        let root = H256::repeat_byte(1);
-
-        // Signed for bucket 2.
-        let other_bucket = signed_receipt(2, root, 2, &admin);
-        // Signed for new_start_seq 1, claims 2.
-        let other_range = DeletionReceipt {
-            new_start_seq: 2,
-            ..signed_receipt(1, root, 1, &admin)
-        };
-        // Signed over another root.
-        let other_root = DeletionReceipt {
-            mmr_root: H256::repeat_byte(9),
-            ..signed_receipt(1, root, 2, &admin)
-        };
-
-        for receipt in [other_bucket, other_range, other_root] {
-            let err = storage.attach_deletion_receipt(1, receipt).unwrap_err();
-            assert!(
-                matches!(err, Error::InvalidDeletionReceipt(1)),
-                "got {err:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_forged_replacement_keeps_the_stored_receipt() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-        let receipt = receipt_for(&storage, 2);
-        storage.attach_deletion_receipt(1, receipt.clone()).unwrap();
-        storage.erase_pruned_range(1, 0).unwrap();
-
-        let err = storage
-            .attach_deletion_receipt(1, forged_receipt(&storage, 2))
-            .unwrap_err();
-
-        assert!(
-            matches!(err, Error::InvalidDeletionReceipt(1)),
-            "got {err:?}"
-        );
-        assert_eq!(
-            storage.deletion_receipt_covering(1, 1).unwrap(),
-            Some(receipt)
-        );
-    }
-
-    #[test]
-    fn a_receipt_needs_a_pruned_range_ending_at_its_new_start_seq() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-
-        let err = storage
-            .attach_deletion_receipt(1, receipt_for(&storage, 1))
-            .unwrap_err();
-
-        assert!(
-            matches!(err, Error::InvalidStartSeq { requested: 1, .. }),
-            "got {err:?}"
-        );
-    }
-
-    #[test]
-    fn a_receipt_is_replaced_after_its_range_is_erased() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-        storage
-            .attach_deletion_receipt(1, receipt_for(&storage, 2))
-            .unwrap();
-        storage.erase_pruned_range(1, 0).unwrap();
-
-        let replacement = receipt_for(&storage, 2);
-        storage
-            .attach_deletion_receipt(1, replacement.clone())
-            .unwrap();
-
-        assert_eq!(
-            storage.deletion_receipt_covering(1, 1).unwrap(),
-            Some(replacement)
-        );
-    }
-
-    /// A receipt for bucket 1, `new_start_seq` 2, signed over `signed_root`.
-    fn receipt_over(signed_root: H256) -> DeletionReceipt {
-        signed_receipt(1, signed_root, 2, &admin_pair())
-    }
-
-    #[test]
-    fn a_receipt_over_another_root_is_rejected_and_not_stored() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        bucket_with_leaves(&storage, 1, 3);
-        let expected = storage.delete_before(1, 2).unwrap().mmr_root;
-        let wrong = H256::repeat_byte(9);
-
-        let err = storage
-            .attach_deletion_receipt(1, receipt_over(wrong))
-            .unwrap_err();
-
-        assert!(
-            matches!(
-                err,
-                Error::DeletionRootMismatch { bucket_id: 1, expected: e, actual: a }
-                    if e == expected && a == wrong
-            ),
-            "got {err:?}"
-        );
-        assert_eq!(raw(&storage, CF_DELETION_RECEIPTS, &seq_key(1, 2)), None);
-    }
-
-    #[test]
-    fn a_replacement_over_another_root_is_rejected_after_erasure() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-        let receipt = receipt_for(&storage, 2);
-        storage.attach_deletion_receipt(1, receipt.clone()).unwrap();
-        storage.erase_pruned_range(1, 0).unwrap();
-
-        let err = storage
-            .attach_deletion_receipt(1, receipt_over(H256::repeat_byte(9)))
-            .unwrap_err();
-
-        assert!(
-            matches!(err, Error::DeletionRootMismatch { .. }),
-            "got {err:?}"
-        );
-        assert_eq!(
-            storage.deletion_receipt_covering(1, 1).unwrap(),
-            Some(receipt)
-        );
-    }
-
-    #[test]
-    fn a_range_without_a_recorded_root_accepts_any_signed_root() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-        // A range pruned by a build that did not record roots.
-        storage
-            .db
-            .delete_cf(
-                &storage.db.cf_handle(CF_PRUNED_ROOTS).unwrap(),
-                seq_key(1, 2),
-            )
-            .unwrap();
-        let receipt = receipt_over(H256::repeat_byte(9));
-
-        storage.attach_deletion_receipt(1, receipt.clone()).unwrap();
-
-        assert_eq!(
-            raw(&storage, CF_DELETION_RECEIPTS, &seq_key(1, 2)),
-            Some(receipt.encode())
-        );
-    }
-
-    #[test]
-    fn a_condemned_bucket_rejects_a_receipt() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        stash_leaves(&storage, 3, 2);
-        storage.condemn_bucket(1).unwrap();
-
-        let err = storage
-            .attach_deletion_receipt(1, receipt_for(&storage, 2))
-            .unwrap_err();
-
-        assert!(matches!(err, Error::BucketCondemned(1)), "got {err:?}");
-    }
-
-    #[test]
-    fn total_size_restarts_when_every_leaf_is_pruned() {
-        let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-        bucket_with_leaves(&storage, 1, 2);
-        storage.delete_before(1, 2).unwrap();
-        let data = vec![9u8; 8];
-        let hash = hash_leaf(&data);
-        storage
-            .store_node(1, hash, ChunkTreeNode::Chunk(data))
-            .unwrap();
-        storage.commit(1, vec![hash]).unwrap();
-
-        let value = raw(&storage, CF_LEAVES, &seq_key(1, 2)).unwrap();
-        assert_eq!(MmrLeaf::decode_all(&mut &value[..]).unwrap().total_size, 8);
     }
 
     #[test]
@@ -4104,27 +3622,22 @@ mod tests {
         assert!(storage.get_bucket(1).unwrap().is_none());
     }
 
-    /// Number of leaf, pruned range, receipt and pruned root records of the bucket.
+    /// Number of leaf and pruned range records of the bucket.
     fn records_of(storage: &DiskStorage, bucket_id: BucketId) -> usize {
-        [
-            CF_LEAVES,
-            CF_PRUNED_RANGES,
-            CF_DELETION_RECEIPTS,
-            CF_PRUNED_ROOTS,
-        ]
-        .into_iter()
-        .map(|name| {
-            storage
-                .db
-                .iterator_cf(
-                    storage.db.cf_handle(name).unwrap(),
-                    IteratorMode::From(&seq_key(bucket_id, 0), Direction::Forward),
-                )
-                .map(Result::unwrap)
-                .take_while(|(key, _)| seq_of(bucket_id, key).is_some())
-                .count()
-        })
-        .sum()
+        [CF_LEAVES, CF_PRUNED_RANGES]
+            .into_iter()
+            .map(|name| {
+                storage
+                    .db
+                    .iterator_cf(
+                        storage.db.cf_handle(name).unwrap(),
+                        IteratorMode::From(&seq_key(bucket_id, 0), Direction::Forward),
+                    )
+                    .map(Result::unwrap)
+                    .take_while(|(key, _)| seq_of(bucket_id, key).is_some())
+                    .count()
+            })
+            .sum()
     }
 
     #[test]
@@ -4180,12 +3693,11 @@ mod tests {
         assert_in_sync(&storage, 0);
     }
 
-    /// A condemned bucket with five leaf records and a pruned root record left
-    /// and nothing to erase: the state a removal that stopped part way leaves
-    /// behind.
+    /// A condemned bucket with six leaf records left and nothing to erase: the
+    /// state a removal that stopped part way leaves behind.
     fn interrupted_removal(storage: &DiskStorage) {
-        bucket_with_leaves(storage, 1, 5);
-        storage.delete_before(1, 5).unwrap();
+        bucket_with_leaves(storage, 1, 6);
+        storage.delete_before(1, 6).unwrap();
         storage.erase_pruned_range(1, 0).unwrap();
         let mut row = storage.get_bucket(1).unwrap().unwrap();
         row.condemned = true;

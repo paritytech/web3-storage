@@ -9,7 +9,7 @@ pub mod rocksdb;
 pub mod types;
 
 pub use rocksdb::DiskStorage;
-pub use types::{BucketState, ChunkTreeNode, DeletionReceipt, PrunedRange};
+pub use types::{BucketState, ChunkTreeNode, PrunedRange};
 
 use crate::error::Error;
 use sp_core::H256;
@@ -178,9 +178,6 @@ pub struct PrunedRangeInfo {
     pub end_seq: u64,
     /// The start_seq the prune advanced the bucket to.
     pub new_start_seq: u64,
-    /// Whether an admin-signed deletion receipt covering this range is held
-    /// (required before the range may be physically erased).
-    pub has_receipt: bool,
 }
 
 /// Result of physically erasing one pruned range.
@@ -413,32 +410,8 @@ pub trait StorageBackend: Send + Sync {
     ///
     /// The pruned leaves are moved into a retention stash, not erased: the
     /// provider stays able to prove challenges against commitments covering
-    /// them until an admin-signed deletion receipt is held and the canonical
-    /// checkpoint has passed the range.
+    /// them until the canonical checkpoint has passed the range.
     fn delete_before(&self, bucket_id: BucketId, new_start_seq: u64) -> Result<Commitment, Error>;
-
-    /// Store an admin-signed deletion receipt for a stashed range (matched
-    /// by `new_start_seq`). Replaces a previous receipt for the same range.
-    /// A condemned bucket rejects it with [`Error::BucketCondemned`], and a
-    /// receipt whose signature does not verify with
-    /// [`Error::InvalidDeletionReceipt`]. A receipt whose root differs from
-    /// the post-prune root recorded for its range is rejected with
-    /// [`Error::DeletionRootMismatch`]; a range pruned before roots were
-    /// recorded accepts any signed root.
-    fn attach_deletion_receipt(
-        &self,
-        bucket_id: BucketId,
-        receipt: DeletionReceipt,
-    ) -> Result<(), Error>;
-
-    /// The stored receipt with the smallest `new_start_seq` strictly greater
-    /// than `seq` — the evidence defending a challenge on leaf `seq` after
-    /// its bytes were erased.
-    fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<DeletionReceipt>, Error>;
 
     /// Set the quota of `bucket_id`, creating the bucket if it does not exist.
     /// The check and the write are atomic.
@@ -471,8 +444,7 @@ pub trait StorageBackend: Send + Sync {
     /// bucket's records once no live leaf and no unerased range remains.
     ///
     /// Callers are responsible for checking that liability has passed
-    /// (canonical checkpoint past the range, the admin's deletion receipt
-    /// held, no pending challenges).
+    /// (canonical checkpoint past the range, no pending challenges).
     fn erase_pruned_range(
         &self,
         bucket_id: BucketId,
