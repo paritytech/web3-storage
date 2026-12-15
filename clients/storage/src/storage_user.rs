@@ -601,8 +601,8 @@ impl StorageUserClient {
     /// Drop every leaf below `new_start_seq` (`POST /delete`, Admin only).
     ///
     /// The deletion becomes canonical once the returned commitment is
-    /// submitted as a checkpoint, and the provider erases the pruned bytes
-    /// once it also holds the receipt from [`Self::confirm_deletion`].
+    /// submitted as a checkpoint by an admin, and the provider erases the
+    /// pruned bytes once no challenge is pending.
     pub async fn prune(
         &self,
         bucket_id: BucketId,
@@ -630,54 +630,6 @@ impl StorageUserClient {
             .json()
             .await
             .map_err(|e| ClientError::Serialization(e.to_string()))
-    }
-
-    /// Sign the deletion authorization for `pruned` with the auth signer and
-    /// store it on the provider (`POST /delete/confirm`, Admin only).
-    pub async fn confirm_deletion(
-        &self,
-        bucket_id: BucketId,
-        pruned: &PruneResponse,
-    ) -> ClientResult<()> {
-        use codec::Encode;
-
-        let provider_url = self.base.get_provider_url()?;
-        // The pallet verifies a signature over the commitment with the leaf
-        // count pinned to 0.
-        let payload = storage_primitives::CommitmentPayload::new(
-            bucket_id,
-            storage_primitives::Commitment {
-                mmr_root: pruned.mmr_root,
-                start_seq: pruned.start_seq,
-                leaf_count: 0,
-            },
-        );
-        let keypair = self.auth_signer.keypair();
-        let signature = sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from_raw(
-            keypair.sign(&payload.encode()).0,
-        ));
-
-        let request = DeleteConfirmRequest {
-            bucket_id,
-            mmr_root: format!("{:#x}", pruned.mmr_root),
-            new_start_seq: pruned.start_seq,
-            admin: array_bytes::bytes2hex("0x", keypair.public_key().0),
-            signature: array_bytes::bytes2hex("0x", signature.encode()),
-        };
-        let req = self
-            .base
-            .http
-            .post(format!("{provider_url}/delete/confirm"))
-            .json(&request);
-        let response = self.sign(req, "POST", bucket_id).send().await?;
-
-        if !response.status().is_success() {
-            return Err(ClientError::HttpStatus {
-                request: "POST /delete/confirm",
-                status: response.status().as_u16(),
-            });
-        }
-        Ok(())
     }
 
     /// Read the bucket's usage against its agreement quota (`GET /usage`,
@@ -1087,9 +1039,8 @@ struct UploadNodeRequest {
     children: Option<Vec<String>>,
 }
 
-/// Provider-signed commitment after a prune (`POST /delete`). Pass it to
-/// [`StorageUserClient::confirm_deletion`] and submit it as the checkpoint
-/// commitment.
+/// Provider-signed commitment after a prune (`POST /delete`). Submit it as the
+/// checkpoint commitment.
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct PruneResponse {
     #[serde(deserialize_with = "h256_from_hex")]
@@ -1140,15 +1091,6 @@ pub struct ProviderStatsResponse {
 struct PruneRequest {
     bucket_id: u64,
     new_start_seq: u64,
-}
-
-#[derive(serde::Serialize)]
-struct DeleteConfirmRequest {
-    bucket_id: u64,
-    mmr_root: String,
-    new_start_seq: u64,
-    admin: String,
-    signature: String,
 }
 
 #[derive(serde::Serialize)]

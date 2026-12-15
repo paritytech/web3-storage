@@ -598,10 +598,6 @@ async fn run_cycle(
         .prune(bucket, newest_leaf)
         .await
         .context("prune failed")?;
-    lane.user
-        .confirm_deletion(bucket, &commitment)
-        .await
-        .context("deletion confirmation failed")?;
     lane.admin
         .submit_checkpoint(
             bucket,

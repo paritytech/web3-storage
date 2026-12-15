@@ -190,7 +190,7 @@ After each epoch the run waits until the provider holds no bucket, node or byte,
 
 A cycle uploads `--chunks-per-cycle` unique chunks and checkpoints them.
 It checks the provider's used bytes and quota, and checks that an upload over the remaining capacity is rejected with HTTP 507.
-It then prunes every chunk but the newest, confirms the deletion and checkpoints the prune.
+It then prunes every chunk but the newest and checkpoints the prune.
 It waits until the provider reports only the surviving chunk as used, checks that the pruned chunks return 404, and checks that the surviving chunk downloads.
 
 ### Setup

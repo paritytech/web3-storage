@@ -1061,32 +1061,6 @@ async fn test_prune_removes_the_pruned_leaf_from_the_commitment_range() {
 }
 
 #[tokio::test]
-async fn test_confirm_deletion_is_accepted_after_a_prune() {
-    let url = start_test_provider().await;
-    let client = make_client(url);
-    commit_chunks(&client, 2).await;
-    let pruned = client.prune(1, 1).await.unwrap();
-
-    client.confirm_deletion(1, &pruned).await.unwrap();
-}
-
-#[tokio::test]
-async fn test_confirm_deletion_rejects_an_unrecorded_mmr_root() {
-    let url = start_test_provider().await;
-    let client = make_client(url);
-    commit_chunks(&client, 2).await;
-    let mut pruned = client.prune(1, 1).await.unwrap();
-    pruned.mmr_root = H256::repeat_byte(0xab);
-
-    let err = client.confirm_deletion(1, &pruned).await.unwrap_err();
-
-    assert!(
-        matches!(err, ClientError::HttpStatus { status: 400, .. }),
-        "unexpected error: {err}"
-    );
-}
-
-#[tokio::test]
 async fn test_usage_counts_uploaded_bytes_and_reports_an_unsynced_quota() {
     let url = start_test_provider().await;
     let client = make_client(url);
