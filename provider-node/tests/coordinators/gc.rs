@@ -297,6 +297,25 @@ async fn replica_that_never_synced_keeps_the_range() {
     handle.stop();
 }
 
+#[tokio::test]
+async fn range_with_its_last_leaf_above_canonical_start_seq_stays() {
+    let (state, _dir) = test_state();
+    seed_bucket(&state, 1, 3);
+    prune(&state, 1, 2);
+
+    // Canonical start_seq 1 is one short of the range end (2).
+    let mock = Arc::new(
+        MockGcChainClient::new()
+            .with_bucket(1, Some(1))
+            .with_agreement(1, u64::MAX),
+    );
+    let (handle, _tx, mock) = start_gc_shared(state.clone(), mock);
+
+    assert!(mock.wait_for_reads(4).await);
+    assert_eq!(state.storage().pruned_ranges(1).unwrap().len(), 1);
+    handle.stop();
+}
+
 #[tokio::test(start_paused = true)]
 async fn canonical_behind_blocks_erasure() {
     let (state, _dir) = test_state();

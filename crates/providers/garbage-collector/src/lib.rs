@@ -2,10 +2,9 @@
 
 //! Garbage-collection coordinator: chain-truth-driven physical erasure.
 //!
-//! After receiving delete requests from (`/delete` + checkpoint) or an on-chain bucket teardown,
-//! it records a pruned range locally. Garbage-collection coordinator then erases
-//! a range when both of the following hold:
-//! - liability for the range has ended:
+//! A local delete (`/delete`) or an on-chain bucket teardown leaves a pruned
+//! range. The coordinator erases a range when both of the following hold:
+//! - liability for the range has ended, in one of these ways:
 //!   - a primary: [`CanonicalBucketState::canonical_start_seq`] has reached
 //!     [`PrunedRange::end_seq`]. A later challenge over the erased leaves is
 //!     answered with the `Deleted` response, which the chain checks against

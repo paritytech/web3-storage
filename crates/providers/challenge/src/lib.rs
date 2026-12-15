@@ -591,6 +591,8 @@ impl ChallengeResponder {
             )
         };
 
+        // The two reads can land on different blocks. The chain decides on
+        // submission, so a stale answer only changes what a retry does.
         let kind = with_timeout(
             "fetch_challenge_kind",
             self.config.read_timeout,
@@ -619,7 +621,7 @@ impl ChallengeResponder {
             .saturating_add(challenge.target.leaf_index);
         if snapshot_start_seq.is_some_and(|start_seq| challenged_seq < start_seq) {
             tracing::info!(
-                "Challenge {challenge_id:?} targets leaf {challenged_seq}, which the bucket's                  snapshot (start_seq {snapshot_start_seq:?}) deleted; responding with Deleted"
+                "Challenge {challenge_id:?} targets leaf {challenged_seq}, which the bucket's snapshot (start_seq {snapshot_start_seq:?}) deleted; responding with Deleted"
             );
             return Ok(ChallengeResponse::Deleted);
         }
@@ -1582,6 +1584,7 @@ mod tests {
         );
         assert!(submitted.is_empty());
     }
+
     /// Runs `respond_to_challenge` for `c` on a chain with the given kind
     /// and snapshot; the proof lookups fail with `mmr`.
     async fn respond_on_chain(
@@ -1674,6 +1677,23 @@ mod tests {
         let (result, chain) = respond_on_chain(
             Lookup::Missing,
             deleted_chain(ChallengeKind::Replica, Some(8)),
+            &c,
+        )
+        .await;
+
+        assert_data_not_found(&result, &chain.submitted.lock().expect("lock"), &c);
+    }
+
+    #[tokio::test]
+    async fn challenge_that_is_gone_needs_no_deleted_response() {
+        let c = challenge(1);
+
+        let (result, chain) = respond_on_chain(
+            Lookup::Missing,
+            MockChainClient {
+                snapshot_start_seq: Some(8),
+                ..Default::default()
+            },
             &c,
         )
         .await;
