@@ -203,6 +203,14 @@ fn decode_last_scanned_block(raw: &[u8]) -> Result<u64, Error> {
     Ok(u64::from_le_bytes(bytes))
 }
 
+/// The error for a database that records format version `stored`.
+fn format_mismatch(stored: u32) -> Error {
+    Error::IncompatibleFormat(format!(
+        "database format version {stored} is incompatible with this build \
+         (expects {FORMAT_VERSION}); a migration is required"
+    ))
+}
+
 impl DiskStorage {
     /// Open the store at `path`. With `genesis_hash`, the store records that
     /// chain on its first open and later fails with [`Error::ChainMismatch`]
@@ -354,10 +362,7 @@ impl DiskStorage {
             .and_then(|raw| <[u8; 4]>::try_from(raw.as_slice()).ok())
             .map(u32::from_le_bytes);
         match stored {
-            Some(stored) if stored != FORMAT_VERSION => Err(Error::IncompatibleFormat(format!(
-                "database format version {stored} is incompatible with this build \
-                 (expects {FORMAT_VERSION}); a migration is required"
-            ))),
+            Some(stored) if stored != FORMAT_VERSION => Err(format_mismatch(stored)),
             _ => Ok(()),
         }
     }
@@ -381,10 +386,7 @@ impl DiskStorage {
                     Error::IncompatibleFormat("corrupt format_version value".to_string())
                 })?);
                 if stored != FORMAT_VERSION {
-                    return Err(Error::IncompatibleFormat(format!(
-                        "database format version {stored} is incompatible with this build \
-                         (expects {FORMAT_VERSION}); a migration is required"
-                    )));
+                    return Err(format_mismatch(stored));
                 }
                 Ok(())
             }
@@ -1059,24 +1061,22 @@ impl DiskStorage {
 
         let mut doomed = Vec::new();
         let mut more = false;
-        'scan: for name in [CF_LEAVES] {
-            for item in txn.iterator_cf(
-                self.cf(name)?,
-                IteratorMode::From(&seq_key(bucket_id, 0), Direction::Forward),
-            ) {
-                let (key, _) = item?;
-                if seq_of(bucket_id, &key).is_none() {
-                    break;
-                }
-                if doomed.len() == self.erase_batch_nodes {
-                    more = true;
-                    break 'scan;
-                }
-                doomed.push((name, key));
+        for item in txn.iterator_cf(
+            self.cf(CF_LEAVES)?,
+            IteratorMode::From(&seq_key(bucket_id, 0), Direction::Forward),
+        ) {
+            let (key, _) = item?;
+            if seq_of(bucket_id, &key).is_none() {
+                break;
             }
+            if doomed.len() == self.erase_batch_nodes {
+                more = true;
+                break;
+            }
+            doomed.push(key);
         }
-        for (name, key) in &doomed {
-            txn.delete_cf(self.cf(name)?, key)
+        for key in &doomed {
+            txn.delete_cf(self.cf(CF_LEAVES)?, key)
                 .map_err(|error| bucket_write_error(bucket_id, error))?;
         }
         if !more {

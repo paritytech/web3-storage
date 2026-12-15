@@ -335,10 +335,10 @@ impl GcCoordinator {
 
     /// The erasure rule for a live bucket. A challenge on a leaf below the
     /// snapshot's `start_seq` is answered with `Deleted`, so a primary may
-    /// erase once the canonical `start_seq` reaches the end of the range. A replica is liable for its last confirmed sync, whatever
-    /// the snapshot is, so that sync must start at or past the end of the
-    /// range. A replica without a confirmed sync keeps the range until it has
-    /// one.
+    /// erase once the canonical `start_seq` reaches the end of the range. A
+    /// replica is liable for its last confirmed sync, whatever the snapshot
+    /// is, so that sync must start at or past the end of the range. A replica
+    /// without a confirmed sync keeps the range until it has one.
     fn liability_passed(
         canonical_bucket_state: &CanonicalBucketState,
         agreement: Option<&GcAgreement>,
