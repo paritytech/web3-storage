@@ -26,13 +26,12 @@ import {
   computeCid,
   DEFAULT_CHUNK_SIZE,
   ensureProviderRegistered,
-  fetchChallengeProof,
   makeSigner,
   merkleRoot,
   providerFetch,
   putChunk,
-  respondToChallenge,
   toHex,
+  waitForChallengeDefended,
 } from "@web3-storage/sdk";
 import { ensureSoleAcceptingProvider } from "../support.js";
 import { negotiateAndEstablish, putInternal, runSuite, setupChain } from "./helpers.js";
@@ -104,10 +103,7 @@ async function main() {
         providerSignature: commit.provider_signature,
         chunkIndex: 2n,
       });
-      const proof = await fetchChallengeProof(api, PROVIDER_URL, challengeId, provider);
-      const result = await respondToChallenge(api, provider, challengeId, proof);
-      const events = api.event.StorageProvider.ChallengeDefended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected ChallengeDefended event");
+      await waitForChallengeDefended(api, challengeId);
     },
   });
 

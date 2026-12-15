@@ -5,6 +5,7 @@
 use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
 use provider_storage::StorageBackendSpec;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 /// Placeholder provider ID used when no identity is configured.
@@ -34,13 +35,19 @@ impl StorageBackendKind {
 
 /// Storage Provider Node - Off-chain storage server for Web3 Storage.
 #[derive(Debug, Parser)]
-#[command(name = "storage-provider-node", version, about)]
+#[command(name = "storage-provider-node", version = crate::VERSION, about)]
 pub struct Cli {
     #[clap(flatten)]
     pub storage: StorageParams,
 
     #[clap(flatten)]
     pub rpc: RpcParams,
+
+    #[clap(flatten)]
+    pub read_limits: provider_http::ReadLimits,
+
+    #[clap(flatten)]
+    pub prometheus: PrometheusParams,
 
     #[clap(flatten)]
     pub key: KeyParams,
@@ -56,6 +63,9 @@ pub struct Cli {
 
     #[clap(flatten)]
     pub garbage_collector: GarbageCollectorParams,
+
+    #[clap(flatten)]
+    pub agreement_claims: AgreementClaimParams,
 }
 
 /// Parameters for the storage backend.
@@ -109,6 +119,17 @@ pub struct RpcParams {
     )]
     pub chain_transport: TransportKind,
 
+    /// Time limit, in seconds, for connecting to the chain. If the limit
+    /// passes at startup, the node exits; on a reconnect, the node retries.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 300,
+        value_parser = clap::value_parser!(u64).range(1..),
+        env = "CHAIN_CONNECT_TIMEOUT"
+    )]
+    pub chain_connect_timeout: u64,
+
     /// Relay-chain spec for the light transport: a spec file path (a raw
     /// spec with reachable boot nodes — the trust-preserving option), or a
     /// ws:// / wss:// node URL to fetch it from at startup (dev convenience;
@@ -118,8 +139,9 @@ pub struct RpcParams {
 
     /// Parachain spec for the light transport: a spec file path (a raw spec
     /// with boot nodes serving the light request-response protocols), or a
-    /// ws:// / wss:// node URL to fetch it from. Defaults to fetching from
-    /// --chain-rpc (dev only).
+    /// ws:// / wss:// node URL to fetch it from. Required when
+    /// --relay-chain-spec is a file; otherwise defaults to fetching from
+    /// --chain-rpc.
     #[arg(long, value_name = "FILE|WS_URL", env = "PARA_CHAIN_SPEC")]
     pub para_chain_spec: Option<String>,
 
@@ -134,9 +156,26 @@ pub struct RpcParams {
     #[arg(long, value_name = "MULTIADDR", env = "PUBLIC_MULTIADDR")]
     pub public_multiaddr: Option<String>,
 
+    /// Comma-separated reverse-proxy IPs. On requests from these, the
+    /// `/negotiate` rate limit keys on the last `X-Forwarded-For` entry that
+    /// is not one of these IPs. Each proxy must append to or overwrite
+    /// `X-Forwarded-For`. The per-IP connection limit does not apply to these
+    /// IPs, so the proxy must limit connections per client. All clients of a
+    /// proxy that is not in this list share the connection limit of one
+    /// client; the `provider_http_connections_over_client_limit_total` metric
+    /// counts the connections the node closes at that limit.
+    #[arg(
+        long,
+        value_name = "IP",
+        env = "TRUSTED_PROXIES",
+        value_delimiter = ','
+    )]
+    pub trusted_proxies: Vec<std::net::IpAddr>,
+
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
-    /// When unset, all origins are allowed (permissive) — set this in production.
+    /// A `*` entry allows any origin. When unset, all origins are allowed
+    /// (permissive) - set this in production.
     #[arg(
         long,
         value_name = "ORIGIN",
@@ -146,6 +185,45 @@ pub struct RpcParams {
     pub cors_allowed_origins: Option<Vec<String>>,
 }
 
+/// Parameters for the Prometheus `/metrics` exporter, named as on a Polkadot
+/// SDK node. The exporter has its own listener, never the API router; if its
+/// port cannot be bound, only metrics are lost.
+#[derive(Debug, clap::Args)]
+pub struct PrometheusParams {
+    /// Port of the Prometheus exporter. The default avoids a collator's 9615.
+    #[arg(
+        long,
+        value_name = "PORT",
+        default_value_t = 9620,
+        env = "PROMETHEUS_PORT"
+    )]
+    pub prometheus_port: u16,
+
+    /// Serve the Prometheus exporter on all interfaces. By default it listens
+    /// on localhost only.
+    #[arg(long, env = "PROMETHEUS_EXTERNAL")]
+    pub prometheus_external: bool,
+
+    /// Do not serve the Prometheus exporter.
+    #[arg(long, env = "NO_PROMETHEUS")]
+    pub no_prometheus: bool,
+}
+
+impl PrometheusParams {
+    /// Address the exporter listens on, or `None` when it is disabled.
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        if self.no_prometheus {
+            return None;
+        }
+        let ip = if self.prometheus_external {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
+        Some(SocketAddr::from((ip, self.prometheus_port)))
+    }
+}
+
 /// Chain transport selection for `--chain-transport`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum TransportKind {
@@ -153,8 +231,7 @@ pub enum TransportKind {
     Rpc,
     /// Embedded smoldot light client. Chain specs come from
     /// `--relay-chain-spec` / `--para-chain-spec` — a spec file path, or a
-    /// ws:// URL to fetch from (dev only); the parachain spec defaults to
-    /// fetching from `--chain-rpc`.
+    /// ws:// URL to fetch from (dev only).
     Light,
 }
 
@@ -171,24 +248,37 @@ fn spec_source(value: &str) -> SpecSource {
 impl RpcParams {
     /// Resolve the CLI flags into a concrete [`ChainTransport`].
     ///
-    /// Errors when the light transport has no relay spec source.
+    /// Errors when the light transport has no relay spec source, or has a
+    /// relay spec file but no `--para-chain-spec`.
     pub fn chain_transport(&self) -> Result<ChainTransport, String> {
         match self.chain_transport {
             TransportKind::Rpc => Ok(ChainTransport::Rpc {
                 url: self.chain_rpc.clone(),
             }),
-            TransportKind::Light => Ok(ChainTransport::LightClient {
-                relay_spec: self.relay_chain_spec.as_deref().map(spec_source).ok_or(
+            TransportKind::Light => {
+                let relay_spec = self.relay_chain_spec.as_deref().map(spec_source).ok_or(
                     "--chain-transport light needs --relay-chain-spec (a spec file, or, \
                      for dev, a ws:// node URL to fetch it from)"
                         .to_string(),
-                )?,
-                para_spec: self
-                    .para_chain_spec
-                    .as_deref()
-                    .map(spec_source)
-                    .unwrap_or_else(|| SpecSource::FetchFromRpc(self.chain_rpc.clone())),
-            }),
+                )?;
+                // Fetching from --chain-rpc trusts that node, so it is the
+                // default only when the relay spec is fetched as well.
+                let para_spec = match (self.para_chain_spec.as_deref(), &relay_spec) {
+                    (Some(value), _) => spec_source(value),
+                    (None, SpecSource::FetchFromRpc(_)) => {
+                        SpecSource::FetchFromRpc(self.chain_rpc.clone())
+                    }
+                    (None, SpecSource::File(_)) => {
+                        return Err(
+                            "a --relay-chain-spec file needs --para-chain-spec too".to_string()
+                        )
+                    }
+                };
+                Ok(ChainTransport::LightClient {
+                    relay_spec,
+                    para_spec,
+                })
+            }
         }
     }
 }
@@ -310,17 +400,11 @@ pub struct AuthParams {
     pub auth_cache_max_entries: u64,
 }
 
-/// Parameters for the challenge responder background service.
+/// Parameters for the challenge responder. It runs whenever `--keyfile` is
+/// set: an unanswered challenge slashes the provider's stake.
 #[derive(Debug, clap::Args)]
 pub struct ChallengeResponderParams {
-    /// Enable the autonomous challenge responder. Without this flag, the
-    /// provider relies on an external orchestrator (e.g. the client SDK
-    /// driving challenges) to surface incoming challenges via HTTP proof
-    /// endpoints. With this flag, the provider polls chain state itself.
-    #[arg(long, env = "ENABLE_CHALLENGE_RESPONDER")]
-    pub enable_challenge_responder: bool,
-
-    /// Seconds between safety-net `Challenges` reconciliation scans.
+    /// Seconds between periodic `Challenges` reconciliation scans.
     /// Challenges are normally handled event-driven from the finalized-block
     /// stream; this scan only catches events lost to edge cases. 0 disables it.
     #[arg(
@@ -330,6 +414,80 @@ pub struct ChallengeResponderParams {
         env = "CHALLENGE_POLL_INTERVAL"
     )]
     pub challenge_poll_interval: u64,
+
+    /// Seconds one challenge read from the chain may take before it counts
+    /// as failed and is retried.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_READ_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_READ_TIMEOUT"
+    )]
+    pub challenge_read_timeout: u64,
+
+    /// Seconds a full `Challenges` scan may take before it counts as failed
+    /// and is retried.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_SCAN_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_SCAN_TIMEOUT"
+    )]
+    pub challenge_scan_timeout: u64,
+
+    /// Seconds one attempt waits for a proof from local storage. The proof
+    /// task continues after that, and the next attempt waits for the same
+    /// task and submits its result.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_PROOF_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_PROOF_TIMEOUT"
+    )]
+    pub challenge_proof_timeout: u64,
+
+    /// Seconds before a scan retries a challenge whose read, proof gathering
+    /// or submission failed or timed out. Applies even when
+    /// `--challenge-poll-interval` is 0.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = provider_challenge::DEFAULT_RETRY_INTERVAL.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=86_400),
+        env = "CHALLENGE_RETRY_INTERVAL"
+    )]
+    pub challenge_retry_interval: u64,
+}
+
+/// Parameters for the job that claims expired agreements.
+#[derive(Debug, clap::Args)]
+pub struct AgreementClaimParams {
+    /// Seconds between passes that call `claim_expired_agreement` for this
+    /// provider's agreements past the settlement window. A claim pays the
+    /// provider and releases its committed capacity, and has no deadline.
+    /// Each claim transaction spends fees from the provider account.
+    /// A pass ends at the first claim that the node cannot submit or that is
+    /// not finalized in time; the next pass claims the remaining agreements.
+    /// The first pass runs at node start. 0 disables the job. Has no effect
+    /// without `--keyfile`.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 43_200,
+        env = "CLAIM_INTERVAL"
+    )]
+    claim_interval: u64,
+}
+
+impl AgreementClaimParams {
+    /// The time between two passes, or `None` when the job is disabled
+    /// (`--claim-interval 0`).
+    pub fn interval(&self) -> Option<std::time::Duration> {
+        (self.claim_interval > 0).then(|| std::time::Duration::from_secs(self.claim_interval))
+    }
 }
 
 /// Parameters for the garbage collector background service.
@@ -356,7 +514,7 @@ pub struct ReplicaSyncParams {
     #[arg(long, env = "ENABLE_REPLICA_SYNC")]
     pub enable_replica_sync: bool,
 
-    /// Seconds between safety-net replica duty reconciliation passes.
+    /// Seconds between periodic replica duty reconciliation passes.
     /// Duties are normally discovered event-driven from the finalized-block
     /// stream; this pass only catches events lost to edge cases. 0 disables it.
     #[arg(
@@ -401,15 +559,124 @@ mod tests {
         assert_eq!(cli.storage.storage_path, PathBuf::from("./provider-data"));
         assert_eq!(cli.rpc.bind_addr, "0.0.0.0:3333");
         assert_eq!(cli.rpc.chain_rpc, "ws://127.0.0.1:2222");
+        assert_eq!(cli.rpc.chain_connect_timeout, 300);
+        assert_eq!(
+            cli.prometheus.listen_addr(),
+            Some(SocketAddr::from(([127, 0, 0, 1], 9620)))
+        );
         assert!(cli.key.keyfile.is_none());
         assert!(cli.key.provider_id.is_none());
         assert!(!cli.replica_sync.enable_replica_sync);
         assert_eq!(cli.replica_sync.replica_poll_interval, 600);
         assert_eq!(cli.replica_sync.replica_sync_timeout, 300);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 3);
-        assert!(!cli.challenge_responder.enable_challenge_responder);
         assert_eq!(cli.challenge_responder.challenge_poll_interval, 300);
         assert_eq!(cli.garbage_collector.gc_scan_interval, 600);
+        assert_eq!(cli.challenge_responder.challenge_read_timeout, 30);
+        assert_eq!(cli.challenge_responder.challenge_scan_timeout, 300);
+        assert_eq!(cli.challenge_responder.challenge_proof_timeout, 30);
+        assert_eq!(cli.challenge_responder.challenge_retry_interval, 60);
+        assert_eq!(
+            cli.agreement_claims.interval(),
+            Some(std::time::Duration::from_secs(12 * 60 * 60))
+        );
+        assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
+    }
+
+    /// Every build between two releases has the same crate version, so an
+    /// operator can only identify a binary if the version also contains the
+    /// commit.
+    #[test]
+    fn version_contains_the_crate_version_and_the_commit() {
+        use clap::CommandFactory;
+        let rendered = Cli::command().render_version();
+        let commit = rendered
+            .trim()
+            .strip_prefix(concat!(
+                "storage-provider-node ",
+                env!("CARGO_PKG_VERSION"),
+                "-"
+            ))
+            .unwrap_or_else(|| panic!("no crate version followed by a commit in '{rendered}'"));
+        assert!(!commit.is_empty(), "empty commit in '{rendered}'");
+    }
+
+    #[test]
+    fn read_limits_parse_and_reject_zero() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--read-max-bytes",
+            "1048576",
+            "--read-max-chunks",
+            "64",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.read_limits,
+            provider_http::ReadLimits {
+                max_bytes: 1 << 20,
+                max_chunks: 64,
+            }
+        );
+        for flag in ["--read-max-bytes", "--read-max-chunks"] {
+            assert!(Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err());
+        }
+    }
+
+    #[test]
+    fn challenge_timeouts_parse_and_reject_zero_and_more_than_a_day() {
+        let flags = [
+            "--challenge-read-timeout",
+            "--challenge-scan-timeout",
+            "--challenge-proof-timeout",
+            "--challenge-retry-interval",
+        ];
+        let cli = Cli::try_parse_from(
+            std::iter::once("storage-provider-node")
+                .chain(flags.iter().flat_map(|flag| [*flag, "7"])),
+        )
+        .unwrap();
+        let params = &cli.challenge_responder;
+        assert_eq!(
+            [
+                params.challenge_read_timeout,
+                params.challenge_scan_timeout,
+                params.challenge_proof_timeout,
+                params.challenge_retry_interval,
+            ],
+            [7; 4]
+        );
+        for flag in flags {
+            assert!(
+                Cli::try_parse_from(["storage-provider-node", flag, "0"]).is_err(),
+                "{flag} 0 must be rejected"
+            );
+            assert!(
+                Cli::try_parse_from(["storage-provider-node", flag, "86401"]).is_err(),
+                "{flag} above one day must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn chain_connect_timeout_parses_and_rejects_zero() {
+        let cli = Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "900"])
+            .unwrap();
+        assert_eq!(cli.rpc.chain_connect_timeout, 900);
+        assert!(
+            Cli::try_parse_from(["storage-provider-node", "--chain-connect-timeout", "0"]).is_err()
+        );
+    }
+
+    #[test]
+    fn no_prometheus_disables_the_exporter() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--no-prometheus",
+            "--prometheus-external",
+        ])
+        .unwrap();
+        assert_eq!(cli.prometheus.listen_addr(), None);
     }
 
     #[test]
@@ -424,6 +691,9 @@ mod tests {
             "127.0.0.1:4444",
             "--chain-rpc",
             "ws://example.com:9944",
+            "--prometheus-port",
+            "9621",
+            "--prometheus-external",
             "--keyfile",
             "/tmp/test-key",
             "--enable-replica-sync",
@@ -435,6 +705,8 @@ mod tests {
             "5",
             "--gc-scan-interval",
             "120",
+            "--claim-interval",
+            "0",
         ])
         .unwrap();
 
@@ -446,6 +718,10 @@ mod tests {
         assert_eq!(cli.rpc.bind_addr, "127.0.0.1:4444");
         assert_eq!(cli.rpc.chain_rpc, "ws://example.com:9944");
         assert_eq!(
+            cli.prometheus.listen_addr(),
+            Some(SocketAddr::from(([0, 0, 0, 0], 9621)))
+        );
+        assert_eq!(
             cli.key.keyfile.as_ref().unwrap().to_str().unwrap(),
             "/tmp/test-key"
         );
@@ -454,6 +730,7 @@ mod tests {
         assert_eq!(cli.replica_sync.replica_sync_timeout, 600);
         assert_eq!(cli.replica_sync.replica_max_concurrent, 5);
         assert_eq!(cli.garbage_collector.gc_scan_interval, 120);
+        assert_eq!(cli.agreement_claims.interval(), None);
     }
 
     /// A zero interval would panic in `tokio::time::interval`, so clap
@@ -542,6 +819,20 @@ mod tests {
             matches!(relay_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:9900")
         );
         assert!(matches!(para_spec, SpecSource::FetchFromRpc(url) if url == "ws://127.0.0.1:2222"));
+    }
+
+    #[test]
+    fn light_transport_with_relay_spec_file_requires_para_spec() {
+        let cli = Cli::try_parse_from([
+            "storage-provider-node",
+            "--chain-transport",
+            "light",
+            "--relay-chain-spec",
+            "/specs/relay.json",
+        ])
+        .unwrap();
+        let err = cli.rpc.chain_transport().unwrap_err();
+        assert!(err.contains("--para-chain-spec"), "unexpected error: {err}");
     }
 
     #[test]

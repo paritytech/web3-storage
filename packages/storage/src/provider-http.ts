@@ -20,7 +20,6 @@ import {
   hexToBytes,
   HttpError,
   httpFetch,
-  leafChunkCount,
   merkleRoot,
   merkleTree,
   nodeHash,
@@ -28,16 +27,13 @@ import {
   signProviderRequest,
   splitChunks,
   verifyChunkProof,
-  verifyMmrProof,
   type MmrProof,
   type ProviderRequestSigner,
   type TreeNode,
 } from "@web3-storage/core";
-import { Enum } from "polkadot-api";
 
-import { asHex, toHex, type ParachainApi } from "./address.js";
+import { asHex, toHex } from "./address.js";
 import type { ChainSigner } from "./signers.js";
-import { READ_OPTS } from "./tx.js";
 
 export interface ProviderFetchOpts extends ProviderHttpOpts {
   method?: string;
@@ -108,11 +104,16 @@ export interface ProviderNodeReadiness {
   signing_configured: boolean;
   /** The node has synced its on-chain registration from a finalized block. */
   provider_info_loaded: boolean;
-  /** The synced registration is in its deregister-announcement window. */
-  deregistering: boolean;
 }
 
 export interface ProviderNodeInfo {
+  // Older nodes do not send `status`, `version` and `leaf_versions`.
+  /** `healthy` whenever the node answers. */
+  status?: string;
+  /** Release version and commit of the node binary. */
+  version?: string;
+  /** `MmrLeaf.leaf_version` values `/commit` accepts. */
+  leaf_versions?: number[];
   provider_id?: string;
   readiness: ProviderNodeReadiness;
   /**
@@ -125,10 +126,11 @@ export interface ProviderNodeInfo {
 }
 
 /**
- * GET the provider node's `/info`: readiness flags plus the on-chain
- * registration it has synced. The node syncs chain state asynchronously and
- * rejects `/negotiate` with `503 ChainStateNotReady` until ready, so callers
- * that register-then-negotiate should gate on this (see `ensureProviderRegistered`).
+ * GET the provider node's `/info`: status, release version, leaf versions,
+ * readiness flags and the on-chain registration it has synced. The node syncs
+ * chain state asynchronously and rejects `/negotiate` with
+ * `503 ChainStateNotReady` until ready, so callers that register-then-negotiate
+ * should gate on this (see `ensureProviderRegistered`).
  */
 export async function getProviderNodeInfo(providerUrl: string): Promise<ProviderNodeInfo> {
   return providerFetch(providerUrl, "/info");
@@ -249,11 +251,10 @@ export interface DeleteDataResponse {
  * POST /delete — Layer 0 prune (Admin only): drops every leaf below
  * `newStartSeq` from the bucket's MMR and returns the provider-signed
  * post-prune commitment. The response is exactly the `ck` argument of
- * `submitClientCheckpoint`. The deletion becomes canonical once that
- * checkpoint lands, and the provider physically erases the pruned bytes
- * (returning the quota headroom) once it also holds the admin's deletion
- * authorization — see `confirmDeletion` and the composed
- * `pruneAndCheckpoint`. Frozen buckets are refused (403).
+ * `submitClientCheckpoint`. The deletion becomes canonical once the admin's
+ * checkpoint lands, and the provider then physically erases the pruned bytes
+ * (returning the quota headroom) once no challenge is pending — see the
+ * composed `pruneAndCheckpoint`. Frozen buckets are refused (403).
  */
 export async function deleteData(
   providerUrl: string,
@@ -271,69 +272,11 @@ export async function deleteData(
   });
 }
 
-/**
- * SCALE-encode the deletion `CommitmentPayload` the pallet's `Deleted`
- * challenge defense verifies: `version(1) | bucket_id u64 LE | mmr_root |
- * start_seq u64 LE | leaf_count u64 LE (pinned 0)` — 57 bytes.
- */
-export function encodeDeletionPayload(
-  bucketId: bigint | number,
-  mmrRootHex: string,
-  newStartSeq: bigint | number,
-): Uint8Array {
-  const out = new Uint8Array(57);
-  const view = new DataView(out.buffer);
-  out[0] = 1; // CommitmentPayload::CURRENT_VERSION
-  view.setBigUint64(1, BigInt(bucketId), true);
-  const root = mmrRootHex.startsWith("0x") ? mmrRootHex.slice(2) : mmrRootHex;
-  for (let i = 0; i < 32; i++) out[9 + i] = parseInt(root.substr(i * 2, 2), 16);
-  view.setBigUint64(41, BigInt(newStartSeq), true);
-  view.setBigUint64(49, 0n, true); // leaf_count pinned to 0 for deletions
-  return out;
-}
-
-/**
- * POST /delete/confirm — hand the provider the admin's signed deletion
- * authorization (the `Deleted` challenge defense). Requires a raw-signing
- * keypair on the signer: wallet-extension signers wrap messages in
- * `<Bytes>…</Bytes>`, which the pallet's verifier does not accept.
- */
-export async function confirmDeletion(
-  providerUrl: string,
-  bucketId: bigint | number,
-  ck: { mmr_root: string; start_seq: number | string },
-  admin: ChainSigner,
-): Promise<void> {
-  if (!admin.keypair) {
-    throw new Error(
-      "confirmDeletion requires a raw-signing keypair (admin.keypair); " +
-        "wallet-extension signers cannot produce the pallet's deletion signature",
-    );
-  }
-  const payload = encodeDeletionPayload(bucketId, ck.mmr_root, BigInt(ck.start_seq));
-  const raw = admin.keypair.sign(payload);
-  // SCALE MultiSignature: variant 1 = Sr25519, then the 64 signature bytes.
-  const multi = new Uint8Array(65);
-  multi[0] = 1;
-  multi.set(raw, 1);
-  await providerFetch(providerUrl, "/delete/confirm", {
-    method: "POST",
-    body: {
-      bucket_id: Number(bucketId),
-      mmr_root: ck.mmr_root,
-      new_start_seq: Number(ck.start_seq),
-      admin: toHex(admin.publicKey),
-      signature: toHex(multi),
-    },
-    sign: { signer: admin.signer, bucketId },
-  });
-}
-
 export interface BucketUsage {
   /**
    * Bytes physically on the provider's disk and charged to this bucket,
-   * including pruned data stashed until its checkpoint lands and the
-   * deletion receipt is held. Decreases when the GC physically erases.
+   * including pruned data stashed until its checkpoint lands. Decreases
+   * when the GC physically erases.
    */
   usedBytes: bigint;
   /** Quota from the chain agreement (meaningful only when `quotaSynced`). */
@@ -423,98 +366,6 @@ export async function fetchCheckpointSignature(
   });
 }
 
-/** The `response` argument of `respond_to_challenge`. */
-export type ChallengeResponse = Parameters<
-  ParachainApi["tx"]["StorageProvider"]["respond_to_challenge"]
->[0]["response"];
-
-/**
- * Build the response for `respond_to_challenge` by reading the challenge from
- * chain state and fetching the proofs from the provider node: a `Proof` with
- * the chunk, or `ChunkOutOfRange` with the leaf's MMR proof alone when the
- * challenged `chunk_index` is at or past the leaf's chunk count.
- *
- * The MMR proof is for the challenge's commitment, which `respond_to_challenge`
- * verifies against. A proof that does not verify against it throws here,
- * before the caller submits `respond_to_challenge` and pays its fee.
- *
- * `signer` authenticates the `GET /mmr_proof` step, which is Reader-gated on
- * private buckets — a bucket member works, and so does the provider's own
- * account (the node grants its own account every Reader check).
- * `GET /chunk_proof` is hash-keyed (a capability read) and stays unsigned.
- */
-export async function fetchChallengeProof(
-  api: ParachainApi,
-  providerUrl: string,
-  challengeId: { deadline: number; index: number },
-  signer?: ChainSigner,
-): Promise<ChallengeResponse> {
-  // Best block: a finalized read would lag the just-created challenge.
-  // Challenges is a StorageDoubleMap keyed by (deadline, index), so the single
-  // challenge is read directly with both keys.
-  const challenge = await api.query.StorageProvider.Challenges.getValue(
-    challengeId.deadline,
-    challengeId.index,
-    READ_OPTS,
-  );
-  if (!challenge)
-    throw new Error(
-      "Challenge not found: deadline " +
-        challengeId.deadline +
-        " index " +
-        challengeId.index,
-    );
-
-  const commitment: MmrProofCommitment = {
-    mmrRoot: hexToBytes(challenge.commitment.mmr_root),
-    startSeq: challenge.commitment.start_seq,
-    leafCount: challenge.commitment.leaf_count,
-  };
-  const proof = await getMmrProof(providerUrl, challenge.bucket_id, commitment, challenge.target.leaf_index, {
-    signer,
-  });
-  if (!verifyMmrProof(proof, challenge.target.leaf_index, commitment.mmrRoot, commitment.leafCount))
-    throw new Error(
-      "Provider /mmr_proof does not prove leaf " +
-        challenge.target.leaf_index +
-        " of the challenged commitment (root " +
-        toHex(commitment.mmrRoot) +
-        ", " +
-        commitment.leafCount +
-        " leaves): the provider node may be older than this client",
-    );
-
-  // `respond_to_challenge` takes the proof as hex with snake_case fields.
-  const leaf = {
-    leaf_version: proof.leaf.leafVersion,
-    data_root: toHex(proof.leaf.dataRoot),
-    data_size: proof.leaf.dataSize,
-    total_size: proof.leaf.totalSize,
-  };
-  const mmr_proof = { leaf, items: proof.items.map((h) => toHex(h)) };
-  if (challenge.target.chunk_index >= BigInt(leafChunkCount(leaf))) {
-    return Enum("ChunkOutOfRange", { mmr_proof });
-  }
-
-  const chunk = await providerFetch(providerUrl, "/chunk_proof", {
-    params: {
-      bucket_id: challenge.bucket_id,
-      data_root: leaf.data_root,
-      chunk_index: challenge.target.chunk_index,
-    },
-  });
-  if (!Array.isArray(chunk.proof))
-    throw new Error(
-      "Provider /chunk_proof response `proof` is not a list of hashes: the provider node is older than this client",
-    );
-
-  return Enum("Proof", {
-    chunk_data: base64ToBytes(chunk.chunk_data),
-    mmr_proof,
-    chunk_proof: chunk.proof.map((h: string) => asHex(h)),
-  });
-}
-
 // ── Blobs: upload, commit, read ─────────────────────────────────────────────
 // A blob of any size is stored as its 256 KiB chunks plus the internal nodes
 // of its Merkle tree (`storage_primitives::merkle_tree`). Its
@@ -524,8 +375,6 @@ export async function fetchChallengeProof(
 
 /** Parallel requests per batch in the blob helpers. */
 const BLOB_CONCURRENCY = 4;
-/** Chunks requested per `GET /read` call. Equals the provider's `MAX_READ_CHUNKS`. */
-const READ_WINDOW_CHUNKS = 16;
 /** Attempts for idempotent requests (`PUT /node` and reads). */
 const IDEMPOTENT_RETRIES = 3;
 
@@ -741,7 +590,6 @@ export async function getMmrProof(
       leafVersion: res.leaf.leaf_version,
       dataRoot: hexToBytes(res.leaf.data_root),
       dataSize: BigInt(res.leaf.data_size),
-      totalSize: BigInt(res.leaf.total_size),
     },
     items: (res.items as string[]).map(hexToBytes),
   };
@@ -808,7 +656,7 @@ export async function readBlob(
   return concatBytes(...chunks);
 }
 
-/** `GET /read` in windows; each chunk is checked against its Merkle proof. */
+/** `GET /read` until all chunks arrive; each chunk is checked against its Merkle proof. */
 async function readBlobWithProofs(
   providerUrl: string,
   bucketId: bigint,
@@ -819,8 +667,8 @@ async function readBlobWithProofs(
   const rootHex = toHex(root);
   const total = chunkCount(size);
   const out: Uint8Array[] = [];
-  for (let start = 0; start < total; start += READ_WINDOW_CHUNKS) {
-    const count = Math.min(READ_WINDOW_CHUNKS, total - start);
+  for (let start = 0; start < total; ) {
+    const count = total - start;
     const res = await providerFetch(providerUrl, "/read", {
       params: {
         bucket_id: bucketId,
@@ -832,8 +680,14 @@ async function readBlobWithProofs(
       fetch: opts.fetch,
       signal: opts.signal,
     });
+    if (res.chunk_count !== total) {
+      throw new BlobVerificationError(rootHex, `provider reports ${res.chunk_count} chunks, expected ${total}`);
+    }
+    if (res.start_chunk !== start) {
+      throw new BlobVerificationError(rootHex, `provider started at chunk ${res.start_chunk}, expected ${start}`);
+    }
     const got = res.chunks as { data: string; proof: string[] }[];
-    if (got.length !== count) {
+    if (got.length === 0 || got.length > count) {
       throw new BlobVerificationError(rootHex, `provider returned ${got.length} of ${count} chunks at ${start}`);
     }
     got.forEach((c, k) => {
@@ -844,6 +698,7 @@ async function readBlobWithProofs(
       }
       out.push(data);
     });
+    start += got.length;
   }
   const expected = BigInt(size);
   const actual = out.reduce((n, c) => n + BigInt(c.length), 0n);

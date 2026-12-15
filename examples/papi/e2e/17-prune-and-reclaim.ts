@@ -6,10 +6,10 @@
  * Accounts: //Alice (provider), //Bob (client)
  *
  * Exercises the full deletion story: quota enforcement against the paid
- * max_bytes, the L0 prune (`POST /delete`), the admin's deletion
- * authorization (`/delete/confirm` — the on-chain `Deleted` challenge
- * defense), the checkpoint that makes the prune canonical, then physical
- * erasure with the quota headroom returning, so a fresh upload fits again.
+ * max_bytes, the L0 prune (`POST /delete`), the admin's checkpoint that
+ * makes the prune canonical (it raises `start_seq`, which is what the
+ * on-chain `Deleted` challenge defense checks), then physical erasure with
+ * the quota headroom returning, so a fresh upload fits again.
  *
  * Ordering matters: the provider's GC syncs a bucket's quota from the chain
  * agreement on bucket-related events *after* the bucket exists locally, so
@@ -146,8 +146,8 @@ async function main() {
   tests.push({
     name: "17.6 Physical erasure reclaims the quota headroom",
     fn: async () => {
-      // Erasure requires the prune-checkpoint to be canonical and the
-      // admin's deletion receipt — both done in 17.4 by pruneAndCheckpoint.
+      // Erasure requires the prune-checkpoint to be canonical, done in 17.4
+      // by pruneAndCheckpoint, and no pending challenge.
       const usage = await pollUntil("erasure + quota reclaim", 120_000, 3_000, async () => {
         const u = await fetchBucketUsage(PROVIDER_URL, bucketId, client);
         return u.usedBytes === 100n ? u : null;

@@ -18,7 +18,7 @@
           "pallet",
           "bucket"
         ],
-        "note": "create_bucket makes an empty bucket; a primary joins when the admin redeems its signed quote from POST /negotiate."
+        "note": "create_bucket makes an empty bucket; a primary joins when a bucket admin redeems the quote it signed in POST /negotiate."
       },
       {
         "id": "write-path",
@@ -29,7 +29,7 @@
           "pallet",
           "bucket"
         ],
-        "note": "The client uploads and commits to primaries off-chain, then submits their signatures in a checkpoint."
+        "note": "The client uploads and commits to each primary off-chain, then submits the provider signatures in checkpoint."
       },
       {
         "id": "redundancy",
@@ -41,7 +41,7 @@
           "replica",
           "pallet"
         ],
-        "note": "Any account adds a replica with add_replica_provider; the replica syncs and calls confirm_replica_sync to get paid."
+        "note": "Any account adds a replica with add_replica_provider; the replica syncs and calls confirm_replica_sync, which pays it."
       },
       {
         "id": "enforcement",
@@ -53,7 +53,7 @@
           "primaries",
           "replica"
         ],
-        "note": "A challenge requires an on-chain response; no response by the deadline slashes the full stake."
+        "note": "A challenge requires an on-chain response. After the deadline, resolve_expired_challenge slashes the provider."
       }
     ]
   },
@@ -91,8 +91,8 @@
       "id": "primaries",
       "type": "backend",
       "label": "Primary Providers",
-      "sublabel": "receive writes, sign checkpoints",
-      "tag": "admin or bucket creator, max 5",
+      "sublabel": "receive writes, sign commitments",
+      "tag": "max MaxPrimarySlots signing slots",
       "pos": [
         140,
         290
@@ -107,7 +107,7 @@
       "type": "backend",
       "label": "Replica Providers",
       "sublabel": "permissionless, serve everyone",
-      "tag": "permissionless",
+      "tag": "sync from primaries or replicas",
       "pos": [
         140,
         450
@@ -225,7 +225,7 @@
       "id": "replica-sync",
       "from": "replica",
       "to": "primaries",
-      "label": "sync peaks and nodes",
+      "label": "sync MMR and chunk-tree nodes",
       "fromSide": "top",
       "toSide": "bottom"
     },
@@ -310,25 +310,37 @@
       "items": [
         "Writes, reads and replica sync do not use the chain",
         "Private bucket: primaries serve members only; replicas serve everyone",
-        "POST /negotiate quotes name the bucket"
+        "A provider-signed commitment is the client's guarantee before any checkpoint",
+        "A replica accepts no writes, commits or deletes"
       ]
     },
     {
       "dot": "emerald",
       "title": "On-chain only when needed",
       "items": [
-        "create_bucket, then providers join by signed terms",
-        "A bucket remains after its last agreement ends",
-        "Checkpoints, sync confirmations, disputes"
+        "Bucket creation, one agreement per provider, checkpoints, sync confirmations, disputes",
+        "A provider joins a bucket when the client redeems a quote the provider signed; the quote names the bucket",
+        "A bucket remains after its last agreement ends, until delete_bucket",
+        "The pallet measures every duration and deadline in anchor blocks"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Virtual providers",
+      "items": [
+        "A virtual provider is a group of physical providers with one synthetic account; a bucket lists that account like any provider",
+        "Clients reach it through its members; a commitment is valid with at least k member signatures",
+        "Each agreement snapshots the members it holds liable; any of them may respond to a challenge",
+        "In a checkpoint a virtual primary has one signing slot per snapshotted member"
       ]
     },
     {
       "dot": "rose",
       "title": "Enforcement",
       "items": [
-        "An unanswered challenge slashes the entire stake",
-        "Private bucket: members and primary-agreement owners challenge primaries",
-        "Counterparty challenges cost the provider part of the response fee"
+        "A challenge without a valid response by the deadline slashes the entire stake of a physical provider, or per_provider_stake of each liable member of a virtual provider",
+        "Private bucket: only members can challenge a primary; any account can challenge a replica",
+        "A challenge from a bucket member or the agreement owner costs the provider part of the response fee; any other challenger pays the full fee"
       ]
     }
   ]

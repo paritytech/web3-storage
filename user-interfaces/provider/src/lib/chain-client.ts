@@ -12,7 +12,8 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getSs58Prefix, isSameAddress, submitTx, type ChallengeResponse } from '@web3-storage/sdk'
+import { getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
   connectToChain,
@@ -35,7 +36,7 @@ export { clientReady$, connectToChain, getClient, requireApi, subscribeToBlocks 
 
 /**
  * The pallet's anchor block — the clock every on-chain duration (agreement
- * expiry, challenge deadlines, checkpoint windows, deregister cooldown) is
+ * expiry, challenge deadlines, checkpoint windows) is
  * measured against. NOT the parachain height: on live networks the two clocks
  * differ by millions of blocks, so pallet-clock comparisons must read this.
  */
@@ -216,11 +217,10 @@ async function submit(
 export interface OnChainProviderInfo {
   stake: bigint
   capacity?: bigint
-  usedCapacity?: bigint
+  committedBytes?: bigint
   activeBuckets: number
   registeredAt: number
   multiaddr?: string
-  deregisterAt?: number
   /** Chain's `lifetime_revenue` for the current registration. */
   lifetimeRevenue: bigint
 }
@@ -278,7 +278,7 @@ export interface OnChainChallenge {
   chunkIndex: number
   mmrRoot: string
   startSeq: number
-  status: 'pending' | 'responded' | 'slashed' | 'expired'
+  status: 'pending' | 'responded' | 'slashed' | 'expired' | 'cancelled'
   challengeType?: 'offchain' | 'checkpoint' | 'unknown'
   // Optional: event payloads don't carry the tier, only storage entries do.
   authorized?: boolean
@@ -328,11 +328,10 @@ export async function getProviderData(
   const info: OnChainProviderInfo = {
     stake: provider.stake,
     capacity: provider.settings.max_capacity,
-    usedCapacity: provider.committed_bytes,
+    committedBytes: provider.committed_bytes,
     activeBuckets: provider.stats.agreements_total,
     registeredAt: provider.stats.registered_at,
     multiaddr: new TextDecoder().decode(provider.multiaddr),
-    deregisterAt: provider.deregister_at ?? undefined,
     lifetimeRevenue: provider.stats.lifetime_revenue,
   }
   const s = provider.settings
@@ -391,6 +390,25 @@ export async function getProviderAgreements(address: string): Promise<OnChainAgr
     })
   }
   return out
+}
+
+/**
+ * The buckets whose agreement `address` can claim now with
+ * `claim_expired_agreement`. The runtime applies the rule; this reads every
+ * page of the `claimable_agreements` runtime API. Empty after a failed read,
+ * for example on a runtime without the API.
+ */
+export async function getClaimableBuckets(address: string): Promise<Set<number>> {
+  try {
+    const api = requireApi()
+    // 256 is the page limit and equals the runtime maximum; the runtime clamps a larger value.
+    return await collectClaimableBuckets((startAfter) =>
+      api.apis.StorageProviderApi.claimable_agreements(address, startAfter, 256),
+    )
+  } catch (err) {
+    console.warn('Reading claimable agreements failed; no claim button shows:', err)
+    return new Set()
+  }
 }
 
 export async function getAgreementRequests(_address: string): Promise<OnChainAgreementRequest[]> {
@@ -586,43 +604,30 @@ export async function submitDeregisterProvider(
   onProgress?: TxProgressCallback,
 ): Promise<void> {
   const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration announcement...' })
+  onProgress?.({ type: 'signing', message: 'Signing de-registration...' })
   const tx = a.tx.StorageProvider.deregister_provider()
   await submit(tx, signer, 'Deregister provider', onProgress)
 }
 
-export async function submitCompleteDeregister(
+// ── Agreement settlement ────────────────────────────────────────────────────
+
+/**
+ * Build and submit a `claim_expired_agreement` extrinsic. Provider only, after
+ * the owner's settlement window: pays the provider the agreement's locked
+ * payment and releases its committed bytes.
+ */
+export async function submitClaimExpiredAgreement(
+  bucketId: number,
   signer: InjectedPolkadotAccount,
   onProgress?: TxProgressCallback,
 ): Promise<void> {
   const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing de-registration completion...' })
-  const tx = a.tx.StorageProvider.complete_deregister()
-  await submit(tx, signer, 'Complete deregister', onProgress)
+  onProgress?.({ type: 'signing', message: 'Signing claim...' })
+  const tx = a.tx.StorageProvider.claim_expired_agreement({ bucket_id: BigInt(bucketId) })
+  await submit(tx, signer, 'Claim expired agreement', onProgress)
 }
 
-// ── Challenge proof fetching & response submission ──────────────────────────
-
-/**
- * Submit a `respond_to_challenge` extrinsic with the response that
- * `fetchChallengeProof` built.
- */
-export async function submitRespondToChallenge(
-  challengeId: { deadline: number; index: number },
-  response: ChallengeResponse,
-  signer: InjectedPolkadotAccount,
-  onProgress?: TxProgressCallback,
-): Promise<TxFinalizedPayload> {
-  const a = requireApi()
-  onProgress?.({ type: 'signing', message: 'Signing challenge response...' })
-
-  const tx = a.tx.StorageProvider.respond_to_challenge({
-    challenge_id: challengeId,
-    response,
-  })
-
-  return submit(tx, signer, 'Challenge response', onProgress)
-}
+// ── Challenge resolution ────────────────────────────────────────────────────
 
 /**
  * Build and submit a `resolve_expired_challenge` extrinsic. Permissionless; a
@@ -723,6 +728,27 @@ export function subscribeToChallengeEvents(
     },
     error: (err) => console.error('ChallengeSlashed subscription error:', err),
   })
+  const cancelled = a.event.StorageProvider.ChallengeCancelled.watch().subscribe({
+    next: ({ events }) => {
+      for (const { payload } of events) {
+        if (!isSameAddress(payload.provider, address)) continue
+        onChallenge({
+          id: Number(payload.challenge_id.index),
+          bucketId: Number(payload.bucket_id),
+          challenger: payload.challenger,
+          provider: address,
+          leafIndex: 0,
+          chunkIndex: 0,
+          mmrRoot: '',
+          startSeq: 0,
+          status: 'cancelled',
+          createdAt: 0,
+          deadline: Number(payload.challenge_id.deadline),
+        })
+      }
+    },
+    error: (err) => console.error('ChallengeCancelled subscription error:', err),
+  })
   // Avoid "unused" warning on c since the function captured it for closure-
   // visibility purposes in case future changes need raw client access.
   void c
@@ -730,5 +756,6 @@ export function subscribeToChallengeEvents(
     created.unsubscribe()
     defended.unsubscribe()
     slashed.unsubscribe()
+    cancelled.unsubscribe()
   }
 }

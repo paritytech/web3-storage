@@ -24,6 +24,9 @@ pub use mmr_lib::Error;
 /// MMR and each verifies under its own version.
 pub const LEAF_VERSION: u8 = 1;
 
+/// `MmrLeaf::leaf_version` values this build supports.
+pub const SUPPORTED_LEAF_VERSIONS: &[u8] = &[LEAF_VERSION];
+
 /// MMR leaf containing data root and size information.
 #[derive(
     Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
@@ -37,8 +40,6 @@ pub struct MmrLeaf {
     pub data_root: H256,
     /// Size of content under this data_root
     pub data_size: u64,
-    /// Cumulative unique bytes in MMR at this point
-    pub total_size: u64,
 }
 
 impl MmrLeaf {
@@ -233,7 +234,6 @@ mod tests {
             leaf_version: LEAF_VERSION,
             data_root: H256::repeat_byte(i as u8 + 1),
             data_size: i,
-            total_size: 2 * i,
         }
     }
 
@@ -251,7 +251,6 @@ mod tests {
             .map(|i| MmrLeaf {
                 data_root: H256::from_low_u64_be(i + 1),
                 data_size: i,
-                total_size: 2 * i,
                 ..leaf(0)
             })
             .collect();
@@ -290,6 +289,22 @@ mod tests {
         assert_eq!(unknown.chunk_count(), None);
     }
 
+    #[test]
+    fn supported_leaf_versions_are_the_versions_with_a_chunk_size() {
+        assert!(SUPPORTED_LEAF_VERSIONS.contains(&LEAF_VERSION));
+        for leaf_version in 0..=u8::MAX {
+            let versioned = MmrLeaf {
+                leaf_version,
+                ..leaf(0)
+            };
+            assert_eq!(
+                versioned.chunk_size().is_some(),
+                SUPPORTED_LEAF_VERSIONS.contains(&leaf_version),
+                "version {leaf_version}"
+            );
+        }
+    }
+
     /// Roots of the same leaves computed independently of both the library
     /// and `bag_peaks`: blake2b-256 over `0x00 ++ SCALE(leaf)` for leaves,
     /// `0x01 ++ left ++ right` for nodes and `0x02 ++ peak ++ rest` when
@@ -299,27 +314,27 @@ mod tests {
         let expected = [
             (
                 1,
-                "0xb8313af17d8c37fcd9be77773ae701b0804a13ef03f07275fc17177a515e814c",
+                "0xcf85596e2eecd859f5642c0c79192cbfc37653c1eaa57996baf142a4abb95e09",
             ),
             (
                 2,
-                "0xd96aa7a3e6a79256d673d1edb6ad575027fe10a5198315890f4c080f071bf061",
+                "0x07a6e3ffd080d70f151f80f6352dd758436dc51b3909353ca25c970cead3bf3f",
             ),
             (
                 3,
-                "0xb03e69026d561142a025323fc22412b887c55bd33aa2a00df1f45158573c20bc",
+                "0x8016de0334ee639ac2c8e25db5a5c498fee655ded40317b89d6aa3d197dd8b3a",
             ),
             (
                 5,
-                "0x392587284baaec20f8b5341c1313e5ee1f48e802dc65c7e480dca35d063abf86",
+                "0x4cf753a447cc6d855e5858b4afa1b815efa3935879899cac7534b5e835926c07",
             ),
             (
                 8,
-                "0xbb5a199cf97a8c7baea198b4ec4436e1d2fb9e346603ae9dcc367639932f388e",
+                "0x98d2f738d8234fab82a45d2aa750767a7d96521a39833a59e19b274bc45c8f23",
             ),
             (
                 33,
-                "0x38e22e5fd9000bbf2bc63d7d3e6b687d662e59d95190377088426f85833ce0f8",
+                "0xa611b14297f62ca80b68135453dfa245501fcd3f21b996c4dccd50dc2ba9f403",
             ),
         ];
         for (count, expected_root) in expected {
@@ -629,7 +644,7 @@ mod tests {
             return;
         };
         let json = format!(
-            "{{\n  \"about\": \"Written by crates/primitives/storage/src/mmr.rs; read by packages/core/src/merkle.test.ts. Leaf i: leaf_version = LEAF_VERSION, data_root = 32 bytes of i + 1, data_size = i, total_size = 2 * i.\",\n  \"vectors\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"about\": \"Written by crates/primitives/storage/src/mmr.rs; read by packages/core/src/merkle.test.ts. Leaf i: leaf_version = LEAF_VERSION, data_root = 32 bytes of i + 1, data_size = i.\",\n  \"vectors\": [\n{}\n  ]\n}}\n",
             vectors.join(",\n")
         );
         let path = std::path::Path::new(&path);

@@ -2,21 +2,6 @@
 
 //! On-disk record types shared by every [`StorageBackend`] implementation.
 //!
-//! These are the SCALE-encoded shapes a backend writes to durable storage, kept
-//! separate from the engines that store them so a second engine (SQLite, or
-//! whatever comes next) persists the same records rather than inventing its own.
-//!
-//! # Encoding stability
-//!
-//! Their SCALE encoding *is* the on-disk format. Adding, removing, reordering,
-//! or retyping a field - here or in any type they embed, such as
-//! [`MmrLeaf`](storage_primitives::MmrLeaf) - changes that format, and a
-//! provider restarted on data written by the previous build will fail to
-//! decode it. The golden-vector tests in [`tests::compatibility_tests`] pin
-//! the encoding byte-for-byte so such a change breaks the build instead of a
-//! live provider; when one is intended, bump [`FORMAT_VERSION`] alongside the
-//! new vectors.
-//!
 //! [`StorageBackend`]: super::StorageBackend
 
 use crate::error::Error;
@@ -56,46 +41,10 @@ impl PrunedRange {
     }
 }
 
-/// An admin-signed deletion authorization: the durable evidence for the
-/// on-chain `Deleted` challenge defense. Kept after the bytes are erased —
-/// it is what makes the erasure permanently defensible. A backend stores only
-/// receipts whose signature [verifies](Self::verifies).
-#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
-pub struct DeletionReceipt {
-    /// The post-prune MMR root the admin signed.
-    pub mmr_root: H256,
-    /// The start_seq the deletion advanced the bucket to.
-    pub new_start_seq: u64,
-    /// The admin account that signed the deletion authorization.
-    pub admin: sp_core::crypto::AccountId32,
-    /// The admin's signature over the deletion `CommitmentPayload`.
-    pub signature: sp_runtime::MultiSignature,
-}
-
-impl DeletionReceipt {
-    /// Whether `signature` is `admin`'s signature over the deletion commitment
-    /// of `bucket_id`, verified against the `admin` account bytes. The pallet's
-    /// `Deleted` defense does the same unless `admin` is a registered provider,
-    /// in which case it verifies against the provider's registered key.
-    pub fn verifies(&self, bucket_id: storage_primitives::BucketId) -> bool {
-        use sp_runtime::traits::Verify;
-
-        let payload = storage_primitives::CommitmentPayload::new(
-            bucket_id,
-            storage_primitives::Commitment {
-                mmr_root: self.mmr_root,
-                start_seq: self.new_start_seq,
-                leaf_count: 0,
-            },
-        );
-        self.signature.verify(&payload.encode()[..], &self.admin)
-    }
-}
-
 /// Per-bucket state a backend persists: the bucket's MMR summary and its
 /// quota usage. Every field has a fixed size apart from `peaks`, which has at
 /// most 64 entries, so the record does not grow with the bucket's history. The
-/// leaves, pruned ranges and deletion receipts are separate records keyed by
+/// leaves and pruned ranges are separate records keyed by
 /// bucket and sequence number.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct BucketState {
@@ -202,6 +151,35 @@ impl ChunkTreeNode {
             Self::Internal { left, right } => hash_children(*left, *right),
         }
     }
+}
+
+/// Whether a stored node is a chunk or an internal node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub enum NodeKind {
+    /// A leaf chunk.
+    Chunk,
+    /// An internal node over two children.
+    Internal,
+}
+
+/// What a backend records about a node besides its body: three little-endian
+/// u64s and a one-byte kind, 25 bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct RefcountEntry {
+    /// How many paths from committed leaves, live or stashed, across all
+    /// buckets, reach the node. Commit adds one per path and erasure subtracts
+    /// one per path; at zero, erasure deletes the node and this row.
+    pub count: u64,
+    /// The bucket charged for the node when it was first stored. When erasure
+    /// deletes the node, it subtracts `size` from this bucket's `used_bytes`
+    /// and 1 from its `node_count`.
+    pub charged_bucket: u64,
+    /// The bytes charged for the node: the data length for a chunk, 64 (two
+    /// child hashes) for an internal node.
+    pub size: u64,
+    /// Chunk or internal node. A tree walk reads a chunk's size from this row
+    /// and does not read the chunk.
+    pub kind: NodeKind,
 }
 
 #[cfg(test)]
@@ -327,7 +305,6 @@ mod tests {
                     leaf_version: LEAF_VERSION,
                     data_root: H256::repeat_byte(0xcd),
                     data_size: 111,
-                    total_size: 222,
                 },
                 concat!(
                     // leaf_version: u8 = 1
@@ -336,10 +313,36 @@ mod tests {
                     "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
                     // data_size: u64 = 111 (little-endian)
                     "6f00000000000000",
-                    // total_size: u64 = 222
-                    "de00000000000000",
                 ),
             );
+        }
+
+        #[test]
+        fn refcount_entry() {
+            let golden = concat!(
+                // count: u64 = 3 (little-endian)
+                "0300000000000000",
+                // charged_bucket: u64 = 7
+                "0700000000000000",
+                // size: u64 = 1024
+                "0004000000000000",
+                // kind: variant 1 (Internal)
+                "01",
+            );
+            assert_golden(
+                RefcountEntry {
+                    count: 3,
+                    charged_bucket: 7,
+                    size: 1024,
+                    kind: NodeKind::Internal,
+                },
+                golden,
+            );
+            let bytes = array_bytes::hex2bytes(golden).unwrap();
+            assert_eq!(bytes.len(), 25);
+            // Truncated, or an unknown kind.
+            assert!(RefcountEntry::decode_all(&mut &bytes[..24]).is_err());
+            assert!(RefcountEntry::decode_all(&mut &[&bytes[..24], &[9]].concat()[..]).is_err());
         }
 
         #[test]
@@ -351,6 +354,16 @@ mod tests {
             let mut encoded = ChunkTreeNode::Chunk(vec![1, 2, 3]).encode();
             encoded.push(0x00);
             assert!(ChunkTreeNode::decode_all(&mut &encoded[..]).is_err());
+
+            let mut encoded = RefcountEntry {
+                count: 1,
+                charged_bucket: 1,
+                size: 64,
+                kind: NodeKind::Chunk,
+            }
+            .encode();
+            encoded.push(0x00);
+            assert!(RefcountEntry::decode_all(&mut &encoded[..]).is_err());
         }
     }
 

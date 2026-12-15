@@ -7,12 +7,11 @@
 
 extern crate alloc;
 
+use crate::{BucketSnapshot, ProviderRole};
 use alloc::vec::Vec;
 use codec::{Decode, Encode};
 use scale_info::TypeInfo;
-use storage_primitives::{
-    BucketId, BucketSnapshot, ChunkLocation, Commitment, ProviderRole, Role, Visibility,
-};
+use storage_primitives::{BucketId, ChunkLocation, Commitment, Role, Visibility};
 
 /// Provider information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
@@ -46,9 +45,6 @@ pub struct ProviderInfoResponse {
     pub min_agreement_bytes: u64,
     /// Available capacity in bytes (None if unlimited).
     pub available_capacity: Option<u64>,
-    /// Anchor block at which deregistration becomes finalisable
-    /// (`None` = not deregistering).
-    pub deregister_at: Option<u32>,
     /// Historical, quality-signal statistics for this provider.
     pub stats: ProviderStatsInfo,
 }
@@ -196,6 +192,11 @@ pub struct AgreementResponse {
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
 
+/// Upper bound on the agreements of the provider in one
+/// `claimable_agreements` page, so a caller-supplied `limit` cannot ask for
+/// an unbounded page.
+pub const MAX_CLAIMABLE_AGREEMENTS_PAGE: u32 = 256;
+
 /// A provider worth challenging: it holds at least one storage agreement and
 /// its reputation is below the caller's threshold.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
@@ -247,7 +248,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(2)]
+    #[api_version(4)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -277,6 +278,22 @@ sp_api::decl_runtime_apis! {
 
         /// Get all agreements for a provider.
         fn provider_agreements(provider: AccountId) -> Vec<AgreementResponse>;
+
+        /// Get one page of the buckets whose agreement the provider can claim
+        /// now with `claim_expired_agreement`: the owner's settlement window
+        /// has passed and no challenge against the provider is pending for the
+        /// bucket.
+        ///
+        /// The call reads at most `limit` agreements of the provider, starting
+        /// after the bucket `start_after`, and returns the claimable ones. The
+        /// second value is the `start_after` of the next page, `None` after
+        /// the last page. A page can be empty before the last page. `limit`
+        /// is clamped to `1..=`[`MAX_CLAIMABLE_AGREEMENTS_PAGE`].
+        fn claimable_agreements(
+            provider: AccountId,
+            start_after: Option<BucketId>,
+            limit: u32,
+        ) -> (Vec<BucketId>, Option<BucketId>);
 
         /// Get challenges expiring at a specific deadline. `block` is an anchor
         /// block (see `current_anchor_block`), not a parachain height.

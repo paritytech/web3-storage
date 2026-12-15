@@ -12,44 +12,45 @@
 
 use crate::chain_connection::{self, ChainWatch};
 use crate::challenge_responder::{
-    ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
+    ChallengeChainClient, ChallengeError, ChallengeKind, ChallengeResponse, DetectedChallenge,
 };
-use provider_garbage_collector::{CanonicalBucketState, GcChainClient, GcError};
+use crate::runtime_conversions::{
+    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
+    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
+};
+use provider_garbage_collector::{
+    AgreementRole, CanonicalBucketState, GcAgreement, GcChainClient, GcError,
+};
 use provider_http::FrozenBucketCheck;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
-use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
+use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
+use provider_types::ChainClientError;
 use sp_core::crypto::Ss58Codec;
 use sp_core::H256;
-use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-use storage_primitives::{BucketId, ChunkLocation, Commitment};
+use storage_primitives::BucketId;
 use storage_subxt::api::runtime_types::bounded_collections::bounded_vec::BoundedVec;
-use storage_subxt::api::runtime_types::pallet_storage_provider::pallet::ChallengeResponse as RuntimeChallengeResponse;
-use storage_subxt::api::runtime_types::sp_runtime::MultiSignature as RuntimeMultiSignature;
-use storage_subxt::api::runtime_types::storage_primitives::{
-    mmr::{MmrLeaf as RuntimeMmrLeaf, MmrProof as RuntimeMmrProof},
-    ChallengeId as RuntimeChallengeId, ChunkLocation as RuntimeChunkLocation,
-    Commitment as RuntimeCommitment,
+use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
+    Bucket as OnChainBucket, ChallengeId as RuntimeChallengeId,
+    ChallengeKind as RuntimeChallengeKind, ChallengeResponse as RuntimeChallengeResponse,
+    ProviderRole,
 };
 use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSuccessError};
-
-/// `StorageProvider` error variants that mean "this action already happened"
-/// — a retry after a dropped transaction watch may race an earlier attempt
-/// that landed, and these rejections prove the duty is done rather than
-/// failed. Matched against the pallet + error-variant names resolved from
-/// runtime metadata (see [`SubxtChainClient::is_already_done`]).
-const ALREADY_DONE_ERRORS: [&str; 2] = [
-    "ChallengeNotFound", // respond_to_challenge: challenge was taken on defense
-    "SyncTooFrequent",   // confirm_replica_sync: a sync already confirmed
-];
 
 /// Upper bound on one submit-and-watch pass. Generous next to normal
 /// finalization (a few blocks) so a slow chain isn't mistaken for a stuck one,
 /// but it keeps [`SubxtChainClient::submit_lock`] — held until finalization —
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The chain at one block, read through the node's connection.
+pub(crate) type BlockClient = subxt::client::ClientAtBlock<
+    subxt::PolkadotConfig,
+    subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
+>;
 
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
@@ -86,28 +87,18 @@ pub struct SubxtChainClient {
     submit_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-/// Turning the configured seed into a keypair is all [`SubxtChainClient::new`]
-/// can fail at, and it happens once at startup: `command.rs` logs it and runs
-/// without a chain client. It never reaches a request, so it is deliberately
-/// not an HTTP error.
-#[derive(Debug, thiserror::Error)]
-pub enum SignerSetupError {
-    /// The `--keyfile` contents are not a valid seed URI.
-    #[error("invalid seed URI: {0}")]
-    SecretUri(#[from] subxt_signer::SecretUriError),
-    /// The seed parsed but no sr25519 keypair could be derived from it.
-    #[error("cannot build keypair from seed: {0}")]
-    Keypair(#[from] subxt_signer::sr25519::Error),
-}
-
 impl SubxtChainClient {
     /// Create the signing chain client from the connection watch channel and
     /// the provider's seed URI (e.g. `//Alice` or a mnemonic), which
     /// reproduces the provider's registered account — the identity every
-    /// on-chain action must be signed by.
-    pub fn new(chain_rx: ChainWatch, seed: &str) -> Result<Self, SignerSetupError> {
-        let uri: subxt_signer::SecretUri = seed.parse()?;
-        let signer = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
+    /// on-chain action must be signed by. Fails if the seed does not sign as
+    /// `provider_id`.
+    pub fn new(
+        chain_rx: ChainWatch,
+        seed: &str,
+        provider_id: &str,
+    ) -> Result<Self, SignerSetupError> {
+        let signer = subxt_keypair(seed, provider_id)?;
 
         tracing::info!(
             "Chain client signing as {}",
@@ -121,6 +112,11 @@ impl SubxtChainClient {
         })
     }
 
+    /// The account this client signs extrinsics with.
+    pub fn account(&self) -> sp_core::crypto::AccountId32 {
+        sp_core::crypto::AccountId32::from(self.signer.public_key().0)
+    }
+
     /// The current live connection, or an error while the chain has never
     /// been reached yet.
     fn api(
@@ -132,15 +128,7 @@ impl SubxtChainClient {
     /// The block handle every chain read starts from: the live connection,
     /// resolved to the current block. Both steps report the same failure, so
     /// the mapping lives here rather than at each call site.
-    async fn at_current_block(
-        &self,
-    ) -> Result<
-        subxt::client::ClientAtBlock<
-            subxt::PolkadotConfig,
-            subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
-        >,
-        ChainClientError,
-    > {
+    pub(crate) async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
         self.api()
             .map_err(|e| ChainClientError::query("chain connection", e))?
             .at_current_block()
@@ -170,9 +158,10 @@ impl SubxtChainClient {
         )
     }
 
-    /// Whether the dispatch error is one of the pallet's duplicate
-    /// rejections ([`ALREADY_DONE_ERRORS`]): on a retry it proves the first
-    /// attempt landed and the duty is complete.
+    /// Whether the dispatch error is `StorageProvider::SyncTooFrequent`:
+    /// `confirm_replica_sync` rejects a second sync within
+    /// `min_sync_interval`, so on a retry it proves the first attempt landed
+    /// and the duty is complete.
     fn is_already_done(e: &TransactionFinalizedSuccessError) -> bool {
         let TransactionFinalizedSuccessError::SuccessError(
             TransactionEventsError::ExtrinsicFailed(DispatchError::Module(module_error)),
@@ -183,8 +172,7 @@ impl SubxtChainClient {
         let Ok(details) = module_error.details() else {
             return false;
         };
-        details.pallet.name() == "StorageProvider"
-            && ALREADY_DONE_ERRORS.contains(&details.variant.name.as_str())
+        details.pallet.name() == "StorageProvider" && details.variant.name == "SyncTooFrequent"
     }
 
     /// Sign, submit, and wait for finalized success, retrying once on
@@ -197,7 +185,7 @@ impl SubxtChainClient {
     ///
     /// Returns the finalized block hash, or `None` when success was inferred
     /// from a duplicate rejection rather than observed directly.
-    async fn submit_and_finalize<C: subxt::tx::Payload>(
+    pub(crate) async fn submit_and_finalize<C: subxt::tx::Payload>(
         &self,
         tx: &C,
         what: &'static str,
@@ -295,63 +283,6 @@ impl SubxtChainClient {
         }
     }
 
-    /// Convert a multiaddr string to an HTTP endpoint.
-    fn multiaddr_to_http_endpoint(multiaddr: &str) -> String {
-        let parts: Vec<&str> = multiaddr.split('/').filter(|s| !s.is_empty()).collect();
-
-        let mut host = "127.0.0.1".to_string();
-        let mut port = "3333".to_string();
-
-        let mut i = 0;
-        while i < parts.len() {
-            match parts[i] {
-                "ip4" | "ip6" => {
-                    if i + 1 < parts.len() {
-                        host = parts[i + 1].to_string();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                "dns4" | "dns6" | "dns" => {
-                    if i + 1 < parts.len() {
-                        host = parts[i + 1].to_string();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                "tcp" => {
-                    if i + 1 < parts.len() {
-                        port = parts[i + 1].to_string();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                _ => {
-                    i += 1;
-                }
-            }
-        }
-
-        format!("http://{host}:{port}")
-    }
-
-    /// Convert a bind address (e.g. "0.0.0.0:3333") to a multiaddr string
-    /// (e.g. "/ip4/127.0.0.1/tcp/3333").
-    fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
-        let parts: Vec<&str> = bind_addr.split(':').collect();
-        let (host, port) = if parts.len() == 2 {
-            (parts[0], parts[1])
-        } else {
-            ("127.0.0.1", "3333")
-        };
-        // 0.0.0.0 isn't useful as a client-facing address
-        let host = if host == "0.0.0.0" { "127.0.0.1" } else { host };
-        format!("/ip4/{host}/tcp/{port}")
-    }
-
     /// Ensure the provider's on-chain multiaddr matches the address it
     /// advertises.
     ///
@@ -368,7 +299,7 @@ impl SubxtChainClient {
     ) {
         let expected_multiaddr = match public_multiaddr {
             Some(addr) => addr.to_string(),
-            None => Self::bind_addr_to_multiaddr(bind_addr),
+            None => bind_addr_to_multiaddr(bind_addr),
         };
 
         // Read current on-chain provider info
@@ -479,7 +410,7 @@ impl SubxtChainClient {
             let provider = value
                 .decode()
                 .map_err(|e| ChainClientError::decode("provider", e))?;
-            endpoints.extend(provider_endpoint(&provider));
+            endpoints.extend(provider_endpoint(&provider.multiaddr.0));
         }
 
         Ok(endpoints)
@@ -563,7 +494,7 @@ impl GcChainClient for SubxtChainClient {
         })
     }
 
-    async fn fetch_agreement_max_bytes(&self, bucket_id: BucketId) -> Result<Option<u64>, GcError> {
+    async fn fetch_agreement(&self, bucket_id: BucketId) -> Result<Option<GcAgreement>, GcError> {
         // `unvalidated`: see the `storage-subxt` crate docs.
         let storage_address = storage_subxt::api::storage()
             .storage_provider()
@@ -585,7 +516,16 @@ impl GcChainClient for SubxtChainClient {
         let agreement = value
             .decode()
             .map_err(|e| GcError::chain(ChainClientError::decode("storage agreement", e)))?;
-        Ok(Some(agreement.max_bytes))
+        let role = match agreement.role {
+            ProviderRole::Primary => AgreementRole::Primary,
+            ProviderRole::Replica { last_sync, .. } => AgreementRole::Replica {
+                last_sync_start_seq: last_sync.map(|sync| sync.commitment.start_seq),
+            },
+        };
+        Ok(Some(GcAgreement {
+            max_bytes: agreement.max_bytes,
+            role,
+        }))
     }
 
     async fn has_pending_challenges(&self, bucket_id: BucketId) -> Result<bool, GcError> {
@@ -642,20 +582,22 @@ impl ReplicaSyncChainClient for SubxtChainClient {
             .await
             .map_err(|e| ChainClientError::query("provider agreements", e))?;
 
-        let local_buckets: HashSet<BucketId> = local_buckets.into_iter().collect();
-
-        Ok(agreements
-            .into_iter()
-            .filter(|agreement| local_buckets.contains(&agreement.bucket_id))
-            .filter_map(replica_agreement_info)
-            .collect())
+        Ok(replica_agreements_for_local_buckets(
+            agreements,
+            local_buckets,
+        ))
     }
 
     async fn fetch_bucket_snapshot(
         &self,
         bucket_id: BucketId,
     ) -> Result<BucketSnapshot, ChainClientError> {
-        Ok(bucket_snapshot(self.fetch_bucket(bucket_id).await?))
+        let checkpoint = self
+            .fetch_bucket(bucket_id)
+            .await?
+            .and_then(|bucket| bucket.snapshot)
+            .map(|snapshot| snapshot.commitment);
+        Ok(bucket_snapshot(checkpoint))
     }
 
     async fn fetch_primary_endpoints(
@@ -674,8 +616,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         &self,
         bucket_id: BucketId,
     ) -> Result<Vec<String>, ChainClientError> {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
         let provider_account = self.signer.public_key().0.to_vec();
 
         let payload = storage_subxt::api::runtime_apis()
@@ -734,9 +674,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
     }
 }
 
-/// The generated `Challenge` value held in `StorageProvider::Challenges`.
-type OnChainChallenge = storage_subxt::api::storage_provider::storage::challenges::Output;
-
 /// Query the pallet's `StorageProviderApi::current_anchor_block` runtime API —
 /// the block every on-chain duration (timeouts, expiries, `valid_until`) is
 /// measured against. Reading it through the runtime API keeps the
@@ -757,160 +694,6 @@ where
         )
         .await
         .map_err(|e| ChainClientError::query("current anchor block", e))
-}
-
-/// Convert an account from the `sp_runtime` representation the node uses into
-/// the `subxt` one the generated bindings expect. Same 32 bytes either way.
-pub(crate) fn subxt_account(who: &sp_runtime::AccountId32) -> subxt::utils::AccountId32 {
-    subxt::utils::AccountId32(*<sp_runtime::AccountId32 as AsRef<[u8; 32]>>::as_ref(who))
-}
-
-/// `storage-primitives` and the generated bindings carry structurally identical
-/// proof types; only the `H256` differs (`sp_core` vs `subxt::utils`).
-fn to_runtime_hash(hash: H256) -> subxt::utils::H256 {
-    subxt::utils::H256(hash.0)
-}
-
-fn to_runtime_mmr_proof(mmr_proof: storage_primitives::MmrProof) -> RuntimeMmrProof {
-    RuntimeMmrProof {
-        leaf: RuntimeMmrLeaf {
-            leaf_version: mmr_proof.leaf.leaf_version,
-            data_root: to_runtime_hash(mmr_proof.leaf.data_root),
-            data_size: mmr_proof.leaf.data_size,
-            total_size: mmr_proof.leaf.total_size,
-        },
-        items: mmr_proof.items.into_iter().map(to_runtime_hash).collect(),
-    }
-}
-
-fn commitment(commitment: RuntimeCommitment) -> Commitment {
-    Commitment {
-        mmr_root: H256::from(commitment.mmr_root.0),
-        start_seq: commitment.start_seq,
-        leaf_count: commitment.leaf_count,
-    }
-}
-
-fn chunk_location(target: RuntimeChunkLocation) -> ChunkLocation {
-    ChunkLocation {
-        leaf_index: target.leaf_index,
-        chunk_index: target.chunk_index,
-    }
-}
-
-/// Convert a `MultiSignature` into the generated runtime type. Keeps the
-/// signature scheme, which the pallet checks against the registered key.
-fn to_runtime_signature(signature: &sp_runtime::MultiSignature) -> RuntimeMultiSignature {
-    use sp_runtime::MultiSignature as MS;
-    match signature {
-        MS::Ed25519(s) => RuntimeMultiSignature::Ed25519(s.0),
-        MS::Sr25519(s) => RuntimeMultiSignature::Sr25519(s.0),
-        MS::Ecdsa(s) => RuntimeMultiSignature::Ecdsa(s.0),
-        MS::Eth(s) => RuntimeMultiSignature::Eth(s.0),
-    }
-}
-
-/// Map an on-chain `Challenge` at `(deadline, index)` into the responder's
-/// `DetectedChallenge`, or `None` when it targets a different provider.
-fn detected_challenge(
-    deadline: u32,
-    index: u16,
-    challenge: OnChainChallenge,
-    our_bytes: &[u8; 32],
-) -> Option<DetectedChallenge> {
-    if &challenge.provider.0 != our_bytes {
-        return None;
-    }
-
-    Some(DetectedChallenge {
-        bucket_id: challenge.bucket_id,
-        deadline,
-        index,
-        commitment: commitment(challenge.commitment),
-        target: chunk_location(challenge.target),
-    })
-}
-
-/// Generated type of a `StorageProvider::Buckets` value.
-type OnChainBucket = storage_subxt::api::runtime_types::pallet_storage_provider::pallet::Bucket;
-
-/// Latest checkpoint of a bucket, or the zero snapshot when the bucket does
-/// not exist or has no checkpoint.
-fn bucket_snapshot(bucket: Option<OnChainBucket>) -> BucketSnapshot {
-    match bucket.and_then(|bucket| bucket.snapshot) {
-        Some(snapshot) => BucketSnapshot {
-            mmr_root: H256::from(snapshot.commitment.mmr_root.0),
-            leaf_count: snapshot.commitment.leaf_count,
-        },
-        None => BucketSnapshot {
-            mmr_root: H256::zero(),
-            leaf_count: 0,
-        },
-    }
-}
-
-/// Generated type of a `StorageProvider::Providers` value.
-type OnChainProviderInfo =
-    storage_subxt::api::runtime_types::pallet_storage_provider::pallet::ProviderInfo;
-
-/// HTTP endpoint a provider serves from, or `None` when it has no multiaddr.
-fn provider_endpoint(provider: &OnChainProviderInfo) -> Option<String> {
-    if provider.multiaddr.0.is_empty() {
-        return None;
-    }
-    Some(SubxtChainClient::multiaddr_to_http_endpoint(
-        &String::from_utf8_lossy(&provider.multiaddr.0),
-    ))
-}
-
-/// One agreement as returned by the `provider_agreements` runtime API.
-type AgreementFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse;
-
-/// Narrow a `provider_agreements` entry to the replica-sync view of it, or
-/// `None` for a primary agreement — the coordinator only has duties for
-/// replicas.
-fn replica_agreement_info(agreement: AgreementFromRuntimeApi) -> Option<ReplicaAgreementInfo> {
-    use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-    let ProviderRole::Replica {
-        sync_balance,
-        sync_price,
-        min_sync_interval,
-        last_sync,
-    } = agreement.role
-    else {
-        return None;
-    };
-
-    Some(ReplicaAgreementInfo {
-        bucket_id: agreement.bucket_id,
-        sync_balance,
-        sync_price,
-        min_sync_interval: u64::from(min_sync_interval),
-        last_sync: last_sync.map(|record| {
-            (
-                H256::from(record.commitment.mmr_root.0),
-                u64::from(record.block),
-            )
-        }),
-    })
-}
-
-/// One challenge as returned by the `provider_challenges` runtime API.
-type ChallengeFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse;
-
-/// Map a `provider_challenges` entry into a `DetectedChallenge`. No provider
-/// check here: the runtime API filtered on-chain.
-fn detected_from_response(challenge: ChallengeFromRuntimeApi) -> DetectedChallenge {
-    DetectedChallenge {
-        bucket_id: challenge.bucket_id,
-        deadline: challenge.deadline,
-        index: challenge.index,
-        commitment: commitment(challenge.commitment),
-        target: chunk_location(challenge.target),
-    }
 }
 
 #[async_trait::async_trait]
@@ -986,6 +769,53 @@ impl ChallengeChainClient for SubxtChainClient {
         Ok(detected_challenge(deadline, index, challenge, &our_bytes))
     }
 
+    async fn fetch_challenge_kind(
+        &self,
+        deadline: u32,
+        index: u16,
+    ) -> Result<Option<ChallengeKind>, ChallengeError> {
+        let storage_address = storage_subxt::api::storage()
+            .storage_provider()
+            .challenges()
+            .unvalidated();
+        let at = self
+            .at_current_block()
+            .await
+            .map_err(|e| ChallengeError::Chain {
+                reason: e.to_string(),
+            })?;
+        let Some(value) = at
+            .storage()
+            .try_fetch(storage_address, (deadline, index))
+            .await
+            .map_err(|e| ChallengeError::Chain {
+                reason: format!("Failed to fetch challenge: {e}"),
+            })?
+        else {
+            return Ok(None);
+        };
+        let challenge = value.decode().map_err(|e| ChallengeError::Chain {
+            reason: format!("Failed to decode challenge at {deadline}/{index}: {e}"),
+        })?;
+        Ok(Some(match challenge.kind {
+            RuntimeChallengeKind::Checkpoint => ChallengeKind::Checkpoint,
+            RuntimeChallengeKind::Offchain => ChallengeKind::Offchain,
+            RuntimeChallengeKind::Replica => ChallengeKind::Replica,
+        }))
+    }
+
+    async fn fetch_snapshot_start_seq(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<Option<u64>, ChallengeError> {
+        let state = GcChainClient::fetch_canonical_bucket(self, bucket_id)
+            .await
+            .map_err(|e| ChallengeError::Chain {
+                reason: e.to_string(),
+            })?;
+        Ok(state.canonical_start_seq)
+    }
+
     async fn submit_response(
         &self,
         challenge_id: (u32, u16),
@@ -1007,6 +837,7 @@ impl ChallengeChainClient for SubxtChainClient {
                     mmr_proof: to_runtime_mmr_proof(mmr_proof),
                 }
             }
+            ChallengeResponse::Deleted => RuntimeChallengeResponse::Deleted,
         };
 
         let tx = storage_subxt::api::tx()
@@ -1018,247 +849,20 @@ impl ChallengeChainClient for SubxtChainClient {
         let block_hash = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await
-            .map_err(|e| ChallengeError::Chain {
-                reason: e.to_string(),
-            })?;
-
-        Ok(block_hash.unwrap_or_default())
-    }
-
-    async fn submit_deleted_response(
-        &self,
-        challenge_id: (u32, u16),
-        receipt: &provider_challenge::DeletionReceipt,
-    ) -> Result<H256, ChallengeError> {
-        let (deadline, index) = challenge_id;
-        let admin_signature = match &receipt.signature {
-            sp_runtime::MultiSignature::Sr25519(_) | sp_runtime::MultiSignature::Ed25519(_) => {
-                to_runtime_signature(&receipt.signature)
-            }
-            other => {
-                return Err(ChallengeError::Chain {
-                    reason: format!("unsupported receipt signature scheme: {other:?}"),
-                })
-            }
-        };
-
-        let response = RuntimeChallengeResponse::Deleted {
-            new_mmr_root: to_runtime_hash(receipt.mmr_root),
-            new_start_seq: receipt.new_start_seq,
-            admin: subxt_account(&receipt.admin),
-            admin_signature,
-        };
-
-        let tx = storage_subxt::api::tx()
-            .storage_provider()
-            .respond_to_challenge(RuntimeChallengeId { deadline, index }, response);
-
-        // Zero only when success was inferred from a duplicate rejection, where
-        // the block that took the response is genuinely unknown.
-        let block_hash = self
-            .submit_and_finalize(&tx, "respond_to_challenge")
-            .await
-            .map_err(|e| ChallengeError::Chain {
-                reason: e.to_string(),
-            })?;
+            .map_err(response_submission_error)?;
 
         Ok(block_hash.unwrap_or_default())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use storage_subxt::api::runtime_types::storage_primitives::{
-        ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
-    };
-
-    const OURS: [u8; 32] = [9u8; 32];
-
-    /// Build an on-chain `Challenge` targeting `provider`.
-    ///
-    /// Constructed from the generated type rather than from hand-rolled SCALE
-    /// bytes, so a change to the runtime's `Challenge` shape breaks the build
-    /// here instead of silently shifting a byte offset at runtime.
-    fn on_chain_challenge(provider: [u8; 32]) -> OnChainChallenge {
-        OnChainChallenge {
-            bucket_id: 42,
-            provider: subxt::utils::AccountId32(provider),
-            challenger: subxt::utils::AccountId32([2u8; 32]),
-            commitment: RuntimeCommitment {
-                mmr_root: subxt::utils::H256([3u8; 32]),
-                start_seq: 100,
-                leaf_count: 9,
-            },
-            target: RuntimeChunkLocation {
-                leaf_index: 7,
-                chunk_index: 5,
-            },
-            deposit: 1_000_000_000_000,
-            authorized: false,
-            created_at: 1,
-        }
-    }
-
-    #[test]
-    fn maps_challenge_targeting_us() {
-        let detected = detected_challenge(11, 3, on_chain_challenge(OURS), &OURS)
-            .expect("challenge targets us");
-
-        assert_eq!(detected.bucket_id, 42);
-        assert_eq!(detected.deadline, 11);
-        assert_eq!(detected.index, 3);
-        assert_eq!(detected.commitment.mmr_root.0, [3u8; 32]);
-        assert_eq!(detected.commitment.leaf_count, 9);
-        assert_eq!(detected.commitment.start_seq, 100);
-        // Both come from the nested `target: ChunkLocation`, and they are
-        // deliberately different values so a swapped mapping is caught.
-        assert_eq!(detected.target.leaf_index, 7);
-        assert_eq!(detected.target.chunk_index, 5);
-    }
-
-    #[test]
-    fn filters_challenge_targeting_another_provider() {
-        assert!(
-            detected_challenge(11, 3, on_chain_challenge([1u8; 32]), &OURS).is_none(),
-            "challenge for another provider is filtered out"
-        );
-    }
-
-    /// Build a `provider_challenges` response entry.
-    fn runtime_api_challenge() -> ChallengeFromRuntimeApi {
-        ChallengeFromRuntimeApi {
-            bucket_id: 42,
-            provider: OURS.to_vec(),
-            challenger: [2u8; 32].to_vec(),
-            commitment: RuntimeCommitment {
-                mmr_root: subxt::utils::H256([3u8; 32]),
-                start_seq: 100,
-                leaf_count: 9,
-            },
-            target: RuntimeChunkLocation {
-                leaf_index: 7,
-                chunk_index: 5,
-            },
-            deadline: 11,
-            index: 3,
-            deposit: 1_000_000_000_000,
-            authorized: false,
-        }
-    }
-
-    #[test]
-    fn maps_runtime_api_challenge() {
-        let detected = detected_from_response(runtime_api_challenge());
-
-        assert_eq!(detected.bucket_id, 42);
-        assert_eq!(detected.deadline, 11);
-        assert_eq!(detected.index, 3);
-        assert_eq!(detected.commitment.mmr_root.0, [3u8; 32]);
-        assert_eq!(detected.commitment.leaf_count, 9);
-        assert_eq!(detected.commitment.start_seq, 100);
-        assert_eq!(detected.target.leaf_index, 7);
-        assert_eq!(detected.target.chunk_index, 5);
-    }
-
-    /// Build an agreement response carrying `role`.
-    fn runtime_api_agreement(
-        role: storage_subxt::api::runtime_types::storage_primitives::ProviderRole<u128, u32>,
-    ) -> AgreementFromRuntimeApi {
-        AgreementFromRuntimeApi {
-            bucket_id: 42,
-            owner: vec![1u8; 32],
-            provider: OURS.to_vec(),
-            max_bytes: 1024,
-            payment_locked: 10,
-            price_per_byte: 2,
-            expires_at: 500,
-            extensions_blocked: false,
-            role,
-            started_at: 100,
-        }
-    }
-
-    #[test]
-    fn primary_agreements_are_filtered_out() {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-        assert!(replica_agreement_info(runtime_api_agreement(ProviderRole::Primary)).is_none());
-    }
-
-    #[test]
-    fn replica_agreement_carries_its_sync_terms_and_last_sync() {
-        use storage_subxt::api::runtime_types::storage_primitives::{
-            Commitment, ProviderRole, ReplicaSyncRecord,
-        };
-
-        let info = replica_agreement_info(runtime_api_agreement(ProviderRole::Replica {
-            sync_balance: 700,
-            sync_price: 25,
-            min_sync_interval: 600,
-            last_sync: Some(ReplicaSyncRecord {
-                commitment: Commitment {
-                    mmr_root: subxt::utils::H256([3u8; 32]),
-                    // Sits between `mmr_root` and `block`, so a mapping that
-                    // walked byte offsets instead of fields would read part of
-                    // this back as the block number.
-                    start_seq: u64::from(u32::MAX) + 1,
-                    leaf_count: 9,
-                },
-                block: 480,
-            }),
-        }))
-        .expect("replica role yields sync terms");
-
-        assert_eq!(info.bucket_id, 42);
-        assert_eq!(info.sync_balance, 700);
-        assert_eq!(info.sync_price, 25);
-        assert_eq!(info.min_sync_interval, 600);
-        assert_eq!(info.last_sync, Some((H256::from([3u8; 32]), 480)));
-    }
-
-    #[test]
-    fn only_locally_stored_buckets_survive_the_local_bucket_filter() {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-        let replica = || ProviderRole::Replica {
-            sync_balance: 700,
-            sync_price: 25,
-            min_sync_interval: 600,
-            last_sync: None,
-        };
-        let agreement_for = |bucket_id| AgreementFromRuntimeApi {
-            bucket_id,
-            ..runtime_api_agreement(replica())
-        };
-
-        // The runtime API answers with every agreement the provider holds; only
-        // the ones backed by local storage are actionable.
-        let from_chain = vec![agreement_for(42), agreement_for(43), agreement_for(44)];
-        let local_buckets: HashSet<BucketId> = [42, 44].into_iter().collect();
-
-        let kept: Vec<BucketId> = from_chain
-            .into_iter()
-            .filter(|agreement| local_buckets.contains(&agreement.bucket_id))
-            .filter_map(replica_agreement_info)
-            .map(|info| info.bucket_id)
-            .collect();
-
-        assert_eq!(kept, vec![42, 44]);
-    }
-
-    #[test]
-    fn replica_agreement_without_a_sync_yet_has_no_last_sync() {
-        use storage_subxt::api::runtime_types::storage_primitives::ProviderRole;
-
-        let info = replica_agreement_info(runtime_api_agreement(ProviderRole::Replica {
-            sync_balance: 0,
-            sync_price: 1,
-            min_sync_interval: 10,
-            last_sync: None,
-        }))
-        .expect("replica role yields sync terms");
-
-        assert!(info.last_sync.is_none());
+/// Map a [`ChainClientError`] to a [`ChallengeError`].
+fn response_submission_error(e: ChainClientError) -> ChallengeError {
+    match e {
+        ChainClientError::TxRejected { .. } => ChallengeError::Rejected {
+            reason: e.to_string(),
+        },
+        e => ChallengeError::Chain {
+            reason: e.to_string(),
+        },
     }
 }

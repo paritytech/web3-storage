@@ -18,6 +18,12 @@ inputs:
     description: Port the provider binds its HTTP API to.
     required: false
     default: "3333"
+  prometheus-port:
+    description: >-
+      Port of the provider's Prometheus exporter. Give each provider in one job
+      its own port.
+    required: false
+    default: "9620"
   storage-path:
     description: >-
       Data directory. Defaults to /tmp/provider-data-<label>, so two providers
@@ -40,6 +46,12 @@ inputs:
       binary's own default (10,000).
     required: false
     default: ""
+  claim-interval:
+    description: >-
+      Seconds between two passes that claim expired agreements, or "" to pass
+      no flag and exercise the binary's own default (12 hours).
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -49,10 +61,12 @@ runs:
         SEED: ${{ inputs.seed }}
         BACKEND: ${{ inputs.backend }}
         PORT: ${{ inputs.port }}
+        PROMETHEUS_PORT: ${{ inputs.prometheus-port }}
         STORAGE_PATH: ${{ inputs.storage-path }}
         CHAIN_RPC: ${{ inputs.chain-rpc }}
         LABEL: ${{ inputs.label }}
         AUTH_CACHE_ENTRIES: ${{ inputs.auth-cache-max-entries }}
+        CLAIM_INTERVAL_SECS: ${{ inputs.claim-interval }}
       run: |
         set -euo pipefail
         KEYFILE="/tmp/provider-${LABEL}.key"
@@ -68,8 +82,10 @@ runs:
           --keyfile "$KEYFILE" \
           ${BACKEND:+--storage-backend "$BACKEND"} \
           ${AUTH_CACHE_ENTRIES:+--auth-cache-max-entries "$AUTH_CACHE_ENTRIES"} \
+          ${CLAIM_INTERVAL_SECS:+--claim-interval "$CLAIM_INTERVAL_SECS"} \
           --storage-path "$STORAGE_PATH" \
           --bind-addr "0.0.0.0:${PORT}" \
+          --prometheus-port "$PROMETHEUS_PORT" \
           --chain-rpc "$CHAIN_RPC" \
           > "$LOG_FILE" 2>&1 &
         PID=$!
@@ -88,3 +104,30 @@ runs:
         url: http://127.0.0.1:${{ inputs.port }}
         label: ${{ inputs.label }}
         log-file: /tmp/provider-${{ inputs.label }}.log
+
+    - name: Check /health reports the version of the binary
+      shell: bash
+      env:
+        PORT: ${{ inputs.port }}
+        LABEL: ${{ inputs.label }}
+      run: |
+        set -euo pipefail
+        REPORTED=$(curl -sf "http://127.0.0.1:${PORT}/health" | jq -r '.version')
+        BINARY=$(./target/release/storage-provider-node --version)
+        if [ "storage-provider-node ${REPORTED}" != "${BINARY}" ]; then
+          echo "::error::${LABEL} provider reports version '${REPORTED}' on /health; the binary is '${BINARY}'."
+          exit 1
+        fi
+
+    # The exporter binds in the background and only logs a failure, so check
+    # that it serves.
+    - shell: bash
+      env:
+        PROMETHEUS_PORT: ${{ inputs.prometheus-port }}
+        LABEL: ${{ inputs.label }}
+      run: |
+        if ! curl -sf "http://127.0.0.1:${PROMETHEUS_PORT}/metrics" | grep -q '^provider_storage_buckets '; then
+          echo "::error::${LABEL} provider serves no metrics on :${PROMETHEUS_PORT}."
+          cat "/tmp/provider-${LABEL}.log" || true
+          exit 1
+        fi

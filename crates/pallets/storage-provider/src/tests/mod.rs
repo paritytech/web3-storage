@@ -5,11 +5,16 @@
 use crate::{mock::*, *};
 use bitvec::prelude::Lsb0;
 use frame_support::{assert_err, assert_noop, assert_ok};
-use storage_primitives::{BucketTarget, ProviderRole, Role};
+use storage_primitives::{BucketTarget, Role};
 
 /// Helper function to create a test public key (32 bytes).
 fn test_public_key() -> frame_support::BoundedVec<u8, frame_support::traits::ConstU32<64>> {
     vec![1u8; 32].try_into().unwrap()
+}
+
+/// Open challenges recorded on the provider, 0 when it has no record.
+fn pending_challenges(provider: u64) -> u32 {
+    Providers::<Test>::get(provider).map_or(0, |p| p.pending_challenges)
 }
 
 /// Replica terms used by tests that only need some valid value.
@@ -114,6 +119,7 @@ mod extend_topup;
 mod genesis;
 mod holds;
 mod member_buckets;
+mod migration_v2;
 mod misc;
 mod primary_provider;
 mod provider;

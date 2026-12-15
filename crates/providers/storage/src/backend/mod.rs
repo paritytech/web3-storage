@@ -9,13 +9,13 @@ pub mod rocksdb;
 pub mod types;
 
 pub use rocksdb::DiskStorage;
-pub use types::{BucketState, ChunkTreeNode, DeletionReceipt, PrunedRange};
+pub use types::{BucketState, ChunkTreeNode, PrunedRange};
 
 use crate::error::Error;
 use sp_core::H256;
 use std::fmt;
-use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use storage_primitives::{merkle_root, BucketId, Commitment, DEFAULT_CHUNK_SIZE};
 
@@ -23,12 +23,24 @@ use storage_primitives::{merkle_root, BucketId, Commitment, DEFAULT_CHUNK_SIZE};
 /// data root).
 pub type ProvenChunk = (H256, Vec<u8>, Vec<H256>);
 
+/// Result of [`StorageBackend::read_chunks`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkRead {
+    /// Index of the first chunk in `chunks`.
+    pub start_chunk: u64,
+    /// Number of chunks under the data root.
+    pub chunk_count: u64,
+    /// The chunks read, in index order.
+    pub chunks: Vec<ProvenChunk>,
+}
+
 /// Upper bound on the nodes one content-tree traversal visits.
 ///
 /// Deduplication lets many parents reference one stored subtree, so the
 /// logical node count of a tree is not bounded by the bytes stored under it.
-/// This bound caps the work of `commit`. At the default
-/// chunk size it admits roughly 512 GiB under one data root.
+/// This bound caps the work of one `commit`, across all its roots, and of
+/// each other tree walk. At the default chunk size it admits roughly 512 GiB
+/// per commit.
 pub const MAX_TREE_WALK_VISITS: u64 = 1 << 22;
 
 /// Deepest chunk tree a read follows. A tree of depth `d` spans up to `2^d`
@@ -57,10 +69,11 @@ pub enum StorageBackendSpec {
 }
 
 impl StorageBackendSpec {
-    /// Build the backend.
-    pub fn build(&self) -> Result<Arc<dyn StorageBackend>, Error> {
+    /// Build the backend; with `genesis_hash`, bound to that chain (see
+    /// [`DiskStorage::open`]).
+    pub fn build(&self, genesis_hash: Option<H256>) -> Result<Arc<dyn StorageBackend>, Error> {
         match self {
-            Self::RocksDb { path } => Ok(Arc::new(DiskStorage::new(path)?)),
+            Self::RocksDb { path } => Ok(Arc::new(DiskStorage::open(path, genesis_hash)?)),
         }
     }
 }
@@ -117,6 +130,49 @@ pub struct StorageStats {
     pub bytes: u64,
 }
 
+/// [`StorageStats`] kept in memory, so that a backend's `stats` reads no
+/// storage. The backend sets the totals when it opens and applies each change
+/// after the write commits. Two writes may apply their changes in either
+/// order: the arithmetic wraps, so the result is the same, and a total below
+/// zero reads as 0.
+#[derive(Default)]
+pub(crate) struct StatsTotals {
+    buckets: AtomicU64,
+    nodes: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl StatsTotals {
+    pub(crate) fn add(&self, buckets: u64, nodes: u64, bytes: u64) {
+        self.buckets.fetch_add(buckets, Ordering::Relaxed);
+        self.nodes.fetch_add(nodes, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn sub(&self, buckets: u64, nodes: u64, bytes: u64) {
+        self.buckets.fetch_sub(buckets, Ordering::Relaxed);
+        self.nodes.fetch_sub(nodes, Ordering::Relaxed);
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn get(&self) -> StorageStats {
+        // A wrapped value above i64::MAX is a total below zero.
+        let read = |total: &AtomicU64| {
+            let value = total.load(Ordering::Relaxed);
+            if value > i64::MAX as u64 {
+                0
+            } else {
+                value
+            }
+        };
+        StorageStats {
+            buckets: read(&self.buckets),
+            nodes: read(&self.nodes),
+            bytes: read(&self.bytes),
+        }
+    }
+}
+
 /// View of one pruned-but-not-yet-erased leaf range (the GC work queue).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrunedRangeInfo {
@@ -126,9 +182,6 @@ pub struct PrunedRangeInfo {
     pub end_seq: u64,
     /// The start_seq the prune advanced the bucket to.
     pub new_start_seq: u64,
-    /// Whether an admin-signed deletion receipt covering this range is held
-    /// (required before the range may be physically erased).
-    pub has_receipt: bool,
 }
 
 /// Result of physically erasing one pruned range.
@@ -163,7 +216,8 @@ pub trait StorageBackend: Send + Sync {
     /// Ids of every locally-held bucket.
     fn bucket_ids(&self) -> Vec<BucketId>;
 
-    /// Totals across all buckets, read from the per-bucket counters.
+    /// Totals across all buckets: the sum of the per-bucket counters. Cheap
+    /// enough to call on every metrics scrape.
     fn stats(&self) -> StorageStats;
 
     /// Store a node under the hash the caller claims for it. Fails with
@@ -199,23 +253,29 @@ pub trait StorageBackend: Send + Sync {
     /// [`Error::BucketCondemned`] on a condemned bucket.
     fn commit(&self, bucket_id: BucketId, data_roots: Vec<H256>) -> Result<CommitOutcome, Error>;
 
-    /// Node budget for one content-tree traversal; see [`MAX_TREE_WALK_VISITS`].
+    /// Node budget for one tree walk, or for all tree walks of one commit; see
+    /// [`MAX_TREE_WALK_VISITS`].
     fn max_tree_walk_visits(&self) -> u64 {
         MAX_TREE_WALK_VISITS
     }
 
     /// Visit every node under `root` in DFS order, once per path that reaches
-    /// it. Fails with [`Error::NodeNotFound`] on a missing node and with
-    /// [`Error::TreeTooLarge`] once the visit count passes
+    /// it. `visited` is a running visit count the caller shares across walks;
+    /// the walk increments it. Fails with [`Error::NodeNotFound`] on a missing
+    /// node and with [`Error::TreeTooLarge`] once `visited` passes
     /// [`Self::max_tree_walk_visits`]. A chunk is visited by its size and is
     /// not read.
-    fn walk_tree(&self, root: H256, visit: &mut dyn FnMut(H256, &NodeShape)) -> Result<(), Error> {
+    fn walk_tree(
+        &self,
+        root: H256,
+        visited: &mut u64,
+        visit: &mut dyn FnMut(H256, &NodeShape),
+    ) -> Result<(), Error> {
         let max_nodes = self.max_tree_walk_visits();
-        let mut visited = 0u64;
         let mut stack = vec![root];
         while let Some(hash) = stack.pop() {
-            visited += 1;
-            if visited > max_nodes {
+            *visited += 1;
+            if *visited > max_nodes {
                 return Err(Error::TreeTooLarge { max_nodes });
             }
             let shape = self.node_shape(&hash)?.ok_or(Error::NodeNotFound(hash))?;
@@ -273,7 +333,7 @@ pub trait StorageBackend: Send + Sync {
     /// indistinguishable from the chunk actually being missing.
     fn collect_leaves(&self, root: H256) -> Result<Vec<(H256, usize)>, Error> {
         let mut leaves = Vec::new();
-        self.walk_tree(root, &mut |hash, shape| {
+        self.walk_tree(root, &mut 0, &mut |hash, shape| {
             if let NodeShape::Chunk { size } = shape {
                 leaves.push((hash, *size as usize));
             }
@@ -300,54 +360,63 @@ pub trait StorageBackend: Send + Sync {
                 chunk_count,
             });
         }
-        let (_, data, proof) = chunk_with_proof(self, data_root, chunk_count, chunk_index)?;
-        Ok((data, proof))
+        let (hash, proof) = locate_chunk(self, data_root, chunk_count, chunk_index)?;
+        Ok((chunk_data(self, data_root, &hash)?, proof))
     }
 
-    /// Hash, data and Merkle proof of each chunk of `data_root` with an index
-    /// in `range`. Leaves out indices past the last chunk. An unknown
-    /// `data_root` has no chunks.
-    fn get_chunks_in_range(
+    /// Chunks of `data_root` from index `start`, with their proofs. Stops
+    /// after `max_chunks` chunks, at the last chunk, or before the data passes
+    /// `max_bytes`, but returns at least one chunk.
+    fn read_chunks(
         &self,
         data_root: H256,
-        range: Range<u64>,
-    ) -> Result<Vec<ProvenChunk>, Error> {
+        start: u64,
+        max_chunks: u64,
+        max_bytes: u64,
+    ) -> Result<ChunkRead, Error> {
         let chunk_count = chunk_count(self, data_root)?;
-        (range.start..range.end.min(chunk_count))
-            .map(|index| chunk_with_proof(self, data_root, chunk_count, index))
-            .collect()
+        read_chunks_of(self, data_root, chunk_count, start, max_chunks, max_bytes)
+    }
+
+    /// Whole chunks of `data_root` that cover `offset..offset + length`, with
+    /// the limits of [`Self::read_chunks`]. The chunk size is the size of the
+    /// first chunk.
+    fn read_range(
+        &self,
+        data_root: H256,
+        offset: u64,
+        length: u64,
+        max_chunks: u64,
+        max_bytes: u64,
+    ) -> Result<ChunkRead, Error> {
+        let chunk_count = chunk_count(self, data_root)?;
+        let chunk_size = first_chunk_size(self, data_root)?;
+        if chunk_size == 0 && chunk_count > 1 {
+            return Err(Error::NonCanonicalTree(format!("{:#x}", data_root)));
+        }
+        let chunk_size = chunk_size.max(1);
+        let start = offset / chunk_size;
+        let end = match length {
+            0 => start,
+            _ => offset.saturating_add(length).div_ceil(chunk_size),
+        };
+        read_chunks_of(
+            self,
+            data_root,
+            chunk_count,
+            start,
+            end.saturating_sub(start).min(max_chunks),
+            max_bytes,
+        )
     }
 
     /// Delete data before a sequence number.
     ///
     /// The pruned leaves are moved into a retention stash, not erased: the
     /// provider stays able to prove challenges against commitments covering
-    /// them until an admin-signed deletion receipt is held and the canonical
-    /// checkpoint has passed the range.
+    /// them until liability for the range has ended: the canonical checkpoint
+    /// has passed it (primary), or the last confirmed sync has (replica).
     fn delete_before(&self, bucket_id: BucketId, new_start_seq: u64) -> Result<Commitment, Error>;
-
-    /// Store an admin-signed deletion receipt for a stashed range (matched
-    /// by `new_start_seq`). Replaces a previous receipt for the same range.
-    /// A condemned bucket rejects it with [`Error::BucketCondemned`], and a
-    /// receipt whose signature does not verify with
-    /// [`Error::InvalidDeletionReceipt`]. A receipt whose root differs from
-    /// the post-prune root recorded for its range is rejected with
-    /// [`Error::DeletionRootMismatch`]; a range pruned before roots were
-    /// recorded accepts any signed root.
-    fn attach_deletion_receipt(
-        &self,
-        bucket_id: BucketId,
-        receipt: DeletionReceipt,
-    ) -> Result<(), Error>;
-
-    /// The stored receipt with the smallest `new_start_seq` strictly greater
-    /// than `seq` — the evidence defending a challenge on leaf `seq` after
-    /// its bytes were erased.
-    fn deletion_receipt_covering(
-        &self,
-        bucket_id: BucketId,
-        seq: u64,
-    ) -> Result<Option<DeletionReceipt>, Error>;
 
     /// Set the quota of `bucket_id`, creating the bucket if it does not exist.
     /// The check and the write are atomic.
@@ -380,8 +449,8 @@ pub trait StorageBackend: Send + Sync {
     /// bucket's records once no live leaf and no unerased range remains.
     ///
     /// Callers are responsible for checking that liability has passed
-    /// (canonical checkpoint past the range, the admin's deletion receipt
-    /// held, no pending challenges).
+    /// (canonical checkpoint past the range for a primary, last confirmed sync
+    /// past it for a replica, and no pending challenges).
     fn erase_pruned_range(
         &self,
         bucket_id: BucketId,
@@ -448,7 +517,7 @@ fn shape_at<B: StorageBackend + ?Sized>(backend: &B, hash: &H256) -> Result<Node
 /// In the chunk tree the left child of a node spans a power of two of chunks,
 /// so each node on the right edge adds the size of its left child, and the
 /// last chunk adds one. An edge deeper than [`MAX_TREE_DEPTH`] is not a chunk
-/// tree. Reads no chunk data.
+/// tree. Reads no chunk data and at most about `(MAX_TREE_DEPTH + 1)²` shapes.
 fn chunk_count<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u64, Error> {
     let mut count = 0u64;
     let mut hash = root;
@@ -470,6 +539,19 @@ fn chunk_count<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u6
     Err(Error::NonCanonicalTree(format!("{:#x}", root)))
 }
 
+/// Size of the first chunk under `root`, from the nodes down its left edge.
+/// Reads no chunk data.
+fn first_chunk_size<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u64, Error> {
+    let mut hash = root;
+    for _ in 0..=MAX_TREE_DEPTH {
+        match shape_at(backend, &hash)? {
+            NodeShape::Chunk { size } => return Ok(size),
+            NodeShape::Internal { left, .. } => hash = left,
+        }
+    }
+    Err(Error::NonCanonicalTree(format!("{:#x}", root)))
+}
+
 /// Chunks under `left`, a left child: `2^h` for `h` nodes down its left edge.
 fn left_child_chunks<B: StorageBackend + ?Sized>(
     backend: &B,
@@ -486,27 +568,106 @@ fn left_child_chunks<B: StorageBackend + ?Sized>(
     Err(Error::NonCanonicalTree(format!("{:#x}", root)))
 }
 
-/// Hash, data and Merkle proof of chunk `index` in the tree of `chunk_count`
+/// [`StorageBackend::read_chunks`] for a tree of `chunk_count` chunks. One
+/// walk from the root visits each node on the paths to the read chunks once.
+fn read_chunks_of<B: StorageBackend + ?Sized>(
+    backend: &B,
+    root: H256,
+    chunk_count: u64,
+    start: u64,
+    max_chunks: u64,
+    max_bytes: u64,
+) -> Result<ChunkRead, Error> {
+    let end = start.saturating_add(max_chunks).min(chunk_count);
+    let mut walk = RangeWalk {
+        backend,
+        root,
+        range: start..end,
+        max_bytes,
+        bytes: 0,
+        siblings: Vec::new(),
+        chunks: Vec::new(),
+    };
+    if start < end {
+        walk.visit(root, chunk_count, 0)?;
+    }
+    Ok(ChunkRead {
+        start_chunk: start,
+        chunk_count,
+        chunks: walk.chunks,
+    })
+}
+
+/// State of [`read_chunks_of`]'s walk.
+struct RangeWalk<'a, B: ?Sized> {
+    backend: &'a B,
+    root: H256,
+    /// Chunk indices to read.
+    range: core::ops::Range<u64>,
+    max_bytes: u64,
+    /// Chunk data bytes read so far.
+    bytes: u64,
+    /// Siblings on the path from the root to the current node.
+    siblings: Vec<H256>,
+    chunks: Vec<ProvenChunk>,
+}
+
+impl<B: StorageBackend + ?Sized> RangeWalk<'_, B> {
+    /// Read the chunks in `self.range` under `hash`, the subtree over `count`
+    /// chunks from index `first`. Returns `false` once `max_bytes` stops the
+    /// read.
+    fn visit(&mut self, hash: H256, count: u64, first: u64) -> Result<bool, Error> {
+        if first >= self.range.end || first.saturating_add(count) <= self.range.start {
+            return Ok(true);
+        }
+        match shape_at(self.backend, &hash)? {
+            NodeShape::Chunk { size } if count == 1 => {
+                let total = self.bytes.saturating_add(size);
+                if !self.chunks.is_empty() && total > self.max_bytes {
+                    return Ok(false);
+                }
+                self.bytes = total;
+                let data = chunk_data(self.backend, self.root, &hash)?;
+                let proof = self.siblings.iter().rev().copied().collect();
+                self.chunks.push((hash, data, proof));
+                Ok(true)
+            }
+            NodeShape::Internal { left, right } if count > 1 => {
+                let split = 1u64 << (count - 1).ilog2();
+                self.siblings.push(right);
+                let more = self.visit(left, split, first)?;
+                self.siblings.pop();
+                if !more {
+                    return Ok(false);
+                }
+                self.siblings.push(left);
+                let more = self.visit(right, count - split, first + split)?;
+                self.siblings.pop();
+                Ok(more)
+            }
+            _ => Err(Error::NonCanonicalTree(format!("{:#x}", self.root))),
+        }
+    }
+}
+
+/// Hash and Merkle proof of chunk `index` in the tree of `chunk_count`
 /// chunks under `root`. A tree over `n > 1` chunks splits into the largest
 /// power of two below `n` on the left and the rest on the right, and the
-/// proof lists the sibling at each split, from the chunk up. Only the proven
-/// chunk's data is read.
-fn chunk_with_proof<B: StorageBackend + ?Sized>(
+/// proof lists the sibling at each split, from the chunk up. Reads no chunk
+/// data.
+fn locate_chunk<B: StorageBackend + ?Sized>(
     backend: &B,
     root: H256,
     chunk_count: u64,
     index: u64,
-) -> Result<ProvenChunk, Error> {
+) -> Result<(H256, Vec<H256>), Error> {
     let (mut hash, mut count, mut index) = (root, chunk_count, index);
     let mut siblings = Vec::new();
     loop {
         match shape_at(backend, &hash)? {
             NodeShape::Chunk { .. } if count == 1 => {
-                let ChunkTreeNode::Chunk(data) = node_at(backend, &hash)? else {
-                    return Err(Error::NonCanonicalTree(format!("{:#x}", root)));
-                };
                 siblings.reverse();
-                return Ok((hash, data, siblings));
+                return Ok((hash, siblings));
             }
             NodeShape::Internal { left, right } if count > 1 => {
                 let split = 1u64 << (count - 1).ilog2();
@@ -520,6 +681,18 @@ fn chunk_with_proof<B: StorageBackend + ?Sized>(
             }
             _ => return Err(Error::NonCanonicalTree(format!("{:#x}", root))),
         }
+    }
+}
+
+/// Data of the chunk `hash` in the tree under `root`.
+fn chunk_data<B: StorageBackend + ?Sized>(
+    backend: &B,
+    root: H256,
+    hash: &H256,
+) -> Result<Vec<u8>, Error> {
+    match node_at(backend, hash)? {
+        ChunkTreeNode::Chunk(data) => Ok(data),
+        ChunkTreeNode::Internal { .. } => Err(Error::NonCanonicalTree(format!("{:#x}", root))),
     }
 }
 
@@ -553,11 +726,23 @@ mod tests {
     use storage_primitives::{build_merkle_proofs, hash_leaf, verify_merkle_proof};
     use tempfile::TempDir;
 
+    #[test]
+    fn totals_do_not_depend_on_the_order_changes_arrive_in() {
+        // A bucket is created, stores a node and is condemned, and the three
+        // changes arrive in reverse order.
+        let totals = StatsTotals::default();
+        totals.sub(1, 1, 16);
+        assert_eq!(totals.get(), StorageStats::default(), "below zero reads 0");
+        totals.add(0, 1, 16);
+        totals.add(1, 0, 0);
+        assert_eq!(totals.get(), StorageStats::default());
+    }
+
     /// A database with bucket 1 of `quota` bytes that stores `chunks`, and the
     /// chunk hashes.
     fn storage_with_chunks(quota: u64, chunks: &[Vec<u8>]) -> (TempDir, DiskStorage, Vec<H256>) {
         let dir = TempDir::new().unwrap();
-        let storage = DiskStorage::new(dir.path()).unwrap();
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, quota).unwrap();
         let hashes = chunks
             .iter()
@@ -588,13 +773,94 @@ mod tests {
         }
     }
 
+    /// A byte range maps to the chunks that cover it, with the chunk size of
+    /// the root's first chunk.
     #[test]
-    fn chunks_in_range_match_single_chunks_and_clip_to_the_last_chunk() {
+    fn read_range_returns_the_chunks_that_cover_the_bytes() {
+        // Five chunks of 32 bytes.
+        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks(5));
+        let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
+
+        let read = storage
+            .read_range(root, 40, 30, u64::MAX, u64::MAX)
+            .unwrap();
+        assert_eq!((read.start_chunk, read.chunk_count), (1, 5));
+        let hashes: Vec<H256> = read.chunks.iter().map(|c| c.0).collect();
+        assert_eq!(hashes, leaves[1..3]);
+
+        let read = storage.read_range(root, 0, u64::MAX, 2, u64::MAX).unwrap();
+        assert_eq!(read.chunks.len(), 2, "max_chunks");
+        let read = storage
+            .read_range(root, u64::MAX, u64::MAX, 10, u64::MAX)
+            .unwrap();
+        assert!(read.chunks.is_empty());
+    }
+
+    /// A root of one chunk: a short chunk, and an empty one, are read whole
+    /// from offset 0 and give nothing past their end.
+    #[test]
+    fn read_range_of_a_single_chunk_root() {
+        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &[vec![9u8; 100], vec![]]);
+        let short = leaves[0];
+        let read = storage.read_range(short, 0, 1 << 20, 10, u64::MAX).unwrap();
+        assert_eq!((read.chunk_count, read.chunks.len()), (1, 1));
+        assert!(storage
+            .read_range(short, 200, 10, 10, u64::MAX)
+            .unwrap()
+            .chunks
+            .is_empty());
+
+        let empty = leaves[1];
+        let read = storage.read_range(empty, 0, 1, 10, u64::MAX).unwrap();
+        assert_eq!((read.chunk_count, read.chunks.len()), (1, 1));
+        assert!(storage
+            .read_range(empty, 0, 0, 10, u64::MAX)
+            .unwrap()
+            .chunks
+            .is_empty());
+    }
+
+    /// A tree whose first chunk is empty but has more chunks is not a chunk
+    /// tree: only the last chunk can be shorter.
+    #[test]
+    fn read_range_rejects_an_empty_first_chunk() {
+        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &[vec![], vec![1u8; 32]]);
+        let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
+        assert!(matches!(
+            storage.read_range(root, 0, 64, 10, u64::MAX),
+            Err(Error::NonCanonicalTree(_))
+        ));
+    }
+
+    /// `max_bytes` stops the read before the chunk that would pass it, but
+    /// never returns zero chunks for a start inside the data. The chunk count
+    /// is the count of the whole data root.
+    #[test]
+    fn read_chunks_stops_at_max_bytes_and_reports_the_chunk_count() {
+        // Five chunks of 32 bytes.
+        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks(5));
+        let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
+
+        let read = storage.read_chunks(root, 1, 10, 64).unwrap();
+        assert_eq!(read.chunk_count, 5);
+        assert_eq!(read.chunks.len(), 2);
+        assert_eq!(read.chunks[0].0, leaves[1]);
+
+        let read = storage.read_chunks(root, 1, 10, 63).unwrap();
+        assert_eq!(read.chunks.len(), 1, "one chunk even above max_bytes");
+
+        let read = storage.read_chunks(root, 5, 10, u64::MAX).unwrap();
+        assert_eq!(read.chunk_count, 5);
+        assert!(read.chunks.is_empty());
+    }
+
+    #[test]
+    fn read_chunks_match_single_chunks_and_clip_to_the_last_chunk() {
         let chunks = chunks(5);
         let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks);
         let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
 
-        let range = storage.get_chunks_in_range(root, 1..4).unwrap();
+        let range = storage.read_chunks(root, 1, 3, u64::MAX).unwrap().chunks;
         assert_eq!(range.len(), 3);
         for (index, (hash, data, proof)) in (1..4).zip(&range) {
             assert_eq!(*data, chunks[index as usize]);
@@ -608,17 +874,22 @@ mod tests {
         }
 
         let clipped: Vec<Vec<u8>> = storage
-            .get_chunks_in_range(root, 3..10)
+            .read_chunks(root, 3, 7, u64::MAX)
             .unwrap()
+            .chunks
             .into_iter()
             .map(|(_, data, _)| data)
             .collect();
         assert_eq!(clipped, chunks[3..]);
-        assert!(storage.get_chunks_in_range(root, 7..9).unwrap().is_empty());
-        let reversed = Range { start: 3, end: 1 };
         assert!(storage
-            .get_chunks_in_range(root, reversed)
+            .read_chunks(root, 7, 2, u64::MAX)
             .unwrap()
+            .chunks
+            .is_empty());
+        assert!(storage
+            .read_chunks(root, 3, 0, u64::MAX)
+            .unwrap()
+            .chunks
             .is_empty());
         assert!(matches!(
             storage.get_chunk_at_index(root, 5),
@@ -681,8 +952,14 @@ mod tests {
                         .collect()
                 };
                 let got = storage
-                    .get_chunks_in_range(root, start as u64..end as u64)
-                    .unwrap();
+                    .read_chunks(
+                        root,
+                        start as u64,
+                        (end as u64).saturating_sub(start as u64),
+                        u64::MAX,
+                    )
+                    .unwrap()
+                    .chunks;
                 assert_eq!(got, expected, "n {n} range {start}..{end}");
             }
         }

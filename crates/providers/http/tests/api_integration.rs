@@ -5,6 +5,7 @@
 //! These tests spin up a real HTTP server and test the full request/response cycle.
 
 mod common;
+mod server;
 
 use axum::http::StatusCode;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -17,7 +18,7 @@ use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair, H256};
 use storage_primitives::{Commitment, CommitmentPayload};
 
-use common::TestServer;
+use server::TestServer;
 
 impl TestServer {
     /// Signing provider (`//Alice`): endpoints that sign commitments work.
@@ -28,7 +29,7 @@ impl TestServer {
     /// Signing provider (`//Alice`) under the given scheme.
     async fn new_with_scheme(scheme: KeyScheme) -> Self {
         Self::start(move |deps| {
-            ProviderState::with_seed_scheme(deps, common::PROVIDER_SEED, scheme)
+            ProviderState::with_seed_scheme(deps, server::PROVIDER_SEED, scheme)
                 .expect("//Alice is a valid SURI")
         })
         .await
@@ -46,12 +47,14 @@ impl TestServer {
     /// the chain does not (yet) know about.
     async fn new_unregistered() -> Self {
         Self::start_unregistered(|deps| {
-            ProviderState::with_seed(deps, common::PROVIDER_SEED).expect("//Alice is a valid SURI")
+            ProviderState::with_seed(deps, server::PROVIDER_SEED).expect("//Alice is a valid SURI")
         })
         .await
     }
 }
 
+/// Operators read `/health` to tell which provider release a server runs; it
+/// reports the node binary's version.
 #[tokio::test]
 async fn test_health_endpoint() {
     let server = TestServer::new().await;
@@ -67,7 +70,7 @@ async fn test_health_endpoint() {
 
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["status"], "healthy");
-    assert!(body["version"].is_string());
+    assert_eq!(body["version"], server::NODE_VERSION);
 }
 
 #[tokio::test]
@@ -78,12 +81,18 @@ async fn test_info_endpoint() {
 
     assert_eq!(response.status(), StatusCode::OK);
 
-    let expect_provider_id = sr25519::Pair::from_string(common::PROVIDER_SEED, None)
+    let expect_provider_id = sr25519::Pair::from_string(server::PROVIDER_SEED, None)
         .expect("Invalid provider seed")
         .public()
         .to_ss58check();
 
     let body: Value = response.json().await.unwrap();
+    assert_eq!(body["status"], "healthy");
+    assert_eq!(body["version"], server::NODE_VERSION);
+    assert_eq!(
+        body["leaf_versions"],
+        json!(storage_primitives::SUPPORTED_LEAF_VERSIONS)
+    );
     assert_eq!(body["provider_id"], expect_provider_id);
 
     // `TestServer::new` seeds a signing key and a matching on-chain
@@ -220,7 +229,7 @@ async fn upload_and_commit_on_condemned_bucket_return_gone() {
     let mut storage = None;
     let server = TestServer::start(|deps| {
         storage = Some(deps.storage.clone());
-        ProviderState::with_seed(deps, common::PROVIDER_SEED).expect("//Alice is a valid SURI")
+        ProviderState::with_seed(deps, server::PROVIDER_SEED).expect("//Alice is a valid SURI")
     })
     .await;
     let storage = storage.unwrap();
@@ -864,7 +873,7 @@ async fn commit_signs_with_configured_ed25519_scheme() {
             leaf_count,
         },
     );
-    let alice_ed = ed25519::Pair::from_string(common::PROVIDER_SEED, None)
+    let alice_ed = ed25519::Pair::from_string(server::PROVIDER_SEED, None)
         .unwrap()
         .public();
     assert!(
@@ -1042,52 +1051,6 @@ async fn delete_endpoint_returns_503_when_no_signing_key() {
     assert_eq!(body["error"], "signing_unavailable");
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Stats endpoint
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn test_stats_endpoint_empty() {
-    let server = TestServer::new().await;
-
-    let resp = server
-        .client
-        .get(server.url("/stats"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["total_buckets"], 0);
-    assert_eq!(body["total_nodes"], 0);
-    assert_eq!(body["total_bytes"], 0);
-    assert!(body.get("buckets").is_none());
-}
-
-#[tokio::test]
-async fn test_stats_endpoint() {
-    let server = TestServer::new().await;
-
-    // Upload data so stats are non-zero
-    upload_and_commit(&server, 1).await;
-
-    let resp = server
-        .client
-        .get(server.url("/stats"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["total_buckets"], 1);
-    // upload_and_commit stores one 25-byte chunk.
-    assert_eq!(body["total_nodes"], 1);
-    assert_eq!(body["total_bytes"], 25);
-    assert!(body.get("buckets").is_none());
-}
-
 #[tokio::test]
 async fn test_usage_endpoint() {
     let server = TestServer::new().await;
@@ -1196,40 +1159,8 @@ async fn test_chunk_proofs_verify_for_every_chunk_of_an_uneven_tree() {
         vec![b'b'; chunk_size],
         vec![b'c'; 1000],
     ];
-    let leaves: Vec<H256> = chunks
-        .iter()
-        .map(|c| storage_primitives::hash_leaf(c))
-        .collect();
-
-    // Chunks first, then the internal nodes in the clients' canonical
-    // shape, children before parents.
-    let (root, internal) = storage_primitives::merkle_tree(&leaves);
-    let chunk_nodes = chunks
-        .iter()
-        .zip(&leaves)
-        .map(|(chunk, hash)| (*hash, json!(BASE64.encode(chunk)), Value::Null));
-    let internal_nodes = internal.iter().map(|n| {
-        (
-            n.hash,
-            Value::Null,
-            json!([format!("{:#x}", n.left), format!("{:#x}", n.right)]),
-        )
-    });
-    for (hash, data, children) in chunk_nodes.chain(internal_nodes) {
-        let resp = server
-            .client
-            .request_bucket(Method::PUT, server.url("/node"), 1)
-            .json(&json!({
-                "bucket_id": 1,
-                "hash": format!("{hash:#x}"),
-                "data": data,
-                "children": children,
-            }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-    }
+    let chunk_refs: Vec<&[u8]> = chunks.iter().map(Vec::as_slice).collect();
+    let (root, leaves) = upload_chunk_tree(&server, &chunk_refs).await;
 
     let root_hex = format!("{root:#x}");
     let commit = server
@@ -1606,95 +1537,10 @@ impl provider_http::FrozenBucketCheck for StubFrozenCheck {
     }
 }
 
-/// Hex of a well-formed SCALE `MultiSignature`, built from the typed value
-/// rather than a hand-assembled byte string.
-fn valid_sig_hex() -> String {
-    let sig: sp_runtime::MultiSignature = sp_core::sr25519::Signature::from([0u8; 64]).into();
-    array_bytes::bytes2hex("0x", codec::Encode::encode(&sig))
-}
-
-/// `/delete/confirm` body for `new_start_seq` with `admin`'s real signature
-/// over the deletion payload of `bucket_id`.
-fn receipt_body(
-    admin: &sr25519::Pair,
-    bucket_id: u64,
-    mmr_root: &str,
-    new_start_seq: u64,
-) -> Value {
-    let root = H256::from_slice(&array_bytes::hex2bytes(mmr_root).unwrap());
-    let payload = CommitmentPayload::new(
-        bucket_id,
-        Commitment {
-            mmr_root: root,
-            start_seq: new_start_seq,
-            leaf_count: 0,
-        },
-    );
-    let signature: sp_runtime::MultiSignature = admin.sign(&payload.encode()).into();
-    json!({
-        "bucket_id": bucket_id,
-        "mmr_root": mmr_root,
-        "new_start_seq": new_start_seq,
-        "admin": array_bytes::bytes2hex("0x", admin.public().0),
-        "signature": array_bytes::bytes2hex("0x", signature.encode()),
-    })
-}
-
-/// `receipt_body` for the prune `prune_one_chunk` made.
-fn signed_confirm_body(admin: &sr25519::Pair, mmr_root: &str) -> Value {
-    receipt_body(admin, 1, mmr_root, 1)
-}
-
-async fn confirm_deletion(server: &TestServer, body: &Value) -> reqwest::Response {
-    server
-        .client
-        .post(server.url("/delete/confirm"))
-        .json(body)
-        .send()
-        .await
-        .unwrap()
-}
-
-/// Upload and commit one chunk to bucket 1, prune it, and return the
-/// post-prune MMR root.
-async fn prune_one_chunk(server: &TestServer) -> String {
-    let data = b"chunk-to-confirm-deletion";
-    let hash = storage_primitives::hash_leaf(data);
-    let hash_hex = format!("{hash:#x}");
-    server
-        .client
-        .put(server.url("/node"))
-        .json(&json!({
-            "bucket_id": 1,
-            "hash": hash_hex,
-            "data": BASE64.encode(data),
-            "children": null,
-        }))
-        .send()
-        .await
-        .unwrap();
-    server
-        .client
-        .post(server.url("/commit"))
-        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
-        .send()
-        .await
-        .unwrap();
-    let resp = server
-        .client
-        .post(server.url("/delete"))
-        .json(&json!({ "bucket_id": 1, "new_start_seq": 1 }))
-        .send()
-        .await
-        .unwrap();
-    let body: Value = resp.json().await.unwrap();
-    body["mmr_root"].as_str().unwrap().to_string()
-}
-
 #[tokio::test]
-async fn test_delete_on_frozen_bucket_is_forbidden() {
+async fn test_delete_on_frozen_bucket_is_a_conflict() {
     let server = TestServer::start(|deps| {
-        ProviderState::with_seed(deps, common::PROVIDER_SEED)
+        ProviderState::with_seed(deps, server::PROVIDER_SEED)
             .expect("valid SURI")
             .with_frozen_check(Some(std::sync::Arc::new(StubFrozenCheck {
                 frozen: true,
@@ -1710,7 +1556,7 @@ async fn test_delete_on_frozen_bucket_is_forbidden() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "bucket_frozen");
 }
@@ -1718,7 +1564,7 @@ async fn test_delete_on_frozen_bucket_is_forbidden() {
 #[tokio::test]
 async fn test_delete_fails_closed_when_chain_unreadable() {
     let server = TestServer::start(|deps| {
-        ProviderState::with_seed(deps, common::PROVIDER_SEED)
+        ProviderState::with_seed(deps, server::PROVIDER_SEED)
             .expect("valid SURI")
             .with_frozen_check(Some(std::sync::Arc::new(StubFrozenCheck {
                 frozen: false,
@@ -1737,158 +1583,6 @@ async fn test_delete_fails_closed_when_chain_unreadable() {
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "chain_state_unavailable");
-}
-
-#[tokio::test]
-async fn test_delete_confirm_stores_a_signed_receipt() {
-    let server = TestServer::new().await;
-    let mmr_root = prune_one_chunk(&server).await;
-
-    let body = signed_confirm_body(&common::test_member_pair(), &mmr_root);
-    let resp = confirm_deletion(&server, &body).await;
-
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["stored"], true);
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_a_forged_receipt() {
-    let server = TestServer::new().await;
-    let mmr_root = prune_one_chunk(&server).await;
-    let admin = common::test_member_pair();
-
-    // Right admin, but the signature does not verify.
-    let mut forged = signed_confirm_body(&admin, &mmr_root);
-    forged["signature"] = json!(valid_sig_hex());
-    let resp = confirm_deletion(&server, &forged).await;
-
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_signature");
-
-    // Nothing was stored: a correctly signed receipt still attaches.
-    let resp = confirm_deletion(&server, &signed_confirm_body(&admin, &mmr_root)).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_a_receipt_for_another_admin() {
-    let server = TestServer::new().await;
-    let mmr_root = prune_one_chunk(&server).await;
-    // Validly signed, but by an account other than the request signer.
-    let other = sr25519::Pair::from_seed(&[9u8; 32]);
-
-    let resp = confirm_deletion(&server, &signed_confirm_body(&other, &mmr_root)).await;
-
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "not_authorized");
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_a_signature_scheme_the_admin_cannot_have() {
-    let server = TestServer::new().await;
-    let mmr_root = prune_one_chunk(&server).await;
-    let mut body = signed_confirm_body(&common::test_member_pair(), &mmr_root);
-    let ecdsa: sp_runtime::MultiSignature = sp_core::ecdsa::Signature::from_raw([1u8; 65]).into();
-    body["signature"] = json!(array_bytes::bytes2hex("0x", Encode::encode(&ecdsa)));
-
-    let resp = confirm_deletion(&server, &body).await;
-
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_signature");
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_a_forged_replacement() {
-    let server = TestServer::new().await;
-    let mmr_root = prune_one_chunk(&server).await;
-    let admin = common::test_member_pair();
-    let resp = confirm_deletion(&server, &signed_confirm_body(&admin, &mmr_root)).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let mut forged = signed_confirm_body(&admin, &mmr_root);
-    forged["signature"] = json!(valid_sig_hex());
-    let resp = confirm_deletion(&server, &forged).await;
-
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_signature");
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_undecodable_signature() {
-    let server = TestServer::new().await;
-    // Valid hex, but not a SCALE MultiSignature: rejected at the
-    // boundary (400) instead of failing years later at defense time.
-    let resp = server
-        .client
-        .post(server.url("/delete/confirm"))
-        .json(&json!({
-            "bucket_id": 1,
-            "mmr_root": array_bytes::bytes2hex("0x", &[0u8; 32][..]),
-            "new_start_seq": 1,
-            "admin": array_bytes::bytes2hex("0x", &[7u8; 32][..]),
-            "signature": "0x0102",
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_signature");
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_a_receipt_over_another_root() {
-    let server = TestServer::new().await;
-    let mmr_root = prune_one_chunk(&server).await;
-    let admin = common::test_member_pair();
-    let wrong_root = array_bytes::bytes2hex("0x", &[9u8; 32][..]);
-
-    // Validly signed, but over a root the provider did not return from /delete.
-    let resp = confirm_deletion(&server, &receipt_body(&admin, 1, &wrong_root, 1)).await;
-
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "mmr_root_mismatch");
-    assert_eq!(body["details"]["expected"], mmr_root);
-    assert_eq!(body["details"]["actual"], wrong_root);
-
-    // Nothing was stored: the receipt over the returned root still attaches.
-    let resp = confirm_deletion(&server, &signed_confirm_body(&admin, &mmr_root)).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_a_new_start_seq_no_prune_ended_at() {
-    let server = TestServer::new().await;
-    let mmr_root = prune_one_chunk(&server).await;
-
-    // The prune advanced start_seq to 1; a receipt for 5 matches no range.
-    let body = receipt_body(&common::test_member_pair(), 1, &mmr_root, 5);
-    let resp = confirm_deletion(&server, &body).await;
-
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_start_seq");
-}
-
-#[tokio::test]
-async fn test_delete_confirm_rejects_unknown_range() {
-    let server = TestServer::new().await;
-    // No prune happened: nothing to confirm.
-    let body = receipt_body(
-        &common::test_member_pair(),
-        1,
-        &array_bytes::bytes2hex("0x", &[0u8; 32][..]),
-        5,
-    );
-    let resp = confirm_deletion(&server, &body).await;
-    // Bucket 1 does not even exist locally yet.
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2149,39 +1843,169 @@ async fn test_read_chunks_invalid_hex() {
     assert_eq!(body["error"], "invalid_hash");
 }
 
-#[tokio::test]
-async fn test_read_chunks_beyond_the_limit_is_rejected() {
-    let server = TestServer::new().await;
-    let (data_root, _) = upload_and_commit(&server, 1).await;
-    let unknown_root = "0x0000000000000000000000000000000000000000000000000000000000000001";
-    let limit =
-        storage_primitives::MAX_READ_CHUNKS * u64::from(storage_primitives::DEFAULT_CHUNK_SIZE);
+/// Upload a data root of two 8-byte chunks and a shorter last one to bucket
+/// 1. Returns the root and the chunk hashes.
+async fn upload_three_chunks(server: &TestServer) -> (H256, Vec<H256>) {
+    // Two 8-byte chunks and a shorter last one.
+    upload_chunk_tree(server, &[&b"chunk-01"[..], &b"chunk-02"[..], &b"end"[..]]).await
+}
 
-    // One byte past the limit needs one chunk more than allowed, and
-    // `u64::MAX` must not overflow `offset + length`. The limit check runs
-    // before the root lookup, so these use an unknown root. Within the
-    // limit, including an offset at the top of the range, the read
-    // reaches the root lookup and needs a committed root.
-    for (root, offset, length, status) in [
-        (unknown_root, 0, limit + 1, StatusCode::BAD_REQUEST),
-        (unknown_root, 1, u64::MAX, StatusCode::BAD_REQUEST),
-        (data_root.as_str(), 0, limit, StatusCode::OK),
-        (data_root.as_str(), u64::MAX, u64::MAX, StatusCode::OK),
+/// Upload `chunks` and the internal nodes of their canonical tree to bucket
+/// 1, children before parents. Returns the root and the chunk hashes.
+async fn upload_chunk_tree(server: &TestServer, chunks: &[&[u8]]) -> (H256, Vec<H256>) {
+    let leaves: Vec<H256> = chunks
+        .iter()
+        .map(|c| storage_primitives::hash_leaf(c))
+        .collect();
+    let (root, internal) = storage_primitives::merkle_tree(&leaves);
+    let chunk_nodes = chunks
+        .iter()
+        .zip(&leaves)
+        .map(|(chunk, hash)| (*hash, json!(BASE64.encode(chunk)), Value::Null));
+    let internal_nodes = internal.iter().map(|n| {
+        (
+            n.hash,
+            Value::Null,
+            json!([format!("{:#x}", n.left), format!("{:#x}", n.right)]),
+        )
+    });
+    for (hash, data, children) in chunk_nodes.chain(internal_nodes) {
+        let resp = server
+            .client
+            .request_bucket(Method::PUT, server.url("/node"), 1)
+            .json(&json!({
+                "bucket_id": 1,
+                "hash": format!("{hash:#x}"),
+                "data": data,
+                "children": children,
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+    (root, leaves)
+}
+
+/// `/read` returns the whole chunks that cover a byte range, the index of
+/// the first one and the chunk count of the whole data root. The chunk size
+/// is the size of the root's first chunk. A range past the end returns no
+/// chunks.
+#[tokio::test]
+async fn test_read_chunks_maps_bytes_to_chunks() {
+    let server = TestServer::new().await;
+    let (root, leaves) = upload_three_chunks(&server).await;
+
+    for (query, start, expected) in [
+        ("offset=8&length=8", 1, vec![leaves[1]]),
+        ("offset=9&length=100", 1, vec![leaves[1], leaves[2]]),
+        ("offset=0&length=0", 0, vec![]),
+        (
+            &*format!("offset={}&length={}", u64::MAX, u64::MAX),
+            u64::MAX / 8,
+            vec![],
+        ),
     ] {
         let resp = server
             .client
+            .get(server.url(&format!("/read?bucket_id=1&data_root={root:#x}&{query}")))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{query}");
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["chunk_count"], 3, "{query}");
+        assert_eq!(body["start_chunk"], start, "{query}");
+        let hashes: Vec<H256> = body["chunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| serde_json::from_value(c["hash"].clone()).unwrap())
+            .collect();
+        assert_eq!(hashes, expected, "{query}");
+    }
+}
+
+/// A provider's own read limits cut the response: by chunk count, and by
+/// bytes before the chunk that would pass them.
+#[tokio::test]
+async fn test_read_chunks_respects_configured_limits() {
+    for (limits, expected) in [((u64::MAX, 2), 2), ((12, u64::MAX), 1)] {
+        let server = TestServer::start(|deps| {
+            ProviderState::with_seed(deps, server::PROVIDER_SEED)
+                .unwrap()
+                .with_read_limits(provider_http::ReadLimits {
+                    max_bytes: limits.0,
+                    max_chunks: limits.1,
+                })
+        })
+        .await;
+        let (root, _) = upload_three_chunks(&server).await;
+        let resp = server
+            .client
             .get(server.url(&format!(
-                "/read?bucket_id=1&data_root={root}&offset={offset}&length={length}"
+                "/read?bucket_id=1&data_root={root:#x}&offset=0&length=100"
             )))
             .send()
             .await
             .unwrap();
-        assert_eq!(resp.status(), status, "{offset} {length}");
-        if status == StatusCode::BAD_REQUEST {
-            let body: Value = resp.json().await.unwrap();
-            assert_eq!(body["error"], "read_too_large");
-        }
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(
+            body["chunks"].as_array().unwrap().len(),
+            expected,
+            "{limits:?}"
+        );
+        assert_eq!(body["chunk_count"], 3);
     }
+}
+
+/// A tree of 1-byte chunks gets no help from the byte limit: `/read` stops
+/// at the default chunk limit.
+#[tokio::test]
+async fn test_read_chunks_stops_at_the_chunk_limit() {
+    let server = TestServer::new().await;
+    let put = |body: Value| server.client.put(server.url("/node")).json(&body).send();
+    let byte = storage_primitives::hash_leaf(&[7]);
+    let resp = put(json!({
+        "bucket_id": 1,
+        "hash": format!("{byte:#x}"),
+        "data": BASE64.encode([7u8]),
+        "children": null
+    }))
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    // Each level repeats the node below as both children: 2^11 chunks.
+    let mut root = byte;
+    for _ in 0..11 {
+        let parent = storage_primitives::hash_children(root, root);
+        let resp = put(json!({
+            "bucket_id": 1,
+            "hash": format!("{parent:#x}"),
+            "children": [format!("{root:#x}"), format!("{root:#x}")]
+        }))
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        root = parent;
+    }
+
+    let resp = server
+        .client
+        .get(server.url(&format!(
+            "/read?bucket_id=1&data_root={root:#x}&offset=0&length=2048"
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["chunk_count"], 2048);
+    assert_eq!(
+        body["chunks"].as_array().unwrap().len() as u64,
+        provider_http::ReadLimits::DEFAULT_MAX_CHUNKS
+    );
 }
 
 #[tokio::test]
@@ -2218,4 +2042,77 @@ async fn test_chunk_proof_invalid_hex() {
 
     let body: Value = resp.json().await.unwrap();
     assert_eq!(body["error"], "invalid_hash");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Metrics
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn metrics_record_requests_and_client_traffic() {
+    use substrate_prometheus_endpoint::prometheus::{Registry, TextEncoder};
+
+    // Prefixed as the node's registry is.
+    let registry = Registry::new_custom(Some("provider".into()), None).unwrap();
+    let server = TestServer::start(|deps| {
+        ProviderState::with_seed(deps, server::PROVIDER_SEED)
+            .expect("//Alice is a valid SURI")
+            .with_metrics(Some(
+                provider_http::HttpMetrics::register(&registry).expect("fresh registry"),
+            ))
+    })
+    .await;
+
+    // Upload one chunk, commit it, then read it back through `/node` and `/read`.
+    let (hash_hex, _) = upload_and_commit(&server, 1).await;
+    let chunk_len = b"chunk-for-signature-tests".len();
+    let absent = format!("{:#x}", H256::repeat_byte(0x99));
+    for (path, status) in [
+        (format!("/node?bucket_id=1&hash={hash_hex}"), StatusCode::OK),
+        (
+            format!("/read?bucket_id=1&data_root={hash_hex}&offset=0&length=100"),
+            StatusCode::OK,
+        ),
+        // A failed request, and a path no route matches.
+        (
+            format!("/node?bucket_id=1&hash={absent}"),
+            StatusCode::NOT_FOUND,
+        ),
+        ("/not-a-route".to_string(), StatusCode::NOT_FOUND),
+    ] {
+        let resp = server.client.get(server.url(&path)).send().await.unwrap();
+        assert_eq!(resp.status(), status, "{path}");
+    }
+    // A method name outside the fixed label set.
+    let resp = server
+        .client
+        .request_bucket(Method::from_bytes(b"FOO").unwrap(), server.url("/node"), 1)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+    // What a scrape returns: labelled by route template, method and status,
+    // never by the raw URI. `GET /node` and `GET /read` each serve the chunk.
+    let scrape = TextEncoder::new()
+        .encode_to_string(&registry.gather())
+        .unwrap();
+    for line in [
+        r#"provider_http_requests_total{method="PUT",route="/node",status="200"} 1"#,
+        r#"provider_http_requests_total{method="POST",route="/commit",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/node",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/read",status="200"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="/node",status="404"} 1"#,
+        r#"provider_http_requests_total{method="GET",route="unmatched",status="404"} 1"#,
+        r#"provider_http_requests_total{method="other",route="/node",status="405"} 1"#,
+        r#"provider_http_request_duration_seconds_count{method="GET",route="/node"} 2"#,
+        r#"provider_http_request_duration_seconds_count{method="PUT",route="/node"} 1"#,
+        &format!("provider_http_upload_bytes_total {chunk_len}"),
+        &format!("provider_http_download_bytes_total {}", 2 * chunk_len),
+    ] {
+        assert!(
+            scrape.lines().any(|l| l == line),
+            "missing {line}\n{scrape}"
+        );
+    }
 }

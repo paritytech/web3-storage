@@ -56,13 +56,12 @@ pub enum Error {
     #[error("Storage task failed: {0}")]
     StorageTaskFailed(String),
 
+    /// Too many storage calls are running; retry later.
+    #[error("Storage is busy")]
+    StorageBusy,
+
     #[error(transparent)]
     Auth(#[from] AuthError),
-
-    /// A `/read` covers more chunks than one request may return. Split the
-    /// range into requests of at most `max` chunks.
-    #[error("Read of {requested} chunks exceeds the limit of {max} chunks per request")]
-    ReadTooLarge { requested: u64, max: u64 },
 
     #[error("Provider is not accepting new primary agreements")]
     NotAcceptingPrimary,
@@ -94,9 +93,6 @@ pub enum Error {
         requested: u64,
         min_agreement_bytes: u64,
     },
-
-    #[error("Provider is deregistering; not accepting new agreements")]
-    ProviderDeregistering,
 
     #[error(
         "Chain state not ready: the node has not yet read the anchor block or the request timeout from the chain"
@@ -225,28 +221,6 @@ impl IntoResponse for Error {
                         details: Some(serde_json::json!({ "bucket_id": id })),
                     },
                 ),
-                StorageError::InvalidDeletionReceipt(id) => (
-                    StatusCode::BAD_REQUEST,
-                    ErrorResponse {
-                        error: "invalid_signature".to_string(),
-                        details: Some(serde_json::json!({ "bucket_id": id })),
-                    },
-                ),
-                StorageError::DeletionRootMismatch {
-                    bucket_id,
-                    expected,
-                    actual,
-                } => (
-                    StatusCode::BAD_REQUEST,
-                    ErrorResponse {
-                        error: "mmr_root_mismatch".to_string(),
-                        details: Some(serde_json::json!({
-                            "bucket_id": bucket_id,
-                            "expected": expected,
-                            "actual": actual,
-                        })),
-                    },
-                ),
                 StorageError::RootNotFound(root) => (
                     StatusCode::NOT_FOUND,
                     ErrorResponse {
@@ -314,6 +288,7 @@ impl IntoResponse for Error {
                 e @ (StorageError::RocksDb(_)
                 | StorageError::ColumnFamilyMissing(_)
                 | StorageError::IncompatibleFormat(_)
+                | StorageError::ChainMismatch { .. }
                 | StorageError::Mmr(_)
                 | StorageError::Serialization(_)) => (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -324,7 +299,7 @@ impl IntoResponse for Error {
                 ),
             },
             Error::BucketFrozen { bucket_id } => (
-                StatusCode::FORBIDDEN,
+                StatusCode::CONFLICT,
                 ErrorResponse {
                     error: "bucket_frozen".to_string(),
                     details: Some(serde_json::json!({ "bucket_id": bucket_id })),
@@ -383,13 +358,6 @@ impl IntoResponse for Error {
                 ErrorResponse {
                     error: "serialization_error".to_string(),
                     details: Some(serde_json::json!({ "message": e.to_string() })),
-                },
-            ),
-            Error::ReadTooLarge { requested, max } => (
-                StatusCode::BAD_REQUEST,
-                ErrorResponse {
-                    error: "read_too_large".to_string(),
-                    details: Some(serde_json::json!({ "requested": requested, "max": max })),
                 },
             ),
             Error::Auth(AuthError::AuthRequired | AuthError::TimestampExpired) => (
@@ -561,16 +529,6 @@ impl IntoResponse for Error {
                     })),
                 },
             ),
-            Error::ProviderDeregistering => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                ErrorResponse {
-                    error: "provider_deregistering".to_string(),
-                    details: Some(serde_json::json!({
-                        "message": "provider has announced deregistration and is no \
-                                    longer accepting new storage agreements"
-                    })),
-                },
-            ),
             Error::RateLimited => (
                 StatusCode::TOO_MANY_REQUESTS,
                 ErrorResponse {
@@ -578,9 +536,24 @@ impl IntoResponse for Error {
                     details: None,
                 },
             ),
+            Error::StorageBusy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorResponse {
+                    error: "storage_busy".to_string(),
+                    details: None,
+                },
+            ),
         };
 
-        (status, Json(error_response)).into_response()
+        let mut response = (status, Json(error_response)).into_response();
+        if matches!(self, Error::StorageBusy) {
+            // The blocking pool frees up within seconds.
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("1"),
+            );
+        }
+        response
     }
 }
 
@@ -593,6 +566,18 @@ mod tests {
 
     fn status_of(err: Error) -> StatusCode {
         err.into_response().status()
+    }
+
+    #[test]
+    fn storage_busy_tells_the_client_when_to_retry() {
+        let response = Error::StorageBusy.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
+        assert!(Error::RateLimited
+            .into_response()
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .is_none());
     }
 
     #[test]
@@ -646,25 +631,11 @@ mod tests {
         );
         assert_eq!(
             status_of(Error::BucketFrozen { bucket_id: 1 }),
-            StatusCode::FORBIDDEN
+            StatusCode::CONFLICT
         );
         assert_eq!(
             status_of(Error::from(provider_storage::Error::BucketCondemned(1))),
             StatusCode::GONE
-        );
-        assert_eq!(
-            status_of(Error::from(
-                provider_storage::Error::InvalidDeletionReceipt(1)
-            )),
-            StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            status_of(Error::from(provider_storage::Error::DeletionRootMismatch {
-                bucket_id: 1,
-                expected: H256::zero(),
-                actual: H256::repeat_byte(1),
-            })),
-            StatusCode::BAD_REQUEST
         );
         assert_eq!(
             status_of(Error::ChainStateUnavailable("x".into())),

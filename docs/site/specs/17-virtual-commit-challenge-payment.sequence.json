@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Virtual Provider: Commit, Challenge, Payment",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1380,
+      750
+    ],
+    "column_fit": "spread",
+    "views": [
+      {
+        "id": "commit",
+        "label": "Collection round",
+        "focus": [
+          "client",
+          "coordinator",
+          "members"
+        ],
+        "note": "A commitment of a virtual provider is a bundle of at least k member signatures over one CommitmentPayload."
+      },
+      {
+        "id": "checkpoint",
+        "label": "Checkpoint slots",
+        "focus": [
+          "client",
+          "pallet"
+        ],
+        "note": "A virtual primary has one slot per snapshotted member. Its signatures in one call are at least k or none."
+      },
+      {
+        "id": "challenge",
+        "label": "Challenge and slash",
+        "focus": [
+          "challenger",
+          "pallet",
+          "members",
+          "coordinator"
+        ],
+        "note": "Any snapshotted member responds. Without a response every liable signer loses per_provider_stake."
+      },
+      {
+        "id": "payment",
+        "label": "Payment",
+        "focus": [
+          "pallet",
+          "members",
+          "coordinator"
+        ],
+        "note": "Settlement pays the snapshotted members equally, directly from escrow."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "Client (Writer)"
+    },
+    {
+      "id": "coordinator",
+      "type": "backend",
+      "label": "Coordinator (a member)"
+    },
+    {
+      "id": "members",
+      "type": "backend",
+      "label": "Other members"
+    },
+    {
+      "id": "pallet",
+      "type": "backend",
+      "label": "Storage Pallet"
+    },
+    {
+      "id": "challenger",
+      "type": "external",
+      "label": "Challenger"
+    }
+  ],
+  "segments": [
+    {
+      "from": 165,
+      "to": 320,
+      "label": "Commit: the coordinator collects at least k signatures"
+    },
+    {
+      "from": 340,
+      "to": 418,
+      "label": "Checkpoint: one slot per snapshotted member"
+    },
+    {
+      "from": 438,
+      "to": 596,
+      "label": "Challenge: any snapshotted member responds"
+    },
+    {
+      "from": 616,
+      "to": 680,
+      "label": "Settlement: equal payment"
+    }
+  ],
+  "messages": [
+    {
+      "id": "commit",
+      "from": "client",
+      "to": "coordinator",
+      "y": 190,
+      "label": "upload, POST /commit (data_roots, agreement_id)",
+      "variant": "default",
+      "note": "any member of the snapshot can coordinate"
+    },
+    {
+      "id": "forward",
+      "from": "coordinator",
+      "to": "members",
+      "y": 226,
+      "label": "data and the /commit request",
+      "variant": "default"
+    },
+    {
+      "id": "member-sigs",
+      "from": "members",
+      "to": "coordinator",
+      "y": 262,
+      "label": "signature over CommitmentPayload",
+      "variant": "return",
+      "note": "each member sends its signature to every other member"
+    },
+    {
+      "id": "bundle",
+      "from": "coordinator",
+      "to": "client",
+      "y": 298,
+      "label": "bundle: every signature collected, at least k",
+      "variant": "return",
+      "note": "fewer than k is not a commitment"
+    },
+    {
+      "id": "checkpoint",
+      "from": "client",
+      "to": "pallet",
+      "y": 364,
+      "label": "checkpoint(bucket_id, commitment, (slot, signature) pairs)",
+      "variant": "emphasis",
+      "note": "per virtual primary: at least k signatures or none"
+    },
+    {
+      "id": "checkpointed",
+      "from": "pallet",
+      "to": "client",
+      "y": 400,
+      "label": "BucketCheckpointed; primary_signers has one bit per signed slot",
+      "variant": "return"
+    },
+    {
+      "id": "challenge",
+      "from": "challenger",
+      "to": "pallet",
+      "y": 462,
+      "label": "challenge names the virtual account",
+      "variant": "security",
+      "note": "copies the snapshot and the liable signers"
+    },
+    {
+      "id": "created",
+      "from": "pallet",
+      "to": "members",
+      "y": 498,
+      "label": "ChallengeCreated",
+      "variant": "dashed",
+      "note": "order by response_cost_borne"
+    },
+    {
+      "id": "respond",
+      "from": "members",
+      "to": "pallet",
+      "y": 534,
+      "label": "respond_to_challenge",
+      "variant": "emphasis",
+      "note": "candidate i, after i * L blocks"
+    },
+    {
+      "id": "expire",
+      "from": "challenger",
+      "to": "pallet",
+      "y": 570,
+      "label": "resolve_expired_challenge",
+      "variant": "security",
+      "note": "no response: slash each liable member"
+    },
+    {
+      "id": "pay",
+      "from": "pallet",
+      "to": "coordinator",
+      "y": 644,
+      "label": "equal share of the payment to every snapshotted member",
+      "variant": "default",
+      "note": "paid from escrow when the agreement settles"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "coordinator",
+      "from": 185,
+      "to": 304,
+      "type": "backend"
+    },
+    {
+      "participant": "members",
+      "from": 221,
+      "to": 268,
+      "type": "backend"
+    },
+    {
+      "participant": "pallet",
+      "from": 359,
+      "to": 406,
+      "type": "backend"
+    },
+    {
+      "participant": "pallet",
+      "from": 457,
+      "to": 576,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Bundle of at least k signatures",
+      "items": [
+        "k is the k of the agreement's snapshot; each signature verifies against its member's key",
+        "Each member appends data_roots to the base the client named and signs the CommitmentPayload naming the request's agreement_id",
+        "All members sign what they store. The bundle contains every signature collected, and every signer is liable",
+        "Minimum backing: k * per_provider_stake = stake. With n signers: n * per_provider_stake",
+        "Collection stalls: the client retries through another member; uploads are idempotent",
+        "One stolen member key produces one signature, below k",
+        "A quote (AgreementTerms) needs k signatures of the live members; confirm_replica_sync needs k of the snapshot over ReplicaSyncPayload"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Checkpoint slots",
+      "items": [
+        "Slot layout: primary_providers expanded in order. A physical primary is one slot; a virtual primary is its agreement's snapshotted members, in snapshot order",
+        "checkpoint and extend_checkpoint take (u8, Signature) pairs; the u8 is a slot index; each entry signs over its slot's agreement_id",
+        "checkpoint: a virtual's signatures are absent or at least k; fewer rejects the call",
+        "extend_checkpoint: a whole group with at least k, or further members of a group that already has k set bits",
+        "min_providers counts set bits, the signed slots. A value at or below k has no effect for a bucket with one virtual primary",
+        "MaxPrimarySlots (8) bounds the layout. With MaxPhysicalMembers = 4: two full virtuals with disjoint members, one virtual plus four physical primaries, or eight physical primaries",
+        "One physical account is in at most one primary of a bucket (DuplicateSigner)"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Who responds",
+      "items": [
+        "challenge_checkpoint, challenge_offchain and challenge_replica name the virtual account; any member of Challenge.virtual_liability.snapshot may respond",
+        "The chain assigns no duty. Provider nodes compute the same candidate order from state at the creation block",
+        "Order: the whole snapshot; Active members first, then Leaving; each group by response_cost_borne ascending; snapshot position breaks ties",
+        "Candidate i submits i * L anchor blocks after creation (L = 2), unless the challenge is resolved or a response is in its node's pool",
+        "The pool rejects a second response to the same challenge at import; it costs no fee",
+        "A valid response adds the responder's non-reimbursed fee share to its response_cost_borne; a public challenge adds 0"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Slash and cascade",
+      "items": [
+        "liable: the bundle signers (challenge_offchain), the checkpoint's set bits (challenge_checkpoint) or last_sync_signers (challenge_replica), copied at creation",
+        "extend_challenge (anyone): adds further signers of the challenged payload to liable on an open off-chain challenge (ChallengeExtended)",
+        "resolve_expired_challenge slashes each liable member by the snapshotted per_provider_stake; the total is at least stake (ChallengeSlashed)",
+        "Cascade: a slashed member whose remaining stake is below another virtual's live per_provider_stake moves to Leaving there",
+        "A member slashed for its own direct agreement loses its whole stake and moves to Leaving in all its virtuals",
+        "An open challenge locks the stake of all the virtual's members (pending_challenges > 0)",
+        "last_stake_event is bumped on the slashed member and on the challenged virtual"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Payment",
+      "items": [
+        "The payment stays in escrow until the agreement settles, then goes in equal shares to the snapshotted members; the synthetic account receives nothing",
+        "The rounding remainder goes to the first member in snapshot order",
+        "A member that left, was kicked or was auto-removed is still paid for every agreement that snapshots it",
+        "sync_price of a confirmed replica sync is paid equally to the snapshotted members",
+        "Response fees stay with the member that paid them",
+        "refund_agreement needs a seniority majority of the current members; claim_expired_agreement (anyone) settles after SettlementTimeout"
+      ]
+    }
+  ]
+}

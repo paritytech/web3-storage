@@ -81,7 +81,7 @@
       "id": "chunks",
       "type": "database",
       "label": "Chunks",
-      "sublabel": "blake2_256(data)",
+      "sublabel": "blake2_256(0x00 ++ data)",
       "stage": 1,
       "row": 0,
       "tag": "leaves"
@@ -90,7 +90,7 @@
       "id": "internal",
       "type": "database",
       "label": "Internal Nodes",
-      "sublabel": "content is child hashes",
+      "sublabel": "0x01 ++ left ++ right",
       "stage": 1,
       "row": 2,
       "tag": "bottom-up"
@@ -143,7 +143,7 @@
       "id": "replica_confirm",
       "type": "backend",
       "label": "Replica Sync",
-      "sublabel": "signed roots array",
+      "sublabel": "signed ReplicaSyncPayload",
       "stage": 4,
       "row": 2
     }
@@ -161,7 +161,7 @@
       "id": "build-tree",
       "from": "chunks",
       "to": "internal",
-      "label": "parent = hash(child hashes)",
+      "label": "parent = hash(0x01 ++ left ++ right)",
       "classification": "content-addressed",
       "labelDy": 60
     },
@@ -186,7 +186,7 @@
       "from": "mmr",
       "to": "snapshot",
       "label": "checkpoint(commitment, signatures)",
-      "classification": "min_providers signatures",
+      "classification": "min_providers signed slots",
       "variant": "emphasis"
     },
     {
@@ -202,7 +202,7 @@
       "from": "snapshot",
       "to": "proof",
       "label": "ChunkLocation",
-      "classification": "leaf_index, chunk_index",
+      "classification": "seq, chunk_index",
       "variant": "security",
       "labelDy": 53
     },
@@ -211,7 +211,7 @@
       "from": "historical",
       "to": "replica_confirm",
       "label": "confirm_replica_sync(roots)",
-      "classification": "matched root is new",
+      "classification": "matched commitment advances",
       "labelDy": 53
     }
   ],
@@ -221,27 +221,40 @@
       "title": "Content addressing",
       "items": [
         "Binary RFC 9162 tree over 256 KiB chunks, no padding; chunk count = ceil(data_size / CHUNK_SIZE)",
-        "Chunk hash blake2_256(0x00 ++ data), node hash blake2_256(0x01 ++ left ++ right)",
         "Upload is bottom-up: children must exist before the parent",
-        "POST /commit rejects another shape or chunk size: non_canonical_tree"
+        "PUT /node rejects another shape or chunk size (non_canonical_node, chunk_too_large, empty_chunk)",
+        "POST /commit only checks that each data_root is stored (root_not_found)"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Hash prefixes (blake2_256)",
+      "items": [
+        "0x00 chunk; 0x01 chunk-tree node",
+        "0x02 MmrLeaf { leaf_version, data_root, data_size }; 0x03 MMR node; 0x04 bag of peaks",
+        "mmr_root = blake2_256(0x05 ++ start_seq ++ leaf_count ++ bag_peaks(peaks)): the root binds its range",
+        "leaf_version defines the leaf's fields, CHUNK_SIZE, the tree shape and the prefixes"
       ]
     },
     {
       "dot": "emerald",
       "title": "One MMR per bucket",
       "items": [
-        "Append adds a leaf; delete raises start_seq; freeze locks start_seq",
-        "Canonical range: [start_seq, start_seq + leaf_count)",
-        "Non-canonical [A, A+N) is prunable once canonical [B, B+M) has B+M > A+N"
+        "Append adds a leaf; freeze locks start_seq",
+        "A deletion starts a new MMR at the old end and appends the kept leaves again with new sequence numbers",
+        "Canonical range: [start_seq, start_seq + leaf_count); leaf_count is at most 2^48",
+        "A primary may prune a leaf of another commitment once the leaf is below the snapshot's end and the snapshot deleted it or contains a different leaf at that sequence number"
       ]
     },
     {
       "dot": "rose",
       "title": "What a proof must show",
       "items": [
-        "chunk_proof (RFC 9162 sibling hashes): the chunk is in the leaf's data_root",
-        "mmr_proof (MmrProof): leaf and items to the mmr_root; leaf_index and leaf_count come from the challenge",
-        "If either check fails, the response is rejected with InvalidProof and the challenge stays open"
+        "Proofs contain hashes only; the verifier derives every position from counts it already has",
+        "chunk_proof (RFC 9162 sibling hashes): the chunk is in the leaf's data_root, for the chunk count that data_size implies",
+        "mmr_proof (MmrProof { leaf, items }): the leaf is in the mmr_root; leaf_index = seq - start_seq and leaf_count come from the challenge",
+        "MmrConsistencyProof { prev_peaks, items }: the snapshot's MMR is a prefix of an appending checkpoint's MMR",
+        "If a challenge response's proof fails, the pallet rejects it with InvalidProof and the challenge stays open"
       ]
     }
   ]

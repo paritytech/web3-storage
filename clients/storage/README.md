@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("MMR root: {}", commitment.mmr_root);
 
     // Download and verify
-    let retrieved = client.download(1, &data_root, 0, data.len() as u64).await?;
+    let retrieved = client.download(1, &data_root, data.len() as u64, 0, data.len() as u64).await?;
     assert_eq!(retrieved, data);
 
     Ok(())
@@ -285,7 +285,6 @@ match client.upload(1, data, Default::default()).await {
 - ✅ Request storage agreements
 - ✅ Extend or terminate agreements
 - ✅ Freeze buckets for permanent archival
-- ✅ Delete old data to reduce costs
 
 ### ChallengerClient
 
@@ -336,11 +335,19 @@ cargo run --example complete_workflow
 ```rust
 let mut client = StorageUserClient::new(ClientConfig::default(), Signer::from_seed("//Alice")?)?;
 
+// Take the chunk count from the committed leaf (`MmrLeaf`), not from the
+// provider.
+let total_chunks = leaf
+    .chunk_count()
+    .and_then(NonZeroU64::new)
+    .ok_or("unknown leaf version or empty data")?;
+
 // Perform 10 random spot-checks
 let (passed, failed) = client.spot_check_batch(
+    bucket_id,
     &data_root,
     10,    // number of checks
-    100,   // total chunks
+    total_chunks,
 ).await?;
 
 println!("Spot-checks: {} passed, {} failed", passed, failed);

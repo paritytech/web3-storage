@@ -124,7 +124,6 @@ mod tests {
                 min_agreement_bytes: 0,
             },
             stats: Default::default(),
-            deregister_at: None,
         }
     }
 

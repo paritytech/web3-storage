@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::*;
-use frame_support::{pallet_prelude::*, traits::Consideration};
-use sp_runtime::traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero};
-use storage_primitives::{
-    BucketId, BucketTarget, EndAction, ProviderRole, RemovalReason, Visibility,
+use frame_support::{
+    pallet_prelude::*,
+    traits::{Consideration, DefensiveSaturating},
 };
+use sp_runtime::{
+    helpers_128bit::multiply_by_rational_with_rounding,
+    traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero},
+    Percent, Rounding,
+};
+use storage_primitives::{BucketId, BucketTarget, EndAction, Visibility};
 
 impl<T: Config> Pallet<T> {
     pub(crate) fn validate_duration(
@@ -40,6 +45,30 @@ impl<T: Config> Pallet<T> {
             .ok_or(Error::<T>::ArithmeticOverflow.into())
     }
 
+    /// The part of `payment_locked` for the blocks from `started_at` to `now`:
+    /// `payment_locked × (now − started_at) / (expires_at − started_at)`,
+    /// rounded down. The escrow can contain blocks paid at different prices,
+    /// so the payment is a share of `payment_locked`. The caller must ensure
+    /// `now < expires_at`; otherwise the result exceeds `payment_locked`.
+    pub(crate) fn elapsed_payment(
+        agreement: &StorageAgreement<T>,
+        now: BlockNumberFor<T>,
+    ) -> Result<BalanceOf<T>, DispatchError> {
+        let term = agreement.expires_at.saturating_sub(agreement.started_at);
+        let elapsed = now.saturating_sub(agreement.started_at);
+        // Defensive: the error cannot occur when `started_at <= now <
+        // expires_at`, because `term` is not zero and the result is at most
+        // `payment_locked`.
+        multiply_by_rational_with_rounding(
+            agreement.payment_locked.saturated_into(),
+            elapsed.saturated_into(),
+            term.saturated_into(),
+            Rounding::Down,
+        )
+        .map(SaturatedConversion::saturated_into)
+        .ok_or(Error::<T>::ArithmeticOverflow.into())
+    }
+
     pub(crate) fn finalize_agreement(
         bucket_id: BucketId,
         provider: &T::AccountId,
@@ -50,8 +79,8 @@ impl<T: Config> Pallet<T> {
         let (to_provider, to_burn) = match action {
             EndAction::Pay => (agreement.payment_locked, Zero::zero()),
             EndAction::Burn { burn_percent } => {
-                let burn_percent = burn_percent.min(100);
-                let burn_amount = agreement.payment_locked * burn_percent.into() / 100u32.into();
+                let burn_amount =
+                    Percent::from_percent(burn_percent).mul_floor(agreement.payment_locked);
                 let pay_amount = agreement.payment_locked.saturating_sub(burn_amount);
                 (pay_amount, burn_amount)
             }
@@ -72,9 +101,7 @@ impl<T: Config> Pallet<T> {
         // Update provider stats
         Providers::<T>::mutate(provider, |maybe_provider| {
             if let Some(provider_info) = maybe_provider {
-                provider_info.committed_bytes = provider_info
-                    .committed_bytes
-                    .saturating_sub(agreement.max_bytes);
+                Self::subtract_committed_bytes(provider_info, agreement.max_bytes);
                 provider_info.stats.lifetime_revenue = provider_info
                     .stats
                     .lifetime_revenue
@@ -311,7 +338,6 @@ impl<T: Config> Pallet<T> {
             Ok(())
         })?;
 
-        Self::ensure_provider_active(&provider_info)?;
         match kind {
             QuoteKind::Primary => ensure!(
                 provider_info.settings.accepting_primary,
@@ -322,7 +348,7 @@ impl<T: Config> Pallet<T> {
                 Error::<T>::ProviderNotAcceptingReplicas
             ),
         }
-        let new_committed = Self::check_capacity(&provider_info, terms)?;
+        Self::check_capacity(&provider_info, terms)?;
 
         // Pay at the price the provider signed for.
         let payment =
@@ -334,27 +360,62 @@ impl<T: Config> Pallet<T> {
 
         Ok(AcceptedQuote {
             anchor_block,
-            new_committed,
             payment,
             role,
         })
     }
 
-    /// Checks duration, minimum size, capacity and stake for `terms`. Returns the
-    /// provider's `committed_bytes` with `terms.max_bytes` added.
+    /// Checks duration, minimum size, capacity and stake for `terms`.
     fn check_capacity(
         provider_info: &ProviderInfo<T>,
         terms: &AgreementTermsOf<T>,
-    ) -> Result<u64, DispatchError> {
+    ) -> DispatchResult {
         Self::validate_duration(&provider_info.settings, terms.duration)?;
         ensure!(
             terms.max_bytes >= provider_info.settings.min_agreement_bytes,
             Error::<T>::MaxBytesBelowMinimum
         );
+        // `insert_agreement` repeats this check when it writes the counter.
+        // Checking here returns a capacity or stake error before the payment
+        // hold can fail.
+        Self::ensure_can_commit_bytes(provider_info, terms.max_bytes)?;
+        Ok(())
+    }
 
+    /// Adds `additional_bytes` to the provider's `committed_bytes` after the
+    /// checks of `ensure_can_commit_bytes`. Every extrinsic that raises
+    /// `committed_bytes` uses this, so the check and the write use the same
+    /// record.
+    pub(crate) fn add_committed_bytes(
+        provider_info: &mut ProviderInfo<T>,
+        additional_bytes: u64,
+    ) -> DispatchResult {
+        provider_info.committed_bytes =
+            Self::ensure_can_commit_bytes(provider_info, additional_bytes)?;
+        Ok(())
+    }
+
+    /// Subtracts the `max_bytes` of a removed agreement from the provider's
+    /// `committed_bytes`. The counter is the sum of the provider's agreements,
+    /// so an underflow is a bug: it panics when debug assertions are enabled.
+    /// Otherwise it logs an error and sets the counter to 0, so the agreement
+    /// can still be removed.
+    pub(crate) fn subtract_committed_bytes(provider_info: &mut ProviderInfo<T>, bytes: u64) {
+        provider_info.committed_bytes = provider_info
+            .committed_bytes
+            .defensive_saturating_sub(bytes);
+    }
+
+    /// Returns the provider's `committed_bytes` with `additional_bytes` added.
+    /// Fails if the sum overflows, exceeds a non-zero `max_capacity`, or needs
+    /// more stake than the provider has.
+    pub(crate) fn ensure_can_commit_bytes(
+        provider_info: &ProviderInfo<T>,
+        additional_bytes: u64,
+    ) -> Result<u64, DispatchError> {
         let new_committed = provider_info
             .committed_bytes
-            .checked_add(terms.max_bytes)
+            .checked_add(additional_bytes)
             .ok_or(Error::<T>::ArithmeticOverflow)?;
         if provider_info.settings.max_capacity > 0 {
             ensure!(
@@ -398,22 +459,23 @@ impl<T: Config> Pallet<T> {
     ) -> Result<BlockNumberFor<T>, DispatchError> {
         let AcceptedQuote {
             anchor_block,
-            new_committed,
             payment,
             role,
         } = accepted;
         let expires_at = anchor_block.saturating_add(terms.duration);
 
-        Providers::<T>::mutate(provider, |maybe_provider| {
-            if let Some(p) = maybe_provider {
-                p.committed_bytes = new_committed;
-                p.stats.agreements_total = p.stats.agreements_total.saturating_add(1);
-                p.stats.total_bytes_committed = p
-                    .stats
-                    .total_bytes_committed
-                    .saturating_add(terms.max_bytes);
-            }
-        });
+        Providers::<T>::try_mutate(provider, |maybe_provider| -> DispatchResult {
+            let p = maybe_provider
+                .as_mut()
+                .ok_or(Error::<T>::ProviderNotFound)?;
+            Self::add_committed_bytes(p, terms.max_bytes)?;
+            p.stats.agreements_total = p.stats.agreements_total.saturating_add(1);
+            p.stats.total_bytes_committed = p
+                .stats
+                .total_bytes_committed
+                .saturating_add(terms.max_bytes);
+            Ok(())
+        })?;
 
         StorageAgreements::<T>::insert(
             bucket_id,
@@ -479,7 +541,6 @@ impl QuoteKind {
 /// Output of `accept_quote`, input to `insert_agreement`.
 struct AcceptedQuote<T: Config> {
     anchor_block: BlockNumberFor<T>,
-    new_committed: u64,
     payment: BalanceOf<T>,
     role: ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
 }

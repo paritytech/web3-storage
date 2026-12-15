@@ -26,9 +26,6 @@ pub struct ProviderInfo {
     pub settings: ProviderSettings,
     /// Provider statistics.
     pub stats: ProviderStats,
-    /// Anchor block at which a previously-announced deregistration becomes
-    /// finalisable. `None` means no announcement is in progress.
-    pub deregister_at: Option<BlockNumber>,
 }
 
 /// Provider settings controlling pricing and availability.

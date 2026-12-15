@@ -36,7 +36,7 @@ pub mod api {
         "StorageProvider",
         "Revive",
     ];
-    pub static RUNTIME_APIS: [&str; 22usize] = [
+    pub static RUNTIME_APIS: [&str; 23usize] = [
         "Core",
         "Metadata",
         "BlockBuilder",
@@ -49,6 +49,7 @@ pub mod api {
         "CollectCollationInfo",
         "AuraUnincludedSegmentApi",
         "RelayParentOffsetApi",
+        "TargetBlockRate",
         "SchedulingV3EnabledApi",
         "GetParachainInfo",
         "GenesisBuilder",
@@ -131,6 +132,9 @@ pub mod api {
             }
             pub fn relay_parent_offset_api(&self) -> relay_parent_offset_api::RelayParentOffsetApi {
                 relay_parent_offset_api::RelayParentOffsetApi
+            }
+            pub fn target_block_rate(&self) -> target_block_rate::TargetBlockRate {
+                target_block_rate::TargetBlockRate
             }
             pub fn scheduling_v3_enabled_api(
                 &self,
@@ -239,7 +243,7 @@ pub mod api {
             pub mod execute_block {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Block = runtime_types :: sp_runtime :: generic :: block :: LazyBlock < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > > ;
+                pub type Block = runtime_types :: sp_runtime :: generic :: block :: LazyBlock < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > > ;
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ();
@@ -370,9 +374,10 @@ pub mod api {
                         "apply_extrinsic",
                         (extrinsic,),
                         [
-                            192u8, 184u8, 199u8, 4u8, 85u8, 136u8, 214u8, 205u8, 29u8, 29u8, 98u8,
-                            145u8, 172u8, 92u8, 168u8, 161u8, 150u8, 133u8, 100u8, 243u8, 100u8,
-                            100u8, 118u8, 28u8, 104u8, 82u8, 93u8, 63u8, 79u8, 36u8, 149u8, 144u8,
+                            186u8, 175u8, 17u8, 192u8, 223u8, 239u8, 2u8, 172u8, 100u8, 156u8,
+                            17u8, 180u8, 66u8, 117u8, 219u8, 247u8, 122u8, 82u8, 210u8, 233u8,
+                            15u8, 46u8, 65u8, 14u8, 63u8, 121u8, 145u8, 216u8, 56u8, 46u8, 144u8,
+                            32u8,
                         ],
                     )
                 }
@@ -437,7 +442,7 @@ pub mod api {
             pub mod apply_extrinsic {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Extrinsic = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > ;
+                pub type Extrinsic = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > ;
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::core::result::Result<
@@ -461,13 +466,13 @@ pub mod api {
                 pub type Inherent = runtime_types::sp_inherents::InherentData;
                 pub mod output {
                     use super::runtime_types;
-                    pub type Output = :: subxt :: alloc :: vec :: Vec < :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > > ;
+                    pub type Output = :: subxt :: alloc :: vec :: Vec < :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > > ;
                 }
             }
             pub mod check_inherents {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Block = runtime_types :: sp_runtime :: generic :: block :: LazyBlock < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > > ;
+                pub type Block = runtime_types :: sp_runtime :: generic :: block :: LazyBlock < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > > ;
                 pub type Data = runtime_types::sp_inherents::InherentData;
                 pub mod output {
                     use super::runtime_types;
@@ -508,10 +513,10 @@ pub mod api {
                         "validate_transaction",
                         (source, tx, block_hash),
                         [
-                            19u8, 53u8, 170u8, 115u8, 75u8, 121u8, 231u8, 50u8, 199u8, 181u8,
-                            243u8, 170u8, 163u8, 224u8, 213u8, 134u8, 206u8, 207u8, 88u8, 242u8,
-                            80u8, 139u8, 233u8, 87u8, 175u8, 249u8, 178u8, 169u8, 255u8, 171u8,
-                            4u8, 125u8,
+                            3u8, 60u8, 206u8, 62u8, 186u8, 130u8, 243u8, 158u8, 190u8, 201u8, 10u8,
+                            146u8, 59u8, 154u8, 104u8, 107u8, 158u8, 141u8, 39u8, 134u8, 51u8,
+                            151u8, 82u8, 14u8, 116u8, 156u8, 166u8, 200u8, 125u8, 186u8, 101u8,
+                            161u8,
                         ],
                     )
                 }
@@ -521,7 +526,7 @@ pub mod api {
                 use super::runtime_types;
                 pub type Source =
                     runtime_types::sp_runtime::transaction_validity::TransactionSource;
-                pub type Tx = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > ;
+                pub type Tx = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > ;
                 pub type BlockHash = ::subxt::utils::H256;
                 pub mod output {
                     use super::runtime_types;
@@ -835,7 +840,7 @@ pub mod api {
             pub mod query_info {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Uxt = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > ;
+                pub type Uxt = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > ;
                 pub type Len = ::core::primitive::u32;
                 pub mod output {
                     use super::runtime_types;
@@ -849,7 +854,7 @@ pub mod api {
             pub mod query_fee_details {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Uxt = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > ;
+                pub type Uxt = :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > ;
                 pub type Len = ::core::primitive::u32;
                 pub mod output {
                     use super::runtime_types;
@@ -1091,6 +1096,47 @@ pub mod api {
                 }
             }
         }
+        pub mod target_block_rate {
+            use super::root_mod;
+            use super::runtime_types;
+            #[doc = " API for parachain target block rate."]
+            #[doc = ""]
+            #[doc = " This runtime API allows the parachain runtime to communicate the target block rate"]
+            #[doc = " to the node side. The target block rate is always valid for the next relay chain slot."]
+            #[doc = ""]
+            #[doc = " The runtime can not enforce this target block rate. It only acts as a maximum, but not more."]
+            #[doc = " In the end it depends on the collator how many blocks will be produced. If there are no cores"]
+            #[doc = " available or the collator is offline, no blocks at all will be produced."]
+            pub struct TargetBlockRate;
+            impl TargetBlockRate {
+                #[doc = " Get the target block rate for this parachain."]
+                #[doc = ""]
+                #[doc = " Returns the target number of blocks per relay chain slot."]
+                pub fn target_block_rate(
+                    &self,
+                ) -> ::subxt::runtime_apis::StaticPayload<(), target_block_rate::output::Output>
+                {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "TargetBlockRate",
+                        "target_block_rate",
+                        (),
+                        [
+                            99u8, 233u8, 190u8, 0u8, 224u8, 85u8, 68u8, 63u8, 205u8, 90u8, 74u8,
+                            206u8, 52u8, 67u8, 144u8, 6u8, 84u8, 62u8, 37u8, 143u8, 233u8, 222u8,
+                            247u8, 117u8, 181u8, 201u8, 76u8, 242u8, 225u8, 124u8, 105u8, 229u8,
+                        ],
+                    )
+                }
+            }
+            pub mod target_block_rate {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = ::core::primitive::u32;
+                }
+            }
+        }
         pub mod scheduling_v3_enabled_api {
             use super::root_mod;
             use super::runtime_types;
@@ -1304,9 +1350,10 @@ pub mod api {
                         "provider_info",
                         (provider,),
                         [
-                            42u8, 10u8, 151u8, 198u8, 94u8, 251u8, 45u8, 161u8, 114u8, 121u8, 81u8,
-                            115u8, 61u8, 110u8, 211u8, 16u8, 156u8, 19u8, 241u8, 160u8, 74u8, 35u8,
-                            186u8, 71u8, 53u8, 170u8, 75u8, 251u8, 198u8, 243u8, 96u8, 131u8,
+                            210u8, 35u8, 216u8, 170u8, 133u8, 170u8, 223u8, 97u8, 87u8, 250u8,
+                            126u8, 125u8, 75u8, 194u8, 45u8, 254u8, 234u8, 111u8, 108u8, 232u8,
+                            240u8, 185u8, 81u8, 120u8, 63u8, 136u8, 98u8, 201u8, 163u8, 84u8,
+                            192u8, 239u8,
                         ],
                     )
                 }
@@ -1324,9 +1371,9 @@ pub mod api {
                         "providers",
                         (offset, limit),
                         [
-                            120u8, 121u8, 239u8, 60u8, 95u8, 218u8, 166u8, 16u8, 171u8, 201u8,
-                            117u8, 220u8, 72u8, 48u8, 29u8, 35u8, 137u8, 29u8, 234u8, 228u8, 62u8,
-                            111u8, 24u8, 22u8, 27u8, 67u8, 1u8, 175u8, 25u8, 246u8, 175u8, 185u8,
+                            223u8, 45u8, 224u8, 46u8, 162u8, 66u8, 155u8, 10u8, 95u8, 219u8, 19u8,
+                            229u8, 53u8, 117u8, 38u8, 116u8, 88u8, 64u8, 155u8, 132u8, 134u8,
+                            100u8, 28u8, 137u8, 251u8, 186u8, 85u8, 144u8, 35u8, 44u8, 34u8, 205u8,
                         ],
                     )
                 }
@@ -1444,6 +1491,40 @@ pub mod api {
                             196u8, 169u8, 194u8, 163u8, 31u8, 208u8, 207u8, 98u8, 75u8, 88u8, 73u8,
                             247u8, 32u8, 137u8, 47u8, 133u8, 27u8, 90u8, 189u8, 151u8, 193u8, 64u8,
                             210u8, 154u8, 210u8, 149u8, 228u8, 25u8, 52u8, 124u8, 25u8, 222u8,
+                        ],
+                    )
+                }
+                #[doc = " Get one page of the buckets whose agreement the provider can claim"]
+                #[doc = " now with `claim_expired_agreement`: the owner's settlement window"]
+                #[doc = " has passed and no challenge against the provider is pending for the"]
+                #[doc = " bucket."]
+                #[doc = ""]
+                #[doc = " The call reads at most `limit` agreements of the provider, starting"]
+                #[doc = " after the bucket `start_after`, and returns the claimable ones. The"]
+                #[doc = " second value is the `start_after` of the next page, `None` after"]
+                #[doc = " the last page. A page can be empty before the last page. `limit`"]
+                #[doc = " is clamped to `1..=`[`MAX_CLAIMABLE_AGREEMENTS_PAGE`]."]
+                pub fn claimable_agreements(
+                    &self,
+                    provider: claimable_agreements::Provider,
+                    start_after: claimable_agreements::StartAfter,
+                    limit: claimable_agreements::Limit,
+                ) -> ::subxt::runtime_apis::StaticPayload<
+                    (
+                        claimable_agreements::Provider,
+                        claimable_agreements::StartAfter,
+                        claimable_agreements::Limit,
+                    ),
+                    claimable_agreements::output::Output,
+                > {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "StorageProviderApi",
+                        "claimable_agreements",
+                        (provider, start_after, limit),
+                        [
+                            159u8, 10u8, 14u8, 221u8, 144u8, 206u8, 254u8, 228u8, 84u8, 28u8,
+                            246u8, 23u8, 246u8, 152u8, 49u8, 1u8, 210u8, 255u8, 62u8, 61u8, 24u8,
+                            31u8, 200u8, 165u8, 217u8, 9u8, 67u8, 183u8, 233u8, 152u8, 22u8, 41u8,
                         ],
                     )
                 }
@@ -1570,10 +1651,10 @@ pub mod api {
                         "find_matching_providers",
                         (requirements, limit),
                         [
-                            157u8, 225u8, 102u8, 0u8, 206u8, 194u8, 8u8, 132u8, 146u8, 166u8,
-                            219u8, 171u8, 139u8, 81u8, 129u8, 90u8, 185u8, 215u8, 24u8, 220u8,
-                            138u8, 254u8, 206u8, 37u8, 192u8, 108u8, 111u8, 111u8, 202u8, 115u8,
-                            157u8, 55u8,
+                            90u8, 217u8, 144u8, 71u8, 75u8, 173u8, 126u8, 101u8, 151u8, 138u8,
+                            180u8, 78u8, 202u8, 197u8, 184u8, 114u8, 159u8, 127u8, 209u8, 82u8,
+                            131u8, 116u8, 149u8, 94u8, 103u8, 210u8, 174u8, 184u8, 76u8, 157u8,
+                            186u8, 179u8,
                         ],
                     )
                 }
@@ -1596,9 +1677,10 @@ pub mod api {
                         "providers_with_capacity",
                         (bytes_needed, offset, limit),
                         [
-                            76u8, 219u8, 22u8, 191u8, 130u8, 51u8, 89u8, 202u8, 61u8, 4u8, 0u8,
-                            14u8, 108u8, 113u8, 239u8, 24u8, 163u8, 9u8, 107u8, 117u8, 11u8, 22u8,
-                            0u8, 154u8, 150u8, 110u8, 58u8, 27u8, 74u8, 38u8, 246u8, 240u8,
+                            216u8, 9u8, 105u8, 40u8, 202u8, 104u8, 199u8, 107u8, 12u8, 12u8, 184u8,
+                            242u8, 129u8, 130u8, 48u8, 161u8, 149u8, 172u8, 95u8, 114u8, 34u8,
+                            203u8, 82u8, 63u8, 104u8, 151u8, 202u8, 88u8, 220u8, 65u8, 196u8,
+                            130u8,
                         ],
                     )
                 }
@@ -1767,6 +1849,20 @@ pub mod api {
                     pub type Output = ::subxt::alloc::vec::Vec<
                         runtime_types::pallet_storage_provider::runtime_api::AgreementResponse,
                     >;
+                }
+            }
+            pub mod claimable_agreements {
+                use super::root_mod;
+                use super::runtime_types;
+                pub type Provider = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<::core::primitive::u64>;
+                pub type Limit = ::core::primitive::u32;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = (
+                        ::subxt::alloc::vec::Vec<::core::primitive::u64>,
+                        ::core::option::Option<::core::primitive::u64>,
+                    );
                 }
             }
             pub mod challenges_at {
@@ -2090,9 +2186,9 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            144u8, 11u8, 55u8, 214u8, 0u8, 66u8, 174u8, 166u8, 32u8, 51u8, 39u8,
-                            68u8, 245u8, 67u8, 46u8, 104u8, 245u8, 139u8, 199u8, 8u8, 22u8, 25u8,
-                            175u8, 113u8, 34u8, 107u8, 32u8, 138u8, 57u8, 239u8, 119u8, 54u8,
+                            157u8, 153u8, 108u8, 21u8, 184u8, 211u8, 170u8, 98u8, 255u8, 12u8,
+                            68u8, 34u8, 113u8, 159u8, 29u8, 6u8, 147u8, 131u8, 100u8, 208u8, 114u8,
+                            191u8, 222u8, 53u8, 9u8, 190u8, 113u8, 223u8, 218u8, 34u8, 204u8, 38u8,
                         ],
                     )
                 }
@@ -2110,10 +2206,10 @@ pub mod api {
                         "dry_run_xcm",
                         (origin_location, xcm),
                         [
-                            2u8, 87u8, 118u8, 74u8, 11u8, 80u8, 16u8, 130u8, 236u8, 1u8, 99u8,
-                            234u8, 227u8, 56u8, 44u8, 232u8, 154u8, 242u8, 243u8, 152u8, 175u8,
-                            48u8, 162u8, 98u8, 184u8, 213u8, 129u8, 95u8, 34u8, 217u8, 200u8,
-                            144u8,
+                            177u8, 88u8, 253u8, 125u8, 199u8, 180u8, 143u8, 157u8, 205u8, 78u8,
+                            101u8, 192u8, 205u8, 152u8, 139u8, 113u8, 152u8, 140u8, 211u8, 214u8,
+                            36u8, 192u8, 236u8, 94u8, 43u8, 66u8, 45u8, 144u8, 166u8, 164u8, 205u8,
+                            176u8,
                         ],
                     )
                 }
@@ -2396,7 +2492,10 @@ pub mod api {
                 #[doc = ""]
                 #[doc = " # Note"]
                 #[doc = ""]
-                #[doc = " Each entry corresponds to the appropriate Ethereum transaction in the current block."]
+                #[doc = " Each entry corresponds to the appropriate Ethereum transaction in the current block. A"]
+                #[doc = " block may also carry a synthetic transaction for the logs emitted outside any ethereum"]
+                #[doc = " transaction; it has no entry here, and only `eth_receipt_data_versioned` at version 2"]
+                #[doc = " or above reports it."]
                 pub fn eth_receipt_data(
                     &self,
                 ) -> ::subxt::runtime_apis::StaticPayload<(), eth_receipt_data::output::Output>
@@ -3024,9 +3123,9 @@ pub mod api {
                         "eth_receipt_data_versioned",
                         (input,),
                         [
-                            141u8, 14u8, 176u8, 55u8, 1u8, 222u8, 9u8, 227u8, 245u8, 162u8, 21u8,
-                            35u8, 254u8, 74u8, 24u8, 9u8, 87u8, 11u8, 120u8, 134u8, 209u8, 106u8,
-                            225u8, 87u8, 114u8, 94u8, 51u8, 2u8, 13u8, 1u8, 54u8, 109u8,
+                            77u8, 176u8, 224u8, 55u8, 226u8, 60u8, 241u8, 99u8, 3u8, 137u8, 178u8,
+                            80u8, 95u8, 239u8, 0u8, 65u8, 199u8, 209u8, 231u8, 95u8, 133u8, 136u8,
+                            222u8, 1u8, 189u8, 187u8, 24u8, 232u8, 150u8, 236u8, 5u8, 123u8,
                         ],
                     )
                 }
@@ -3608,7 +3707,7 @@ pub mod api {
             pub mod trace_block {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Block = runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > > ;
+                pub type Block = runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > > ;
                 pub type Config =
                     runtime_types::pallet_revive_types::runtime_api::types::tracer::TracerTypeV1;
                 pub mod output {
@@ -3622,7 +3721,7 @@ pub mod api {
             pub mod trace_tx {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Block = runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > > ;
+                pub type Block = runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > > ;
                 pub type TxIndex = ::core::primitive::u32;
                 pub type Config =
                     runtime_types::pallet_revive_types::runtime_api::types::tracer::TracerTypeV1;
@@ -3917,7 +4016,7 @@ pub mod api {
             pub mod trace_block_versioned {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Input = runtime_types :: pallet_revive_types :: runtime_api :: payloads :: trace_block :: TraceBlockVersionedInputPayload < runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > > > ;
+                pub type Input = runtime_types :: pallet_revive_types :: runtime_api :: payloads :: trace_block :: TraceBlockVersionedInputPayload < runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > > > ;
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = runtime_types :: pallet_revive_types :: runtime_api :: payloads :: trace_block :: TraceBlockVersionedOutputPayload ;
@@ -3926,7 +4025,7 @@ pub mod api {
             pub mod trace_tx_versioned {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Input = runtime_types :: pallet_revive_types :: runtime_api :: payloads :: trace_tx :: TraceTxVersionedInputPayload < runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin ,) > > > > ;
+                pub type Input = runtime_types :: pallet_revive_types :: runtime_api :: payloads :: trace_tx :: TraceTxVersionedInputPayload < runtime_types :: sp_runtime :: generic :: block :: Block < runtime_types :: sp_runtime :: generic :: header :: Header < :: core :: primitive :: u32 > , :: subxt :: utils :: UncheckedExtrinsic < :: subxt :: utils :: MultiAddress < :: subxt :: utils :: AccountId32 , () > , runtime_types :: storage_paseo_runtime :: RuntimeCall , runtime_types :: sp_runtime :: MultiSignature , runtime_types :: cumulus_pallet_weight_reclaim :: StorageWeightReclaim < (runtime_types :: frame_system :: extensions :: check_non_zero_sender :: CheckNonZeroSender , runtime_types :: frame_system :: extensions :: check_spec_version :: CheckSpecVersion , runtime_types :: frame_system :: extensions :: check_tx_version :: CheckTxVersion , runtime_types :: frame_system :: extensions :: check_genesis :: CheckGenesis , runtime_types :: frame_system :: extensions :: check_mortality :: CheckMortality , runtime_types :: frame_system :: extensions :: check_nonce :: CheckNonce , runtime_types :: frame_system :: extensions :: check_weight :: CheckWeight , runtime_types :: pallet_transaction_payment :: ChargeTransactionPayment , runtime_types :: frame_metadata_hash_extension :: CheckMetadataHash , runtime_types :: pallet_revive :: evm :: tx_extension :: SetOrigin , runtime_types :: pallet_storage_provider :: extension :: CheckChallengeResponse ,) > > > > ;
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = runtime_types :: pallet_revive_types :: runtime_api :: payloads :: trace_tx :: TraceTxVersionedOutputPayload ;
@@ -4109,9 +4208,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                227u8, 34u8, 180u8, 211u8, 108u8, 33u8, 95u8, 181u8, 222u8, 235u8, 223u8, 242u8,
-                20u8, 68u8, 220u8, 155u8, 86u8, 9u8, 251u8, 210u8, 154u8, 206u8, 190u8, 39u8, 6u8,
-                230u8, 220u8, 187u8, 164u8, 186u8, 96u8, 153u8,
+                190u8, 6u8, 103u8, 225u8, 11u8, 220u8, 90u8, 230u8, 161u8, 17u8, 237u8, 196u8,
+                234u8, 81u8, 194u8, 129u8, 169u8, 61u8, 174u8, 186u8, 148u8, 211u8, 193u8, 66u8,
+                220u8, 145u8, 94u8, 7u8, 26u8, 50u8, 59u8, 10u8,
             ]
     }
     pub mod system {
@@ -5099,9 +5198,9 @@ pub mod api {
                         "System",
                         "Events",
                         [
-                            234u8, 129u8, 21u8, 153u8, 6u8, 144u8, 238u8, 43u8, 212u8, 73u8, 83u8,
-                            54u8, 72u8, 131u8, 222u8, 209u8, 107u8, 130u8, 2u8, 38u8, 45u8, 37u8,
-                            84u8, 63u8, 147u8, 60u8, 233u8, 13u8, 245u8, 20u8, 221u8, 140u8,
+                            82u8, 126u8, 21u8, 211u8, 189u8, 237u8, 65u8, 66u8, 217u8, 166u8, 8u8,
+                            59u8, 77u8, 101u8, 136u8, 108u8, 114u8, 30u8, 116u8, 101u8, 180u8,
+                            94u8, 202u8, 21u8, 14u8, 81u8, 15u8, 160u8, 194u8, 12u8, 234u8, 146u8,
                         ],
                     )
                 }
@@ -6269,9 +6368,10 @@ pub mod api {
                         "ParachainSystem",
                         "LastProcessedHrmpMessage",
                         [
-                            170u8, 114u8, 249u8, 92u8, 203u8, 248u8, 248u8, 182u8, 128u8, 220u8,
-                            133u8, 0u8, 248u8, 85u8, 110u8, 239u8, 18u8, 212u8, 16u8, 37u8, 178u8,
-                            80u8, 36u8, 4u8, 212u8, 164u8, 138u8, 172u8, 29u8, 3u8, 114u8, 248u8,
+                            79u8, 102u8, 145u8, 96u8, 177u8, 178u8, 156u8, 254u8, 127u8, 156u8,
+                            147u8, 161u8, 105u8, 239u8, 110u8, 164u8, 163u8, 232u8, 66u8, 98u8,
+                            127u8, 100u8, 236u8, 157u8, 6u8, 183u8, 103u8, 124u8, 64u8, 213u8,
+                            216u8, 59u8,
                         ],
                     )
                 }
@@ -6662,7 +6762,7 @@ pub mod api {
                 pub mod input {
                     use super::runtime_types;
                 }
-                pub type Output = runtime_types :: cumulus_pallet_parachain_system :: parachain_inherent :: InboundMessageId ;
+                pub type Output = runtime_types :: cumulus_pallet_parachain_system :: parachain_inherent :: InboundHrmpMessageId ;
             }
             pub mod hrmp_outbound_messages {
                 use super::root_mod;
@@ -7176,6 +7276,9 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Unreserve some balance from a user by force."]
             #[doc = ""]
+            #[doc = "Only acts on the part of the reserved balance that does not back a hold or a named"]
+            #[doc = "reserve."]
+            #[doc = ""]
             #[doc = "Can only be called by ROOT."]
             pub struct ForceUnreserve {
                 pub who: force_unreserve::Who,
@@ -7191,6 +7294,42 @@ pub mod api {
                 const CALL_NAME: &'static str = "force_unreserve";
             }
             impl ::subxt::extrinsics::DecodeAsExtrinsic for ForceUnreserve {
+                fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
+                    pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
+                }
+            }
+            #[derive(
+                :: subxt :: ext :: scale_decode :: DecodeAsType,
+                :: subxt :: ext :: scale_encode :: EncodeAsType,
+                Clone,
+                Debug,
+                Eq,
+                PartialEq,
+            )]
+            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+            #[doc = "Unreserve some balance of the named reserve `id` from a user by force."]
+            #[doc = ""]
+            #[doc = "Only acts on that named reserve, and never on the part of the reserved balance that"]
+            #[doc = "backs a hold."]
+            #[doc = ""]
+            #[doc = "Can only be called by ROOT."]
+            pub struct ForceUnreserveNamed {
+                pub id: force_unreserve_named::Id,
+                pub who: force_unreserve_named::Who,
+                pub amount: force_unreserve_named::Amount,
+            }
+            pub mod force_unreserve_named {
+                use super::runtime_types;
+                pub type Id = [::core::primitive::u8; 8usize];
+                pub type Who = ::subxt::utils::MultiAddress<::subxt::utils::AccountId32, ()>;
+                pub type Amount = ::core::primitive::u128;
+            }
+            impl ForceUnreserveNamed {
+                const PALLET_NAME: &'static str = "Balances";
+                const CALL_NAME: &'static str = "force_unreserve_named";
+            }
+            impl ::subxt::extrinsics::DecodeAsExtrinsic for ForceUnreserveNamed {
                 fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
                     pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
                 }
@@ -7443,6 +7582,9 @@ pub mod api {
                     }
                     #[doc = "Unreserve some balance from a user by force."]
                     #[doc = ""]
+                    #[doc = "Only acts on the part of the reserved balance that does not back a hold or a named"]
+                    #[doc = "reserve."]
+                    #[doc = ""]
                     #[doc = "Can only be called by ROOT."]
                     pub fn force_unreserve(
                         &self,
@@ -7459,6 +7601,31 @@ pub mod api {
                                 223u8, 140u8, 120u8, 153u8, 35u8, 165u8, 187u8, 38u8, 157u8, 200u8,
                                 123u8, 199u8, 198u8, 168u8, 208u8, 159u8, 39u8, 134u8, 92u8, 103u8,
                                 84u8, 171u8,
+                            ],
+                        )
+                    }
+                    #[doc = "Unreserve some balance of the named reserve `id` from a user by force."]
+                    #[doc = ""]
+                    #[doc = "Only acts on that named reserve, and never on the part of the reserved balance that"]
+                    #[doc = "backs a hold."]
+                    #[doc = ""]
+                    #[doc = "Can only be called by ROOT."]
+                    pub fn force_unreserve_named(
+                        &self,
+                        id: super::force_unreserve_named::Id,
+                        who: super::force_unreserve_named::Who,
+                        amount: super::force_unreserve_named::Amount,
+                    ) -> ::subxt::transactions::StaticPayload<super::ForceUnreserveNamed>
+                    {
+                        ::subxt::transactions::StaticPayload::new_static(
+                            "Balances",
+                            "force_unreserve_named",
+                            super::ForceUnreserveNamed { id, who, amount },
+                            [
+                                93u8, 166u8, 248u8, 101u8, 83u8, 1u8, 145u8, 9u8, 68u8, 190u8,
+                                150u8, 57u8, 53u8, 41u8, 247u8, 63u8, 253u8, 252u8, 62u8, 211u8,
+                                142u8, 191u8, 247u8, 203u8, 114u8, 254u8, 177u8, 79u8, 11u8, 46u8,
+                                4u8, 137u8,
                             ],
                         )
                     }
@@ -8748,21 +8915,6 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " The maximum number of individual freeze locks that can exist on an account at any time."]
-                pub fn max_freezes(
-                    &self,
-                ) -> ::subxt::constants::StaticAddress<::core::primitive::u32> {
-                    ::subxt::constants::StaticAddress::new_static(
-                        "Balances",
-                        "MaxFreezes",
-                        [
-                            98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
-                            125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
-                            178u8, 197u8, 113u8, 31u8, 79u8, 200u8, 90u8, 203u8, 100u8, 41u8,
-                            145u8,
-                        ],
-                    )
-                }
             }
         }
     }
@@ -9103,10 +9255,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                185u8, 151u8, 190u8, 182u8, 164u8, 100u8, 12u8, 225u8, 127u8,
-                                104u8, 133u8, 231u8, 215u8, 168u8, 203u8, 114u8, 27u8, 2u8, 94u8,
-                                120u8, 231u8, 144u8, 151u8, 117u8, 42u8, 74u8, 31u8, 109u8, 154u8,
-                                96u8, 191u8, 138u8,
+                                100u8, 239u8, 171u8, 52u8, 60u8, 116u8, 37u8, 57u8, 208u8, 3u8,
+                                171u8, 246u8, 156u8, 119u8, 73u8, 186u8, 172u8, 40u8, 164u8, 213u8,
+                                73u8, 183u8, 62u8, 112u8, 253u8, 108u8, 225u8, 72u8, 8u8, 95u8,
+                                223u8, 63u8,
                             ],
                         )
                     }
@@ -9129,10 +9281,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                236u8, 181u8, 164u8, 199u8, 23u8, 60u8, 113u8, 222u8, 187u8, 163u8,
-                                255u8, 51u8, 164u8, 4u8, 83u8, 164u8, 171u8, 17u8, 26u8, 181u8,
-                                241u8, 109u8, 216u8, 127u8, 130u8, 226u8, 98u8, 212u8, 161u8,
-                                120u8, 83u8, 115u8,
+                                198u8, 155u8, 245u8, 141u8, 74u8, 46u8, 125u8, 223u8, 115u8, 43u8,
+                                32u8, 123u8, 48u8, 30u8, 217u8, 13u8, 167u8, 79u8, 99u8, 234u8,
+                                21u8, 230u8, 111u8, 210u8, 44u8, 98u8, 3u8, 78u8, 219u8, 147u8,
+                                118u8, 205u8,
                             ],
                         )
                     }
@@ -9171,10 +9323,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                16u8, 205u8, 232u8, 117u8, 4u8, 105u8, 196u8, 69u8, 183u8, 25u8,
-                                253u8, 39u8, 17u8, 221u8, 100u8, 77u8, 244u8, 147u8, 57u8, 138u8,
-                                246u8, 206u8, 21u8, 206u8, 183u8, 183u8, 138u8, 26u8, 78u8, 213u8,
-                                110u8, 6u8,
+                                249u8, 33u8, 8u8, 252u8, 131u8, 237u8, 206u8, 59u8, 32u8, 110u8,
+                                50u8, 173u8, 185u8, 224u8, 69u8, 152u8, 34u8, 11u8, 16u8, 245u8,
+                                139u8, 19u8, 233u8, 54u8, 101u8, 81u8, 212u8, 239u8, 41u8, 207u8,
+                                132u8, 135u8,
                             ],
                         )
                     }
@@ -15371,10 +15523,10 @@ pub mod api {
                             "batch",
                             super::Batch { calls },
                             [
-                                72u8, 221u8, 230u8, 118u8, 158u8, 156u8, 141u8, 115u8, 220u8,
-                                173u8, 144u8, 14u8, 36u8, 122u8, 120u8, 23u8, 93u8, 190u8, 121u8,
-                                55u8, 104u8, 49u8, 148u8, 51u8, 247u8, 44u8, 35u8, 227u8, 163u8,
-                                46u8, 196u8, 63u8,
+                                233u8, 139u8, 71u8, 225u8, 135u8, 130u8, 125u8, 203u8, 59u8, 23u8,
+                                149u8, 153u8, 45u8, 230u8, 56u8, 232u8, 139u8, 113u8, 160u8, 66u8,
+                                66u8, 216u8, 55u8, 213u8, 244u8, 152u8, 196u8, 85u8, 55u8, 200u8,
+                                158u8, 2u8,
                             ],
                         )
                     }
@@ -15405,10 +15557,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                178u8, 46u8, 253u8, 39u8, 147u8, 29u8, 204u8, 216u8, 159u8, 189u8,
-                                251u8, 190u8, 92u8, 183u8, 88u8, 2u8, 190u8, 118u8, 129u8, 105u8,
-                                64u8, 40u8, 250u8, 184u8, 238u8, 231u8, 212u8, 159u8, 178u8, 50u8,
-                                56u8, 30u8,
+                                149u8, 97u8, 223u8, 216u8, 104u8, 60u8, 220u8, 15u8, 166u8, 170u8,
+                                95u8, 213u8, 169u8, 199u8, 246u8, 130u8, 65u8, 47u8, 104u8, 147u8,
+                                137u8, 68u8, 234u8, 156u8, 154u8, 48u8, 154u8, 249u8, 102u8, 174u8,
+                                254u8, 0u8,
                             ],
                         )
                     }
@@ -15434,10 +15586,10 @@ pub mod api {
                             "batch_all",
                             super::BatchAll { calls },
                             [
-                                62u8, 227u8, 93u8, 90u8, 102u8, 20u8, 176u8, 36u8, 134u8, 152u8,
-                                122u8, 2u8, 75u8, 245u8, 253u8, 203u8, 172u8, 255u8, 207u8, 13u8,
-                                203u8, 206u8, 36u8, 233u8, 61u8, 58u8, 15u8, 173u8, 32u8, 166u8,
-                                122u8, 173u8,
+                                94u8, 29u8, 151u8, 130u8, 100u8, 2u8, 173u8, 85u8, 109u8, 185u8,
+                                97u8, 107u8, 130u8, 192u8, 76u8, 43u8, 85u8, 139u8, 200u8, 184u8,
+                                185u8, 43u8, 239u8, 132u8, 16u8, 31u8, 25u8, 191u8, 198u8, 238u8,
+                                23u8, 83u8,
                             ],
                         )
                     }
@@ -15461,10 +15613,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                117u8, 152u8, 7u8, 163u8, 150u8, 36u8, 6u8, 92u8, 59u8, 201u8,
-                                230u8, 68u8, 118u8, 100u8, 29u8, 121u8, 215u8, 162u8, 133u8, 91u8,
-                                242u8, 30u8, 91u8, 70u8, 221u8, 137u8, 250u8, 104u8, 0u8, 143u8,
-                                55u8, 66u8,
+                                108u8, 1u8, 71u8, 11u8, 113u8, 84u8, 34u8, 104u8, 79u8, 231u8,
+                                121u8, 208u8, 223u8, 165u8, 85u8, 62u8, 222u8, 157u8, 106u8, 179u8,
+                                117u8, 60u8, 228u8, 108u8, 243u8, 157u8, 226u8, 234u8, 24u8, 176u8,
+                                161u8, 252u8,
                             ],
                         )
                     }
@@ -15491,10 +15643,10 @@ pub mod api {
                             "force_batch",
                             super::ForceBatch { calls },
                             [
-                                192u8, 192u8, 194u8, 156u8, 171u8, 247u8, 19u8, 153u8, 179u8,
-                                160u8, 193u8, 174u8, 170u8, 9u8, 3u8, 7u8, 160u8, 1u8, 68u8, 177u8,
-                                126u8, 249u8, 101u8, 24u8, 254u8, 160u8, 180u8, 39u8, 35u8, 175u8,
-                                157u8, 234u8,
+                                81u8, 76u8, 53u8, 129u8, 156u8, 128u8, 159u8, 218u8, 224u8, 25u8,
+                                0u8, 116u8, 92u8, 91u8, 105u8, 44u8, 113u8, 209u8, 92u8, 76u8,
+                                155u8, 36u8, 214u8, 2u8, 241u8, 216u8, 37u8, 43u8, 205u8, 207u8,
+                                59u8, 174u8,
                             ],
                         )
                     }
@@ -15518,10 +15670,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                72u8, 161u8, 39u8, 221u8, 73u8, 13u8, 112u8, 179u8, 25u8, 165u8,
-                                176u8, 3u8, 134u8, 131u8, 159u8, 66u8, 110u8, 137u8, 48u8, 22u8,
-                                160u8, 109u8, 211u8, 14u8, 243u8, 163u8, 21u8, 178u8, 240u8, 121u8,
-                                79u8, 31u8,
+                                148u8, 187u8, 104u8, 236u8, 150u8, 11u8, 105u8, 161u8, 155u8,
+                                108u8, 157u8, 29u8, 50u8, 86u8, 21u8, 83u8, 211u8, 11u8, 16u8,
+                                241u8, 30u8, 90u8, 99u8, 187u8, 59u8, 122u8, 82u8, 251u8, 55u8,
+                                227u8, 112u8, 225u8,
                             ],
                         )
                     }
@@ -15561,10 +15713,10 @@ pub mod api {
                                 fallback: ::subxt::alloc::boxed::Box::new(fallback),
                             },
                             [
-                                97u8, 182u8, 128u8, 246u8, 157u8, 102u8, 94u8, 192u8, 248u8, 149u8,
-                                159u8, 141u8, 163u8, 187u8, 146u8, 154u8, 120u8, 242u8, 171u8,
-                                32u8, 60u8, 184u8, 192u8, 113u8, 30u8, 195u8, 81u8, 54u8, 225u8,
-                                231u8, 12u8, 37u8,
+                                225u8, 33u8, 59u8, 7u8, 55u8, 19u8, 146u8, 160u8, 222u8, 118u8,
+                                93u8, 92u8, 126u8, 183u8, 201u8, 240u8, 147u8, 14u8, 122u8, 66u8,
+                                53u8, 166u8, 110u8, 161u8, 93u8, 96u8, 72u8, 71u8, 97u8, 178u8,
+                                190u8, 20u8,
                             ],
                         )
                     }
@@ -15587,10 +15739,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                96u8, 150u8, 234u8, 41u8, 106u8, 139u8, 68u8, 101u8, 92u8, 196u8,
-                                210u8, 233u8, 9u8, 185u8, 71u8, 52u8, 31u8, 61u8, 104u8, 241u8,
-                                161u8, 94u8, 105u8, 61u8, 74u8, 134u8, 69u8, 213u8, 95u8, 77u8,
-                                245u8, 217u8,
+                                169u8, 241u8, 40u8, 146u8, 99u8, 137u8, 139u8, 160u8, 84u8, 21u8,
+                                5u8, 80u8, 233u8, 53u8, 230u8, 146u8, 145u8, 212u8, 86u8, 41u8,
+                                193u8, 210u8, 202u8, 230u8, 22u8, 78u8, 213u8, 78u8, 223u8, 178u8,
+                                13u8, 38u8,
                             ],
                         )
                     }
@@ -15848,7 +16000,9 @@ pub mod api {
             #[doc = ""]
             #[doc = "Parameters:"]
             #[doc = "- `multiaddr`: Network address for clients to connect"]
-            #[doc = "- `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)"]
+            #[doc = "- `public_key`: Public key for signature verification, raw bytes: 32"]
+            #[doc = "  (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length"]
+            #[doc = "  fails with `InvalidPublicKey`."]
             #[doc = "- `stake`: Initial stake to lock"]
             pub struct RegisterProvider {
                 pub multiaddr: register_provider::Multiaddr,
@@ -15912,25 +16066,14 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Announce intent to deregister."]
+            #[doc = "Remove the calling provider and return its stake and storage"]
+            #[doc = "deposit."]
             #[doc = ""]
-            #[doc = "This is the first step of a two-step exit:"]
-            #[doc = ""]
-            #[doc = "1. `deregister_provider` (this call) — marks the provider as"]
-            #[doc = "   leaving, freezes them from accepting new agreements or"]
-            #[doc = "   extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`."]
-            #[doc = "   Stake stays reserved; the provider remains on-chain and fully"]
-            #[doc = "   slashable for any pending or freshly-created challenge."]
-            #[doc = "2. `complete_deregister` — callable once `deregister_at` has"]
-            #[doc = "   elapsed (by which point any challenge created up to the"]
-            #[doc = "   announcement block has expired, because the period must be"]
-            #[doc = "   `> ChallengeTimeout`; an unanswered one still has to be"]
-            #[doc = "   resolved with `resolve_expired_challenge`, which the provider"]
-            #[doc = "   may call itself)."]
-            #[doc = ""]
-            #[doc = "The two-step flow closes the slashing race where a provider"]
-            #[doc = "could withdraw stake between the end of their last agreement"]
-            #[doc = "and the deadline of a challenge created against it."]
+            #[doc = "Fails with `ProviderHasActiveAgreements` while `committed_bytes` is"]
+            #[doc = "above 0, and with `ProviderHasPendingChallenges` while a challenge"]
+            #[doc = "against the provider is open. A challenge that its challenger never"]
+            #[doc = "resolves is cleared by `resolve_expired_challenge` after its"]
+            #[doc = "deadline, which the provider may call itself."]
             pub struct DeregisterProvider;
             impl DeregisterProvider {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -15951,70 +16094,11 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Finalise a previously-announced deregistration."]
-            #[doc = ""]
-            #[doc = "Callable by the provider once `DeregisterAnnouncementPeriod` has"]
-            #[doc = "elapsed since their `deregister_provider` call. Unreserves the"]
-            #[doc = "remaining stake and removes the provider record."]
-            #[doc = ""]
-            #[doc = "Still requires `committed_bytes == 0` — if the provider somehow"]
-            #[doc = "re-acquired commitments mid-window (they cannot today, since"]
-            #[doc = "announce forces `accepting_primary = false` and"]
-            #[doc = "`update_provider_settings` is blocked during the window) the"]
-            #[doc = "caller must wait for those agreements to end first."]
-            pub struct CompleteDeregister;
-            impl CompleteDeregister {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const CALL_NAME: &'static str = "complete_deregister";
-            }
-            impl ::subxt::extrinsics::DecodeAsExtrinsic for CompleteDeregister {
-                fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Cancel a previously-announced deregistration."]
-            #[doc = ""]
-            #[doc = "Restores `accepting_primary` / `accepting_extensions` to `true`"]
-            #[doc = "(mirroring what `deregister_provider` forced to `false` on"]
-            #[doc = "announce) and clears `deregister_at`. If the provider wants"]
-            #[doc = "different post-cancel settings they can call"]
-            #[doc = "`update_provider_settings` afterwards."]
-            pub struct CancelDeregister;
-            impl CancelDeregister {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const CALL_NAME: &'static str = "cancel_deregister";
-            }
-            impl ::subxt::extrinsics::DecodeAsExtrinsic for CancelDeregister {
-                fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Replace the calling provider's settings: accepted durations, price"]
             #[doc = "per byte, replica sync price, acceptance flags, capacity, and"]
             #[doc = "minimum agreement size."]
             #[doc = ""]
-            #[doc = "Rejected while a deregistration is announced, if"]
-            #[doc = "`min_duration > max_duration`, if capacity drops below the bytes"]
+            #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
             #[doc = "already committed, if the stake cannot back the capacity, or if"]
             #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
             pub struct UpdateProviderSettings {
@@ -16022,8 +16106,7 @@ pub mod api {
             }
             pub mod update_provider_settings {
                 use super::runtime_types;
-                pub type Settings =
-                    runtime_types::pallet_storage_provider::pallet::ProviderSettings;
+                pub type Settings = runtime_types::pallet_storage_provider::types::ProviderSettings;
             }
             impl UpdateProviderSettings {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -16438,7 +16521,7 @@ pub mod api {
             #[doc = "Returns the escrow to the agreement owner and the storage deposit"]
             #[doc = "to its depositor, and removes the provider from the bucket. The"]
             #[doc = "provider's own deposit is on its provider record and is released"]
-            #[doc = "by `complete_deregister`; slashing takes the stake only."]
+            #[doc = "by `deregister_provider`; slashing takes the stake only."]
             #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
             #[doc = "this provider on this bucket is open: the agreement remains until"]
             #[doc = "every challenge on it resolves."]
@@ -16516,14 +16599,19 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Owner only. Settle and close an agreement, choosing whether the"]
-            #[doc = "remaining escrow goes to the provider or is (partly) burned."]
+            #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
+            #[doc = "provider or burn part of it."]
             #[doc = ""]
-            #[doc = "Before expiry the owner must also be a bucket admin, and only"]
-            #[doc = "primary agreements can be ended early. After expiry the owner has"]
-            #[doc = "`SettlementTimeout` to call this; then only the provider can"]
-            #[doc = "settle, via `claim_expired_agreement`. Blocked while a challenge"]
-            #[doc = "against the agreement is pending."]
+            #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
+            #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
+            #[doc = "  have to be the agreement owner."]
+            #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
+            #[doc = "  `SettlementTimeout`; later the call fails with"]
+            #[doc = "  `SettlementWindowPassed` and the provider calls"]
+            #[doc = "  `claim_expired_agreement`."]
+            #[doc = ""]
+            #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
+            #[doc = "the agreement is pending."]
             pub struct EndAgreement {
                 pub bucket_id: end_agreement::BucketId,
                 pub provider: end_agreement::Provider,
@@ -16587,6 +16675,10 @@ pub mod api {
             #[doc = ""]
             #[doc = "Increases max_bytes, does not change duration."]
             #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
+            #[doc = ""]
+            #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
+            #[doc = "provider's capacity or stake does not cover the added bytes, and"]
+            #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
             pub struct TopUpAgreement {
                 pub bucket_id: top_up_agreement::BucketId,
                 pub provider: top_up_agreement::Provider,
@@ -16671,14 +16763,21 @@ pub mod api {
             #[doc = "`end_agreement` / `claim_expired_agreement`."]
             #[doc = ""]
             #[doc = "This:"]
-            #[doc = "1. Settles current period: releases payment to provider for elapsed time"]
+            #[doc = "1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded"]
+            #[doc = "   down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks"]
+            #[doc = "   from `started_at` to now"]
             #[doc = "2. Calculates and locks new payment for extension at current provider prices"]
-            #[doc = "3. Updates end date to now + additional_duration"]
+            #[doc = "3. Adds `additional_duration` to the end date"]
             #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
+            #[doc = ""]
+            #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
+            #[doc = "outside the provider's duration limits."]
             #[doc = ""]
             #[doc = "Price change rules:"]
             #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
             #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
+            #[doc = "  (`NotAgreementOwner`)"]
+            #[doc = "- For a replica the same rule also applies to the sync price"]
             #[doc = ""]
             #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
             #[doc = "owners from unwanted price increases."]
@@ -16720,6 +16819,10 @@ pub mod api {
             #[doc = "repeated signature counts once. A frozen bucket only accepts"]
             #[doc = "commitments that keep its `frozen_start_seq`."]
             #[doc = ""]
+            #[doc = "Raising `start_seq` above the current snapshot's (0 without a"]
+            #[doc = "snapshot) deletes the leaves before it, and only a bucket admin can"]
+            #[doc = "do that (`NotBucketAdmin`)."]
+            #[doc = ""]
             #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
             #[doc = "as the current snapshot, its end must be past the current end. A"]
             #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -16758,11 +16861,10 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Writer or admin. Add signatures from primary providers that signed"]
-            #[doc = "the current snapshot late. A primary added after the checkpoint"]
-            #[doc = "becomes challengeable for this snapshot once its signature is added"]
-            #[doc = "here. Signers already in the bitfield are skipped without"]
-            #[doc = "verification."]
+            #[doc = "Anyone may call. Add late signatures from primary providers to the"]
+            #[doc = "current snapshot; each added primary becomes challengeable for it."]
+            #[doc = "Signers already recorded are skipped without verification. Emits"]
+            #[doc = "`BucketCheckpointed` only if a signer is added."]
             pub struct ExtendCheckpoint {
                 pub bucket_id: extend_checkpoint::BucketId,
                 pub additional_signatures: extend_checkpoint::AdditionalSignatures,
@@ -16800,8 +16902,8 @@ pub mod api {
             #[doc = "Provider must be in current snapshot's provider list."]
             #[doc = ""]
             #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-            #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-            #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+            #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+            #[doc = "with `ProviderNotInSnapshot`."]
             pub struct ChallengeCheckpoint {
                 pub bucket_id: challenge_checkpoint::BucketId,
                 pub provider: challenge_checkpoint::Provider,
@@ -16834,10 +16936,16 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Challenge off-chain commitment (requires provider signature)."]
             #[doc = ""]
-            #[doc = "Works regardless of current snapshot state - the signature proves"]
-            #[doc = "the provider committed to this data."]
+            #[doc = "Any account may call. On a private bucket only a bucket member or"]
+            #[doc = "the owner of a primary agreement may challenge a primary"]
+            #[doc = "(`NotAuthorizedForPrivateBucket`)."]
             #[doc = ""]
-            #[doc = "Preferred for hot buckets where snapshots change frequently."]
+            #[doc = "The signature proves the provider committed to this data. The"]
+            #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+            #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+            #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+            #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+            #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
             pub struct ChallengeOffchain {
                 pub bucket_id: challenge_offchain::BucketId,
                 pub provider: challenge_offchain::Provider,
@@ -16907,11 +17015,13 @@ pub mod api {
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
-            #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
-            #[doc = "proof that the data was legitimately deleted, or a note that the"]
-            #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-            #[doc = "primary providers only; a replica is liable for exactly the root"]
-            #[doc = "it confirmed)."]
+            #[doc = "proof, a proof that the leaf has no chunk at the challenged index,"]
+            #[doc = "`Deleted`, or a note that the challenged state has been superseded."]
+            #[doc = "`Deleted` is valid when the bucket's snapshot starts past the"]
+            #[doc = "challenged leaf, which an admin's deletion checkpoint does. It"]
+            #[doc = "needs no payload. It is not valid for a `challenge_replica`"]
+            #[doc = "challenge: a replica is liable for exactly the root it confirmed."]
+            #[doc = "`Superseded` is valid only for a `challenge_offchain` challenge."]
             #[doc = ""]
             #[doc = "A valid response settles the deposit between challenger and"]
             #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -16924,10 +17034,11 @@ pub mod api {
             }
             pub mod respond_to_challenge {
                 use super::runtime_types;
-                pub type ChallengeId =
-                    runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>;
+                pub type ChallengeId = runtime_types::pallet_storage_provider::types::ChallengeId<
+                    ::core::primitive::u32,
+                >;
                 pub type Response =
-                    runtime_types::pallet_storage_provider::pallet::ChallengeResponse;
+                    runtime_types::pallet_storage_provider::types::ChallengeResponse;
             }
             impl RespondToChallenge {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -16948,13 +17059,46 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+            #[doc = "Challenger only. Cancel an open challenge, for example after"]
+            #[doc = "receiving the data off-chain: the challenge is removed and the"]
+            #[doc = "deposit is released in full. The provider's stats do not change."]
+            #[doc = "Fails with `ChallengeNotFound` once the challenge was answered,"]
+            #[doc = "cancelled or resolved."]
+            pub struct CancelChallenge {
+                pub challenge_id: cancel_challenge::ChallengeId,
+            }
+            pub mod cancel_challenge {
+                use super::runtime_types;
+                pub type ChallengeId = runtime_types::pallet_storage_provider::types::ChallengeId<
+                    ::core::primitive::u32,
+                >;
+            }
+            impl CancelChallenge {
+                const PALLET_NAME: &'static str = "StorageProvider";
+                const CALL_NAME: &'static str = "cancel_challenge";
+            }
+            impl ::subxt::extrinsics::DecodeAsExtrinsic for CancelChallenge {
+                fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
+                    pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
+                }
+            }
+            #[derive(
+                :: subxt :: ext :: scale_decode :: DecodeAsType,
+                :: subxt :: ext :: scale_encode :: EncodeAsType,
+                Clone,
+                Debug,
+                Eq,
+                PartialEq,
+            )]
+            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Slash a provider whose challenge expired without a response."]
             #[doc = ""]
             #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
             #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
             #[doc = "clears the pending-challenge counters that block the provider's"]
             #[doc = "exits. A provider may call it against itself to unblock"]
-            #[doc = "`complete_deregister`."]
+            #[doc = "`deregister_provider`."]
             #[doc = ""]
             #[doc = "Errors: `ChallengeNotExpired` while the provider may still respond"]
             #[doc = "(`anchor <= deadline`); `ChallengeNotFound` once resolved."]
@@ -16963,8 +17107,9 @@ pub mod api {
             }
             pub mod resolve_expired_challenge {
                 use super::runtime_types;
-                pub type ChallengeId =
-                    runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>;
+                pub type ChallengeId = runtime_types::pallet_storage_provider::types::ChallengeId<
+                    ::core::primitive::u32,
+                >;
             }
             impl ResolveExpiredChallenge {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -16987,8 +17132,10 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
             #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-            #[doc = "current snapshot or recent history, the replica is paid"]
-            #[doc = "`sync_price` from its sync balance. Rate-limited by"]
+            #[doc = "current snapshot or recent history and is newer than the state of"]
+            #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
+            #[doc = "paid `sync_price` from its sync balance. With several matching"]
+            #[doc = "roots, the first one that is newer counts. Rate-limited by"]
             #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
             #[doc = "block reaches the agreement's `expires_at`."]
             pub struct ConfirmReplicaSync {
@@ -17050,7 +17197,9 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Parameters:"]
                     #[doc = "- `multiaddr`: Network address for clients to connect"]
-                    #[doc = "- `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)"]
+                    #[doc = "- `public_key`: Public key for signature verification, raw bytes: 32"]
+                    #[doc = "  (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length"]
+                    #[doc = "  fails with `InvalidPublicKey`."]
                     #[doc = "- `stake`: Initial stake to lock"]
                     pub fn register_provider(
                         &self,
@@ -17093,25 +17242,14 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Announce intent to deregister."]
+                    #[doc = "Remove the calling provider and return its stake and storage"]
+                    #[doc = "deposit."]
                     #[doc = ""]
-                    #[doc = "This is the first step of a two-step exit:"]
-                    #[doc = ""]
-                    #[doc = "1. `deregister_provider` (this call) — marks the provider as"]
-                    #[doc = "   leaving, freezes them from accepting new agreements or"]
-                    #[doc = "   extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`."]
-                    #[doc = "   Stake stays reserved; the provider remains on-chain and fully"]
-                    #[doc = "   slashable for any pending or freshly-created challenge."]
-                    #[doc = "2. `complete_deregister` — callable once `deregister_at` has"]
-                    #[doc = "   elapsed (by which point any challenge created up to the"]
-                    #[doc = "   announcement block has expired, because the period must be"]
-                    #[doc = "   `> ChallengeTimeout`; an unanswered one still has to be"]
-                    #[doc = "   resolved with `resolve_expired_challenge`, which the provider"]
-                    #[doc = "   may call itself)."]
-                    #[doc = ""]
-                    #[doc = "The two-step flow closes the slashing race where a provider"]
-                    #[doc = "could withdraw stake between the end of their last agreement"]
-                    #[doc = "and the deadline of a challenge created against it."]
+                    #[doc = "Fails with `ProviderHasActiveAgreements` while `committed_bytes` is"]
+                    #[doc = "above 0, and with `ProviderHasPendingChallenges` while a challenge"]
+                    #[doc = "against the provider is open. A challenge that its challenger never"]
+                    #[doc = "resolves is cleared by `resolve_expired_challenge` after its"]
+                    #[doc = "deadline, which the provider may call itself."]
                     pub fn deregister_provider(
                         &self,
                     ) -> ::subxt::transactions::StaticPayload<super::DeregisterProvider>
@@ -17128,62 +17266,11 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Finalise a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Callable by the provider once `DeregisterAnnouncementPeriod` has"]
-                    #[doc = "elapsed since their `deregister_provider` call. Unreserves the"]
-                    #[doc = "remaining stake and removes the provider record."]
-                    #[doc = ""]
-                    #[doc = "Still requires `committed_bytes == 0` — if the provider somehow"]
-                    #[doc = "re-acquired commitments mid-window (they cannot today, since"]
-                    #[doc = "announce forces `accepting_primary = false` and"]
-                    #[doc = "`update_provider_settings` is blocked during the window) the"]
-                    #[doc = "caller must wait for those agreements to end first."]
-                    pub fn complete_deregister(
-                        &self,
-                    ) -> ::subxt::transactions::StaticPayload<super::CompleteDeregister>
-                    {
-                        ::subxt::transactions::StaticPayload::new_static(
-                            "StorageProvider",
-                            "complete_deregister",
-                            super::CompleteDeregister {},
-                            [
-                                242u8, 70u8, 111u8, 107u8, 124u8, 246u8, 14u8, 212u8, 44u8, 246u8,
-                                206u8, 143u8, 4u8, 166u8, 157u8, 41u8, 149u8, 14u8, 98u8, 2u8,
-                                21u8, 57u8, 104u8, 157u8, 181u8, 194u8, 46u8, 209u8, 138u8, 184u8,
-                                248u8, 131u8,
-                            ],
-                        )
-                    }
-                    #[doc = "Cancel a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Restores `accepting_primary` / `accepting_extensions` to `true`"]
-                    #[doc = "(mirroring what `deregister_provider` forced to `false` on"]
-                    #[doc = "announce) and clears `deregister_at`. If the provider wants"]
-                    #[doc = "different post-cancel settings they can call"]
-                    #[doc = "`update_provider_settings` afterwards."]
-                    pub fn cancel_deregister(
-                        &self,
-                    ) -> ::subxt::transactions::StaticPayload<super::CancelDeregister>
-                    {
-                        ::subxt::transactions::StaticPayload::new_static(
-                            "StorageProvider",
-                            "cancel_deregister",
-                            super::CancelDeregister {},
-                            [
-                                184u8, 7u8, 87u8, 58u8, 253u8, 113u8, 13u8, 89u8, 246u8, 85u8,
-                                88u8, 189u8, 235u8, 101u8, 116u8, 104u8, 175u8, 83u8, 130u8, 189u8,
-                                187u8, 40u8, 153u8, 232u8, 241u8, 77u8, 170u8, 192u8, 192u8, 191u8,
-                                156u8, 119u8,
-                            ],
-                        )
-                    }
                     #[doc = "Replace the calling provider's settings: accepted durations, price"]
                     #[doc = "per byte, replica sync price, acceptance flags, capacity, and"]
                     #[doc = "minimum agreement size."]
                     #[doc = ""]
-                    #[doc = "Rejected while a deregistration is announced, if"]
-                    #[doc = "`min_duration > max_duration`, if capacity drops below the bytes"]
+                    #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
                     #[doc = "already committed, if the stake cannot back the capacity, or if"]
                     #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
                     pub fn update_provider_settings(
@@ -17498,7 +17585,7 @@ pub mod api {
                     #[doc = "Returns the escrow to the agreement owner and the storage deposit"]
                     #[doc = "to its depositor, and removes the provider from the bucket. The"]
                     #[doc = "provider's own deposit is on its provider record and is released"]
-                    #[doc = "by `complete_deregister`; slashing takes the stake only."]
+                    #[doc = "by `deregister_provider`; slashing takes the stake only."]
                     #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
                     #[doc = "this provider on this bucket is open: the agreement remains until"]
                     #[doc = "every challenge on it resolves."]
@@ -17558,14 +17645,19 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Owner only. Settle and close an agreement, choosing whether the"]
-                    #[doc = "remaining escrow goes to the provider or is (partly) burned."]
+                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
+                    #[doc = "provider or burn part of it."]
                     #[doc = ""]
-                    #[doc = "Before expiry the owner must also be a bucket admin, and only"]
-                    #[doc = "primary agreements can be ended early. After expiry the owner has"]
-                    #[doc = "`SettlementTimeout` to call this; then only the provider can"]
-                    #[doc = "settle, via `claim_expired_agreement`. Blocked while a challenge"]
-                    #[doc = "against the agreement is pending."]
+                    #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
+                    #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
+                    #[doc = "  have to be the agreement owner."]
+                    #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
+                    #[doc = "  `SettlementTimeout`; later the call fails with"]
+                    #[doc = "  `SettlementWindowPassed` and the provider calls"]
+                    #[doc = "  `claim_expired_agreement`."]
+                    #[doc = ""]
+                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
+                    #[doc = "the agreement is pending."]
                     pub fn end_agreement(
                         &self,
                         bucket_id: super::end_agreement::BucketId,
@@ -17613,6 +17705,10 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Increases max_bytes, does not change duration."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
+                    #[doc = ""]
+                    #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
+                    #[doc = "provider's capacity or stake does not cover the added bytes, and"]
+                    #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
                     pub fn top_up_agreement(
                         &self,
                         bucket_id: super::top_up_agreement::BucketId,
@@ -17683,14 +17779,21 @@ pub mod api {
                     #[doc = "`end_agreement` / `claim_expired_agreement`."]
                     #[doc = ""]
                     #[doc = "This:"]
-                    #[doc = "1. Settles current period: releases payment to provider for elapsed time"]
+                    #[doc = "1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded"]
+                    #[doc = "   down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks"]
+                    #[doc = "   from `started_at` to now"]
                     #[doc = "2. Calculates and locks new payment for extension at current provider prices"]
-                    #[doc = "3. Updates end date to now + additional_duration"]
+                    #[doc = "3. Adds `additional_duration` to the end date"]
                     #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
+                    #[doc = ""]
+                    #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
+                    #[doc = "outside the provider's duration limits."]
                     #[doc = ""]
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
                     #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
+                    #[doc = "  (`NotAgreementOwner`)"]
+                    #[doc = "- For a replica the same rule also applies to the sync price"]
                     #[doc = ""]
                     #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
                     #[doc = "owners from unwanted price increases."]
@@ -17725,6 +17828,10 @@ pub mod api {
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
                     #[doc = ""]
+                    #[doc = "Raising `start_seq` above the current snapshot's (0 without a"]
+                    #[doc = "snapshot) deletes the leaves before it, and only a bucket admin can"]
+                    #[doc = "do that (`NotBucketAdmin`)."]
+                    #[doc = ""]
                     #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
                     #[doc = "as the current snapshot, its end must be past the current end. A"]
                     #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -17752,11 +17859,10 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Writer or admin. Add signatures from primary providers that signed"]
-                    #[doc = "the current snapshot late. A primary added after the checkpoint"]
-                    #[doc = "becomes challengeable for this snapshot once its signature is added"]
-                    #[doc = "here. Signers already in the bitfield are skipped without"]
-                    #[doc = "verification."]
+                    #[doc = "Anyone may call. Add late signatures from primary providers to the"]
+                    #[doc = "current snapshot; each added primary becomes challengeable for it."]
+                    #[doc = "Signers already recorded are skipped without verification. Emits"]
+                    #[doc = "`BucketCheckpointed` only if a signer is added."]
                     pub fn extend_checkpoint(
                         &self,
                         bucket_id: super::extend_checkpoint::BucketId,
@@ -17783,8 +17889,8 @@ pub mod api {
                     #[doc = "Provider must be in current snapshot's provider list."]
                     #[doc = ""]
                     #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-                    #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-                    #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+                    #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+                    #[doc = "with `ProviderNotInSnapshot`."]
                     pub fn challenge_checkpoint(
                         &self,
                         bucket_id: super::challenge_checkpoint::BucketId,
@@ -17810,10 +17916,16 @@ pub mod api {
                     }
                     #[doc = "Challenge off-chain commitment (requires provider signature)."]
                     #[doc = ""]
-                    #[doc = "Works regardless of current snapshot state - the signature proves"]
-                    #[doc = "the provider committed to this data."]
+                    #[doc = "Any account may call. On a private bucket only a bucket member or"]
+                    #[doc = "the owner of a primary agreement may challenge a primary"]
+                    #[doc = "(`NotAuthorizedForPrivateBucket`)."]
                     #[doc = ""]
-                    #[doc = "Preferred for hot buckets where snapshots change frequently."]
+                    #[doc = "The signature proves the provider committed to this data. The"]
+                    #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+                    #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+                    #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+                    #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+                    #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
                     pub fn challenge_offchain(
                         &self,
                         bucket_id: super::challenge_offchain::BucketId,
@@ -17869,11 +17981,13 @@ pub mod api {
                         )
                     }
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
-                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
-                    #[doc = "proof that the data was legitimately deleted, or a note that the"]
-                    #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-                    #[doc = "primary providers only; a replica is liable for exactly the root"]
-                    #[doc = "it confirmed)."]
+                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index,"]
+                    #[doc = "`Deleted`, or a note that the challenged state has been superseded."]
+                    #[doc = "`Deleted` is valid when the bucket's snapshot starts past the"]
+                    #[doc = "challenged leaf, which an admin's deletion checkpoint does. It"]
+                    #[doc = "needs no payload. It is not valid for a `challenge_replica`"]
+                    #[doc = "challenge: a replica is liable for exactly the root it confirmed."]
+                    #[doc = "`Superseded` is valid only for a `challenge_offchain` challenge."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -17894,10 +18008,32 @@ pub mod api {
                                 response,
                             },
                             [
-                                34u8, 122u8, 34u8, 205u8, 103u8, 233u8, 8u8, 142u8, 213u8, 71u8,
-                                237u8, 37u8, 253u8, 45u8, 202u8, 99u8, 16u8, 188u8, 156u8, 22u8,
-                                214u8, 40u8, 51u8, 187u8, 87u8, 176u8, 105u8, 251u8, 164u8, 145u8,
-                                96u8, 86u8,
+                                78u8, 239u8, 136u8, 122u8, 33u8, 184u8, 230u8, 92u8, 79u8, 187u8,
+                                62u8, 77u8, 89u8, 186u8, 192u8, 76u8, 197u8, 124u8, 70u8, 167u8,
+                                213u8, 207u8, 249u8, 70u8, 88u8, 151u8, 224u8, 254u8, 148u8, 148u8,
+                                54u8, 83u8,
+                            ],
+                        )
+                    }
+                    #[doc = "Challenger only. Cancel an open challenge, for example after"]
+                    #[doc = "receiving the data off-chain: the challenge is removed and the"]
+                    #[doc = "deposit is released in full. The provider's stats do not change."]
+                    #[doc = "Fails with `ChallengeNotFound` once the challenge was answered,"]
+                    #[doc = "cancelled or resolved."]
+                    pub fn cancel_challenge(
+                        &self,
+                        challenge_id: super::cancel_challenge::ChallengeId,
+                    ) -> ::subxt::transactions::StaticPayload<super::CancelChallenge>
+                    {
+                        ::subxt::transactions::StaticPayload::new_static(
+                            "StorageProvider",
+                            "cancel_challenge",
+                            super::CancelChallenge { challenge_id },
+                            [
+                                224u8, 49u8, 86u8, 42u8, 107u8, 191u8, 125u8, 120u8, 47u8, 193u8,
+                                69u8, 164u8, 8u8, 35u8, 91u8, 165u8, 39u8, 105u8, 78u8, 131u8,
+                                46u8, 57u8, 43u8, 157u8, 6u8, 89u8, 239u8, 10u8, 185u8, 211u8,
+                                87u8, 116u8,
                             ],
                         )
                     }
@@ -17907,7 +18043,7 @@ pub mod api {
                     #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
                     #[doc = "clears the pending-challenge counters that block the provider's"]
                     #[doc = "exits. A provider may call it against itself to unblock"]
-                    #[doc = "`complete_deregister`."]
+                    #[doc = "`deregister_provider`."]
                     #[doc = ""]
                     #[doc = "Errors: `ChallengeNotExpired` while the provider may still respond"]
                     #[doc = "(`anchor <= deadline`); `ChallengeNotFound` once resolved."]
@@ -17930,8 +18066,10 @@ pub mod api {
                     }
                     #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
                     #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-                    #[doc = "current snapshot or recent history, the replica is paid"]
-                    #[doc = "`sync_price` from its sync balance. Rate-limited by"]
+                    #[doc = "current snapshot or recent history and is newer than the state of"]
+                    #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
+                    #[doc = "paid `sync_price` from its sync balance. With several matching"]
+                    #[doc = "roots, the first one that is newer counts. Rate-limited by"]
                     #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
                     #[doc = "block reaches the agreement's `expires_at`."]
                     pub fn confirm_replica_sync(
@@ -18057,64 +18195,6 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Provider has announced their intention to deregister. Stake stays"]
-            #[doc = "reserved and the provider remains on-chain (and slashable) until"]
-            #[doc = "`complete_after`, at which point they may call `complete_deregister`."]
-            pub struct DeregisterAnnounced {
-                pub provider: deregister_announced::Provider,
-                pub complete_after: deregister_announced::CompleteAfter,
-            }
-            pub mod deregister_announced {
-                use super::runtime_types;
-                pub type Provider = ::subxt::utils::AccountId32;
-                pub type CompleteAfter = ::core::primitive::u32;
-            }
-            impl DeregisterAnnounced {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const EVENT_NAME: &'static str = "DeregisterAnnounced";
-            }
-            impl ::subxt::events::DecodeAsEvent for DeregisterAnnounced {
-                fn is_event(pallet_name: &str, event_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Provider cancelled a previously-announced deregistration."]
-            pub struct DeregisterCancelled {
-                pub provider: deregister_cancelled::Provider,
-            }
-            pub mod deregister_cancelled {
-                use super::runtime_types;
-                pub type Provider = ::subxt::utils::AccountId32;
-            }
-            impl DeregisterCancelled {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const EVENT_NAME: &'static str = "DeregisterCancelled";
-            }
-            impl ::subxt::events::DecodeAsEvent for DeregisterCancelled {
-                fn is_event(pallet_name: &str, event_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "A provider locked more stake."]
             pub struct ProviderStakeAdded {
                 pub provider: provider_stake_added::Provider,
@@ -18154,8 +18234,7 @@ pub mod api {
             pub mod provider_settings_updated {
                 use super::runtime_types;
                 pub type Provider = ::subxt::utils::AccountId32;
-                pub type Settings =
-                    runtime_types::pallet_storage_provider::pallet::ProviderSettings;
+                pub type Settings = runtime_types::pallet_storage_provider::types::ProviderSettings;
             }
             impl ProviderSettingsUpdated {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -18487,7 +18566,7 @@ pub mod api {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
                 pub type Provider = ::subxt::utils::AccountId32;
-                pub type Reason = runtime_types::storage_primitives::RemovalReason;
+                pub type Reason = runtime_types::pallet_storage_provider::types::RemovalReason;
             }
             impl PrimaryProviderRemoved {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -18834,8 +18913,9 @@ pub mod api {
             }
             pub mod challenge_created {
                 use super::runtime_types;
-                pub type ChallengeId =
-                    runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>;
+                pub type ChallengeId = runtime_types::pallet_storage_provider::types::ChallengeId<
+                    ::core::primitive::u32,
+                >;
                 pub type BucketId = ::core::primitive::u64;
                 pub type Provider = ::subxt::utils::AccountId32;
                 pub type Challenger = ::subxt::utils::AccountId32;
@@ -18872,8 +18952,9 @@ pub mod api {
             }
             pub mod challenge_defended {
                 use super::runtime_types;
-                pub type ChallengeId =
-                    runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>;
+                pub type ChallengeId = runtime_types::pallet_storage_provider::types::ChallengeId<
+                    ::core::primitive::u32,
+                >;
                 pub type Provider = ::subxt::utils::AccountId32;
                 pub type ResponseTimeBlocks = ::core::primitive::u32;
                 pub type ChallengerCost = ::core::primitive::u128;
@@ -18908,8 +18989,9 @@ pub mod api {
             }
             pub mod challenge_slashed {
                 use super::runtime_types;
-                pub type ChallengeId =
-                    runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>;
+                pub type ChallengeId = runtime_types::pallet_storage_provider::types::ChallengeId<
+                    ::core::primitive::u32,
+                >;
                 pub type Provider = ::subxt::utils::AccountId32;
                 pub type SlashedAmount = ::core::primitive::u128;
             }
@@ -18918,6 +19000,45 @@ pub mod api {
                 const EVENT_NAME: &'static str = "ChallengeSlashed";
             }
             impl ::subxt::events::DecodeAsEvent for ChallengeSlashed {
+                fn is_event(pallet_name: &str, event_name: &str) -> bool {
+                    pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
+                }
+            }
+            #[derive(
+                :: subxt :: ext :: scale_decode :: DecodeAsType,
+                :: subxt :: ext :: scale_encode :: EncodeAsType,
+                Clone,
+                Debug,
+                Eq,
+                PartialEq,
+            )]
+            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+            #[doc = "The challenger withdrew the challenge before the provider"]
+            #[doc = "responded. The deposit was released to the challenger in full."]
+            #[doc = "The provider's stats did not change."]
+            pub struct ChallengeCancelled {
+                pub challenge_id: challenge_cancelled::ChallengeId,
+                pub bucket_id: challenge_cancelled::BucketId,
+                pub provider: challenge_cancelled::Provider,
+                pub challenger: challenge_cancelled::Challenger,
+                pub deposit: challenge_cancelled::Deposit,
+            }
+            pub mod challenge_cancelled {
+                use super::runtime_types;
+                pub type ChallengeId = runtime_types::pallet_storage_provider::types::ChallengeId<
+                    ::core::primitive::u32,
+                >;
+                pub type BucketId = ::core::primitive::u64;
+                pub type Provider = ::subxt::utils::AccountId32;
+                pub type Challenger = ::subxt::utils::AccountId32;
+                pub type Deposit = ::core::primitive::u128;
+            }
+            impl ChallengeCancelled {
+                const PALLET_NAME: &'static str = "StorageProvider";
+                const EVENT_NAME: &'static str = "ChallengeCancelled";
+            }
+            impl ::subxt::events::DecodeAsEvent for ChallengeCancelled {
                 fn is_event(pallet_name: &str, event_name: &str) -> bool {
                     pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
                 }
@@ -18940,10 +19061,9 @@ pub mod api {
                         "StorageProvider",
                         "Providers",
                         [
-                            186u8, 76u8, 36u8, 61u8, 182u8, 205u8, 251u8, 58u8, 229u8, 133u8, 0u8,
-                            52u8, 254u8, 108u8, 59u8, 206u8, 209u8, 216u8, 176u8, 20u8, 186u8,
-                            140u8, 127u8, 124u8, 43u8, 154u8, 114u8, 182u8, 224u8, 109u8, 88u8,
-                            212u8,
+                            200u8, 1u8, 172u8, 237u8, 121u8, 221u8, 176u8, 190u8, 216u8, 27u8,
+                            224u8, 56u8, 236u8, 143u8, 68u8, 36u8, 40u8, 62u8, 200u8, 246u8, 1u8,
+                            240u8, 210u8, 3u8, 99u8, 72u8, 180u8, 231u8, 126u8, 66u8, 105u8, 17u8,
                         ],
                     )
                 }
@@ -19043,10 +19163,9 @@ pub mod api {
                         "StorageProvider",
                         "Challenges",
                         [
-                            37u8, 105u8, 216u8, 252u8, 113u8, 67u8, 226u8, 250u8, 20u8, 9u8, 153u8,
-                            224u8, 236u8, 154u8, 173u8, 85u8, 68u8, 254u8, 24u8, 169u8, 205u8,
-                            172u8, 143u8, 63u8, 222u8, 169u8, 104u8, 144u8, 167u8, 142u8, 164u8,
-                            200u8,
+                            91u8, 23u8, 19u8, 28u8, 10u8, 70u8, 192u8, 80u8, 231u8, 134u8, 193u8,
+                            52u8, 60u8, 159u8, 127u8, 236u8, 92u8, 170u8, 89u8, 138u8, 224u8, 42u8,
+                            172u8, 14u8, 58u8, 67u8, 158u8, 69u8, 208u8, 44u8, 143u8, 128u8,
                         ],
                     )
                 }
@@ -19073,33 +19192,9 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Number of unresolved challenges currently outstanding against a"]
-                #[doc = " provider, summed across every bucket. Incremented in `create_challenge`"]
-                #[doc = " and decremented exactly once per resolution (defended in"]
-                #[doc = " `respond_to_challenge`, or timed out in `resolve_expired_challenge`)."]
-                #[doc = " Gates `complete_deregister`: a provider cannot exit while still"]
-                #[doc = " slashable for a pending challenge. An entry exists only while the"]
-                #[doc = " count is positive."]
-                pub fn pending_challenges(
-                    &self,
-                ) -> ::subxt::storage::StaticAddress<
-                    (pending_challenges::input::Param0,),
-                    pending_challenges::Output,
-                    ::subxt::utils::Maybe,
-                > {
-                    ::subxt::storage::StaticAddress::new_static(
-                        "StorageProvider",
-                        "PendingChallenges",
-                        [
-                            219u8, 222u8, 3u8, 223u8, 79u8, 157u8, 235u8, 103u8, 146u8, 159u8,
-                            59u8, 112u8, 208u8, 59u8, 38u8, 91u8, 102u8, 84u8, 6u8, 31u8, 92u8,
-                            204u8, 33u8, 37u8, 77u8, 188u8, 50u8, 71u8, 204u8, 7u8, 125u8, 210u8,
-                        ],
-                    )
-                }
                 #[doc = " Number of unresolved challenges outstanding against a specific"]
                 #[doc = " `(bucket, provider)` pair. Maintained in lockstep with"]
-                #[doc = " [`PendingChallenges`] and gates that bucket's agreement teardown"]
+                #[doc = " `ProviderInfo.pending_challenges` and gates that bucket's agreement teardown"]
                 #[doc = " (`end_agreement`, `claim_expired_agreement`, `remove_slashed`) and"]
                 #[doc = " bucket removal (`delete_bucket`). An entry exists only while the count"]
                 #[doc = " is positive, so a bucket with no entry under its prefix has no open"]
@@ -19151,7 +19246,7 @@ pub mod api {
                     use super::runtime_types;
                     pub type Param0 = ::subxt::utils::AccountId32;
                 }
-                pub type Output = runtime_types::pallet_storage_provider::pallet::ProviderInfo;
+                pub type Output = runtime_types::pallet_storage_provider::types::ProviderInfo;
             }
             pub mod agreement_nonces {
                 use super::root_mod;
@@ -19177,7 +19272,7 @@ pub mod api {
                     use super::runtime_types;
                     pub type Param0 = ::core::primitive::u64;
                 }
-                pub type Output = runtime_types::pallet_storage_provider::pallet::Bucket;
+                pub type Output = runtime_types::pallet_storage_provider::types::Bucket;
             }
             pub mod storage_agreements {
                 use super::root_mod;
@@ -19187,7 +19282,7 @@ pub mod api {
                     pub type Param0 = ::core::primitive::u64;
                     pub type Param1 = ::subxt::utils::AccountId32;
                 }
-                pub type Output = runtime_types::pallet_storage_provider::pallet::StorageAgreement;
+                pub type Output = runtime_types::pallet_storage_provider::types::StorageAgreement;
             }
             pub mod challenges {
                 use super::root_mod;
@@ -19197,7 +19292,7 @@ pub mod api {
                     pub type Param0 = ::core::primitive::u32;
                     pub type Param1 = ::core::primitive::u16;
                 }
-                pub type Output = runtime_types::pallet_storage_provider::pallet::Challenge;
+                pub type Output = runtime_types::pallet_storage_provider::types::Challenge;
             }
             pub mod next_challenge_index {
                 use super::root_mod;
@@ -19207,15 +19302,6 @@ pub mod api {
                     pub type Param0 = ::core::primitive::u32;
                 }
                 pub type Output = ::core::primitive::u16;
-            }
-            pub mod pending_challenges {
-                use super::root_mod;
-                use super::runtime_types;
-                pub mod input {
-                    use super::runtime_types;
-                    pub type Param0 = ::subxt::utils::AccountId32;
-                }
-                pub type Output = ::core::primitive::u32;
             }
             pub mod pending_challenges_by_bucket {
                 use super::root_mod;
@@ -19411,25 +19497,6 @@ pub mod api {
                     ::subxt::constants::StaticAddress::new_static(
                         "StorageProvider",
                         "MaxBucketsPerMember",
-                        [
-                            98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
-                            125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
-                            178u8, 197u8, 113u8, 31u8, 79u8, 200u8, 90u8, 203u8, 100u8, 41u8,
-                            145u8,
-                        ],
-                    )
-                }
-                #[doc = " Minimum number of relay chain blocks between announcing a"]
-                #[doc = " deregistration and being allowed to complete it. Must be"]
-                #[doc = " `> ChallengeTimeout` so any"]
-                #[doc = " challenge against this provider that was created up to the"]
-                #[doc = " announcement block matures while the provider is still slashable."]
-                pub fn deregister_announcement_period(
-                    &self,
-                ) -> ::subxt::constants::StaticAddress<::core::primitive::u32> {
-                    ::subxt::constants::StaticAddress::new_static(
-                        "StorageProvider",
-                        "DeregisterAnnouncementPeriod",
                         [
                             98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
                             125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
@@ -19710,8 +19777,8 @@ pub mod api {
             #[doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"]
             #[doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"]
             #[doc = "  is used for building the Ethereum transaction root."]
-            #[doc = "* effective_gas_price: the price of a unit of gas"]
-            #[doc = "* encoded len: the byte code size of the `eth_transact` extrinsic"]
+            #[doc = "* `effective_gas_price`: the price of a unit of gas"]
+            #[doc = "* `encoded_len`: the byte code size of the `eth_transact` extrinsic"]
             #[doc = ""]
             #[doc = "Calling this dispatchable ensures that the origin's nonce is bumped only once,"]
             #[doc = "via the `CheckNonce` transaction extension. In contrast, [`Self::instantiate_with_code`]"]
@@ -19771,8 +19838,9 @@ pub mod api {
             #[doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"]
             #[doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"]
             #[doc = "  is used for building the Ethereum transaction root."]
-            #[doc = "* effective_gas_price: the price of a unit of gas"]
-            #[doc = "* encoded len: the byte code size of the `eth_transact` extrinsic"]
+            #[doc = "* `effective_gas_price`: the price of a unit of gas"]
+            #[doc = "* `encoded_len`: the byte code size of the `eth_transact` extrinsic"]
+            #[doc = "* `authorization_list`: EIP-7702 authorization tuples to process before execution"]
             pub struct EthCall {
                 pub dest: eth_call::Dest,
                 pub value: eth_call::Value,
@@ -19782,6 +19850,7 @@ pub mod api {
                 pub transaction_encoded: eth_call::TransactionEncoded,
                 pub effective_gas_price: eth_call::EffectiveGasPrice,
                 pub encoded_len: eth_call::EncodedLen,
+                pub authorization_list: eth_call::AuthorizationList,
             }
             pub mod eth_call {
                 use super::runtime_types;
@@ -19793,6 +19862,9 @@ pub mod api {
                 pub type TransactionEncoded = ::subxt::alloc::vec::Vec<::core::primitive::u8>;
                 pub type EffectiveGasPrice = runtime_types::primitive_types::U256;
                 pub type EncodedLen = ::core::primitive::u32;
+                pub type AuthorizationList = ::subxt::alloc::vec::Vec<
+                    runtime_types::pallet_revive::evm::api::transaction::AuthorizationListEntry,
+                >;
             }
             impl EthCall {
                 const PALLET_NAME: &'static str = "Revive";
@@ -20242,8 +20314,8 @@ pub mod api {
                     #[doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"]
                     #[doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"]
                     #[doc = "  is used for building the Ethereum transaction root."]
-                    #[doc = "* effective_gas_price: the price of a unit of gas"]
-                    #[doc = "* encoded len: the byte code size of the `eth_transact` extrinsic"]
+                    #[doc = "* `effective_gas_price`: the price of a unit of gas"]
+                    #[doc = "* `encoded_len`: the byte code size of the `eth_transact` extrinsic"]
                     #[doc = ""]
                     #[doc = "Calling this dispatchable ensures that the origin's nonce is bumped only once,"]
                     #[doc = "via the `CheckNonce` transaction extension. In contrast, [`Self::instantiate_with_code`]"]
@@ -20296,8 +20368,9 @@ pub mod api {
                     #[doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"]
                     #[doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"]
                     #[doc = "  is used for building the Ethereum transaction root."]
-                    #[doc = "* effective_gas_price: the price of a unit of gas"]
-                    #[doc = "* encoded len: the byte code size of the `eth_transact` extrinsic"]
+                    #[doc = "* `effective_gas_price`: the price of a unit of gas"]
+                    #[doc = "* `encoded_len`: the byte code size of the `eth_transact` extrinsic"]
+                    #[doc = "* `authorization_list`: EIP-7702 authorization tuples to process before execution"]
                     pub fn eth_call(
                         &self,
                         dest: super::eth_call::Dest,
@@ -20308,6 +20381,7 @@ pub mod api {
                         transaction_encoded: super::eth_call::TransactionEncoded,
                         effective_gas_price: super::eth_call::EffectiveGasPrice,
                         encoded_len: super::eth_call::EncodedLen,
+                        authorization_list: super::eth_call::AuthorizationList,
                     ) -> ::subxt::transactions::StaticPayload<super::EthCall> {
                         ::subxt::transactions::StaticPayload::new_static(
                             "Revive",
@@ -20321,12 +20395,13 @@ pub mod api {
                                 transaction_encoded,
                                 effective_gas_price,
                                 encoded_len,
+                                authorization_list,
                             },
                             [
-                                97u8, 28u8, 122u8, 24u8, 13u8, 232u8, 162u8, 111u8, 248u8, 56u8,
-                                22u8, 226u8, 81u8, 141u8, 101u8, 71u8, 200u8, 149u8, 254u8, 189u8,
-                                106u8, 122u8, 171u8, 223u8, 72u8, 16u8, 254u8, 92u8, 139u8, 188u8,
-                                227u8, 76u8,
+                                60u8, 16u8, 246u8, 203u8, 202u8, 97u8, 19u8, 185u8, 130u8, 232u8,
+                                57u8, 19u8, 105u8, 65u8, 183u8, 28u8, 219u8, 152u8, 32u8, 149u8,
+                                116u8, 19u8, 143u8, 180u8, 26u8, 67u8, 179u8, 176u8, 243u8, 128u8,
+                                175u8, 17u8,
                             ],
                         )
                     }
@@ -20354,10 +20429,10 @@ pub mod api {
                                 transaction_encoded,
                             },
                             [
-                                251u8, 23u8, 215u8, 2u8, 234u8, 229u8, 91u8, 237u8, 76u8, 160u8,
-                                145u8, 98u8, 172u8, 148u8, 137u8, 136u8, 15u8, 241u8, 241u8, 242u8,
-                                107u8, 21u8, 209u8, 91u8, 52u8, 191u8, 25u8, 10u8, 209u8, 241u8,
-                                217u8, 96u8,
+                                47u8, 159u8, 155u8, 254u8, 121u8, 132u8, 163u8, 35u8, 80u8, 33u8,
+                                195u8, 209u8, 0u8, 203u8, 63u8, 192u8, 30u8, 177u8, 66u8, 80u8,
+                                99u8, 20u8, 41u8, 99u8, 55u8, 186u8, 241u8, 49u8, 175u8, 201u8,
+                                55u8, 152u8,
                             ],
                         )
                     }
@@ -20525,10 +20600,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                44u8, 146u8, 23u8, 111u8, 58u8, 185u8, 106u8, 253u8, 20u8, 201u8,
-                                1u8, 137u8, 152u8, 102u8, 22u8, 199u8, 129u8, 108u8, 77u8, 41u8,
-                                246u8, 184u8, 27u8, 18u8, 78u8, 156u8, 20u8, 77u8, 82u8, 74u8,
-                                192u8, 176u8,
+                                88u8, 235u8, 115u8, 106u8, 183u8, 138u8, 89u8, 92u8, 161u8, 136u8,
+                                109u8, 61u8, 123u8, 67u8, 11u8, 46u8, 240u8, 220u8, 76u8, 10u8,
+                                92u8, 206u8, 224u8, 156u8, 20u8, 72u8, 62u8, 167u8, 10u8, 110u8,
+                                127u8, 62u8,
                             ],
                         )
                     }
@@ -20687,10 +20762,10 @@ pub mod api {
                         "Revive",
                         "AccountInfoOf",
                         [
-                            109u8, 30u8, 33u8, 12u8, 186u8, 46u8, 154u8, 230u8, 151u8, 190u8,
-                            117u8, 137u8, 228u8, 118u8, 79u8, 120u8, 187u8, 96u8, 188u8, 185u8,
-                            207u8, 59u8, 117u8, 171u8, 32u8, 48u8, 7u8, 225u8, 86u8, 21u8, 239u8,
-                            59u8,
+                            123u8, 148u8, 217u8, 213u8, 222u8, 43u8, 19u8, 238u8, 249u8, 37u8,
+                            107u8, 135u8, 23u8, 151u8, 166u8, 171u8, 229u8, 186u8, 39u8, 247u8,
+                            160u8, 139u8, 91u8, 96u8, 241u8, 157u8, 250u8, 74u8, 134u8, 57u8, 83u8,
+                            202u8,
                         ],
                     )
                 }
@@ -20767,8 +20842,12 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " A pair of monotonic counters used to track the latest contract marked for deletion"]
+                #[doc = " A pair of counters used to track the latest contract marked for deletion"]
                 #[doc = " and the latest deleted contract in queue."]
+                #[doc = ""]
+                #[doc = " Both counters only ever increment, wrapping on overflow. `ContractInfo::new` mixes the"]
+                #[doc = " insert counter into the child trie id of every contract it creates, so it must never"]
+                #[doc = " decrease or be reset, apart from wrapping."]
                 pub fn deletion_queue_counter(
                     &self,
                 ) -> ::subxt::storage::StaticAddress<
@@ -20879,14 +20958,40 @@ pub mod api {
                         ],
                     )
                 }
+                #[doc = " What the block committed to its synthetic transaction, if it has one."]
+                #[doc = ""]
+                #[doc = " Separate from [`ReceiptInfoData`] rather than a field alongside it, so that item's encoding"]
+                #[doc = " is unchanged: a runtime upgrade enacts mid-block, and a runtime API call at the enacting"]
+                #[doc = " block reads what the previous runtime wrote."]
+                pub fn synthetic_receipt_info(
+                    &self,
+                ) -> ::subxt::storage::StaticAddress<
+                    (),
+                    synthetic_receipt_info::Output,
+                    ::subxt::utils::Yes,
+                > {
+                    ::subxt::storage::StaticAddress::new_static(
+                        "Revive",
+                        "SyntheticReceiptInfo",
+                        [
+                            164u8, 56u8, 217u8, 190u8, 221u8, 199u8, 140u8, 164u8, 219u8, 190u8,
+                            6u8, 173u8, 202u8, 251u8, 90u8, 250u8, 123u8, 222u8, 207u8, 116u8,
+                            239u8, 158u8, 20u8, 142u8, 165u8, 115u8, 237u8, 79u8, 216u8, 160u8,
+                            66u8, 217u8,
+                        ],
+                    )
+                }
                 #[doc = " What the open ethereum transaction has committed to its receipt, see"]
                 #[doc = " `block_storage::capture_into_receipt`. Taken when the transaction's receipt is built, so it"]
                 #[doc = " is empty between transactions."]
                 #[doc = ""]
                 #[doc = " Accessed only while a receipt is open, in an ethereum transaction or its dry run. Read on"]
-                #[doc = " every log, and written as well until a log overflows the receipt. Read for its overflow"]
-                #[doc = " flag at the successful end of every contract frame, see"]
-                #[doc = " `block_storage::ensure_receipt_within_limit`."]
+                #[doc = " every log, and written as well until a log overflows the receipt. Read, for its overflow"]
+                #[doc = " flag, see `block_storage::ensure_receipt_within_limit`:"]
+                #[doc = " - at the successful end of every contract frame;"]
+                #[doc = " - after the storage deposits in `bare_call` and a successful `bare_instantiate`;"]
+                #[doc = " - after the runtime call dispatched by `eth_substrate_call`;"]
+                #[doc = " - after the runtime call dispatched by a dry run."]
                 #[doc = ""]
                 #[doc = " Whitelisted like `frame_system::Events`: accessed this often, yet never in a block's"]
                 #[doc = " pre-state, so a block pays one absence lookup for it however many logs and frames it holds."]
@@ -20947,6 +21052,61 @@ pub mod api {
                             166u8, 113u8, 73u8, 171u8, 38u8, 107u8, 112u8, 101u8, 244u8, 186u8,
                             102u8, 58u8, 85u8, 91u8, 213u8, 17u8, 231u8, 18u8, 242u8, 240u8, 94u8,
                             80u8,
+                        ],
+                    )
+                }
+                #[doc = " Logs emitted during the block outside of any ethereum transaction (e.g. by pallet-assets"]
+                #[doc = " balance-change callbacks on non-`eth_transact` paths), in emission order."]
+                #[doc = ""]
+                #[doc = " One value grown with `append`, like `frame_system::Events`: buffering a log extends the"]
+                #[doc = " encoding in place at the cost of that log's bytes. Written and taken within one block, so"]
+                #[doc = " it is never in the pre-state and the proof holds one absence lookup for the key, nothing"]
+                #[doc = " per entry. Drained in `on_finalize` and flushed"]
+                #[doc = " as a single synthetic transaction receipt, so the logs enter the block's `logs_bloom`,"]
+                #[doc = " `receipts_root` and transaction trie."]
+                #[doc = ""]
+                #[doc = " Whitelisted like `frame_system::Events` and for the same reason: a block pays that one"]
+                #[doc = " lookup however many logs it buffers, so counting it in every producer's benchmark would"]
+                #[doc = " bill each mirrored balance change for a database access the block makes once."]
+                #[doc = ""]
+                #[doc = " NOTE: unbounded; accumulated across the block and consumed in `on_finalize`."]
+                pub fn outside_frame_logs(
+                    &self,
+                ) -> ::subxt::storage::StaticAddress<
+                    (),
+                    outside_frame_logs::Output,
+                    ::subxt::utils::Yes,
+                > {
+                    ::subxt::storage::StaticAddress::new_static(
+                        "Revive",
+                        "OutsideFrameLogs",
+                        [
+                            167u8, 241u8, 214u8, 249u8, 116u8, 191u8, 76u8, 182u8, 8u8, 162u8,
+                            47u8, 150u8, 141u8, 166u8, 1u8, 58u8, 49u8, 221u8, 137u8, 118u8, 75u8,
+                            189u8, 135u8, 152u8, 107u8, 179u8, 236u8, 111u8, 156u8, 52u8, 89u8,
+                            170u8,
+                        ],
+                    )
+                }
+                #[doc = " The bytes the logs in [`OutsideFrameLogs`] take up on the synthetic transaction's receipt,"]
+                #[doc = " counted like an ethereum transaction's logs against [`limits::MAX_RECEIPT_LOGS_BYTES`]."]
+                #[doc = ""]
+                #[doc = " Written and taken together with [`OutsideFrameLogs`], and whitelisted for the same reason."]
+                pub fn outside_frame_logs_bytes(
+                    &self,
+                ) -> ::subxt::storage::StaticAddress<
+                    (),
+                    outside_frame_logs_bytes::Output,
+                    ::subxt::utils::Yes,
+                > {
+                    ::subxt::storage::StaticAddress::new_static(
+                        "Revive",
+                        "OutsideFrameLogsBytes",
+                        [
+                            52u8, 143u8, 111u8, 205u8, 195u8, 57u8, 38u8, 103u8, 178u8, 162u8,
+                            55u8, 179u8, 199u8, 38u8, 168u8, 145u8, 208u8, 13u8, 255u8, 62u8,
+                            122u8, 70u8, 9u8, 99u8, 220u8, 79u8, 106u8, 177u8, 131u8, 199u8, 129u8,
+                            248u8,
                         ],
                     )
                 }
@@ -21070,6 +21230,15 @@ pub mod api {
                     runtime_types::pallet_revive::evm::block_hash::ReceiptGasInfo,
                 >;
             }
+            pub mod synthetic_receipt_info {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod input {
+                    use super::runtime_types;
+                }
+                pub type Output =
+                    runtime_types::pallet_revive::evm::block_hash::SyntheticTransactionInfo;
+            }
             pub mod receipt_logs_committed {
                 use super::root_mod;
                 use super::runtime_types;
@@ -21097,6 +21266,24 @@ pub mod api {
                     ::subxt::alloc::vec::Vec<::core::primitive::u8>,
                     ::subxt::alloc::vec::Vec<::core::primitive::u8>,
                 )>;
+            }
+            pub mod outside_frame_logs {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod input {
+                    use super::runtime_types;
+                }
+                pub type Output = ::subxt::alloc::vec::Vec<
+                    runtime_types::pallet_revive::evm::block_hash::OutsideFrameLog,
+                >;
+            }
+            pub mod outside_frame_logs_bytes {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod input {
+                    use super::runtime_types;
+                }
+                pub type Output = ::core::primitive::u32;
             }
             pub mod debug_settings_of {
                 use super::root_mod;
@@ -21318,6 +21505,26 @@ pub mod api {
                     ::subxt::constants::StaticAddress::new_static(
                         "Revive",
                         "GasScale",
+                        [
+                            98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
+                            125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
+                            178u8, 197u8, 113u8, 31u8, 79u8, 200u8, 90u8, 203u8, 100u8, 41u8,
+                            145u8,
+                        ],
+                    )
+                }
+                #[doc = " Maximum number of logs that may be buffered outside any ethereum transaction within a"]
+                #[doc = " single block, for the block's synthetic transaction."]
+                #[doc = ""]
+                #[doc = " Each log's drain is charged where it is emitted, so this bounds the buffer's size, not"]
+                #[doc = " its cost. Zero disables the buffer; a log arriving past a non-zero cap is likewise not"]
+                #[doc = " buffered, so the block's bloom omits it while its `ContractEmitted` still stands."]
+                pub fn max_outside_frame_logs(
+                    &self,
+                ) -> ::subxt::constants::StaticAddress<::core::primitive::u32> {
+                    ::subxt::constants::StaticAddress::new_static(
+                        "Revive",
+                        "MaxOutsideFrameLogs",
                         [
                             98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
                             125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
@@ -21555,6 +21762,18 @@ pub mod api {
                         >,
                     >,
                 }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub enum InboundHrmpMessageId {
+                    # [codec (index = 0)] Generic (runtime_types :: cumulus_pallet_parachain_system :: parachain_inherent :: InboundMessageId ,) , # [codec (index = 1)] Specific { sent_at : :: core :: primitive :: u32 , sender : runtime_types :: polkadot_parachain_primitives :: primitives :: Id , reverse_idx : :: core :: primitive :: u32 , } , }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
                     :: subxt :: ext :: scale_encode :: EncodeAsType,
@@ -21833,6 +22052,9 @@ pub mod api {
                     #[codec(index = 4)]
                     #[doc = "The message is too big."]
                     TooBig,
+                    #[codec(index = 5)]
+                    #[doc = "The page couldn't be processed, but it should be retried."]
+                    RetryPage,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -22182,7 +22404,6 @@ pub mod api {
                             Debug,
                             Eq,
                             PartialEq,
-                            codec :: Decode,
                             serde :: Deserialize,
                             serde :: Serialize,
                         )]
@@ -22759,8 +22980,23 @@ pub mod api {
                     #[codec(index = 5)]
                     #[doc = "Unreserve some balance from a user by force."]
                     #[doc = ""]
+                    #[doc = "Only acts on the part of the reserved balance that does not back a hold or a named"]
+                    #[doc = "reserve."]
+                    #[doc = ""]
                     #[doc = "Can only be called by ROOT."]
                     force_unreserve {
+                        who: ::subxt::utils::MultiAddress<::subxt::utils::AccountId32, ()>,
+                        amount: ::core::primitive::u128,
+                    },
+                    #[codec(index = 11)]
+                    #[doc = "Unreserve some balance of the named reserve `id` from a user by force."]
+                    #[doc = ""]
+                    #[doc = "Only acts on that named reserve, and never on the part of the reserved balance that"]
+                    #[doc = "backs a hold."]
+                    #[doc = ""]
+                    #[doc = "Can only be called by ROOT."]
+                    force_unreserve_named {
+                        id: [::core::primitive::u8; 8usize],
                         who: ::subxt::utils::MultiAddress<::subxt::utils::AccountId32, ()>,
                         amount: ::core::primitive::u128,
                     },
@@ -22850,7 +23086,7 @@ pub mod api {
                     #[doc = "Number of holds exceed `VariantCountOf<T::RuntimeHoldReason>`."]
                     TooManyHolds,
                     #[codec(index = 9)]
-                    #[doc = "Number of freezes exceed `MaxFreezes`."]
+                    #[doc = "Number of freezes exceed `VariantCountOf<T::RuntimeFreezeReason>`."]
                     TooManyFreezes,
                     #[codec(index = 10)]
                     #[doc = "The issuance cannot be modified since it is already deactivated."]
@@ -23909,9 +24145,39 @@ pub mod api {
                     )]
                     #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                     #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                    pub struct OutsideFrameLog {
+                        pub event_index: ::core::primitive::u32,
+                        pub contract: ::subxt::utils::H160,
+                        pub topics: ::subxt::alloc::vec::Vec<::subxt::utils::H256>,
+                        pub data: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
+                    }
+                    #[derive(
+                        :: subxt :: ext :: scale_decode :: DecodeAsType,
+                        :: subxt :: ext :: scale_encode :: EncodeAsType,
+                        Clone,
+                        Debug,
+                        Eq,
+                        PartialEq,
+                    )]
+                    #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                    #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                     pub struct ReceiptGasInfo {
                         pub gas_used: runtime_types::primitive_types::U256,
                         pub effective_gas_price: runtime_types::primitive_types::U256,
+                    }
+                    #[derive(
+                        :: subxt :: ext :: scale_decode :: DecodeAsType,
+                        :: subxt :: ext :: scale_encode :: EncodeAsType,
+                        Clone,
+                        Debug,
+                        Eq,
+                        PartialEq,
+                    )]
+                    #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                    #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                    pub struct SyntheticTransactionInfo {
+                        pub gas_info: runtime_types::pallet_revive::evm::block_hash::ReceiptGasInfo,
+                        pub log_event_indices: ::subxt::alloc::vec::Vec<::core::primitive::u32>,
                     }
                 }
                 pub mod tx_extension {
@@ -23943,254 +24209,7 @@ pub mod api {
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 #[doc = "Contains a variant per dispatchable extrinsic that this pallet has."]
                 pub enum Call {
-                    #[codec(index = 0)]
-                    #[doc = "A raw EVM transaction, typically dispatched by an Ethereum JSON-RPC server."]
-                    #[doc = ""]
-                    #[doc = "# Parameters"]
-                    #[doc = ""]
-                    #[doc = "* `payload`: The encoded [`crate::evm::TransactionSigned`]."]
-                    #[doc = ""]
-                    #[doc = "# Note"]
-                    #[doc = ""]
-                    #[doc = "This call cannot be dispatched directly; attempting to do so will result in a failed"]
-                    #[doc = "transaction. It serves as a wrapper for an Ethereum transaction. When submitted, the"]
-                    #[doc = "runtime converts it into a [`sp_runtime::generic::CheckedExtrinsic`] by recovering the"]
-                    #[doc = "signer and validating the transaction."]
-                    eth_transact {
-                        payload: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    },
-                    #[codec(index = 1)]
-                    #[doc = "Makes a call to an account, optionally transferring some balance."]
-                    #[doc = ""]
-                    #[doc = "# Parameters"]
-                    #[doc = ""]
-                    #[doc = "* `dest`: Address of the contract to call."]
-                    #[doc = "* `value`: The balance to transfer from the `origin` to `dest`."]
-                    #[doc = "* `weight_limit`: The weight limit enforced when executing the constructor."]
-                    #[doc = "* `storage_deposit_limit`: The maximum amount of balance that can be charged from the"]
-                    #[doc = "  caller to pay for the storage consumed."]
-                    #[doc = "* `data`: The input data to pass to the contract."]
-                    #[doc = ""]
-                    #[doc = "* If the account is a smart-contract account, the associated code will be"]
-                    #[doc = "executed and any value will be transferred."]
-                    #[doc = "* If the account is a regular account, any value will be transferred."]
-                    #[doc = "* If no account exists and the call value is not less than `existential_deposit`,"]
-                    #[doc = "a regular account will be created and any value will be transferred."]
-                    call {
-                        dest: ::subxt::utils::H160,
-                        #[codec(compact)]
-                        value: ::core::primitive::u128,
-                        weight_limit: runtime_types::sp_weights::weight_v2::Weight,
-                        #[codec(compact)]
-                        storage_deposit_limit: ::core::primitive::u128,
-                        data: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    },
-                    #[codec(index = 2)]
-                    #[doc = "Instantiates a contract from a previously deployed vm binary."]
-                    #[doc = ""]
-                    #[doc = "This function is identical to [`Self::instantiate_with_code`] but without the"]
-                    #[doc = "code deployment step. Instead, the `code_hash` of an on-chain deployed vm binary"]
-                    #[doc = "must be supplied."]
-                    instantiate {
-                        #[codec(compact)]
-                        value: ::core::primitive::u128,
-                        weight_limit: runtime_types::sp_weights::weight_v2::Weight,
-                        #[codec(compact)]
-                        storage_deposit_limit: ::core::primitive::u128,
-                        code_hash: ::subxt::utils::H256,
-                        data: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        salt: ::core::option::Option<[::core::primitive::u8; 32usize]>,
-                    },
-                    #[codec(index = 3)]
-                    #[doc = "Instantiates a new contract from the supplied `code` optionally transferring"]
-                    #[doc = "some balance."]
-                    #[doc = ""]
-                    #[doc = "This dispatchable has the same effect as calling [`Self::upload_code`] +"]
-                    #[doc = "[`Self::instantiate`]. Bundling them together provides efficiency gains. Please"]
-                    #[doc = "also check the documentation of [`Self::upload_code`]."]
-                    #[doc = ""]
-                    #[doc = "# Parameters"]
-                    #[doc = ""]
-                    #[doc = "* `value`: The balance to transfer from the `origin` to the newly created contract."]
-                    #[doc = "* `weight_limit`: The weight limit enforced when executing the constructor."]
-                    #[doc = "* `storage_deposit_limit`: The maximum amount of balance that can be charged/reserved"]
-                    #[doc = "  from the caller to pay for the storage consumed."]
-                    #[doc = "* `code`: The contract code to deploy in raw bytes."]
-                    #[doc = "* `data`: The input data to pass to the contract constructor."]
-                    #[doc = "* `salt`: Used for the address derivation. If `Some` is supplied then `CREATE2`"]
-                    #[doc = "\tsemantics are used. If `None` then `CRATE1` is used."]
-                    #[doc = ""]
-                    #[doc = ""]
-                    #[doc = "Instantiation is executed as follows:"]
-                    #[doc = ""]
-                    #[doc = "- The supplied `code` is deployed, and a `code_hash` is created for that code."]
-                    #[doc = "- If the `code_hash` already exists on the chain the underlying `code` will be shared."]
-                    #[doc = "- The destination address is computed based on the sender, code_hash and the salt."]
-                    #[doc = "- The smart-contract account is created at the computed address."]
-                    #[doc = "- The `value` is transferred to the new account."]
-                    #[doc = "- The `deploy` function is executed in the context of the newly-created account."]
-                    instantiate_with_code {
-                        #[codec(compact)]
-                        value: ::core::primitive::u128,
-                        weight_limit: runtime_types::sp_weights::weight_v2::Weight,
-                        #[codec(compact)]
-                        storage_deposit_limit: ::core::primitive::u128,
-                        code: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        data: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        salt: ::core::option::Option<[::core::primitive::u8; 32usize]>,
-                    },
-                    #[codec(index = 10)]
-                    #[doc = "Same as [`Self::instantiate_with_code`], but intended to be dispatched **only**"]
-                    #[doc = "by an EVM transaction through the EVM compatibility layer."]
-                    #[doc = ""]
-                    #[doc = "# Parameters"]
-                    #[doc = ""]
-                    #[doc = "* `value`: The balance to transfer from the `origin` to the newly created contract."]
-                    #[doc = "* `weight_limit`: The gas limit used to derive the transaction weight for transaction"]
-                    #[doc = "  payment"]
-                    #[doc = "* `eth_gas_limit`: The Ethereum gas limit governing the resource usage of the execution"]
-                    #[doc = "* `code`: The contract code to deploy in raw bytes."]
-                    #[doc = "* `data`: The input data to pass to the contract constructor."]
-                    #[doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"]
-                    #[doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"]
-                    #[doc = "  is used for building the Ethereum transaction root."]
-                    #[doc = "* effective_gas_price: the price of a unit of gas"]
-                    #[doc = "* encoded len: the byte code size of the `eth_transact` extrinsic"]
-                    #[doc = ""]
-                    #[doc = "Calling this dispatchable ensures that the origin's nonce is bumped only once,"]
-                    #[doc = "via the `CheckNonce` transaction extension. In contrast, [`Self::instantiate_with_code`]"]
-                    #[doc = "also bumps the nonce after contract instantiation, since it may be invoked multiple"]
-                    #[doc = "times within a batch call transaction."]
-                    eth_instantiate_with_code {
-                        value: runtime_types::primitive_types::U256,
-                        weight_limit: runtime_types::sp_weights::weight_v2::Weight,
-                        eth_gas_limit: runtime_types::primitive_types::U256,
-                        code: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        data: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        transaction_encoded: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        effective_gas_price: runtime_types::primitive_types::U256,
-                        encoded_len: ::core::primitive::u32,
-                    },
-                    #[codec(index = 11)]
-                    #[doc = "Same as [`Self::call`], but intended to be dispatched **only**"]
-                    #[doc = "by an EVM transaction through the EVM compatibility layer."]
-                    #[doc = ""]
-                    #[doc = "# Parameters"]
-                    #[doc = ""]
-                    #[doc = "* `dest`: The Ethereum address of the account to be called"]
-                    #[doc = "* `value`: The balance to transfer from the `origin` to the newly created contract."]
-                    #[doc = "* `weight_limit`: The gas limit used to derive the transaction weight for transaction"]
-                    #[doc = "  payment"]
-                    #[doc = "* `eth_gas_limit`: The Ethereum gas limit governing the resource usage of the execution"]
-                    #[doc = "* `data`: The input data to pass to the contract constructor."]
-                    #[doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"]
-                    #[doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"]
-                    #[doc = "  is used for building the Ethereum transaction root."]
-                    #[doc = "* effective_gas_price: the price of a unit of gas"]
-                    #[doc = "* encoded len: the byte code size of the `eth_transact` extrinsic"]
-                    eth_call {
-                        dest: ::subxt::utils::H160,
-                        value: runtime_types::primitive_types::U256,
-                        weight_limit: runtime_types::sp_weights::weight_v2::Weight,
-                        eth_gas_limit: runtime_types::primitive_types::U256,
-                        data: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        transaction_encoded: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        effective_gas_price: runtime_types::primitive_types::U256,
-                        encoded_len: ::core::primitive::u32,
-                    },
-                    #[codec(index = 12)]
-                    #[doc = "Executes a Substrate runtime call from an Ethereum transaction."]
-                    #[doc = ""]
-                    #[doc = "This dispatchable is intended to be called **only** through the EVM compatibility"]
-                    #[doc = "layer. The provided call will be dispatched using `RawOrigin::Signed`."]
-                    #[doc = ""]
-                    #[doc = "# Parameters"]
-                    #[doc = ""]
-                    #[doc = "* `origin`: Must be an [`Origin::EthTransaction`] origin."]
-                    #[doc = "* `call`: The Substrate runtime call to execute."]
-                    #[doc = "* `transaction_encoded`: The RLP encoding of the Ethereum transaction,"]
-                    eth_substrate_call {
-                        call: ::subxt::alloc::boxed::Box<
-                            runtime_types::storage_paseo_runtime::RuntimeCall,
-                        >,
-                        transaction_encoded: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    },
-                    #[codec(index = 4)]
-                    #[doc = "Upload new `code` without instantiating a contract from it."]
-                    #[doc = ""]
-                    #[doc = "If the code does not already exist a deposit is reserved from the caller"]
-                    #[doc = "The size of the reserve depends on the size of the supplied `code`."]
-                    #[doc = ""]
-                    #[doc = "# Note"]
-                    #[doc = ""]
-                    #[doc = "Anyone can instantiate a contract from any uploaded code and thus prevent its removal."]
-                    #[doc = "To avoid this situation a constructor could employ access control so that it can"]
-                    #[doc = "only be instantiated by permissioned entities. The same is true when uploading"]
-                    #[doc = "through [`Self::instantiate_with_code`]."]
-                    #[doc = ""]
-                    #[doc = "If the refcount of the code reaches zero after terminating the last contract that"]
-                    #[doc = "references this code, the code will be removed automatically."]
-                    upload_code {
-                        code: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                        #[codec(compact)]
-                        storage_deposit_limit: ::core::primitive::u128,
-                    },
-                    #[codec(index = 5)]
-                    #[doc = "Remove the code stored under `code_hash` and refund the deposit to its owner."]
-                    #[doc = ""]
-                    #[doc = "A code can only be removed by its original uploader (its owner) and only if it is"]
-                    #[doc = "not used by any contract."]
-                    remove_code { code_hash: ::subxt::utils::H256 },
-                    #[codec(index = 6)]
-                    #[doc = "Privileged function that changes the code of an existing contract."]
-                    #[doc = ""]
-                    #[doc = "This takes care of updating refcounts and all other necessary operations. Returns"]
-                    #[doc = "an error if either the `code_hash` or `dest` do not exist."]
-                    #[doc = ""]
-                    #[doc = "# Note"]
-                    #[doc = ""]
-                    #[doc = "This does **not** change the address of the contract in question. This means"]
-                    #[doc = "that the contract address is no longer derived from its code hash after calling"]
-                    #[doc = "this dispatchable."]
-                    set_code {
-                        dest: ::subxt::utils::H160,
-                        code_hash: ::subxt::utils::H256,
-                    },
-                    #[codec(index = 7)]
-                    #[doc = "Register the callers account id so that it can be used in contract interactions."]
-                    #[doc = ""]
-                    #[doc = "This will error if the origin is already mapped or is a eth native `Address20`. It will"]
-                    #[doc = "take a deposit that can be released by calling [`Self::unmap_account`]."]
-                    #[doc = ""]
-                    #[doc = "Noop when [`Config::AutoMap`] is enabled, as accounts are automatically mapped"]
-                    #[doc = "on creation via [`AutoMapper`]."]
-                    map_account,
-                    #[codec(index = 13)]
-                    #[doc = "Map many accounts and make the TX free if at least 90% were unmapped or held deposits."]
-                    batch_map_accounts {
-                        accounts: ::subxt::alloc::vec::Vec<::subxt::utils::AccountId32>,
-                    },
-                    #[codec(index = 8)]
-                    #[doc = "Unregister the callers account id in order to free the deposit."]
-                    #[doc = ""]
-                    #[doc = "There is no reason to ever call this function other than freeing up the deposit."]
-                    #[doc = "This is only useful when the account should no longer be used."]
-                    #[doc = ""]
-                    #[doc = "Disabled when [`Config::AutoMap`] is enabled, as accounts are automatically unmapped"]
-                    #[doc = "on kill via [`AutoMapper`]."]
-                    unmap_account,
-                    #[codec(index = 9)]
-                    #[doc = "Dispatch an `call` with the origin set to the callers fallback address."]
-                    #[doc = ""]
-                    #[doc = "Every `AccountId32` can control its corresponding fallback account. The fallback account"]
-                    #[doc = "is the `AccountId20` with the last 12 bytes set to `0xEE`. This is essentially a"]
-                    #[doc = "recovery function in case an `AccountId20` was used without creating a mapping first."]
-                    dispatch_as_fallback_account {
-                        call: ::subxt::alloc::boxed::Box<
-                            runtime_types::storage_paseo_runtime::RuntimeCall,
-                        >,
-                    },
-                }
+                    # [codec (index = 0)] # [doc = "A raw EVM transaction, typically dispatched by an Ethereum JSON-RPC server."] # [doc = ""] # [doc = "# Parameters"] # [doc = ""] # [doc = "* `payload`: The encoded [`crate::evm::TransactionSigned`]."] # [doc = ""] # [doc = "# Note"] # [doc = ""] # [doc = "This call cannot be dispatched directly; attempting to do so will result in a failed"] # [doc = "transaction. It serves as a wrapper for an Ethereum transaction. When submitted, the"] # [doc = "runtime converts it into a [`sp_runtime::generic::CheckedExtrinsic`] by recovering the"] # [doc = "signer and validating the transaction."] eth_transact { payload : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , } , # [codec (index = 1)] # [doc = "Makes a call to an account, optionally transferring some balance."] # [doc = ""] # [doc = "# Parameters"] # [doc = ""] # [doc = "* `dest`: Address of the contract to call."] # [doc = "* `value`: The balance to transfer from the `origin` to `dest`."] # [doc = "* `weight_limit`: The weight limit enforced when executing the constructor."] # [doc = "* `storage_deposit_limit`: The maximum amount of balance that can be charged from the"] # [doc = "  caller to pay for the storage consumed."] # [doc = "* `data`: The input data to pass to the contract."] # [doc = ""] # [doc = "* If the account is a smart-contract account, the associated code will be"] # [doc = "executed and any value will be transferred."] # [doc = "* If the account is a regular account, any value will be transferred."] # [doc = "* If no account exists and the call value is not less than `existential_deposit`,"] # [doc = "a regular account will be created and any value will be transferred."] call { dest : :: subxt :: utils :: H160 , # [codec (compact)] value : :: core :: primitive :: u128 , weight_limit : runtime_types :: sp_weights :: weight_v2 :: Weight , # [codec (compact)] storage_deposit_limit : :: core :: primitive :: u128 , data : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , } , # [codec (index = 2)] # [doc = "Instantiates a contract from a previously deployed vm binary."] # [doc = ""] # [doc = "This function is identical to [`Self::instantiate_with_code`] but without the"] # [doc = "code deployment step. Instead, the `code_hash` of an on-chain deployed vm binary"] # [doc = "must be supplied."] instantiate { # [codec (compact)] value : :: core :: primitive :: u128 , weight_limit : runtime_types :: sp_weights :: weight_v2 :: Weight , # [codec (compact)] storage_deposit_limit : :: core :: primitive :: u128 , code_hash : :: subxt :: utils :: H256 , data : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , salt : :: core :: option :: Option < [:: core :: primitive :: u8 ; 32usize] > , } , # [codec (index = 3)] # [doc = "Instantiates a new contract from the supplied `code` optionally transferring"] # [doc = "some balance."] # [doc = ""] # [doc = "This dispatchable has the same effect as calling [`Self::upload_code`] +"] # [doc = "[`Self::instantiate`]. Bundling them together provides efficiency gains. Please"] # [doc = "also check the documentation of [`Self::upload_code`]."] # [doc = ""] # [doc = "# Parameters"] # [doc = ""] # [doc = "* `value`: The balance to transfer from the `origin` to the newly created contract."] # [doc = "* `weight_limit`: The weight limit enforced when executing the constructor."] # [doc = "* `storage_deposit_limit`: The maximum amount of balance that can be charged/reserved"] # [doc = "  from the caller to pay for the storage consumed."] # [doc = "* `code`: The contract code to deploy in raw bytes."] # [doc = "* `data`: The input data to pass to the contract constructor."] # [doc = "* `salt`: Used for the address derivation. If `Some` is supplied then `CREATE2`"] # [doc = "\tsemantics are used. If `None` then `CRATE1` is used."] # [doc = ""] # [doc = ""] # [doc = "Instantiation is executed as follows:"] # [doc = ""] # [doc = "- The supplied `code` is deployed, and a `code_hash` is created for that code."] # [doc = "- If the `code_hash` already exists on the chain the underlying `code` will be shared."] # [doc = "- The destination address is computed based on the sender, code_hash and the salt."] # [doc = "- The smart-contract account is created at the computed address."] # [doc = "- The `value` is transferred to the new account."] # [doc = "- The `deploy` function is executed in the context of the newly-created account."] instantiate_with_code { # [codec (compact)] value : :: core :: primitive :: u128 , weight_limit : runtime_types :: sp_weights :: weight_v2 :: Weight , # [codec (compact)] storage_deposit_limit : :: core :: primitive :: u128 , code : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , data : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , salt : :: core :: option :: Option < [:: core :: primitive :: u8 ; 32usize] > , } , # [codec (index = 10)] # [doc = "Same as [`Self::instantiate_with_code`], but intended to be dispatched **only**"] # [doc = "by an EVM transaction through the EVM compatibility layer."] # [doc = ""] # [doc = "# Parameters"] # [doc = ""] # [doc = "* `value`: The balance to transfer from the `origin` to the newly created contract."] # [doc = "* `weight_limit`: The gas limit used to derive the transaction weight for transaction"] # [doc = "  payment"] # [doc = "* `eth_gas_limit`: The Ethereum gas limit governing the resource usage of the execution"] # [doc = "* `code`: The contract code to deploy in raw bytes."] # [doc = "* `data`: The input data to pass to the contract constructor."] # [doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"] # [doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"] # [doc = "  is used for building the Ethereum transaction root."] # [doc = "* `effective_gas_price`: the price of a unit of gas"] # [doc = "* `encoded_len`: the byte code size of the `eth_transact` extrinsic"] # [doc = ""] # [doc = "Calling this dispatchable ensures that the origin's nonce is bumped only once,"] # [doc = "via the `CheckNonce` transaction extension. In contrast, [`Self::instantiate_with_code`]"] # [doc = "also bumps the nonce after contract instantiation, since it may be invoked multiple"] # [doc = "times within a batch call transaction."] eth_instantiate_with_code { value : runtime_types :: primitive_types :: U256 , weight_limit : runtime_types :: sp_weights :: weight_v2 :: Weight , eth_gas_limit : runtime_types :: primitive_types :: U256 , code : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , data : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , transaction_encoded : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , effective_gas_price : runtime_types :: primitive_types :: U256 , encoded_len : :: core :: primitive :: u32 , } , # [codec (index = 11)] # [doc = "Same as [`Self::call`], but intended to be dispatched **only**"] # [doc = "by an EVM transaction through the EVM compatibility layer."] # [doc = ""] # [doc = "# Parameters"] # [doc = ""] # [doc = "* `dest`: The Ethereum address of the account to be called"] # [doc = "* `value`: The balance to transfer from the `origin` to the newly created contract."] # [doc = "* `weight_limit`: The gas limit used to derive the transaction weight for transaction"] # [doc = "  payment"] # [doc = "* `eth_gas_limit`: The Ethereum gas limit governing the resource usage of the execution"] # [doc = "* `data`: The input data to pass to the contract constructor."] # [doc = "* `transaction_encoded`: The RLP encoding of the signed Ethereum transaction,"] # [doc = "  represented as [crate::evm::TransactionSigned], provided by the Ethereum wallet. This"] # [doc = "  is used for building the Ethereum transaction root."] # [doc = "* `effective_gas_price`: the price of a unit of gas"] # [doc = "* `encoded_len`: the byte code size of the `eth_transact` extrinsic"] # [doc = "* `authorization_list`: EIP-7702 authorization tuples to process before execution"] eth_call { dest : :: subxt :: utils :: H160 , value : runtime_types :: primitive_types :: U256 , weight_limit : runtime_types :: sp_weights :: weight_v2 :: Weight , eth_gas_limit : runtime_types :: primitive_types :: U256 , data : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , transaction_encoded : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , effective_gas_price : runtime_types :: primitive_types :: U256 , encoded_len : :: core :: primitive :: u32 , authorization_list : :: subxt :: alloc :: vec :: Vec < runtime_types :: pallet_revive :: evm :: api :: transaction :: AuthorizationListEntry > , } , # [codec (index = 12)] # [doc = "Executes a Substrate runtime call from an Ethereum transaction."] # [doc = ""] # [doc = "This dispatchable is intended to be called **only** through the EVM compatibility"] # [doc = "layer. The provided call will be dispatched using `RawOrigin::Signed`."] # [doc = ""] # [doc = "# Parameters"] # [doc = ""] # [doc = "* `origin`: Must be an [`Origin::EthTransaction`] origin."] # [doc = "* `call`: The Substrate runtime call to execute."] # [doc = "* `transaction_encoded`: The RLP encoding of the Ethereum transaction,"] eth_substrate_call { call : :: subxt :: alloc :: boxed :: Box < runtime_types :: storage_paseo_runtime :: RuntimeCall > , transaction_encoded : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , } , # [codec (index = 4)] # [doc = "Upload new `code` without instantiating a contract from it."] # [doc = ""] # [doc = "If the code does not already exist a deposit is reserved from the caller"] # [doc = "The size of the reserve depends on the size of the supplied `code`."] # [doc = ""] # [doc = "# Note"] # [doc = ""] # [doc = "Anyone can instantiate a contract from any uploaded code and thus prevent its removal."] # [doc = "To avoid this situation a constructor could employ access control so that it can"] # [doc = "only be instantiated by permissioned entities. The same is true when uploading"] # [doc = "through [`Self::instantiate_with_code`]."] # [doc = ""] # [doc = "If the refcount of the code reaches zero after terminating the last contract that"] # [doc = "references this code, the code will be removed automatically."] upload_code { code : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u8 > , # [codec (compact)] storage_deposit_limit : :: core :: primitive :: u128 , } , # [codec (index = 5)] # [doc = "Remove the code stored under `code_hash` and refund the deposit to its owner."] # [doc = ""] # [doc = "A code can only be removed by its original uploader (its owner) and only if it is"] # [doc = "not used by any contract."] remove_code { code_hash : :: subxt :: utils :: H256 , } , # [codec (index = 6)] # [doc = "Privileged function that changes the code of an existing contract."] # [doc = ""] # [doc = "This takes care of updating refcounts and all other necessary operations. Returns"] # [doc = "an error if either the `code_hash` or `dest` do not exist."] # [doc = ""] # [doc = "# Note"] # [doc = ""] # [doc = "This does **not** change the address of the contract in question. This means"] # [doc = "that the contract address is no longer derived from its code hash after calling"] # [doc = "this dispatchable."] set_code { dest : :: subxt :: utils :: H160 , code_hash : :: subxt :: utils :: H256 , } , # [codec (index = 7)] # [doc = "Register the callers account id so that it can be used in contract interactions."] # [doc = ""] # [doc = "This will error if the origin is already mapped or is a eth native `Address20`. It will"] # [doc = "take a deposit that can be released by calling [`Self::unmap_account`]."] # [doc = ""] # [doc = "Noop when [`Config::AutoMap`] is enabled, as accounts are automatically mapped"] # [doc = "on creation via [`AutoMapper`]."] map_account , # [codec (index = 13)] # [doc = "Map many accounts and make the TX free if at least 90% were unmapped or held deposits."] batch_map_accounts { accounts : :: subxt :: alloc :: vec :: Vec < :: subxt :: utils :: AccountId32 > , } , # [codec (index = 8)] # [doc = "Unregister the callers account id in order to free the deposit."] # [doc = ""] # [doc = "There is no reason to ever call this function other than freeing up the deposit."] # [doc = "This is only useful when the account should no longer be used."] # [doc = ""] # [doc = "Disabled when [`Config::AutoMap`] is enabled, as accounts are automatically unmapped"] # [doc = "on kill via [`AutoMapper`]."] unmap_account , # [codec (index = 9)] # [doc = "Dispatch an `call` with the origin set to the callers fallback address."] # [doc = ""] # [doc = "Every `AccountId32` can control its corresponding fallback account. The fallback account"] # [doc = "is the `AccountId20` with the last 12 bytes set to `0xEE`. This is essentially a"] # [doc = "recovery function in case an `AccountId20` was used without creating a mapping first."] dispatch_as_fallback_account { call : :: subxt :: alloc :: boxed :: Box < runtime_types :: storage_paseo_runtime :: RuntimeCall > , } , }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
                     :: subxt :: ext :: scale_encode :: EncodeAsType,
@@ -24408,6 +24427,10 @@ pub mod api {
                     #[doc = "[`NativeDepositOf`] entries from a previously terminated contract that the deletion"]
                     #[doc = "queue has not yet drained."]
                     PendingDepositCleanup,
+                    #[codec(index = 68)]
+                    #[doc = "`seal_terminate` was invoked on an EIP-7702 delegated EOA. Delegated accounts"]
+                    #[doc = "cannot be torn down via the contract-termination path."]
+                    CannotTerminateDelegatedAccount,
                     #[codec(index = 69)]
                     #[doc = "The logs of the ethereum transaction would exceed"]
                     #[doc = "[`limits::MAX_RECEIPT_LOGS_BYTES`] in its receipt."]
@@ -24581,6 +24604,12 @@ pub mod api {
                     Contract(runtime_types::pallet_revive::storage::ContractInfo),
                     #[codec(index = 1)]
                     EOA,
+                    #[codec(index = 2)]
+                    DelegatedEOA {
+                        delegate_target: ::core::option::Option<::subxt::utils::H160>,
+                        contract_info: runtime_types::pallet_revive::storage::ContractInfo,
+                        payer: ::core::option::Option<::subxt::utils::AccountId32>,
+                    },
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -25711,6 +25740,17 @@ pub mod api {
                         )]
                         #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                         #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                        pub struct ReceiptDataInputPayloadV2;
+                        #[derive(
+                            :: subxt :: ext :: scale_decode :: DecodeAsType,
+                            :: subxt :: ext :: scale_encode :: EncodeAsType,
+                            Clone,
+                            Debug,
+                            Eq,
+                            PartialEq,
+                        )]
+                        #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                        #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                         pub struct ReceiptDataOutputPayloadV1 { pub receipt_data : :: subxt :: alloc :: vec :: Vec < runtime_types :: pallet_revive_types :: runtime_api :: types :: receipt :: ReceiptGasInfoV1 > , }
                         #[derive(
                             :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -25722,8 +25762,19 @@ pub mod api {
                         )]
                         #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                         #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                        pub struct ReceiptDataOutputPayloadV2 { pub receipt_data : :: subxt :: alloc :: vec :: Vec < runtime_types :: pallet_revive_types :: runtime_api :: types :: receipt :: ReceiptGasInfoV1 > , pub synthetic : :: core :: option :: Option < runtime_types :: pallet_revive_types :: runtime_api :: types :: receipt :: SyntheticTransactionV1 > , }
+                        #[derive(
+                            :: subxt :: ext :: scale_decode :: DecodeAsType,
+                            :: subxt :: ext :: scale_encode :: EncodeAsType,
+                            Clone,
+                            Debug,
+                            Eq,
+                            PartialEq,
+                        )]
+                        #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                        #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                         pub enum ReceiptDataVersionedInputPayload {
-                            # [codec (index = 0)] V1 (runtime_types :: pallet_revive_types :: runtime_api :: payloads :: receipt_data :: ReceiptDataInputPayloadV1 ,) , }
+                            # [codec (index = 0)] V1 (runtime_types :: pallet_revive_types :: runtime_api :: payloads :: receipt_data :: ReceiptDataInputPayloadV1 ,) , # [codec (index = 1)] V2 (runtime_types :: pallet_revive_types :: runtime_api :: payloads :: receipt_data :: ReceiptDataInputPayloadV2 ,) , }
                         #[derive(
                             :: subxt :: ext :: scale_decode :: DecodeAsType,
                             :: subxt :: ext :: scale_encode :: EncodeAsType,
@@ -25735,7 +25786,7 @@ pub mod api {
                         #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                         #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                         pub enum ReceiptDataVersionedOutputPayload {
-                            # [codec (index = 0)] V1 (runtime_types :: pallet_revive_types :: runtime_api :: payloads :: receipt_data :: ReceiptDataOutputPayloadV1 ,) , }
+                            # [codec (index = 0)] V1 (runtime_types :: pallet_revive_types :: runtime_api :: payloads :: receipt_data :: ReceiptDataOutputPayloadV1 ,) , # [codec (index = 1)] V2 (runtime_types :: pallet_revive_types :: runtime_api :: payloads :: receipt_data :: ReceiptDataOutputPayloadV2 ,) , }
                     }
                     pub mod runtime_pallets_address {
                         use super::runtime_types;
@@ -26205,6 +26256,17 @@ pub mod api {
                             pub gas_used: runtime_types::primitive_types::U256,
                             pub effective_gas_price: runtime_types::primitive_types::U256,
                         }
+                        #[derive(
+                            :: subxt :: ext :: scale_decode :: DecodeAsType,
+                            :: subxt :: ext :: scale_encode :: EncodeAsType,
+                            Clone,
+                            Debug,
+                            Eq,
+                            PartialEq,
+                        )]
+                        #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                        #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                        pub struct SyntheticTransactionV1 { pub gas_info : runtime_types :: pallet_revive_types :: runtime_api :: types :: receipt :: ReceiptGasInfoV1 , pub log_event_indices : :: subxt :: alloc :: vec :: Vec < :: core :: primitive :: u32 > , }
                     }
                     pub mod state_overrides {
                         use super::runtime_types;
@@ -27025,7 +27087,7 @@ pub mod api {
         }
         pub mod pallet_storage_provider {
             use super::runtime_types;
-            pub mod pallet {
+            pub mod extension {
                 use super::runtime_types;
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -27037,29 +27099,10 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct Bucket {
-                    pub members: runtime_types::bounded_collections::bounded_vec::BoundedVec<
-                        runtime_types::pallet_storage_provider::pallet::Member,
-                    >,
-                    pub visibility: runtime_types::storage_primitives::Visibility,
-                    pub frozen_start_seq: ::core::option::Option<::core::primitive::u64>,
-                    pub min_providers: ::core::primitive::u32,
-                    pub primary_providers:
-                        runtime_types::bounded_collections::bounded_vec::BoundedVec<
-                            ::subxt::utils::AccountId32,
-                        >,
-                    pub snapshot: ::core::option::Option<
-                        runtime_types::storage_primitives::BucketSnapshot<::core::primitive::u32>,
-                    >,
-                    pub historical_roots: [(
-                        ::core::primitive::u32,
-                        runtime_types::storage_primitives::Commitment,
-                    ); 6usize],
-                    pub total_snapshots: ::core::primitive::u32,
-                    pub creator: ::subxt::utils::AccountId32,
-                    pub deposit:
-                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
-                }
+                pub struct CheckChallengeResponse;
+            }
+            pub mod pallet {
+                use super::runtime_types;
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
                     :: subxt :: ext :: scale_encode :: EncodeAsType,
@@ -27077,7 +27120,9 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Parameters:"]
                     #[doc = "- `multiaddr`: Network address for clients to connect"]
-                    #[doc = "- `public_key`: Public key for signature verification (raw bytes, 32-64 bytes)"]
+                    #[doc = "- `public_key`: Public key for signature verification, raw bytes: 32"]
+                    #[doc = "  (Sr25519, Ed25519) or 33 (compressed Ecdsa, Eth). Any other length"]
+                    #[doc = "  fails with `InvalidPublicKey`."]
                     #[doc = "- `stake`: Initial stake to lock"]
                     register_provider {
                         multiaddr: runtime_types::bounded_collections::bounded_vec::BoundedVec<
@@ -27093,59 +27138,25 @@ pub mod api {
                     #[doc = "capacity a provider may commit to."]
                     add_stake { amount: ::core::primitive::u128 },
                     #[codec(index = 2)]
-                    #[doc = "Announce intent to deregister."]
+                    #[doc = "Remove the calling provider and return its stake and storage"]
+                    #[doc = "deposit."]
                     #[doc = ""]
-                    #[doc = "This is the first step of a two-step exit:"]
-                    #[doc = ""]
-                    #[doc = "1. `deregister_provider` (this call) — marks the provider as"]
-                    #[doc = "   leaving, freezes them from accepting new agreements or"]
-                    #[doc = "   extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`."]
-                    #[doc = "   Stake stays reserved; the provider remains on-chain and fully"]
-                    #[doc = "   slashable for any pending or freshly-created challenge."]
-                    #[doc = "2. `complete_deregister` — callable once `deregister_at` has"]
-                    #[doc = "   elapsed (by which point any challenge created up to the"]
-                    #[doc = "   announcement block has expired, because the period must be"]
-                    #[doc = "   `> ChallengeTimeout`; an unanswered one still has to be"]
-                    #[doc = "   resolved with `resolve_expired_challenge`, which the provider"]
-                    #[doc = "   may call itself)."]
-                    #[doc = ""]
-                    #[doc = "The two-step flow closes the slashing race where a provider"]
-                    #[doc = "could withdraw stake between the end of their last agreement"]
-                    #[doc = "and the deadline of a challenge created against it."]
+                    #[doc = "Fails with `ProviderHasActiveAgreements` while `committed_bytes` is"]
+                    #[doc = "above 0, and with `ProviderHasPendingChallenges` while a challenge"]
+                    #[doc = "against the provider is open. A challenge that its challenger never"]
+                    #[doc = "resolves is cleared by `resolve_expired_challenge` after its"]
+                    #[doc = "deadline, which the provider may call itself."]
                     deregister_provider,
-                    #[codec(index = 6)]
-                    #[doc = "Finalise a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Callable by the provider once `DeregisterAnnouncementPeriod` has"]
-                    #[doc = "elapsed since their `deregister_provider` call. Unreserves the"]
-                    #[doc = "remaining stake and removes the provider record."]
-                    #[doc = ""]
-                    #[doc = "Still requires `committed_bytes == 0` — if the provider somehow"]
-                    #[doc = "re-acquired commitments mid-window (they cannot today, since"]
-                    #[doc = "announce forces `accepting_primary = false` and"]
-                    #[doc = "`update_provider_settings` is blocked during the window) the"]
-                    #[doc = "caller must wait for those agreements to end first."]
-                    complete_deregister,
-                    #[codec(index = 7)]
-                    #[doc = "Cancel a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Restores `accepting_primary` / `accepting_extensions` to `true`"]
-                    #[doc = "(mirroring what `deregister_provider` forced to `false` on"]
-                    #[doc = "announce) and clears `deregister_at`. If the provider wants"]
-                    #[doc = "different post-cancel settings they can call"]
-                    #[doc = "`update_provider_settings` afterwards."]
-                    cancel_deregister,
                     #[codec(index = 3)]
                     #[doc = "Replace the calling provider's settings: accepted durations, price"]
                     #[doc = "per byte, replica sync price, acceptance flags, capacity, and"]
                     #[doc = "minimum agreement size."]
                     #[doc = ""]
-                    #[doc = "Rejected while a deregistration is announced, if"]
-                    #[doc = "`min_duration > max_duration`, if capacity drops below the bytes"]
+                    #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
                     #[doc = "already committed, if the stake cannot back the capacity, or if"]
                     #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
                     update_provider_settings {
-                        settings: runtime_types::pallet_storage_provider::pallet::ProviderSettings,
+                        settings: runtime_types::pallet_storage_provider::types::ProviderSettings,
                     },
                     #[codec(index = 5)]
                     #[doc = "Change the network address clients use to reach the calling"]
@@ -27283,7 +27294,7 @@ pub mod api {
                     #[doc = "Returns the escrow to the agreement owner and the storage deposit"]
                     #[doc = "to its depositor, and removes the provider from the bucket. The"]
                     #[doc = "provider's own deposit is on its provider record and is released"]
-                    #[doc = "by `complete_deregister`; slashing takes the stake only."]
+                    #[doc = "by `deregister_provider`; slashing takes the stake only."]
                     #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
                     #[doc = "this provider on this bucket is open: the agreement remains until"]
                     #[doc = "every challenge on it resolves."]
@@ -27313,14 +27324,19 @@ pub mod api {
                         sig: runtime_types::sp_runtime::MultiSignature,
                     },
                     #[codec(index = 25)]
-                    #[doc = "Owner only. Settle and close an agreement, choosing whether the"]
-                    #[doc = "remaining escrow goes to the provider or is (partly) burned."]
+                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
+                    #[doc = "provider or burn part of it."]
                     #[doc = ""]
-                    #[doc = "Before expiry the owner must also be a bucket admin, and only"]
-                    #[doc = "primary agreements can be ended early. After expiry the owner has"]
-                    #[doc = "`SettlementTimeout` to call this; then only the provider can"]
-                    #[doc = "settle, via `claim_expired_agreement`. Blocked while a challenge"]
-                    #[doc = "against the agreement is pending."]
+                    #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
+                    #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
+                    #[doc = "  have to be the agreement owner."]
+                    #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
+                    #[doc = "  `SettlementTimeout`; later the call fails with"]
+                    #[doc = "  `SettlementWindowPassed` and the provider calls"]
+                    #[doc = "  `claim_expired_agreement`."]
+                    #[doc = ""]
+                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
+                    #[doc = "the agreement is pending."]
                     end_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27336,6 +27352,10 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Increases max_bytes, does not change duration."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
+                    #[doc = ""]
+                    #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
+                    #[doc = "provider's capacity or stake does not cover the added bytes, and"]
+                    #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
                     top_up_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27371,14 +27391,21 @@ pub mod api {
                     #[doc = "`end_agreement` / `claim_expired_agreement`."]
                     #[doc = ""]
                     #[doc = "This:"]
-                    #[doc = "1. Settles current period: releases payment to provider for elapsed time"]
+                    #[doc = "1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded"]
+                    #[doc = "   down. `term` is the blocks from `started_at` to the end date, `elapsed` the blocks"]
+                    #[doc = "   from `started_at` to now"]
                     #[doc = "2. Calculates and locks new payment for extension at current provider prices"]
-                    #[doc = "3. Updates end date to now + additional_duration"]
+                    #[doc = "3. Adds `additional_duration` to the end date"]
                     #[doc = "4. Updates agreement.price_per_byte (and sync_price for replicas) to current prices"]
+                    #[doc = ""]
+                    #[doc = "Fails with `DurationTooShort` or `DurationTooLong` if the extension is"]
+                    #[doc = "outside the provider's duration limits."]
                     #[doc = ""]
                     #[doc = "Price change rules:"]
                     #[doc = "- If provider's current price <= agreement's locked price: anyone can extend"]
                     #[doc = "- If provider's current price > agreement's locked price: only owner can extend"]
+                    #[doc = "  (`NotAgreementOwner`)"]
+                    #[doc = "- For a replica the same rule also applies to the sync price"]
                     #[doc = ""]
                     #[doc = "This enables permissionless persistence for frozen buckets while protecting"]
                     #[doc = "owners from unwanted price increases."]
@@ -27395,6 +27422,10 @@ pub mod api {
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
                     #[doc = ""]
+                    #[doc = "Raising `start_seq` above the current snapshot's (0 without a"]
+                    #[doc = "snapshot) deletes the leaves before it, and only a bucket admin can"]
+                    #[doc = "do that (`NotBucketAdmin`)."]
+                    #[doc = ""]
                     #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
                     #[doc = "as the current snapshot, its end must be past the current end. A"]
                     #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -27408,11 +27439,10 @@ pub mod api {
                         )>,
                     },
                     #[codec(index = 31)]
-                    #[doc = "Writer or admin. Add signatures from primary providers that signed"]
-                    #[doc = "the current snapshot late. A primary added after the checkpoint"]
-                    #[doc = "becomes challengeable for this snapshot once its signature is added"]
-                    #[doc = "here. Signers already in the bitfield are skipped without"]
-                    #[doc = "verification."]
+                    #[doc = "Anyone may call. Add late signatures from primary providers to the"]
+                    #[doc = "current snapshot; each added primary becomes challengeable for it."]
+                    #[doc = "Signers already recorded are skipped without verification. Emits"]
+                    #[doc = "`BucketCheckpointed` only if a signer is added."]
                     extend_checkpoint {
                         bucket_id: ::core::primitive::u64,
                         additional_signatures:
@@ -27427,8 +27457,8 @@ pub mod api {
                     #[doc = "Provider must be in current snapshot's provider list."]
                     #[doc = ""]
                     #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-                    #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-                    #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+                    #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+                    #[doc = "with `ProviderNotInSnapshot`."]
                     challenge_checkpoint {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27437,10 +27467,16 @@ pub mod api {
                     #[codec(index = 42)]
                     #[doc = "Challenge off-chain commitment (requires provider signature)."]
                     #[doc = ""]
-                    #[doc = "Works regardless of current snapshot state - the signature proves"]
-                    #[doc = "the provider committed to this data."]
+                    #[doc = "Any account may call. On a private bucket only a bucket member or"]
+                    #[doc = "the owner of a primary agreement may challenge a primary"]
+                    #[doc = "(`NotAuthorizedForPrivateBucket`)."]
                     #[doc = ""]
-                    #[doc = "Preferred for hot buckets where snapshots change frequently."]
+                    #[doc = "The signature proves the provider committed to this data. The"]
+                    #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+                    #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+                    #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+                    #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+                    #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
                     challenge_offchain {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27460,11 +27496,13 @@ pub mod api {
                     },
                     #[codec(index = 41)]
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
-                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
-                    #[doc = "proof that the data was legitimately deleted, or a note that the"]
-                    #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-                    #[doc = "primary providers only; a replica is liable for exactly the root"]
-                    #[doc = "it confirmed)."]
+                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index,"]
+                    #[doc = "`Deleted`, or a note that the challenged state has been superseded."]
+                    #[doc = "`Deleted` is valid when the bucket's snapshot starts past the"]
+                    #[doc = "challenged leaf, which an admin's deletion checkpoint does. It"]
+                    #[doc = "needs no payload. It is not valid for a `challenge_replica`"]
+                    #[doc = "challenge: a replica is liable for exactly the root it confirmed."]
+                    #[doc = "`Superseded` is valid only for a `challenge_offchain` challenge."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -27472,9 +27510,21 @@ pub mod api {
                     #[doc = "and the challenge stays open until the deadline. An unanswered"]
                     #[doc = "challenge is slashed by `resolve_expired_challenge`."]
                     respond_to_challenge {
-                        challenge_id:
-                            runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>,
-                        response: runtime_types::pallet_storage_provider::pallet::ChallengeResponse,
+                        challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
+                            ::core::primitive::u32,
+                        >,
+                        response: runtime_types::pallet_storage_provider::types::ChallengeResponse,
+                    },
+                    #[codec(index = 44)]
+                    #[doc = "Challenger only. Cancel an open challenge, for example after"]
+                    #[doc = "receiving the data off-chain: the challenge is removed and the"]
+                    #[doc = "deposit is released in full. The provider's stats do not change."]
+                    #[doc = "Fails with `ChallengeNotFound` once the challenge was answered,"]
+                    #[doc = "cancelled or resolved."]
+                    cancel_challenge {
+                        challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
+                            ::core::primitive::u32,
+                        >,
                     },
                     #[codec(index = 45)]
                     #[doc = "Slash a provider whose challenge expired without a response."]
@@ -27483,19 +27533,22 @@ pub mod api {
                     #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
                     #[doc = "clears the pending-challenge counters that block the provider's"]
                     #[doc = "exits. A provider may call it against itself to unblock"]
-                    #[doc = "`complete_deregister`."]
+                    #[doc = "`deregister_provider`."]
                     #[doc = ""]
                     #[doc = "Errors: `ChallengeNotExpired` while the provider may still respond"]
                     #[doc = "(`anchor <= deadline`); `ChallengeNotFound` once resolved."]
                     resolve_expired_challenge {
-                        challenge_id:
-                            runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>,
+                        challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
+                            ::core::primitive::u32,
+                        >,
                     },
                     #[codec(index = 50)]
                     #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
                     #[doc = "the replica holds the bucket at one of them. If a root matches the"]
-                    #[doc = "current snapshot or recent history, the replica is paid"]
-                    #[doc = "`sync_price` from its sync balance. Rate-limited by"]
+                    #[doc = "current snapshot or recent history and is newer than the state of"]
+                    #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
+                    #[doc = "paid `sync_price` from its sync balance. With several matching"]
+                    #[doc = "roots, the first one that is newer counts. Rate-limited by"]
                     #[doc = "`min_sync_interval`. Fails with `AgreementExpired` once the anchor"]
                     #[doc = "block reaches the agreement's `expires_at`."]
                     confirm_replica_sync {
@@ -27511,59 +27564,6 @@ pub mod api {
                         provider: ::subxt::utils::AccountId32,
                         amount: ::core::primitive::u128,
                     },
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct Challenge {
-                    pub bucket_id: ::core::primitive::u64,
-                    pub provider: ::subxt::utils::AccountId32,
-                    pub challenger: ::subxt::utils::AccountId32,
-                    pub commitment: runtime_types::storage_primitives::Commitment,
-                    pub target: runtime_types::storage_primitives::ChunkLocation,
-                    pub deposit: ::core::primitive::u128,
-                    pub authorized: ::core::primitive::bool,
-                    pub created_at: ::core::primitive::u32,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub enum ChallengeResponse {
-                    #[codec(index = 0)]
-                    Proof {
-                        chunk_data: runtime_types::bounded_collections::bounded_vec::BoundedVec<
-                            ::core::primitive::u8,
-                        >,
-                        mmr_proof: runtime_types::storage_primitives::mmr::MmrProof,
-                        chunk_proof: ::subxt::alloc::vec::Vec<::subxt::utils::H256>,
-                    },
-                    #[codec(index = 1)]
-                    ChunkOutOfRange {
-                        mmr_proof: runtime_types::storage_primitives::mmr::MmrProof,
-                    },
-                    #[codec(index = 2)]
-                    Deleted {
-                        new_mmr_root: ::subxt::utils::H256,
-                        new_start_seq: ::core::primitive::u64,
-                        admin: ::subxt::utils::AccountId32,
-                        admin_signature: runtime_types::sp_runtime::MultiSignature,
-                    },
-                    #[codec(index = 3)]
-                    Superseded,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -27612,7 +27612,8 @@ pub mod api {
                     #[doc = "Cannot set max_capacity below current committed_bytes."]
                     CapacityBelowCommitted,
                     #[codec(index = 10)]
-                    #[doc = "Provider capacity exceeded on accept (committed + request > max_capacity)."]
+                    #[doc = "A new agreement or a top-up would raise the provider's"]
+                    #[doc = "`committed_bytes` above its `max_capacity`; request fewer bytes."]
                     CapacityExceeded,
                     #[codec(index = 11)]
                     #[doc = "Stake insufficient to back declared capacity."]
@@ -27626,252 +27627,269 @@ pub mod api {
                     #[doc = "`max_capacity`."]
                     MinAgreementBytesExceedsMaxCapacity,
                     #[codec(index = 14)]
-                    #[doc = "Provider has already announced a deregistration; the action is"]
-                    #[doc = "rejected until they complete or cancel it."]
-                    DeregisterAnnounced,
-                    #[codec(index = 15)]
-                    #[doc = "Provider has no announced deregistration to complete or cancel."]
-                    DeregisterNotAnnounced,
-                    #[codec(index = 16)]
-                    #[doc = "`complete_deregister` called before `DeregisterAnnouncementPeriod`"]
-                    #[doc = "elapsed."]
-                    DeregisterPeriodNotElapsed,
-                    #[codec(index = 17)]
                     #[doc = "No bucket with this id."]
                     BucketNotFound,
-                    #[codec(index = 18)]
+                    #[codec(index = 15)]
                     #[doc = "The bucket is already frozen."]
                     BucketFrozen,
-                    #[codec(index = 19)]
+                    #[codec(index = 16)]
                     #[doc = "The caller is not an admin of the bucket."]
                     NotBucketAdmin,
-                    #[codec(index = 20)]
+                    #[codec(index = 17)]
                     #[doc = "The caller is neither a writer nor an admin of the bucket."]
                     NotBucketWriter,
-                    #[codec(index = 21)]
+                    #[codec(index = 18)]
                     #[doc = "The account is not a member of the bucket."]
                     MemberNotFound,
-                    #[codec(index = 22)]
+                    #[codec(index = 19)]
                     #[doc = "An admin cannot demote or remove another admin; admins only step"]
                     #[doc = "down themselves."]
                     CannotDemoteAdmin,
-                    #[codec(index = 23)]
+                    #[codec(index = 20)]
                     #[doc = "The bucket must keep at least one admin; promote another member"]
                     #[doc = "first."]
                     LastAdminCannotBeRemoved,
-                    #[codec(index = 24)]
+                    #[codec(index = 21)]
                     #[doc = "The bucket already has `MaxMembers` members."]
                     MaxMembersReached,
-                    #[codec(index = 25)]
+                    #[codec(index = 22)]
                     #[doc = "The bucket already has `MaxPrimaryProviders` primary providers."]
                     MaxPrimaryProvidersReached,
-                    #[codec(index = 26)]
+                    #[codec(index = 23)]
                     #[doc = "The current snapshot carries fewer provider signatures than the"]
                     #[doc = "bucket's `min_providers`, or none."]
                     MinProvidersNotMet,
-                    #[codec(index = 27)]
+                    #[codec(index = 24)]
                     #[doc = "A `min_providers` value the pallet does not accept: zero, above"]
                     #[doc = "`MaxPrimaryProviders` at creation, or above the bucket's current"]
                     #[doc = "primary count in `set_min_providers`. Pass a value from 1 to the"]
                     #[doc = "current primary count; to require more signatures, add primaries"]
                     #[doc = "first."]
                     InvalidMinProviders,
-                    #[codec(index = 28)]
+                    #[codec(index = 25)]
                     #[doc = "Only members and primary-agreement owners may challenge a primary"]
                     #[doc = "provider of a private bucket."]
                     NotAuthorizedForPrivateBucket,
-                    #[codec(index = 29)]
+                    #[codec(index = 26)]
                     #[doc = "No agreement between this bucket and provider."]
                     AgreementNotFound,
-                    #[codec(index = 30)]
+                    #[codec(index = 27)]
                     #[doc = "This bucket and provider already have an agreement."]
                     AgreementAlreadyExists,
-                    #[codec(index = 31)]
+                    #[codec(index = 28)]
                     #[doc = "The agreement has expired; settle it with `end_agreement` or"]
                     #[doc = "`claim_expired_agreement`."]
                     AgreementExpired,
-                    #[codec(index = 32)]
+                    #[codec(index = 29)]
                     #[doc = "The agreement is still live, or the owner's settlement window has"]
                     #[doc = "not passed yet."]
                     AgreementNotExpired,
-                    #[codec(index = 33)]
+                    #[codec(index = 30)]
                     #[doc = "The provider blocked extensions of this agreement"]
                     #[doc = "(`set_extensions_blocked`)."]
                     AgreementExtensionsBlocked,
-                    #[codec(index = 34)]
+                    #[codec(index = 31)]
                     #[doc = "Only the agreement owner may do this."]
                     NotAgreementOwner,
-                    #[codec(index = 35)]
+                    #[codec(index = 32)]
                     #[doc = "The new owner is the current owner."]
                     TransferToSelf,
-                    #[codec(index = 36)]
-                    #[doc = "The duration is below the provider's `min_duration`."]
+                    #[codec(index = 33)]
+                    #[doc = "The duration is below the provider's `min_duration`. For an"]
+                    #[doc = "extension the duration is `additional_duration`: extend by more"]
+                    #[doc = "blocks."]
                     DurationTooShort,
-                    #[codec(index = 37)]
-                    #[doc = "The duration is above the provider's `max_duration`."]
+                    #[codec(index = 34)]
+                    #[doc = "The duration is above the provider's `max_duration`. For an"]
+                    #[doc = "extension the duration is the term remaining after the call:"]
+                    #[doc = "extend by fewer blocks, or later."]
                     DurationTooLong,
-                    #[codec(index = 38)]
+                    #[codec(index = 35)]
                     #[doc = "`price_per_byte × bytes × duration` exceeds the caller's"]
                     #[doc = "`max_payment`."]
                     PaymentExceedsMax,
-                    #[codec(index = 39)]
+                    #[codec(index = 36)]
                     #[doc = "Replica agreements cannot be ended early; they run to expiry."]
                     CannotTerminateReplica,
-                    #[codec(index = 40)]
+                    #[codec(index = 37)]
                     #[doc = "More than `SettlementTimeout` has passed since expiry; only the"]
                     #[doc = "provider can settle now, via `claim_expired_agreement`."]
                     SettlementWindowPassed,
-                    #[codec(index = 41)]
+                    #[codec(index = 38)]
                     #[doc = "The agreement is not a replica agreement."]
                     NotReplica,
-                    #[codec(index = 42)]
+                    #[codec(index = 39)]
                     #[doc = "Less than `min_sync_interval` since the replica's last confirmed"]
                     #[doc = "sync."]
                     SyncTooFrequent,
-                    #[codec(index = 43)]
+                    #[codec(index = 40)]
                     #[doc = "None of the submitted roots match the bucket's current snapshot or"]
-                    #[doc = "its recent root history."]
+                    #[doc = "its recent root history, or none is newer than the replica's"]
+                    #[doc = "previous sync; submit a published root from a newer checkpoint."]
+                    #[doc = "`challenge_replica` returns it for a replica with no confirmed"]
+                    #[doc = "sync."]
                     InvalidSyncRoot,
-                    #[codec(index = 44)]
+                    #[codec(index = 41)]
                     #[doc = "The sync balance cannot cover one more `sync_price`; top it up with"]
                     #[doc = "`top_up_replica_sync_balance`."]
                     InsufficientSyncBalance,
-                    #[codec(index = 45)]
+                    #[codec(index = 42)]
                     #[doc = "The challenger is the challenged provider. A self-challenge costs"]
                     #[doc = "nothing (the response refunds the challenger's own deposit) and"]
                     #[doc = "would pad the defended-challenge counters behind reputation."]
                     SelfChallenge,
-                    #[codec(index = 46)]
+                    #[codec(index = 43)]
                     #[doc = "No challenge with this id."]
                     ChallengeNotFound,
-                    #[codec(index = 47)]
-                    #[doc = "The response deadline has passed."]
+                    #[codec(index = 44)]
+                    #[doc = "The response deadline has passed. Call `resolve_expired_challenge`"]
+                    #[doc = "to settle the challenge."]
                     ChallengeExpired,
-                    #[codec(index = 48)]
+                    #[codec(index = 45)]
                     #[doc = "The deadline has not passed; the provider may still respond."]
                     ChallengeNotExpired,
-                    #[codec(index = 49)]
+                    #[codec(index = 46)]
                     #[doc = "Only the challenged provider may respond."]
                     NotChallengeProvider,
-                    #[codec(index = 50)]
+                    #[codec(index = 47)]
                     #[doc = "The chunk or MMR proof does not verify, the leaf's `leaf_version` is"]
                     #[doc = "unknown, or a `ChunkOutOfRange` response names a chunk the leaf has."]
                     #[doc = "The challenge stays open; respond again before the deadline."]
                     InvalidProof,
-                    #[codec(index = 51)]
-                    #[doc = "`new_start_seq` does not cover the challenged leaf, the admin"]
-                    #[doc = "signature does not verify, or the responder is a replica"]
-                    #[doc = "(`Deleted` is a primary-only defense). The challenge stays open."]
+                    #[codec(index = 48)]
+                    #[doc = "`Deleted` is never valid for a `challenge_replica` challenge;"]
+                    #[doc = "answer it with `Proof`. For any other challenge it is valid only"]
+                    #[doc = "when the bucket's snapshot starts past the challenged leaf, which"]
+                    #[doc = "a bucket admin's deletion checkpoint does. The challenge stays"]
+                    #[doc = "open; answer with `Proof`, or with `Deleted` after such a"]
+                    #[doc = "checkpoint."]
                     InvalidDeletionClaim,
-                    #[codec(index = 52)]
-                    #[doc = "No canonical snapshot replaces the challenged root and covers the"]
-                    #[doc = "challenged leaf, or the responder is a replica (`Superseded` is a"]
-                    #[doc = "primary-only defense). The challenge stays open."]
+                    #[codec(index = 49)]
+                    #[doc = "`challenge_offchain` did not create the challenge, or no canonical"]
+                    #[doc = "snapshot replaces the challenged root and covers the challenged"]
+                    #[doc = "leaf. The challenge stays open; answer with `Proof`, or with"]
+                    #[doc = "`Deleted` if a deletion removed the leaf and `challenge_replica`"]
+                    #[doc = "did not create the challenge."]
                     InvalidSupersededClaim,
-                    #[codec(index = 53)]
-                    #[doc = "The provider did not sign the bucket's current snapshot, so there"]
-                    #[doc = "is no on-chain commitment to challenge; use `challenge_offchain`"]
-                    #[doc = "with a signed commitment instead. `checkpoint` and"]
-                    #[doc = "`extend_checkpoint` return it when a signer is not a primary of"]
-                    #[doc = "the bucket."]
+                    #[codec(index = 50)]
+                    #[doc = "Only the account that created the challenge may cancel it."]
+                    NotChallengeCreator,
+                    #[codec(index = 51)]
+                    #[doc = "The provider did not sign the bucket's current snapshot, so it is"]
+                    #[doc = "not liable for the leaves the snapshot covers. If you have its"]
+                    #[doc = "signature over the snapshot's commitment, add it with"]
+                    #[doc = "`extend_checkpoint` first. `checkpoint` and `extend_checkpoint`"]
+                    #[doc = "return it when a signer is not a primary of the bucket."]
                     ProviderNotInSnapshot,
-                    #[codec(index = 54)]
+                    #[codec(index = 52)]
                     #[doc = "`target.leaf_index` is not below the commitment's `leaf_count`: the"]
                     #[doc = "leaf does not exist, so no proof could defend the challenge. Pick a"]
                     #[doc = "`leaf_index` below `leaf_count`."]
                     LeafNotInCommitment,
-                    #[codec(index = 55)]
-                    #[doc = "A provider with unresolved challenges (`PendingChallenges > 0`)"]
-                    #[doc = "cannot complete deregistration — they are still slashable."]
+                    #[codec(index = 53)]
+                    #[doc = "A provider with unresolved challenges (`pending_challenges > 0`)"]
+                    #[doc = "cannot deregister — they are still slashable. Resolve them with"]
+                    #[doc = "`resolve_expired_challenge` once their deadline passes."]
                     ProviderHasPendingChallenges,
-                    #[codec(index = 56)]
+                    #[codec(index = 54)]
                     #[doc = "An agreement with an unresolved challenge against this"]
                     #[doc = "`(bucket, provider)` cannot be torn down until the challenge"]
                     #[doc = "resolves (defended or timed out)."]
                     AgreementHasPendingChallenge,
-                    #[codec(index = 57)]
+                    #[codec(index = 55)]
                     #[doc = "`MaxChallengesPerDeadline` challenges have already been allocated"]
                     #[doc = "for the deadline this challenge would land on."]
                     TooManyChallengesThisBlock,
-                    #[codec(index = 58)]
+                    #[codec(index = 56)]
                     #[doc = "A provider signature does not verify against the commitment."]
                     InvalidSignature,
-                    #[codec(index = 59)]
+                    #[codec(index = 57)]
                     #[doc = "The bucket has no checkpoint yet."]
                     NoSnapshot,
-                    #[codec(index = 60)]
+                    #[codec(index = 58)]
                     #[doc = "A frozen bucket only accepts checkpoints that keep its"]
                     #[doc = "`frozen_start_seq`."]
                     SnapshotViolatesFrozen,
-                    #[codec(index = 61)]
+                    #[codec(index = 59)]
                     #[doc = "The checkpoint moves the bucket backwards. Its start is before the"]
                     #[doc = "current start, or, with the same start, its end is not past the"]
                     #[doc = "current end, or, with a later start, its end is before the current"]
                     #[doc = "end. Submit a commitment that covers new or deleted leaves; to add"]
                     #[doc = "signers to the current commitment, use `extend_checkpoint`."]
                     SnapshotNotForward,
-                    #[codec(index = 62)]
+                    #[codec(index = 60)]
                     #[doc = "Fewer distinct primary providers signed than the bucket's"]
                     #[doc = "`min_providers`, or none. A repeated signature counts once."]
                     InsufficientSignatures,
-                    #[codec(index = 63)]
+                    #[codec(index = 61)]
                     #[doc = "A balance or counter computation overflowed."]
                     ArithmeticOverflow,
-                    #[codec(index = 64)]
+                    #[codec(index = 62)]
                     #[doc = "The public key is not 32 bytes (sr25519/ed25519) or 33 bytes"]
                     #[doc = "(compressed ecdsa), or does not match the signature's scheme."]
                     InvalidPublicKey,
-                    #[codec(index = 65)]
+                    #[codec(index = 63)]
                     #[doc = "Account is a member of too many buckets."]
                     TooManyBucketsForMember,
-                    #[codec(index = 66)]
+                    #[codec(index = 64)]
                     #[doc = "Provider signature over the SCALE-encoded terms is invalid."]
                     InvalidProviderSignature,
-                    #[codec(index = 67)]
+                    #[codec(index = 65)]
                     #[doc = "Signed terms have passed their `valid_until` block."]
                     TermsExpired,
-                    #[codec(index = 68)]
+                    #[codec(index = 66)]
                     #[doc = "Signed terms' `valid_until` extends beyond `now + RequestTimeout` —"]
                     #[doc = "the provider-signed validity window cap enforced on-chain."]
                     TermsValidityTooLong,
-                    #[codec(index = 69)]
+                    #[codec(index = 67)]
                     #[doc = "The terms' nonce does not match the owner's next expected"]
                     #[doc = "[`AgreementNonces`] value. Read the current value and request a"]
                     #[doc = "new quote with it."]
                     NonceMismatch,
-                    #[codec(index = 70)]
+                    #[codec(index = 68)]
                     #[doc = "The terms' declared owner does not match the extrinsic origin."]
                     TermsOwnerMismatch,
-                    #[codec(index = 71)]
+                    #[codec(index = 69)]
                     #[doc = "Replica terms missing from a signed quote redeemed as a replica"]
                     #[doc = "agreement."]
                     MissingReplicaTerms,
-                    #[codec(index = 72)]
+                    #[codec(index = 70)]
                     #[doc = "Replica terms present in a signed quote redeemed as a primary"]
                     #[doc = "agreement. Negotiate the quote without `replica_params`, or"]
                     #[doc = "redeem it with `add_replica_provider`."]
                     UnexpectedReplicaTerms,
-                    #[codec(index = 73)]
+                    #[codec(index = 71)]
                     #[doc = "The terms' `bucket` does not name the bucket the call targets:"]
                     #[doc = "`New` is redeemable only by the calls that create a bucket, and"]
                     #[doc = "`Existing(id)` only against bucket `id`."]
                     TermsBucketMismatch,
-                    #[codec(index = 74)]
+                    #[codec(index = 72)]
                     #[doc = "Storage agreement requested 0 byte"]
                     InvalidMaxBytesRequest,
-                    #[codec(index = 75)]
+                    #[codec(index = 73)]
                     #[doc = "The terms' `max_bytes` is below the provider's `min_agreement_bytes`."]
                     #[doc = "Negotiate a quote with at least that many bytes."]
                     MaxBytesBelowMinimum,
-                    #[codec(index = 76)]
+                    #[codec(index = 74)]
                     #[doc = "A challenge against a provider on this bucket is still open."]
                     #[doc = "Resolve it with `respond_to_challenge` or"]
                     #[doc = "`resolve_expired_challenge`, then retry."]
                     BucketHasPendingChallenge,
-                    #[codec(index = 77)]
+                    #[codec(index = 75)]
                     #[doc = "The bucket still has a storage agreement. End or claim every"]
                     #[doc = "agreement before deleting the bucket."]
                     BucketNotEmpty,
+                    #[codec(index = 76)]
+                    #[doc = "The bucket's snapshot covers the leaf that `challenge_offchain`"]
+                    #[doc = "targets. Use `challenge_checkpoint` for a primary and"]
+                    #[doc = "`challenge_replica` for a replica."]
+                    LeafInSnapshot,
+                    #[codec(index = 77)]
+                    #[doc = "The leaf that `challenge_offchain` targets is below the snapshot's"]
+                    #[doc = "`start_seq`: a deletion removed it, and no primary is liable for"]
+                    #[doc = "it. A replica stays liable for its last sync; use"]
+                    #[doc = "`challenge_replica`."]
+                    ChallengedLeafDeleted,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -27898,32 +27916,19 @@ pub mod api {
                         stake_returned: ::core::primitive::u128,
                     },
                     #[codec(index = 2)]
-                    #[doc = "Provider has announced their intention to deregister. Stake stays"]
-                    #[doc = "reserved and the provider remains on-chain (and slashable) until"]
-                    #[doc = "`complete_after`, at which point they may call `complete_deregister`."]
-                    DeregisterAnnounced {
-                        provider: ::subxt::utils::AccountId32,
-                        complete_after: ::core::primitive::u32,
-                    },
-                    #[codec(index = 3)]
-                    #[doc = "Provider cancelled a previously-announced deregistration."]
-                    DeregisterCancelled {
-                        provider: ::subxt::utils::AccountId32,
-                    },
-                    #[codec(index = 4)]
                     #[doc = "A provider locked more stake."]
                     ProviderStakeAdded {
                         provider: ::subxt::utils::AccountId32,
                         amount: ::core::primitive::u128,
                         total_stake: ::core::primitive::u128,
                     },
-                    #[codec(index = 5)]
+                    #[codec(index = 3)]
                     #[doc = "A provider changed its pricing, limits, or acceptance flags."]
                     ProviderSettingsUpdated {
                         provider: ::subxt::utils::AccountId32,
-                        settings: runtime_types::pallet_storage_provider::pallet::ProviderSettings,
+                        settings: runtime_types::pallet_storage_provider::types::ProviderSettings,
                     },
-                    #[codec(index = 6)]
+                    #[codec(index = 4)]
                     #[doc = "A provider changed the network address clients connect to."]
                     ProviderMultiaddrUpdated {
                         provider: ::subxt::utils::AccountId32,
@@ -27931,7 +27936,7 @@ pub mod api {
                             ::core::primitive::u8,
                         >,
                     },
-                    #[codec(index = 7)]
+                    #[codec(index = 5)]
                     #[doc = "A provider blocked or unblocked extensions of its agreement on a"]
                     #[doc = "bucket."]
                     ExtensionsBlocked {
@@ -27939,41 +27944,41 @@ pub mod api {
                         provider: ::subxt::utils::AccountId32,
                         blocked: ::core::primitive::bool,
                     },
-                    #[codec(index = 8)]
+                    #[codec(index = 6)]
                     #[doc = "A bucket was created."]
                     BucketCreated {
                         bucket_id: ::core::primitive::u64,
                         admin: ::subxt::utils::AccountId32,
                     },
-                    #[codec(index = 9)]
+                    #[codec(index = 7)]
                     #[doc = "A bucket became append-only from `frozen_start_seq` on."]
                     BucketFrozen {
                         bucket_id: ::core::primitive::u64,
                         frozen_start_seq: ::core::primitive::u64,
                     },
-                    #[codec(index = 10)]
+                    #[codec(index = 8)]
                     #[doc = "A bucket was removed, by `delete_bucket` or by deleting its drive."]
                     BucketDeleted { bucket_id: ::core::primitive::u64 },
-                    #[codec(index = 11)]
+                    #[codec(index = 9)]
                     #[doc = "An admin changed who may read the bucket."]
                     BucketVisibilityChanged {
                         bucket_id: ::core::primitive::u64,
                         visibility: runtime_types::storage_primitives::Visibility,
                     },
-                    #[codec(index = 12)]
+                    #[codec(index = 10)]
                     #[doc = "A member was added or given a different role."]
                     MemberSet {
                         bucket_id: ::core::primitive::u64,
                         member: ::subxt::utils::AccountId32,
                         role: runtime_types::storage_primitives::Role,
                     },
-                    #[codec(index = 13)]
+                    #[codec(index = 11)]
                     #[doc = "A member lost access to the bucket."]
                     MemberRemoved {
                         bucket_id: ::core::primitive::u64,
                         member: ::subxt::utils::AccountId32,
                     },
-                    #[codec(index = 14)]
+                    #[codec(index = 12)]
                     #[doc = "A commitment became the bucket's canonical state, or gained more"]
                     #[doc = "provider signatures."]
                     BucketCheckpointed {
@@ -27981,7 +27986,7 @@ pub mod api {
                         commitment: runtime_types::storage_primitives::Commitment,
                         providers: ::subxt::alloc::vec::Vec<::subxt::utils::AccountId32>,
                     },
-                    #[codec(index = 15)]
+                    #[codec(index = 13)]
                     #[doc = "A primary provider was added to the bucket's provider set, by"]
                     #[doc = "`create_bucket_with_primary`, `add_primary_provider`, or another"]
                     #[doc = "call that creates a bucket with a primary provider. Followed by"]
@@ -27990,14 +27995,14 @@ pub mod api {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
                     },
-                    #[codec(index = 16)]
+                    #[codec(index = 14)]
                     #[doc = "A primary provider left the bucket's provider set."]
                     PrimaryProviderRemoved {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
-                        reason: runtime_types::storage_primitives::RemovalReason,
+                        reason: runtime_types::pallet_storage_provider::types::RemovalReason,
                     },
-                    #[codec(index = 17)]
+                    #[codec(index = 15)]
                     #[doc = "A slashed provider was cleaned out of a bucket and the owner's"]
                     #[doc = "escrow released."]
                     SlashedProviderRemoved {
@@ -28005,7 +28010,7 @@ pub mod api {
                         provider: ::subxt::utils::AccountId32,
                         payment_returned_to_owner: ::core::primitive::u128,
                     },
-                    #[codec(index = 18)]
+                    #[codec(index = 16)]
                     #[doc = "A replica confirmed it holds the bucket's data at `mmr_root` and"]
                     #[doc = "was paid for the sync."]
                     ReplicaSynced {
@@ -28015,7 +28020,7 @@ pub mod api {
                         position_matched: ::core::primitive::u8,
                         sync_payment: ::core::primitive::u128,
                     },
-                    #[codec(index = 19)]
+                    #[codec(index = 17)]
                     #[doc = "Funds were added to the balance that pays a replica per sync."]
                     ReplicaSyncBalanceToppedUp {
                         bucket_id: ::core::primitive::u64,
@@ -28023,7 +28028,7 @@ pub mod api {
                         amount: ::core::primitive::u128,
                         new_total: ::core::primitive::u128,
                     },
-                    #[codec(index = 20)]
+                    #[codec(index = 18)]
                     #[doc = "The owner bought more quota on an agreement."]
                     AgreementToppedUp {
                         bucket_id: ::core::primitive::u64,
@@ -28031,7 +28036,7 @@ pub mod api {
                         amount: ::core::primitive::u128,
                         new_max_bytes: ::core::primitive::u64,
                     },
-                    #[codec(index = 21)]
+                    #[codec(index = 19)]
                     #[doc = "An agreement's expiry was pushed out and the extension paid for."]
                     AgreementExtended {
                         bucket_id: ::core::primitive::u64,
@@ -28039,7 +28044,7 @@ pub mod api {
                         new_expires_at: ::core::primitive::u32,
                         payment: ::core::primitive::u128,
                     },
-                    #[codec(index = 22)]
+                    #[codec(index = 20)]
                     #[doc = "The agreement's owner changed."]
                     AgreementOwnershipTransferred {
                         bucket_id: ::core::primitive::u64,
@@ -28048,7 +28053,7 @@ pub mod api {
                         new_owner: ::subxt::utils::AccountId32,
                         escrow: ::core::primitive::u128,
                     },
-                    #[codec(index = 23)]
+                    #[codec(index = 21)]
                     #[doc = "An agreement was settled and closed."]
                     AgreementEnded {
                         bucket_id: ::core::primitive::u64,
@@ -28056,7 +28061,7 @@ pub mod api {
                         payment_to_provider: ::core::primitive::u128,
                         burned: ::core::primitive::u128,
                     },
-                    #[codec(index = 24)]
+                    #[codec(index = 22)]
                     #[doc = "A primary agreement was opened by `create_bucket_with_primary`,"]
                     #[doc = "`add_primary_provider`, or another call that creates a bucket"]
                     #[doc = "with a primary provider. Always follows `ProviderAddedToBucket`."]
@@ -28071,7 +28076,7 @@ pub mod api {
                         >,
                         expires_at: ::core::primitive::u32,
                     },
-                    #[codec(index = 25)]
+                    #[codec(index = 23)]
                     #[doc = "Owner redeemed provider-signed replica terms; replica agreement"]
                     #[doc = "opened against an existing bucket."]
                     ReplicaAgreementEstablished {
@@ -28085,37 +28090,53 @@ pub mod api {
                         >,
                         expires_at: ::core::primitive::u32,
                     },
-                    #[codec(index = 26)]
+                    #[codec(index = 24)]
                     #[doc = "Someone challenged a provider to prove it still holds a chunk."]
                     ChallengeCreated {
-                        challenge_id:
-                            runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>,
+                        challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
+                            ::core::primitive::u32,
+                        >,
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
                         challenger: ::subxt::utils::AccountId32,
                         respond_by: ::core::primitive::u32,
                     },
-                    #[codec(index = 27)]
+                    #[codec(index = 25)]
                     #[doc = "The provider proved it holds the data. The two `*_cost` fields"]
                     #[doc = "say who pays which part of the response cost, not who receives"]
                     #[doc = "money — together they always sum to the deposit."]
                     ChallengeDefended {
-                        challenge_id:
-                            runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>,
+                        challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
+                            ::core::primitive::u32,
+                        >,
                         provider: ::subxt::utils::AccountId32,
                         response_time_blocks: ::core::primitive::u32,
                         challenger_cost: ::core::primitive::u128,
                         provider_cost: ::core::primitive::u128,
                     },
-                    #[codec(index = 28)]
+                    #[codec(index = 26)]
                     #[doc = "A provider failed to respond before the deadline. Its whole stake"]
                     #[doc = "went to the Treasury and the challenger's deposit was refunded;"]
                     #[doc = "there is no reward."]
                     ChallengeSlashed {
-                        challenge_id:
-                            runtime_types::storage_primitives::ChallengeId<::core::primitive::u32>,
+                        challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
+                            ::core::primitive::u32,
+                        >,
                         provider: ::subxt::utils::AccountId32,
                         slashed_amount: ::core::primitive::u128,
+                    },
+                    #[codec(index = 27)]
+                    #[doc = "The challenger withdrew the challenge before the provider"]
+                    #[doc = "responded. The deposit was released to the challenger in full."]
+                    #[doc = "The provider's stats did not change."]
+                    ChallengeCancelled {
+                        challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
+                            ::core::primitive::u32,
+                        >,
+                        bucket_id: ::core::primitive::u64,
+                        provider: ::subxt::utils::AccountId32,
+                        challenger: ::subxt::utils::AccountId32,
+                        deposit: ::core::primitive::u128,
                     },
                 }
                 #[derive(
@@ -28137,123 +28158,6 @@ pub mod api {
                     ChallengeDeposit,
                     #[codec(index = 3)]
                     StorageDeposit,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct Member {
-                    pub account: ::subxt::utils::AccountId32,
-                    pub role: runtime_types::storage_primitives::Role,
-                    pub depositor: ::subxt::utils::AccountId32,
-                    pub deposit:
-                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                    serde :: Deserialize,
-                    serde :: Serialize,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct ProviderInfo {
-                    pub multiaddr: runtime_types::bounded_collections::bounded_vec::BoundedVec<
-                        ::core::primitive::u8,
-                    >,
-                    pub public_key: runtime_types::bounded_collections::bounded_vec::BoundedVec<
-                        ::core::primitive::u8,
-                    >,
-                    pub stake: ::core::primitive::u128,
-                    pub committed_bytes: ::core::primitive::u64,
-                    pub settings: runtime_types::pallet_storage_provider::pallet::ProviderSettings,
-                    pub stats: runtime_types::pallet_storage_provider::pallet::ProviderStats,
-                    pub deregister_at: ::core::option::Option<::core::primitive::u32>,
-                    pub deposit:
-                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                    serde :: Deserialize,
-                    serde :: Serialize,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct ProviderSettings {
-                    pub min_duration: ::core::primitive::u32,
-                    pub max_duration: ::core::primitive::u32,
-                    pub price_per_byte: ::core::primitive::u128,
-                    pub accepting_primary: ::core::primitive::bool,
-                    pub replica_sync_price: ::core::option::Option<::core::primitive::u128>,
-                    pub accepting_extensions: ::core::primitive::bool,
-                    pub max_capacity: ::core::primitive::u64,
-                    pub min_agreement_bytes: ::core::primitive::u64,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                    serde :: Deserialize,
-                    serde :: Serialize,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct ProviderStats {
-                    pub registered_at: ::core::primitive::u32,
-                    pub agreements_total: ::core::primitive::u32,
-                    pub agreements_extended: ::core::primitive::u32,
-                    pub agreements_not_extended: ::core::primitive::u32,
-                    pub agreements_burned: ::core::primitive::u32,
-                    pub total_bytes_committed: ::core::primitive::u64,
-                    pub challenges_received_authorized: ::core::primitive::u32,
-                    pub challenges_received_public: ::core::primitive::u32,
-                    pub challenges_failed: ::core::primitive::u32,
-                    pub lifetime_revenue: ::core::primitive::u128,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                    codec :: Decode,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct StorageAgreement {
-                    pub owner: ::subxt::utils::AccountId32,
-                    pub max_bytes: ::core::primitive::u64,
-                    pub payment_locked: ::core::primitive::u128,
-                    pub price_per_byte: ::core::primitive::u128,
-                    pub expires_at: ::core::primitive::u32,
-                    pub extensions_blocked: ::core::primitive::bool,
-                    pub role: runtime_types::storage_primitives::ProviderRole<
-                        ::core::primitive::u128,
-                        ::core::primitive::u32,
-                    >,
-                    pub started_at: ::core::primitive::u32,
-                    pub depositor: ::subxt::utils::AccountId32,
-                    pub deposit:
-                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
                 }
             }
             pub mod runtime_api {
@@ -28277,7 +28181,7 @@ pub mod api {
                     pub price_per_byte: ::core::primitive::u128,
                     pub expires_at: ::core::primitive::u32,
                     pub extensions_blocked: ::core::primitive::bool,
-                    pub role: runtime_types::storage_primitives::ProviderRole<
+                    pub role: runtime_types::pallet_storage_provider::types::ProviderRole<
                         ::core::primitive::u128,
                         ::core::primitive::u32,
                     >,
@@ -28317,7 +28221,9 @@ pub mod api {
                     pub primary_providers:
                         ::subxt::alloc::vec::Vec<::subxt::alloc::vec::Vec<::core::primitive::u8>>,
                     pub snapshot: ::core::option::Option<
-                        runtime_types::storage_primitives::BucketSnapshot<::core::primitive::u32>,
+                        runtime_types::pallet_storage_provider::types::BucketSnapshot<
+                            ::core::primitive::u32,
+                        >,
                     >,
                     pub total_snapshots: ::core::primitive::u32,
                     pub visibility: runtime_types::storage_primitives::Visibility,
@@ -28428,7 +28334,6 @@ pub mod api {
                     pub max_capacity: ::core::primitive::u64,
                     pub min_agreement_bytes: ::core::primitive::u64,
                     pub available_capacity: ::core::option::Option<::core::primitive::u64>,
-                    pub deregister_at: ::core::option::Option<::core::primitive::u32>,
                     pub stats:
                         runtime_types::pallet_storage_provider::runtime_api::ProviderStatsInfo,
                 }
@@ -28470,6 +28375,314 @@ pub mod api {
                     pub min_duration: ::core::primitive::u32,
                     pub max_price_per_byte: ::core::primitive::u128,
                     pub primary_only: ::core::primitive::bool,
+                }
+            }
+            pub mod types {
+                use super::runtime_types;
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct Bucket {
+                    pub members: runtime_types::bounded_collections::bounded_vec::BoundedVec<
+                        runtime_types::pallet_storage_provider::types::Member,
+                    >,
+                    pub visibility: runtime_types::storage_primitives::Visibility,
+                    pub frozen_start_seq: ::core::option::Option<::core::primitive::u64>,
+                    pub min_providers: ::core::primitive::u32,
+                    pub primary_providers:
+                        runtime_types::bounded_collections::bounded_vec::BoundedVec<
+                            ::subxt::utils::AccountId32,
+                        >,
+                    pub snapshot: ::core::option::Option<
+                        runtime_types::pallet_storage_provider::types::BucketSnapshot<
+                            ::core::primitive::u32,
+                        >,
+                    >,
+                    pub historical_roots: [(
+                        ::core::primitive::u32,
+                        runtime_types::storage_primitives::Commitment,
+                    ); 6usize],
+                    pub total_snapshots: ::core::primitive::u32,
+                    pub creator: ::subxt::utils::AccountId32,
+                    pub deposit:
+                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct BucketSnapshot<_0> {
+                    pub commitment: runtime_types::storage_primitives::Commitment,
+                    pub checkpoint_block: _0,
+                    pub primary_signers: ::subxt::utils::bits::DecodedBits<
+                        ::core::primitive::u8,
+                        ::subxt::utils::bits::Lsb0,
+                    >,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct Challenge {
+                    pub bucket_id: ::core::primitive::u64,
+                    pub provider: ::subxt::utils::AccountId32,
+                    pub challenger: ::subxt::utils::AccountId32,
+                    pub commitment: runtime_types::storage_primitives::Commitment,
+                    pub kind: runtime_types::pallet_storage_provider::types::ChallengeKind,
+                    pub target: runtime_types::storage_primitives::ChunkLocation,
+                    pub deposit: ::core::primitive::u128,
+                    pub authorized: ::core::primitive::bool,
+                    pub created_at: ::core::primitive::u32,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct ChallengeId<_0> {
+                    pub deadline: _0,
+                    pub index: ::core::primitive::u16,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub enum ChallengeKind {
+                    #[codec(index = 0)]
+                    Checkpoint,
+                    #[codec(index = 1)]
+                    Offchain,
+                    #[codec(index = 2)]
+                    Replica,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub enum ChallengeResponse {
+                    #[codec(index = 0)]
+                    Proof {
+                        chunk_data: runtime_types::bounded_collections::bounded_vec::BoundedVec<
+                            ::core::primitive::u8,
+                        >,
+                        mmr_proof: runtime_types::storage_primitives::mmr::MmrProof,
+                        chunk_proof: ::subxt::alloc::vec::Vec<::subxt::utils::H256>,
+                    },
+                    #[codec(index = 1)]
+                    ChunkOutOfRange {
+                        mmr_proof: runtime_types::storage_primitives::mmr::MmrProof,
+                    },
+                    #[codec(index = 2)]
+                    Deleted,
+                    #[codec(index = 3)]
+                    Superseded,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct Member {
+                    pub account: ::subxt::utils::AccountId32,
+                    pub role: runtime_types::storage_primitives::Role,
+                    pub depositor: ::subxt::utils::AccountId32,
+                    pub deposit:
+                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                    serde :: Deserialize,
+                    serde :: Serialize,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct ProviderInfo {
+                    pub multiaddr: runtime_types::bounded_collections::bounded_vec::BoundedVec<
+                        ::core::primitive::u8,
+                    >,
+                    pub public_key: runtime_types::bounded_collections::bounded_vec::BoundedVec<
+                        ::core::primitive::u8,
+                    >,
+                    pub stake: ::core::primitive::u128,
+                    pub committed_bytes: ::core::primitive::u64,
+                    pub settings: runtime_types::pallet_storage_provider::types::ProviderSettings,
+                    pub stats: runtime_types::pallet_storage_provider::types::ProviderStats,
+                    pub pending_challenges: ::core::primitive::u32,
+                    pub deposit:
+                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub enum ProviderRole<_0, _1> {
+                    #[codec(index = 0)]
+                    Primary,
+                    #[codec(index = 1)]
+                    Replica {
+                        sync_balance: _0,
+                        sync_price: _0,
+                        min_sync_interval: _1,
+                        last_sync: ::core::option::Option<
+                            runtime_types::pallet_storage_provider::types::ReplicaSyncRecord<_1>,
+                        >,
+                    },
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                    serde :: Deserialize,
+                    serde :: Serialize,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct ProviderSettings {
+                    pub min_duration: ::core::primitive::u32,
+                    pub max_duration: ::core::primitive::u32,
+                    pub price_per_byte: ::core::primitive::u128,
+                    pub accepting_primary: ::core::primitive::bool,
+                    pub replica_sync_price: ::core::option::Option<::core::primitive::u128>,
+                    pub accepting_extensions: ::core::primitive::bool,
+                    pub max_capacity: ::core::primitive::u64,
+                    pub min_agreement_bytes: ::core::primitive::u64,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                    serde :: Deserialize,
+                    serde :: Serialize,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct ProviderStats {
+                    pub registered_at: ::core::primitive::u32,
+                    pub agreements_total: ::core::primitive::u32,
+                    pub agreements_extended: ::core::primitive::u32,
+                    pub agreements_not_extended: ::core::primitive::u32,
+                    pub agreements_burned: ::core::primitive::u32,
+                    pub total_bytes_committed: ::core::primitive::u64,
+                    pub challenges_received_authorized: ::core::primitive::u32,
+                    pub challenges_received_public: ::core::primitive::u32,
+                    pub challenges_failed: ::core::primitive::u32,
+                    pub lifetime_revenue: ::core::primitive::u128,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub enum RemovalReason {
+                    #[codec(index = 0)]
+                    Slashed,
+                    #[codec(index = 1)]
+                    AdminTerminated,
+                    #[codec(index = 2)]
+                    Expired,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct ReplicaSyncRecord<_0> {
+                    pub commitment: runtime_types::storage_primitives::Commitment,
+                    pub block: _0,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct StorageAgreement {
+                    pub owner: ::subxt::utils::AccountId32,
+                    pub max_bytes: ::core::primitive::u64,
+                    pub payment_locked: ::core::primitive::u128,
+                    pub price_per_byte: ::core::primitive::u128,
+                    pub expires_at: ::core::primitive::u32,
+                    pub extensions_blocked: ::core::primitive::bool,
+                    pub role: runtime_types::pallet_storage_provider::types::ProviderRole<
+                        ::core::primitive::u128,
+                        ::core::primitive::u32,
+                    >,
+                    pub started_at: ::core::primitive::u32,
+                    pub depositor: ::subxt::utils::AccountId32,
+                    pub deposit:
+                        runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
                 }
             }
         }
@@ -30655,6 +30868,8 @@ pub mod api {
                     IndeterminateImplicit,
                     #[codec(index = 12)]
                     UnknownOrigin,
+                    #[codec(index = 13)]
+                    Module(runtime_types::sp_runtime::ModuleInvalidity),
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -30813,6 +31028,20 @@ pub mod api {
             pub struct ModuleError {
                 pub index: ::core::primitive::u8,
                 pub error: [::core::primitive::u8; 4usize],
+            }
+            #[derive(
+                :: subxt :: ext :: scale_decode :: DecodeAsType,
+                :: subxt :: ext :: scale_encode :: EncodeAsType,
+                Clone,
+                Debug,
+                Eq,
+                PartialEq,
+            )]
+            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+            pub struct ModuleInvalidity {
+                pub index: ::core::primitive::u8,
+                pub error: ::core::primitive::u16,
             }
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -32656,7 +32885,6 @@ pub mod api {
                     pub leaf_version: ::core::primitive::u8,
                     pub data_root: ::subxt::utils::H256,
                     pub data_size: ::core::primitive::u64,
-                    pub total_size: ::core::primitive::u64,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -32683,38 +32911,6 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            pub struct BucketSnapshot<_0> {
-                pub commitment: runtime_types::storage_primitives::Commitment,
-                pub checkpoint_block: _0,
-                pub primary_signers: ::subxt::utils::bits::DecodedBits<
-                    ::core::primitive::u8,
-                    ::subxt::utils::bits::Lsb0,
-                >,
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            pub struct ChallengeId<_0> {
-                pub deadline: _0,
-                pub index: ::core::primitive::u16,
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             pub struct ChunkLocation {
                 pub leaf_index: ::core::primitive::u64,
                 pub chunk_index: ::core::primitive::u64,
@@ -32726,7 +32922,6 @@ pub mod api {
                 Debug,
                 Eq,
                 PartialEq,
-                codec :: Decode,
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
@@ -32750,63 +32945,6 @@ pub mod api {
                 Pay,
                 #[codec(index = 1)]
                 Burn { burn_percent: ::core::primitive::u8 },
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-                codec :: Decode,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            pub enum ProviderRole<_0, _1> {
-                #[codec(index = 0)]
-                Primary,
-                #[codec(index = 1)]
-                Replica {
-                    sync_balance: _0,
-                    sync_price: _0,
-                    min_sync_interval: _1,
-                    last_sync: ::core::option::Option<
-                        runtime_types::storage_primitives::ReplicaSyncRecord<_1>,
-                    >,
-                },
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            pub enum RemovalReason {
-                #[codec(index = 0)]
-                Slashed,
-                #[codec(index = 1)]
-                AdminTerminated,
-                #[codec(index = 2)]
-                Expired,
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-                codec :: Decode,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            pub struct ReplicaSyncRecord<_0> {
-                pub commitment: runtime_types::storage_primitives::Commitment,
-                pub block: _0,
             }
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,

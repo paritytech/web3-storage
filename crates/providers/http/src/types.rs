@@ -125,7 +125,9 @@ pub struct CommitResponse {
 pub struct ReadQuery {
     pub bucket_id: BucketId,
     pub data_root: String,
+    /// First byte to read.
     pub offset: u64,
+    /// Bytes to read from `offset`.
     pub length: u64,
 }
 
@@ -140,6 +142,12 @@ pub struct ChunkWithProof {
 /// Response with chunks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadResponse {
+    /// Index of the first chunk in `chunks`.
+    pub start_chunk: u64,
+    /// Number of chunks under the data root.
+    pub chunk_count: u64,
+    /// Whole chunks that cover the requested bytes, cut at the provider's
+    /// limits.
     pub chunks: Vec<ChunkWithProof>,
 }
 
@@ -243,28 +251,6 @@ pub struct DeleteResponse {
     pub provider_signature: String,
 }
 
-/// Request to store an admin-signed deletion authorization for a prune.
-/// The signature is a SCALE-encoded `MultiSignature` over
-/// `CommitmentPayload(bucket_id, Commitment { mmr_root, new_start_seq, 0 })`.
-/// `admin` must be the account that signed the request, and the signature must
-/// verify against it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeleteConfirmRequest {
-    pub bucket_id: BucketId,
-    pub mmr_root: String,
-    pub new_start_seq: u64,
-    /// Admin account, 32 raw bytes hex-encoded.
-    pub admin: String,
-    /// SCALE-encoded `MultiSignature`, hex-encoded.
-    pub signature: String,
-}
-
-/// Response from the deletion confirmation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeleteConfirmResponse {
-    pub stored: bool,
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Health/Info Types
 // ─────────────────────────────────────────────────────────────────────────────
@@ -272,6 +258,13 @@ pub struct DeleteConfirmResponse {
 /// Provider info response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InfoResponse {
+    /// `healthy` whenever the node answers.
+    pub status: String,
+    /// Release version and commit of the node binary.
+    pub version: String,
+    /// `MmrLeaf::leaf_version` values `/commit` accepts. `/commit` takes no
+    /// version yet and writes `storage_primitives::LEAF_VERSION`.
+    pub leaf_versions: Vec<u8>,
     pub provider_id: String,
     pub provider_registration_info: Option<ProviderInfo>,
     /// Readiness of the signing-bound endpoints (e.g. `/negotiate`). A
@@ -288,27 +281,15 @@ pub struct ProviderReadiness {
     pub signing_configured: bool,
     /// On-chain provider registration info has been loaded.
     pub provider_info_loaded: bool,
-    /// The provider has announced deregistration; `/negotiate` is disabled and
-    /// returns 503 even when every other flag is `true`.
-    pub deregistering: bool,
 }
 
 /// Health check response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealthResponse {
+    /// `healthy` whenever the node answers.
     pub status: String,
+    /// Release version and commit of the node binary.
     pub version: String,
-}
-
-/// Provider statistics: node-wide totals only. `GET /stats` is
-/// unauthenticated, so a per-bucket breakdown would list the bucket ids that
-/// the per-bucket read gates hide.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StatsResponse {
-    pub provider_id: String,
-    pub total_buckets: usize,
-    pub total_nodes: u64,
-    pub total_bytes: u64,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

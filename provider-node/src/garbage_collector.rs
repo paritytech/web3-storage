@@ -73,7 +73,6 @@ impl GcStorage for BackendGcStorage {
                         first_seq: r.first_seq,
                         end_seq: r.end_seq,
                         new_start_seq: r.new_start_seq,
-                        has_receipt: r.has_receipt,
                     })
                     .collect()
             })

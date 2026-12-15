@@ -1,0 +1,230 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Replacement Agreements",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1000,
+      580
+    ],
+    "views": [
+      {
+        "id": "swap",
+        "label": "Member-set swap",
+        "focus": [
+          "live",
+          "rejected",
+          "pending",
+          "catch-up",
+          "activated"
+        ],
+        "note": "The owner creates a pending successor; the successor's members prove the data; the record becomes the new agreement."
+      },
+      {
+        "id": "in-place",
+        "label": "In-place extension fails",
+        "focus": [
+          "live",
+          "rejected",
+          "pending"
+        ],
+        "note": "extend_agreement keeps the agreement_id, so the member set must be unchanged and k must not rise."
+      },
+      {
+        "id": "lapse",
+        "label": "Lapse",
+        "focus": [
+          "pending",
+          "catch-up",
+          "lapsed"
+        ],
+        "note": "Activation requires the old agreement to be live. If it expires first, the successor's payment returns to the owner."
+      }
+    ],
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Agreement of a virtual provider"
+    },
+    {
+      "id": "gates",
+      "label": "Old agreement expires first"
+    }
+  ],
+  "states": [
+    {
+      "id": "live",
+      "type": "start",
+      "label": "Agreement live",
+      "sublabel": "snapshot: members, k",
+      "lane": "main",
+      "col": 0,
+      "step": "01"
+    },
+    {
+      "id": "rejected",
+      "type": "failure",
+      "label": "Extension rejected",
+      "sublabel": "VirtualMembersChanged",
+      "lane": "main",
+      "col": 1,
+      "step": "02",
+      "tag": "VirtualThresholdRaised"
+    },
+    {
+      "id": "pending",
+      "type": "waiting",
+      "label": "Successor pending",
+      "sublabel": "fresh agreement_id",
+      "lane": "main",
+      "col": 2,
+      "step": "03",
+      "tag": "ReplacementCreated"
+    },
+    {
+      "id": "catch-up",
+      "type": "waiting",
+      "label": "Catch-up",
+      "sublabel": "new set syncs and signs",
+      "lane": "main",
+      "col": 3,
+      "step": "04",
+      "tag": "old agreement still liable"
+    },
+    {
+      "id": "activated",
+      "type": "success",
+      "label": "Successor live",
+      "sublabel": "old agreement settled",
+      "lane": "main",
+      "col": 4,
+      "step": "05",
+      "tag": "ReplacementActivated"
+    },
+    {
+      "id": "lapsed",
+      "type": "neutral",
+      "label": "Successor lapsed",
+      "sublabel": "payment back to owner",
+      "lane": "gates",
+      "col": 1,
+      "tag": "ReplacementExpired"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "extend",
+      "from": "live",
+      "to": "rejected",
+      "label": "extend_agreement",
+      "variant": "security",
+      "labelDy": -25
+    },
+    {
+      "id": "create",
+      "from": "rejected",
+      "to": "pending",
+      "label": "create_replacement",
+      "variant": "emphasis",
+      "labelDy": 53
+    },
+    {
+      "id": "sync",
+      "from": "pending",
+      "to": "catch-up",
+      "label": "catch-up /commit",
+      "labelDy": -25
+    },
+    {
+      "id": "activate",
+      "from": "catch-up",
+      "to": "activated",
+      "label": "k successor signatures",
+      "variant": "emphasis",
+      "labelDy": -25
+    },
+    {
+      "id": "expire-synced",
+      "from": "catch-up",
+      "to": "lapsed",
+      "label": "old agreement expires first",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "expire-pending",
+      "from": "pending",
+      "to": "lapsed",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "When extend_agreement fails",
+      "items": [
+        "extend_agreement keeps the agreement_id, so commitments already signed for it must keep verifying",
+        "VirtualMembersChanged: the live member set is not exactly the snapshotted set (a member left or joined)",
+        "VirtualThresholdRaised: the live stake / per_provider_stake is above the agreement's k",
+        "An accepted extension keeps the snapshot's members and re-snapshots stake and per_provider_stake",
+        "With fewer than k live members, create_replacement fails too (VirtualBelowThreshold); the agreement runs to expiry unless the group gets back to k"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "create_replacement (owner only)",
+      "items": [
+        "Virtual providers only (NotVirtual otherwise); stores PendingReplacement in the agreement record",
+        "Successor: a fresh agreement_id, the current member set, stake and per_provider_stake, expiry old.expires_at + additional_duration, payment for additional_duration at the current price; a replica successor also the current replica_sync_price",
+        "additional_duration may be 0; no new quote; the extend_agreement gates apply (expected_version, accepting_extensions, extensions_blocked, min_duration, max_duration)",
+        "Also rejected with MaxPrimarySlotsExceeded, DuplicateSigner, and for a primary BelowMinProviders",
+        "Bumps the virtual's cur_until to the successor's expiry; the members' stake is bound from creation",
+        "While pending: extend_agreement, top_up_agreement and transfer_agreement_ownership fail with ReplacementPending; the owner cannot cancel the successor",
+        "The pending successor cannot be challenged, commitments naming it are not valid, and it has no slots in the bucket's layout; it has pending slots for the activating checkpoint only"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Catch-up",
+      "items": [
+        "Primary: the client sends a catch-up /commit naming the successor's agreement_id to a member of the successor's snapshot; that member passes it to the others",
+        "A member without the bucket's history commits from the empty MMR at the snapshot's start_seq",
+        "The client uploads no data; a successor member fetches what it lacks from the nodes of the old and the successor snapshots",
+        "Replica: the successor's members sync to a root no older than the old set's last confirmed sync",
+        "The old agreement continues and stays challengeable"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Activation",
+      "items": [
+        "Requires the old agreement to be live",
+        "Primary: the first checkpoint with at least k of the successor's members' signatures in the successor's pending slots; never extend_checkpoint",
+        "The activating checkpoint needs a bucket admin (NotBucketAdmin) and contains no signatures in the old set's slots (ConflictingSigners)",
+        "Replica: the first confirm_replica_sync with activate_replacement set and at least k of the successor's signatures; the commitment advances over the old last_sync or equals it; min_sync_interval is not applied",
+        "The record becomes the new agreement: new agreement_id, new snapshot, the fixed expires_at, started_at = now; a replica keeps sync_balance and min_sync_interval",
+        "Activation voids every commitment under the old agreement_id; a writer whose commitment the activating checkpoint does not contain commits its roots again under the successor's agreement_id"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Settlement and lapse",
+      "items": [
+        "At activation the old agreement settles as an extension does: the elapsed period is paid to the old snapshotted members in equal shares, leavers included",
+        "The unelapsed remainder moves into the successor's escrow, next to the payment for additional_duration",
+        "Challenges open against the old agreement continue; each has its own copy of the snapshot",
+        "Lapse: the old agreement expires first and settles as usual; the old set is paid for the whole term",
+        "On a lapse the successor's payment is released to the owner (ReplacementExpired); the new set's sync work is unpaid"
+      ]
+    }
+  ]
+}

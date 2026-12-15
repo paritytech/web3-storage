@@ -2,14 +2,17 @@
 
 //! Garbage-collection coordinator: chain-truth-driven physical erasure.
 //!
-//! After receiving delete requests from (`/delete` + checkpoint) or an on-chain bucket teardown,
-//! it records a pruned range locally. Garbage-collection coordinator then erases
-//! a range when all of the following hold:
-//! - [`CanonicalBucketState::canonical_start_seq`] has reached
-//!   [`PrunedRange::new_start_seq`], or the bucket or this node's agreement no
-//!   longer exists on chain;
-//! - a deletion receipt signed by the bucket admin exists,
-//!   so a later challenge over the erased data is answered with the [`ChallengeResponse::Deleted`] defense;
+//! A local delete (`/delete`) or an on-chain bucket teardown leaves a pruned
+//! range. The coordinator erases a range when both of the following hold:
+//! - liability for the range has ended, in one of these ways:
+//!   - a primary: [`CanonicalBucketState::canonical_start_seq`] has reached
+//!     [`PrunedRange::end_seq`]. A later challenge over the erased leaves is
+//!     answered with the `Deleted` response, which the chain checks against
+//!     that `start_seq`;
+//!   - a replica: the `start_seq` of the commitment of its last confirmed sync
+//!     has reached [`PrunedRange::end_seq`]. `Deleted` is not a defense for a
+//!     replica, which is liable for that sync until its next one;
+//!   - the bucket or this node's agreement no longer exists on chain;
 //! - no challenge against this provider is pending on the bucket.
 
 mod error;
@@ -17,8 +20,8 @@ mod traits;
 
 pub use error::{BoxError, GcError};
 pub use traits::{
-    CanonicalBucketState, EraseOutcome, GcChainClient, GcEventSource, GcStorage, GcTrigger,
-    PrunedRange,
+    AgreementRole, CanonicalBucketState, EraseOutcome, GcAgreement, GcChainClient, GcEventSource,
+    GcStorage, GcTrigger, PrunedRange,
 };
 
 use parking_lot::Mutex;
@@ -146,14 +149,14 @@ impl GcCoordinator {
             return Ok(());
         };
 
-        let agreement_max = if canonical_bucket_state.exists {
-            self.chain.fetch_agreement_max_bytes(bucket_id).await?
+        let agreement = if canonical_bucket_state.exists {
+            self.chain.fetch_agreement(bucket_id).await?
         } else {
             None
         };
 
         // Obligation ends when the bucket row or our agreement row is gone.
-        let obligation_gone = !canonical_bucket_state.exists || agreement_max.is_none();
+        let obligation_gone = !canonical_bucket_state.exists || agreement.is_none();
         if !obligation_gone {
             self.obligation_gone_at.lock().remove(&bucket_id);
         }
@@ -162,10 +165,15 @@ impl GcCoordinator {
             bucket_id,
             &canonical_bucket_state,
             obligation_gone,
-            agreement_max,
+            agreement.map(|agreement| agreement.max_bytes),
         )?;
-        self.erase_ripe_ranges(bucket_id, &canonical_bucket_state, obligation_gone)
-            .await
+        self.erase_ripe_ranges(
+            bucket_id,
+            &canonical_bucket_state,
+            agreement.as_ref(),
+            obligation_gone,
+        )
+        .await
     }
 
     /// Read the bucket's chain state and advance `last_scanned_block` to the
@@ -263,17 +271,15 @@ impl GcCoordinator {
     ///   re-confirmed against chain truth by a later pass (see
     ///   [`Self::obligation_gone_confirmed`]): nothing on the bucket is
     ///   challengeable anymore; or
-    /// - the canonical checkpoint has passed the range (so
-    ///   `challenge_checkpoint` cannot reach it) AND an admin-signed deletion
-    ///   receipt is held (so a `challenge_offchain` citing any older signed
-    ///   commitment is answered with the durable `Deleted` defense instead of
-    ///   the erased bytes).
+    /// - the commitment the provider is liable for starts at or past the end
+    ///   of the range (see [`Self::liability_passed`]).
     ///
     /// Either way, challenges already open must be resolved first.
     async fn erase_ripe_ranges(
         &self,
         bucket_id: BucketId,
         canonical_bucket_state: &CanonicalBucketState,
+        agreement: Option<&GcAgreement>,
         obligation_gone: bool,
     ) -> Result<(), GcError> {
         let ranges = self.storage.pruned_ranges(bucket_id)?;
@@ -291,7 +297,7 @@ impl GcCoordinator {
             let liability_ended = if condemned {
                 obligation_gone_confirmed
             } else {
-                Self::checkpoint_passed_with_receipt(canonical_bucket_state, &range)
+                Self::liability_passed(canonical_bucket_state, agreement, &range)
             };
             if !liability_ended {
                 continue;
@@ -327,16 +333,27 @@ impl GcCoordinator {
         block_number > first_block
     }
 
-    /// The pruning rule for a live bucket: the canonical checkpoint reached
-    /// the range's `new_start_seq` and a deletion receipt covers the range.
-    fn checkpoint_passed_with_receipt(
+    /// The erasure rule for a live bucket. A challenge on a leaf below the
+    /// snapshot's `start_seq` is answered with `Deleted`, so a primary may
+    /// erase once the canonical `start_seq` reaches the end of the range. A
+    /// replica is liable for its last confirmed sync, whatever the snapshot
+    /// is, so that sync must start at or past the end of the range. A replica
+    /// without a confirmed sync keeps the range until it has one.
+    fn liability_passed(
         canonical_bucket_state: &CanonicalBucketState,
+        agreement: Option<&GcAgreement>,
         range: &PrunedRange,
     ) -> bool {
-        canonical_bucket_state
-            .canonical_start_seq
-            .is_some_and(|c| c >= range.new_start_seq)
-            && range.has_receipt
+        let Some(agreement) = agreement else {
+            return false;
+        };
+        let reached = match agreement.role {
+            AgreementRole::Primary => canonical_bucket_state.canonical_start_seq,
+            AgreementRole::Replica {
+                last_sync_start_seq,
+            } => last_sync_start_seq,
+        };
+        reached.is_some_and(|start_seq| start_seq >= range.end_seq)
     }
 
     /// Physically erase one stashed range and log the outcome.

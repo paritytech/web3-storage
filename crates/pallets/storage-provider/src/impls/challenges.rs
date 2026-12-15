@@ -3,10 +3,8 @@
 use crate::*;
 use frame_support::pallet_prelude::*;
 use sp_core::H256;
-use sp_runtime::traits::Saturating;
-use storage_primitives::{
-    BucketId, ChallengeId, ChunkLocation, Commitment, MmrProof, ProviderRole, Visibility,
-};
+use sp_runtime::traits::{Saturating, Zero};
+use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof, Visibility};
 
 impl<T: Config> Pallet<T> {
     /// Check that `mmr_proof` proves the challenged leaf under the challenged
@@ -31,14 +29,6 @@ impl<T: Config> Pallet<T> {
             Error::<T>::InvalidProof
         );
         Ok((data_root, chunk_count))
-    }
-
-    /// Whether the challenged provider has a primary agreement on the
-    /// bucket. `Deleted` and `Superseded` defend only primaries: a replica is
-    /// liable for exactly the root it confirmed.
-    pub(crate) fn responder_is_primary(challenge: &Challenge<T>) -> bool {
-        StorageAgreements::<T>::get(challenge.bucket_id, &challenge.provider)
-            .is_some_and(|agreement| matches!(agreement.role, ProviderRole::Primary))
     }
 
     /// Open a challenge against `provider`'s signature on the bucket's current
@@ -84,6 +74,7 @@ impl<T: Config> Pallet<T> {
             provider,
             &agreement.role,
             snapshot.commitment,
+            ChallengeKind::Checkpoint,
             target,
         )
     }
@@ -91,6 +82,7 @@ impl<T: Config> Pallet<T> {
     /// Common entry for the three `challenge_*` extrinsics: validates
     /// the target, reserves the challenger's deposit, and stores the challenge
     /// under a stable `(deadline, index)` id.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn create_challenge(
         challenger: T::AccountId,
         bucket_id: BucketId,
@@ -98,6 +90,7 @@ impl<T: Config> Pallet<T> {
         provider: T::AccountId,
         provider_role: &ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
         commitment: Commitment,
+        kind: ChallengeKind,
         target: ChunkLocation,
     ) -> Result<ChallengeId<BlockNumberFor<T>>, DispatchError> {
         ensure!(challenger != provider, Error::<T>::SelfChallenge);
@@ -143,6 +136,7 @@ impl<T: Config> Pallet<T> {
             provider: provider.clone(),
             challenger: challenger.clone(),
             commitment,
+            kind,
             target,
             deposit,
             authorized,
@@ -170,11 +164,15 @@ impl<T: Config> Pallet<T> {
 
         // Bump the pending-challenge counters. These are decremented
         // exactly once per resolution (defended in `respond_to_challenge`,
-        // or timed out in `resolve_expired_challenge`), so a
-        // fully-resolved provider/bucket returns to 0. They gate
-        // `complete_deregister` and agreement teardown so a provider can't
-        // escape a live challenge.
-        PendingChallenges::<T>::mutate(&provider, |n| *n = n.saturating_add(1));
+        // withdrawn in `cancel_challenge`, or timed out in
+        // `resolve_expired_challenge`). The per-provider count gates
+        // `deregister_provider`; the per-bucket count gates agreement teardown.
+        // Both stop a provider from escaping a live challenge.
+        Providers::<T>::mutate(&provider, |maybe_provider| {
+            if let Some(info) = maybe_provider {
+                info.pending_challenges = info.pending_challenges.saturating_add(1);
+            }
+        });
         PendingChallengesByBucket::<T>::mutate(bucket_id, &provider, |n| *n = n.saturating_add(1));
 
         let challenge_id = ChallengeId { deadline, index };
@@ -193,22 +191,25 @@ impl<T: Config> Pallet<T> {
     /// Slash a provider for a challenge that expired unanswered: the whole
     /// stake goes to the Treasury, the challenger's deposit is released in
     /// full (no reward), `challenges_failed` is bumped and `ChallengeSlashed`
-    /// is emitted. Does not touch the pending counters; the caller does.
+    /// is emitted. If the provider has no record, the deposit is still
+    /// released and the event reports a slashed amount of 0. Does not touch
+    /// the pending counters; the caller does.
     pub(crate) fn slash_provider_for_failed_challenge(
         challenge: &Challenge<T>,
         challenge_id: ChallengeId<BlockNumberFor<T>>,
     ) {
-        Providers::<T>::mutate(&challenge.provider, |maybe_provider| {
+        // Release the deposit first: it does not depend on the provider record.
+        Self::release_challenge_deposit(&challenge.challenger, challenge.deposit);
+
+        let slashed_amount = Providers::<T>::mutate(&challenge.provider, |maybe_provider| {
             let Some(provider_info) = maybe_provider else {
-                return;
+                return Zero::zero();
             };
 
             // Slash the provider's entire held stake into the Treasury rather
             // than burning it, keeping total issuance whole.
             let actually_slashed =
                 Self::slash_stake_to_treasury(&challenge.provider, provider_info.stake);
-
-            Self::release_challenge_deposit(&challenge.challenger, challenge.deposit);
 
             provider_info.stats.challenges_failed =
                 provider_info.stats.challenges_failed.saturating_add(1);
@@ -217,20 +218,25 @@ impl<T: Config> Pallet<T> {
             // `try_state`) would keep `remove_slashed` gated on purpose —
             // bookkeeping honesty over guaranteed cleanup.
             provider_info.stake = provider_info.stake.saturating_sub(actually_slashed);
+            actually_slashed
+        });
 
-            Self::deposit_event(Event::ChallengeSlashed {
-                challenge_id,
-                provider: challenge.provider.clone(),
-                slashed_amount: actually_slashed,
-            });
+        Self::deposit_event(Event::ChallengeSlashed {
+            challenge_id,
+            provider: challenge.provider.clone(),
+            slashed_amount,
         });
     }
 
     /// Marks one challenge against `provider` on `bucket_id` as resolved.
-    /// A counter that reaches 0 is deleted, so both maps only contain
-    /// providers with an open challenge.
+    /// A per-bucket counter that reaches 0 is deleted, so the map only
+    /// contains providers with an open challenge on the bucket.
     pub(crate) fn decrement_pending(bucket_id: BucketId, provider: &T::AccountId) {
-        PendingChallenges::<T>::mutate_exists(provider, Self::decrement_or_delete);
+        Providers::<T>::mutate(provider, |maybe_provider| {
+            if let Some(info) = maybe_provider {
+                info.pending_challenges = info.pending_challenges.saturating_sub(1);
+            }
+        });
         PendingChallengesByBucket::<T>::mutate_exists(
             bucket_id,
             provider,

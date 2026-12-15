@@ -133,7 +133,9 @@ impl ChallengerClient {
 
     /// Challenge a provider using their off-chain commitment signature.
     ///
-    /// Use this for "hot" buckets where the checkpoint changes frequently.
+    /// Use this for a leaf past the end of the bucket's snapshot, or for a
+    /// bucket without a snapshot. The chain rejects a leaf that the snapshot
+    /// covers (`LeafInSnapshot`): use the checkpoint challenge for it.
     /// You need to have obtained a signed commitment from the provider off-chain.
     ///
     /// # Parameters
@@ -256,6 +258,24 @@ impl ChallengerClient {
             }
         }
         Ok(resolved)
+    }
+
+    /// Cancel an open challenge this account created. The deposit is released
+    /// in full. Rejected with `NotChallengeCreator` for anyone else and
+    /// `ChallengeNotFound` once the challenge was answered, cancelled or
+    /// resolved.
+    pub async fn cancel_challenge(&self, challenge_id: ChallengeId) -> ClientResult<()> {
+        let chain = self.base.chain()?;
+        let tx = extrinsics::cancel_challenge((challenge_id.deadline, challenge_id.index));
+
+        chain.submit(&tx).await?;
+
+        tracing::info!(
+            "Challenge cancelled: deadline={}, index={}",
+            challenge_id.deadline,
+            challenge_id.index
+        );
+        Ok(())
     }
 
     // ═════════════════════════════════════════════════════════════════════════
