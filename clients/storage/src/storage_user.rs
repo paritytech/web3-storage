@@ -598,6 +598,84 @@ impl StorageUserClient {
             .map_err(|e| ClientError::Serialization(e.to_string()))
     }
 
+    /// Drop every leaf below `new_start_seq` (`POST /delete`, Admin only).
+    ///
+    /// The deletion becomes canonical once the returned commitment is
+    /// submitted as a checkpoint by an admin, and the provider erases the
+    /// pruned bytes once no challenge is pending.
+    pub async fn prune(
+        &self,
+        bucket_id: BucketId,
+        new_start_seq: u64,
+    ) -> ClientResult<PruneResponse> {
+        let provider_url = self.base.get_provider_url()?;
+        let req = self
+            .base
+            .http
+            .post(format!("{provider_url}/delete"))
+            .json(&PruneRequest {
+                bucket_id,
+                new_start_seq,
+            });
+        let response = self.sign(req, "POST", bucket_id).send().await?;
+
+        if !response.status().is_success() {
+            return Err(ClientError::HttpStatus {
+                request: "POST /delete",
+                status: response.status().as_u16(),
+            });
+        }
+
+        response
+            .json()
+            .await
+            .map_err(|e| ClientError::Serialization(e.to_string()))
+    }
+
+    /// Read the bucket's usage against its agreement quota (`GET /usage`,
+    /// Reader on a private bucket).
+    pub async fn usage(&self, bucket_id: BucketId) -> ClientResult<BucketUsage> {
+        let provider_url = self.base.get_provider_url()?;
+        let req = self
+            .base
+            .http
+            .get(format!("{provider_url}/usage"))
+            .query(&[("bucket_id", bucket_id.to_string())]);
+        let response = self.sign(req, "GET", bucket_id).send().await?;
+
+        if !response.status().is_success() {
+            return Err(ClientError::HttpStatus {
+                request: "GET /usage",
+                status: response.status().as_u16(),
+            });
+        }
+
+        response
+            .json()
+            .await
+            .map_err(|e| ClientError::Serialization(e.to_string()))
+    }
+
+    /// Read the provider's storage totals from its Prometheus metrics
+    /// (`metrics_url` is the exporter's `/metrics` URL, not the HTTP API's).
+    pub async fn provider_stats(&self, metrics_url: &str) -> ClientResult<ProviderStatsResponse> {
+        let response = self.base.http.get(metrics_url).send().await?;
+
+        if !response.status().is_success() {
+            return Err(ClientError::HttpStatus {
+                request: "GET /metrics",
+                status: response.status().as_u16(),
+            });
+        }
+
+        let text = response.text().await?;
+        ProviderStatsResponse::from_metrics(&text).ok_or_else(|| {
+            ClientError::Serialization(
+                "the metrics have no provider_storage_buckets, _nodes and _bytes samples".into(),
+            )
+        })
+    }
+
     // ═════════════════════════════════════════════════════════════════════════
     // Verification & Monitoring
     // ═════════════════════════════════════════════════════════════════════════
@@ -958,6 +1036,79 @@ struct UploadNodeRequest {
     children: Option<Vec<String>>,
 }
 
+/// Provider-signed commitment after a prune (`POST /delete`). Submit it as the
+/// checkpoint commitment.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct PruneResponse {
+    #[serde(deserialize_with = "h256_from_hex")]
+    pub mmr_root: H256,
+    pub start_seq: u64,
+    pub leaf_count: u64,
+    #[serde(deserialize_with = "multi_signature_from_hex")]
+    pub provider_signature: sp_runtime::MultiSignature,
+}
+
+impl PruneResponse {
+    /// The `(mmr_root, start_seq, leaf_count)` the provider signed.
+    pub fn commitment(&self) -> storage_primitives::Commitment {
+        storage_primitives::Commitment {
+            mmr_root: self.mmr_root,
+            start_seq: self.start_seq,
+            leaf_count: self.leaf_count,
+        }
+    }
+}
+
+/// Bytes a bucket uses on the provider against its agreement quota (`GET /usage`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct BucketUsage {
+    pub bucket_id: BucketId,
+    pub used_bytes: u64,
+    /// `u64::MAX` until the provider syncs the agreement quota.
+    pub max_bytes: u64,
+}
+
+impl BucketUsage {
+    /// Whether the provider has synced the quota from the chain agreement.
+    pub fn quota_synced(&self) -> bool {
+        self.max_bytes != u64::MAX
+    }
+}
+
+/// Provider-wide storage totals, from the `provider_storage_*` metrics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderStatsResponse {
+    pub total_buckets: u64,
+    pub total_nodes: u64,
+    pub total_bytes: u64,
+}
+
+impl ProviderStatsResponse {
+    /// Read the three totals from Prometheus text. `None` when one is missing
+    /// or is not an integer.
+    pub fn from_metrics(text: &str) -> Option<Self> {
+        let sample = |name: &str| -> Option<u64> {
+            text.lines()
+                .filter_map(|line| line.strip_prefix(name))
+                .find_map(|rest| {
+                    let value = rest.strip_prefix(char::is_whitespace)?;
+                    value.trim().parse().ok()
+                })
+        };
+        Some(Self {
+            total_buckets: sample("provider_storage_buckets")?,
+            total_nodes: sample("provider_storage_nodes")?,
+            total_bytes: sample("provider_storage_bytes")?,
+        })
+    }
+}
+
+#[derive(serde::Serialize)]
+struct PruneRequest {
+    bucket_id: u64,
+    new_start_seq: u64,
+}
+
 #[derive(serde::Serialize)]
 struct CommitRequest {
     bucket_id: u64,
@@ -1105,6 +1256,33 @@ impl CommitmentResponse {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn provider_stats_are_read_from_the_provider_storage_metrics() {
+        // Sample lines as the provider's exporter writes them.
+        let text = "# HELP provider_storage_buckets Buckets stored.\n\
+                    # TYPE provider_storage_buckets gauge\n\
+                    provider_storage_buckets 1\n\
+                    provider_storage_bytes 25\n\
+                    provider_storage_nodes 3\n";
+
+        assert_eq!(
+            ProviderStatsResponse::from_metrics(text),
+            Some(ProviderStatsResponse {
+                total_buckets: 1,
+                total_nodes: 3,
+                total_bytes: 25,
+            })
+        );
+    }
+
+    #[test]
+    fn provider_stats_need_all_three_samples() {
+        assert_eq!(
+            ProviderStatsResponse::from_metrics("provider_storage_buckets 1\n"),
+            None
+        );
+    }
+
     use super::*;
 
     /// Chunks of the test tree: two 5-byte chunks and a shorter last one.
