@@ -227,6 +227,7 @@ just gc-soak \
 | `--agreement-duration <BLOCKS>`| `600`     | Agreement length of each bucket, in anchor blocks.                          |
 | `--gc-scan-interval <SECS>`    | `30`      | The provider's `GC_SCAN_INTERVAL`. A drain may take up to twice this plus 60 seconds. |
 | `--erase-timeout <SECS>`       | `120`     | Longest wait for one erasure.                                               |
+| `--metrics-url <URL>`          | `http://127.0.0.1:9620/metrics` | The provider's Prometheus metrics, read for the stored bucket, node and byte totals (`provider_storage_*`). |
 | `--provider-log <PATH>`        | -         | Provider log file. A "GC reconcile skipped" line fails the run, and `WARN` and `ERROR` lines of the garbage collector are counted. |
 
 Each lane pays for one agreement per epoch at the provider's listed price.

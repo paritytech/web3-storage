@@ -83,6 +83,14 @@ pub struct GcArgs {
     #[arg(long, value_name = "SECS", default_value = "120")]
     pub erase_timeout: NonZeroU64,
 
+    /// The provider's Prometheus metrics URL, read for the storage totals.
+    #[arg(
+        long,
+        value_name = "URL",
+        default_value = "http://127.0.0.1:9620/metrics"
+    )]
+    pub metrics_url: String,
+
     /// Provider log file. A "GC reconcile skipped" line fails the run.
     #[arg(long, value_name = "PATH")]
     pub provider_log: Option<PathBuf>,
@@ -107,6 +115,8 @@ pub struct GcPlan {
     pub erase_timeout: Duration,
     /// Longest wait for the provider to empty: two scan passes plus a minute.
     pub drain_timeout: Duration,
+    /// Where the provider's `provider_storage_*` metrics are served.
+    pub metrics_url: String,
 }
 
 impl GcArgs {
@@ -125,6 +135,7 @@ impl GcArgs {
             stop,
             erase_timeout: Duration::from_secs(self.erase_timeout.get()),
             drain_timeout: Duration::from_secs(2 * self.gc_scan_interval.get() + 60),
+            metrics_url: self.metrics_url.clone(),
         }
     }
 }
@@ -170,7 +181,7 @@ fn drain_error_message(error: &str, left: Option<&ProviderStatsResponse>) -> Str
             "{} buckets, {} nodes, {} bytes remain",
             stats.total_buckets, stats.total_nodes, stats.total_bytes
         ),
-        None => "no /stats response".to_string(),
+        None => "no metrics response".to_string(),
     };
     format!("{error} ({remaining})")
 }
@@ -264,6 +275,7 @@ pub async fn run(global: &GlobalArgs, args: &GcArgs, run: &Run) -> Result<SoakRe
         &provider,
         &provider_account,
         &global.provider_url,
+        &plan.metrics_url,
     )
     .await?;
     eprintln!(
@@ -383,7 +395,7 @@ async fn drain_barrier(
         DRAIN_POLL_STEP,
         &ctx.stop,
         || async {
-            let stats = user.provider_stats().await?;
+            let stats = user.provider_stats(&ctx.plan.metrics_url).await?;
             let done = drained(&stats);
             *last_stats.lock().unwrap() = Some(stats);
             Ok(done.then_some(()))
@@ -431,11 +443,12 @@ async fn preflight(
     provider: &ProviderClient,
     provider_account: &AccountId32,
     provider_url: &str,
+    metrics_url: &str,
 ) -> Result<u128> {
     let stats = user
-        .provider_stats()
+        .provider_stats(metrics_url)
         .await
-        .with_context(|| format!("failed to read {provider_url}/stats"))?;
+        .with_context(|| format!("failed to read {metrics_url}"))?;
     if stats.total_buckets != 0 || stats.total_nodes != 0 || stats.total_bytes != 0 {
         bail!(
             "provider {provider_url} is not empty ({} buckets, {} nodes, {} bytes): \
@@ -839,7 +852,6 @@ mod tests {
 
     fn stats(buckets: u64, nodes: u64, bytes: u64) -> ProviderStatsResponse {
         ProviderStatsResponse {
-            provider_id: "p".into(),
             total_buckets: buckets,
             total_nodes: nodes,
             total_bytes: bytes,
@@ -862,7 +874,7 @@ mod tests {
             message.contains("2 buckets, 5 nodes, 900 bytes remain"),
             "{message}"
         );
-        assert!(drain_error_message("timed out", None).contains("no /stats response"));
+        assert!(drain_error_message("timed out", None).contains("no metrics response"));
     }
 
     fn cycle_record() -> CycleRecord {

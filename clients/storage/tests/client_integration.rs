@@ -1073,16 +1073,3 @@ async fn test_usage_counts_uploaded_bytes_and_reports_an_unsynced_quota() {
     assert_eq!(usage.max_bytes, u64::MAX);
     assert!(!usage.quota_synced());
 }
-
-#[tokio::test]
-async fn test_provider_stats_total_nodes_grows_after_an_upload() {
-    let url = start_test_provider().await;
-    let client = make_client(url);
-    let before = client.provider_stats().await.unwrap();
-
-    commit_chunks(&client, 1).await;
-    let after = client.provider_stats().await.unwrap();
-
-    assert!(after.total_nodes > before.total_nodes);
-    assert!(after.total_bytes > before.total_bytes);
-}

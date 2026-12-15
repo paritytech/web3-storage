@@ -656,27 +656,24 @@ impl StorageUserClient {
             .map_err(|e| ClientError::Serialization(e.to_string()))
     }
 
-    /// Read provider-wide totals (`GET /stats`, unauthenticated).
-    pub async fn provider_stats(&self) -> ClientResult<ProviderStatsResponse> {
-        let provider_url = self.base.get_provider_url()?;
-        let response = self
-            .base
-            .http
-            .get(format!("{provider_url}/stats"))
-            .send()
-            .await?;
+    /// Read the provider's storage totals from its Prometheus metrics
+    /// (`metrics_url` is the exporter's `/metrics` URL, not the HTTP API's).
+    pub async fn provider_stats(&self, metrics_url: &str) -> ClientResult<ProviderStatsResponse> {
+        let response = self.base.http.get(metrics_url).send().await?;
 
         if !response.status().is_success() {
             return Err(ClientError::HttpStatus {
-                request: "GET /stats",
+                request: "GET /metrics",
                 status: response.status().as_u16(),
             });
         }
 
-        response
-            .json()
-            .await
-            .map_err(|e| ClientError::Serialization(e.to_string()))
+        let text = response.text().await?;
+        ProviderStatsResponse::from_metrics(&text).ok_or_else(|| {
+            ClientError::Serialization(
+                "the metrics have no provider_storage_buckets, _nodes and _bytes samples".into(),
+            )
+        })
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -1078,13 +1075,32 @@ impl BucketUsage {
     }
 }
 
-/// Provider-wide totals (`GET /stats`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+/// Provider-wide storage totals, from the `provider_storage_*` metrics.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderStatsResponse {
-    pub provider_id: String,
     pub total_buckets: u64,
     pub total_nodes: u64,
     pub total_bytes: u64,
+}
+
+impl ProviderStatsResponse {
+    /// Read the three totals from Prometheus text. `None` when one is missing
+    /// or is not an integer.
+    pub fn from_metrics(text: &str) -> Option<Self> {
+        let sample = |name: &str| -> Option<u64> {
+            text.lines()
+                .filter_map(|line| line.strip_prefix(name))
+                .find_map(|rest| {
+                    let value = rest.strip_prefix(char::is_whitespace)?;
+                    value.trim().parse().ok()
+                })
+        };
+        Some(Self {
+            total_buckets: sample("provider_storage_buckets")?,
+            total_nodes: sample("provider_storage_nodes")?,
+            total_bytes: sample("provider_storage_bytes")?,
+        })
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -1240,6 +1256,33 @@ impl CommitmentResponse {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn provider_stats_are_read_from_the_provider_storage_metrics() {
+        // Sample lines as the provider's exporter writes them.
+        let text = "# HELP provider_storage_buckets Buckets stored.\n\
+                    # TYPE provider_storage_buckets gauge\n\
+                    provider_storage_buckets 1\n\
+                    provider_storage_bytes 25\n\
+                    provider_storage_nodes 3\n";
+
+        assert_eq!(
+            ProviderStatsResponse::from_metrics(text),
+            Some(ProviderStatsResponse {
+                total_buckets: 1,
+                total_nodes: 3,
+                total_bytes: 25,
+            })
+        );
+    }
+
+    #[test]
+    fn provider_stats_need_all_three_samples() {
+        assert_eq!(
+            ProviderStatsResponse::from_metrics("provider_storage_buckets 1\n"),
+            None
+        );
+    }
+
     use super::*;
 
     /// Chunks of the test tree: two 5-byte chunks and a shorter last one.
