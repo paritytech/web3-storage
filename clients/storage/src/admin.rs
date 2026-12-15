@@ -408,29 +408,6 @@ impl AdminClient {
     // Data Management
     // ═════════════════════════════════════════════════════════════════════════
 
-    /// Delete old data before a sequence number.
-    ///
-    /// This reduces storage costs by removing data you no longer need.
-    /// Cannot delete data before `frozen_start_seq` if bucket is frozen.
-    ///
-    /// Note: a deletion is a `checkpoint` by a bucket admin that raises
-    /// `start_seq`; only an admin can raise it. Providers answer challenges
-    /// on deleted leaves with `Deleted`, which the chain checks against the
-    /// snapshot's `start_seq`. This method does not submit that checkpoint
-    /// and always returns an error.
-    pub async fn delete_before(
-        &self,
-        _bucket_id: BucketId,
-        _new_start_seq: u64,
-        _signature: Vec<u8>,
-    ) -> ClientResult<()> {
-        Err(ClientError::Chain(
-            "delete_before is not implemented: a deletion is a checkpoint by a bucket admin \
-             that raises start_seq. Submit a checkpoint extrinsic as a bucket admin."
-                .to_string(),
-        ))
-    }
-
     /// Submit a checkpoint with provider signatures.
     ///
     /// This creates a canonical on-chain snapshot of the bucket state,
