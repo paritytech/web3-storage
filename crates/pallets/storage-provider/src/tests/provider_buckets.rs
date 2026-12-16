@@ -163,6 +163,9 @@ fn query_provider_buckets_limit_is_clamped_to_the_page_maximum() {
             StorageProvider::query_provider_buckets(&2, None, max as u32 + 1).len(),
             max as usize
         );
-        assert_eq!(all_provider_buckets_by_cursor(2, 100).len(), max as usize + 44);
+        assert_eq!(
+            all_provider_buckets_by_cursor(2, 100).len(),
+            max as usize + 44
+        );
     });
 }

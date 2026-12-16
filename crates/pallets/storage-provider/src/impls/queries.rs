@@ -292,8 +292,7 @@ impl<T: Config> Pallet<T> {
         start_after: Option<BucketId>,
     ) -> impl Iterator<Item = (BucketId, StorageAgreement<T>)> + '_ {
         Self::provider_bucket_ids_from(provider, start_after).filter_map(move |bucket_id| {
-            StorageAgreements::<T>::get(bucket_id, provider)
-                .map(|agreement| (bucket_id, agreement))
+            StorageAgreements::<T>::get(bucket_id, provider).map(|agreement| (bucket_id, agreement))
         })
     }
 

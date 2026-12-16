@@ -27,9 +27,9 @@
 //! answer a challenge on it.
 
 use crate::{
-    BalanceOf, BlockNumberFor, Challenge, ChallengeKind, Challenges, Config, Pallet, ProviderInfo,
-    ProviderBuckets, ProviderRole, ProviderSettings, ProviderStats, Providers, StorageAgreements,
-    TicketOf,
+    BalanceOf, BlockNumberFor, Challenge, ChallengeKind, Challenges, Config, Pallet,
+    ProviderBuckets, ProviderInfo, ProviderRole, ProviderSettings, ProviderStats, Providers,
+    StorageAgreements, TicketOf,
 };
 #[cfg(feature = "try-runtime")]
 use alloc::vec::Vec;
@@ -206,8 +206,9 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             "ProviderBuckets does not have one entry for each agreement"
         );
         ensure!(
-            StorageAgreements::<T>::iter_keys()
-                .all(|(bucket_id, provider)| ProviderBuckets::<T>::contains_key(provider, bucket_id)),
+            StorageAgreements::<T>::iter_keys().all(|(bucket_id, provider)| {
+                ProviderBuckets::<T>::contains_key(provider, bucket_id)
+            }),
             "an agreement has no ProviderBuckets entry"
         );
         Ok(())
