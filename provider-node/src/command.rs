@@ -21,7 +21,7 @@ use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
 use provider_http::{create_router, ProviderDeps, ProviderState};
 use provider_types::ChainClientError;
-use sp_core::crypto::{AccountId32, Ss58Codec};
+use sp_core::crypto::{AccountId32, ExposeSecret, Ss58Codec};
 use sp_core::H256;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -65,10 +65,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed (whatever the signing scheme), else --provider-id.
     let key = cli.key.load()?;
-    let key_scheme = key.as_ref().map(|k| k.scheme).unwrap_or_default();
-    let seed = key.map(|k| k.seed);
+    let key_scheme = key.as_ref().map(|key| key.key_scheme).unwrap_or_default();
+    let seed = key.map(|key| key.seed);
     let provider_id = match &seed {
-        Some(seed) => ProviderState::provider_id_from_seed(seed)?,
+        Some(seed) => ProviderState::provider_id_from_seed(seed.expose_secret())?,
         None => cli
             .key
             .provider_id
@@ -127,7 +127,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Resolve provider identity
     let state = match &seed {
         Some(seed) => {
-            let state = ProviderState::with_seed_scheme(deps, seed, key_scheme)?;
+            let state = ProviderState::with_seed_scheme(deps, seed.expose_secret(), key_scheme)?;
             tracing::info!(
                 "Signing enabled for account: {} (scheme: {:?})",
                 state.provider_id(),
@@ -156,7 +156,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let chain_client = match &seed {
         Some(seed) => Some(SubxtChainClient::new(
             chain_rx.clone(),
-            seed,
+            seed.expose_secret(),
             state.provider_id(),
         )?),
         None => None,

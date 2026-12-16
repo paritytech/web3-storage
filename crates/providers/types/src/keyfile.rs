@@ -1,67 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Keyfile format and reading: a BIP39 mnemonic and the identity it
-//! derives, stored as JSON in a file only its owner can read.
-//!
-//! `storage-cli provider generate-key` writes the file; the provider node
-//! and `storage-cli` read it with [`read_keyfile`].
+//! Keyfile reading. A keyfile contains the provider's secret: a plain seed
+//! phrase or derivation path, or the JSON `storage-cli provider
+//! generate-key` writes, which also records the signing scheme. Only its
+//! owner may read the file.
 
+use crate::KeyScheme;
 use sp_core::crypto::SecretString;
-use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Contents of a keyfile: the secret, the signing scheme it is used with,
-/// and the identity the chain derives from it.
-///
-/// Serialized as JSON with the field names `subkey generate --output-type
-/// json` uses (`secretPhrase`, `publicKey`, `accountId`, `ss58Address`),
-/// so the file reads like the output of the tools operators already know.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct JsonKeyfile {
+    secret_phrase: String,
+    key_scheme: Option<KeyScheme>,
+}
+
+/// The secret and the signing scheme [`read_keyfile`] returns.
+#[derive(Debug)]
 pub struct Keyfile {
-    /// The BIP39 mnemonic. The only secret in the file.
-    pub secret_phrase: String,
-    /// Name of the signing scheme the provider registers with, e.g.
-    /// `sr25519`; the chain binary parses it. Absent in files other tools
-    /// write, such as `subkey generate --output-type json`; the chain
-    /// binary then applies its default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_scheme: Option<String>,
-    /// Chain-specific public identity fields, e.g. `ss58Address`,
-    /// `accountId`, `publicKey`. Written for the operator's reference; the
-    /// chain binary derives them from `secret_phrase` again when it runs.
-    #[serde(flatten)]
-    pub identity: BTreeMap<String, serde_json::Value>,
-}
-
-impl Keyfile {
-    /// Parse a keyfile's JSON contents.
-    pub fn from_json(contents: &str) -> Result<Self, KeyfileError> {
-        serde_json::from_str(contents).map_err(|e| KeyfileError::Json(e.to_string()))
-    }
-
-    /// The JSON written to the keyfile, one field per line.
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("a Keyfile is a plain JSON object")
-    }
-}
-
-/// The secret read from a keyfile by [`read_keyfile`].
-pub struct KeyfileSecret {
     /// The seed phrase or derivation path.
     pub seed: SecretString,
-    /// The `keyScheme` a JSON keyfile records, if any. `None` for a plain
-    /// seed file and for a JSON keyfile without the field.
-    pub key_scheme: Option<String>,
+    /// The scheme of the provider's signing key.
+    pub key_scheme: KeyScheme,
 }
 
 /// Why a keyfile could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum KeyfileError {
-    /// The contents are not a JSON keyfile.
-    #[error("not valid JSON: {0}")]
-    Json(String),
-
     /// Opening or reading the file failed.
     #[error("cannot read keyfile {path}: {source}")]
     Read {
@@ -85,7 +51,8 @@ pub enum KeyfileError {
     #[error("keyfile {0} is empty")]
     Empty(String),
 
-    /// The JSON keyfile is malformed, or its `secretPhrase` is empty.
+    /// The JSON keyfile is malformed, its `secretPhrase` is empty, or its
+    /// `keyScheme` differs from `--key-scheme`.
     #[error("keyfile {path}: {reason}")]
     Invalid {
         /// The file.
@@ -95,12 +62,19 @@ pub enum KeyfileError {
     },
 }
 
-/// Read the secret from `path`: the JSON keyfile `storage-cli provider generate-key` writes
-/// when the contents start with `{`, else a plain seed phrase or derivation
-/// path. The contents are trimmed. On Unix the file must not be group- or
+/// Read the secret from `path`: the `secretPhrase` of a JSON keyfile when
+/// the contents start with `{`, else a plain seed phrase or derivation path.
+/// The contents are trimmed. On Unix the file must not be group- or
 /// world-readable; the check runs on the open handle, so the file checked is
 /// the file read.
-pub fn read_keyfile(path: &Path) -> Result<KeyfileSecret, KeyfileError> {
+///
+/// The signing scheme is the `keyScheme` of a JSON keyfile, else
+/// `key_scheme_flag` (the `--key-scheme` flag of the caller), else sr25519.
+/// A flag that differs from the keyfile's `keyScheme` is an error.
+pub fn read_keyfile(
+    path: &Path,
+    key_scheme_flag: Option<KeyScheme>,
+) -> Result<Keyfile, KeyfileError> {
     use std::io::Read;
 
     let display = || path.display().to_string();
@@ -131,22 +105,31 @@ pub fn read_keyfile(path: &Path) -> Result<KeyfileSecret, KeyfileError> {
         return Err(KeyfileError::Empty(display()));
     }
     if !contents.starts_with('{') {
-        return Ok(KeyfileSecret {
+        return Ok(Keyfile {
             seed: SecretString::new(contents.to_string()),
-            key_scheme: None,
+            key_scheme: key_scheme_flag.unwrap_or_default(),
         });
     }
     let invalid = |reason: String| KeyfileError::Invalid {
         path: display(),
         reason,
     };
-    let keyfile = Keyfile::from_json(contents).map_err(|e| invalid(e.to_string()))?;
+    let keyfile: JsonKeyfile = serde_json::from_str(contents)
+        .map_err(|error| invalid(format!("invalid JSON keyfile: {error}")))?;
     if keyfile.secret_phrase.trim().is_empty() {
         return Err(invalid("empty secretPhrase".to_string()));
     }
-    Ok(KeyfileSecret {
+    let key_scheme = match (keyfile.key_scheme, key_scheme_flag) {
+        (Some(recorded), Some(flag)) if recorded != flag => {
+            return Err(invalid(format!(
+                "keyScheme {recorded:?} differs from --key-scheme {flag:?}"
+            )))
+        }
+        (recorded, flag) => recorded.or(flag).unwrap_or_default(),
+    };
+    Ok(Keyfile {
         seed: SecretString::new(keyfile.secret_phrase),
-        key_scheme: keyfile.key_scheme,
+        key_scheme,
     })
 }
 
@@ -155,71 +138,76 @@ mod tests {
     use super::*;
     use sp_core::crypto::ExposeSecret;
 
-    fn keyfile() -> Keyfile {
-        Keyfile {
-            secret_phrase: "bottom drive obey lake curtain smoke basket hold race lonely fit walk"
-                .to_string(),
-            key_scheme: Some("sr25519".to_string()),
-            identity: BTreeMap::from([
-                ("ss58Address".to_string(), "5abc".into()),
-                ("ss58Prefix".to_string(), 42.into()),
-            ]),
-        }
-    }
-
-    /// The JSON uses subkey's field names, with the identity fields at the
-    /// top level, and parses back to the same value.
-    #[test]
-    fn keyfile_json_round_trips_with_subkey_field_names() {
-        let keyfile = keyfile();
-        let json = keyfile.to_json();
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["secretPhrase"], keyfile.secret_phrase);
-        assert_eq!(value["keyScheme"], "sr25519");
-        assert_eq!(value["ss58Address"], "5abc");
-        assert_eq!(value["ss58Prefix"], 42);
-        assert_eq!(Keyfile::from_json(&json).unwrap(), keyfile);
-
-        // subkey's output has no keyScheme; the secret is the only
-        // required field.
-        let subkey =
-            Keyfile::from_json(r#"{"secretPhrase": "//Alice", "networkId": "substrate"}"#).unwrap();
-        assert_eq!(subkey.key_scheme, None);
-        assert_eq!(subkey.secret_phrase, "//Alice");
-        assert!(!subkey.to_json().contains("keyScheme"));
-
-        let err = Keyfile::from_json("//Alice").unwrap_err();
-        assert!(matches!(err, KeyfileError::Json(_)), "{err}");
-        let err = Keyfile::from_json(r#"{"keyScheme": "sr25519"}"#).unwrap_err();
-        assert!(matches!(err, KeyfileError::Json(_)), "{err}");
-    }
-
-    /// A JSON keyfile reads back as its secret and scheme; a plain seed
-    /// file reads as the seed with no scheme.
+    /// The node and `storage-cli` read the same file, in any of three
+    /// formats: the JSON `storage-cli provider generate-key` writes, the JSON
+    /// `subkey generate --output-type json` prints, or a plain seed.
     #[test]
     fn reads_json_and_plain_keyfiles() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.json");
-        let keyfile = keyfile();
-        write_secret(&path, &keyfile.to_json());
-        let secret = read_keyfile(&path).unwrap();
-        assert_eq!(secret.seed.expose_secret(), &keyfile.secret_phrase);
-        assert_eq!(secret.key_scheme.as_deref(), Some("sr25519"));
 
-        let plain = dir.path().join("seed");
-        write_secret(&plain, "  //Alice\n");
-        let secret = read_keyfile(&plain).unwrap();
-        assert_eq!(secret.seed.expose_secret(), "//Alice");
-        assert_eq!(secret.key_scheme, None);
-
-        // subkey's output has no keyScheme.
         write_secret(
-            &plain,
-            r#"{"secretPhrase": "//Dave", "networkId": "substrate"}"#,
+            &path,
+            r#"{"secretPhrase": "//Bob", "ss58Address": "5abc", "ss58Prefix": 42}"#,
         );
-        let secret = read_keyfile(&plain).unwrap();
-        assert_eq!(secret.seed.expose_secret(), "//Dave");
-        assert_eq!(secret.key_scheme, None);
+        assert_eq!(
+            read_keyfile(&path, None).unwrap().seed.expose_secret(),
+            "//Bob"
+        );
+
+        write_secret(
+            &path,
+            r#"{"secretPhrase": "//Dave", "networkId": "substrate", "secretSeed": "0x00"}"#,
+        );
+        assert_eq!(
+            read_keyfile(&path, None).unwrap().seed.expose_secret(),
+            "//Dave"
+        );
+
+        write_secret(&path, "  //Alice\n");
+        assert_eq!(
+            read_keyfile(&path, None).unwrap().seed.expose_secret(),
+            "//Alice"
+        );
+    }
+
+    /// `register` writes the key of one scheme on chain and the node must
+    /// sign with that scheme. Both programs read the scheme from the keyfile,
+    /// so a `--key-scheme` that differs from the keyfile must fail. If the
+    /// flag replaced the keyfile's value, one keyfile could register one key
+    /// and sign with another.
+    #[test]
+    fn key_scheme_is_the_keyfile_value_else_the_flag_else_sr25519() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provider.json");
+        let key_scheme = |flag| read_keyfile(&path, flag).map(|keyfile| keyfile.key_scheme);
+
+        for (value, expected) in [
+            ("sr25519", KeyScheme::Sr25519),
+            ("ed25519", KeyScheme::Ed25519),
+            ("ecdsa", KeyScheme::Ecdsa),
+            ("eth", KeyScheme::Eth),
+        ] {
+            write_secret(
+                &path,
+                &format!(r#"{{"secretPhrase": "//Bob", "keyScheme": "{value}"}}"#),
+            );
+            assert_eq!(key_scheme(None).unwrap(), expected);
+            assert_eq!(key_scheme(Some(expected)).unwrap(), expected);
+        }
+
+        let err = key_scheme(Some(KeyScheme::Ecdsa)).unwrap_err().to_string();
+        assert!(err.contains("Eth") && err.contains("Ecdsa"), "{err}");
+
+        for contents in [r#"{"secretPhrase": "//Bob"}"#, "//Bob"] {
+            write_secret(&path, contents);
+            assert_eq!(key_scheme(None).unwrap(), KeyScheme::Sr25519);
+            assert_eq!(key_scheme(Some(KeyScheme::Eth)).unwrap(), KeyScheme::Eth);
+        }
+
+        write_secret(&path, r#"{"secretPhrase": "//Bob", "keyScheme": "rsa"}"#);
+        let err = key_scheme(None).unwrap_err().to_string();
+        assert!(err.contains("rsa"), "{err}");
     }
 
     #[test]
@@ -227,20 +215,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("seed");
 
-        let err = read_keyfile(&path).err().unwrap();
+        let err = read_keyfile(&path, None).unwrap_err();
         assert!(matches!(err, KeyfileError::Read { .. }), "{err}");
 
         write_secret(&path, "  \n");
-        let err = read_keyfile(&path).err().unwrap();
+        let err = read_keyfile(&path, None).unwrap_err();
         assert!(matches!(err, KeyfileError::Empty(_)), "{err}");
 
         write_secret(&path, r#"{"secretPhrase": "  "}"#);
-        let err = read_keyfile(&path).err().unwrap();
+        let err = read_keyfile(&path, None).unwrap_err();
         assert!(err.to_string().contains("empty secretPhrase"), "{err}");
 
-        write_secret(&path, r#"{"keyScheme": "sr25519"}"#);
-        let err = read_keyfile(&path).err().unwrap();
-        assert!(err.to_string().contains("not valid JSON"), "{err}");
+        write_secret(&path, r#"{"ss58Address": "5abc"}"#);
+        let err = read_keyfile(&path, None).unwrap_err();
+        assert!(err.to_string().contains("invalid JSON keyfile"), "{err}");
     }
 
     #[cfg(unix)]
@@ -252,7 +240,7 @@ mod tests {
         let path = dir.path().join("seed");
         std::fs::write(&path, "//Alice").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let err = read_keyfile(&path).err().unwrap();
+        let err = read_keyfile(&path, None).unwrap_err();
         assert!(
             matches!(err, KeyfileError::InsecurePermissions { mode: 0o644, .. }),
             "{err}"

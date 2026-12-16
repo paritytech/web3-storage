@@ -288,55 +288,27 @@ pub struct KeyParams {
 
     /// Signature scheme for the signing keypair derived from --keyfile — must
     /// match the scheme of the `public_key` registered on-chain. Defaults to
-    /// the scheme recorded in a JSON keyfile, else sr25519. The
-    /// extrinsic-submission account stays sr25519 regardless.
+    /// the `keyScheme` of a JSON keyfile, else sr25519. A value that differs
+    /// from the keyfile's `keyScheme` is an error. The extrinsic-submission
+    /// account stays sr25519 regardless.
     #[arg(long, value_enum)]
     pub key_scheme: Option<provider_types::KeyScheme>,
 }
 
-/// The secret loaded from a keyfile and the scheme to sign with.
-#[derive(Clone, PartialEq, Eq)]
-pub struct LoadedKey {
-    /// The seed phrase or derivation path.
-    pub seed: String,
-    /// The signing scheme: `--key-scheme` when given, else the keyfile's
-    /// `keyScheme`, else sr25519.
-    pub scheme: provider_types::KeyScheme,
-}
-
-/// Read a keyfile (JSON or plain seed, with permission checks) and resolve
-/// the signing scheme: `scheme_flag`, else the keyfile's `keyScheme`, else
-/// sr25519.
-fn load_key(
-    path: &std::path::Path,
-    scheme_flag: Option<provider_types::KeyScheme>,
-) -> Result<LoadedKey, String> {
-    use sp_core::crypto::ExposeSecret;
-
-    let secret = provider_types::read_keyfile(path).map_err(|e| e.to_string())?;
-    let file_scheme = match &secret.key_scheme {
-        Some(name) => <provider_types::KeyScheme as clap::ValueEnum>::from_str(name, true)
-            .map_err(|_| format!("Keyfile {} has unknown keyScheme {name:?}", path.display()))?,
-        None => provider_types::KeyScheme::default(),
-    };
-    Ok(LoadedKey {
-        seed: secret.seed.expose_secret().clone(),
-        scheme: scheme_flag.unwrap_or(file_scheme),
-    })
-}
-
 impl KeyParams {
-    /// Resolve the signing key from CLI parameters.
+    /// Resolve the signing seed and scheme from CLI parameters.
     ///
     /// Priority:
     /// 1. `--keyfile` reads the file contents (with permission checks)
     /// 2. No keyfile returns `None` (provider-id mode without signing)
-    pub fn load(&self) -> Result<Option<LoadedKey>, String> {
+    pub fn load(&self) -> Result<Option<provider_types::Keyfile>, String> {
         let Some(ref path) = self.keyfile else {
             return Ok(None);
         };
 
-        load_key(path, self.key_scheme).map(Some)
+        provider_types::read_keyfile(path, self.key_scheme)
+            .map(Some)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -510,6 +482,7 @@ pub struct ReplicaSyncParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sp_core::crypto::ExposeSecret;
     #[test]
     fn default_values() {
         let cli = Cli::try_parse_from(["storage-provider-node"]).unwrap();
@@ -806,10 +779,49 @@ mod tests {
         }
     }
 
+    /// The node must sign with the scheme of the key registered on chain.
+    /// `storage-cli provider register` reads that scheme from the keyfile, so
+    /// the node reads it from the same keyfile and stops at startup when
+    /// `--key-scheme` differs from it.
+    #[test]
+    fn key_scheme_is_the_keyfile_value_else_the_flag() {
+        use provider_types::KeyScheme;
+
+        let path = std::env::temp_dir().join("cli-test-key-scheme-keyfile");
+        let write_keyfile = |contents: &str| {
+            std::fs::write(&path, contents).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+        };
+        let load = |flags: &[&str]| {
+            let keyfile = ["storage-provider-node", "--keyfile", path.to_str().unwrap()];
+            Cli::try_parse_from([&keyfile, flags].concat())
+                .unwrap()
+                .key
+                .load()
+                .map(|keyfile| keyfile.unwrap().key_scheme)
+        };
+
+        write_keyfile(r#"{"secretPhrase": "//Dave", "keyScheme": "ecdsa"}"#);
+        assert_eq!(load(&[]).unwrap(), KeyScheme::Ecdsa);
+        let err = load(&["--key-scheme", "eth"]).unwrap_err();
+        assert!(
+            err.contains("differs from --key-scheme"),
+            "unexpected error: {err}"
+        );
+
+        write_keyfile("//Dave");
+        assert_eq!(load(&[]).unwrap(), KeyScheme::Sr25519);
+        assert_eq!(load(&["--key-scheme", "eth"]).unwrap(), KeyScheme::Eth);
+    }
+
     #[test]
     fn load_seed_missing_file() {
         let params = key_params(Some(PathBuf::from("/nonexistent/path/to/keyfile")));
-        let err = params.load().err().expect("load should fail");
+        let err = params.load().unwrap_err();
         assert!(
             err.contains("cannot read keyfile"),
             "unexpected error: {err}"
@@ -827,10 +839,7 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        let err = key_params(Some(path))
-            .load()
-            .err()
-            .expect("load should fail");
+        let err = key_params(Some(path)).load().unwrap_err();
         assert!(err.contains("empty"), "unexpected error: {err}");
     }
 
@@ -845,28 +854,18 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        // A plain seed file: the scheme is the flag, else sr25519.
-        let key = key_params(Some(path.clone())).load().unwrap().unwrap();
-        assert_eq!(key.seed, "//Charlie");
-        assert_eq!(key.scheme, provider_types::KeyScheme::Sr25519);
-        let params = KeyParams {
-            key_scheme: Some(provider_types::KeyScheme::Eth),
-            ..key_params(Some(path))
-        };
-        assert_eq!(
-            params.load().unwrap().unwrap().scheme,
-            provider_types::KeyScheme::Eth
-        );
+        let key = key_params(Some(path)).load().unwrap().unwrap();
+        assert_eq!(key.seed.expose_secret(), "//Charlie");
     }
 
-    /// A JSON keyfile supplies the seed and, unless `--key-scheme` is given,
-    /// the scheme.
+    /// The node reads the JSON keyfile `storage-cli provider generate-key`
+    /// writes, so an operator passes the same file to both programs.
     #[test]
     fn load_seed_from_json_keyfile() {
         let path = std::env::temp_dir().join("cli-test-json-keyfile");
         std::fs::write(
             &path,
-            r#"{"secretPhrase": "//Dave", "keyScheme": "ecdsa", "ss58Address": "5abc"}"#,
+            r#"{"secretPhrase": "//Dave", "ss58Address": "5abc"}"#,
         )
         .unwrap();
         #[cfg(unix)]
@@ -876,50 +875,21 @@ mod tests {
         }
 
         let key = key_params(Some(path.clone())).load().unwrap().unwrap();
-        assert_eq!(key.seed, "//Dave");
-        assert_eq!(key.scheme, provider_types::KeyScheme::Ecdsa);
-        let params = KeyParams {
-            key_scheme: Some(provider_types::KeyScheme::Ed25519),
-            ..key_params(Some(path.clone()))
-        };
-        assert_eq!(
-            params.load().unwrap().unwrap().scheme,
-            provider_types::KeyScheme::Ed25519
-        );
-
-        // No keyScheme (as subkey writes it): sr25519.
-        std::fs::write(
-            &path,
-            r#"{"secretPhrase": "//Dave", "networkId": "substrate", "secretSeed": "0x00"}"#,
-        )
-        .unwrap();
-        let key = key_params(Some(path.clone())).load().unwrap().unwrap();
-        assert_eq!(key.seed, "//Dave");
-        assert_eq!(key.scheme, provider_types::KeyScheme::Sr25519);
+        assert_eq!(key.seed.expose_secret(), "//Dave");
 
         std::fs::write(&path, r#"{"secretPhrase": "  "}"#).unwrap();
-        let err = key_params(Some(path.clone()))
-            .load()
-            .err()
-            .expect("load should fail");
+        let err = key_params(Some(path.clone())).load().unwrap_err();
         assert!(
             err.contains("empty secretPhrase"),
             "unexpected error: {err}"
         );
 
-        std::fs::write(&path, r#"{"secretPhrase": "//Dave", "keyScheme": "rsa"}"#).unwrap();
-        let err = key_params(Some(path.clone()))
-            .load()
-            .err()
-            .expect("load should fail");
-        assert!(err.contains("unknown keyScheme"), "unexpected error: {err}");
-
-        std::fs::write(&path, r#"{"keyScheme": "ecdsa"}"#).unwrap();
-        let err = key_params(Some(path))
-            .load()
-            .err()
-            .expect("load should fail");
-        assert!(err.contains("not valid JSON"), "unexpected error: {err}");
+        std::fs::write(&path, r#"{"ss58Address": "5abc"}"#).unwrap();
+        let err = key_params(Some(path)).load().unwrap_err();
+        assert!(
+            err.contains("invalid JSON keyfile"),
+            "unexpected error: {err}"
+        );
     }
 
     #[cfg(unix)]
@@ -931,10 +901,7 @@ mod tests {
         std::fs::write(&path, "//Alice").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        let err = key_params(Some(path))
-            .load()
-            .err()
-            .expect("load should fail");
+        let err = key_params(Some(path)).load().unwrap_err();
         assert!(
             err.contains("insecure permissions"),
             "unexpected error: {err}"

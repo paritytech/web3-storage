@@ -241,8 +241,9 @@ start-second-provider BACKEND="rocksdb" PORT=SECOND_PROVIDER_PORT STORAGE_PATH="
 
 # Register provider on-chain (idempotent) and set it to accept agreements at
 # 1 per byte-block for 10 to 100,000 anchor blocks. Requires a running chain.
-# KEY_SCHEME registers a non-sr25519 signing key (the node's --key-scheme
-# must match); extrinsics are still submitted from the sr25519 account.
+# KEY_SCHEME registers a non-sr25519 signing key when the keyfile records no
+# keyScheme (the node's --key-scheme must match); extrinsics are still
+# submitted from the sr25519 account.
 register-provider KEYFILE=PROVIDER_KEYFILE KEY_SCHEME=PROVIDER_KEY_SCHEME:
     #!/usr/bin/env bash
     set -euo pipefail

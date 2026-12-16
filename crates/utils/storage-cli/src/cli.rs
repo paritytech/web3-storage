@@ -149,8 +149,11 @@ mod tests {
         .unwrap();
         assert!(matches!(
             action,
-            ProviderAction::GenerateKey { provider_keyfile, words: 12, key_scheme: None }
-                if provider_keyfile == path
+            ProviderAction::GenerateKey {
+                provider_keyfile,
+                key_scheme: KeyScheme::Sr25519,
+                words: 12
+            } if provider_keyfile == path
         ));
 
         let (_, action) = provider(&[
@@ -158,13 +161,19 @@ mod tests {
             "generate-key",
             "--provider-keyfile",
             "/tmp/provider.json",
+            "--key-scheme",
+            "eth",
             "--words",
             "24",
         ])
         .unwrap();
         assert!(matches!(
             action,
-            ProviderAction::GenerateKey { words: 24, .. }
+            ProviderAction::GenerateKey {
+                key_scheme: KeyScheme::Eth,
+                words: 24,
+                ..
+            }
         ));
 
         // The keyfile path is required.

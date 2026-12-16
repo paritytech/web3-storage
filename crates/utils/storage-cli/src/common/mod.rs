@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::cli::GlobalArgs;
-use anyhow::{anyhow, bail, Context, Result};
-use clap::{Args, ValueEnum};
+use anyhow::{bail, Context, Result};
+use clap::Args;
 use provider_types::KeyScheme;
 use sp_core::crypto::{ExposeSecret, Ss58Codec};
 use std::path::{Path, PathBuf};
@@ -29,9 +29,7 @@ pub struct ClientKey {
 
 impl ClientKey {
     pub fn suri(&self) -> Result<String> {
-        let (seed, _) =
-            resolve_secret(self.client_suri.as_deref(), self.client_keyfile.as_deref())?;
-        Ok(seed)
+        resolve_secret(self.client_suri.as_deref(), self.client_keyfile.as_deref())
     }
 }
 
@@ -51,66 +49,38 @@ pub struct ProviderKey {
 }
 
 impl ProviderKey {
-    /// The provider secret and the scheme to sign provider messages with:
-    /// `scheme_flag` when given, else a JSON keyfile's `keyScheme`, else
-    /// sr25519.
-    pub fn load(&self, scheme_flag: Option<KeyScheme>) -> Result<LoadedKey> {
-        let (seed, file_scheme) = resolve_secret(
+    pub fn suri(&self) -> Result<String> {
+        resolve_secret(
             self.provider_suri.as_deref(),
             self.provider_keyfile.as_deref(),
-        )?;
-        Ok(LoadedKey {
-            seed,
-            scheme: scheme_flag.or(file_scheme).unwrap_or_default(),
-        })
+        )
+    }
+
+    /// The secret and the scheme of the provider's signing key. The scheme
+    /// is the `keyScheme` of a JSON keyfile, else `key_scheme_flag`, else
+    /// sr25519. A flag that differs from the keyfile's `keyScheme` is an
+    /// error.
+    pub fn signing_key(&self, key_scheme_flag: Option<KeyScheme>) -> Result<(String, KeyScheme)> {
+        if let (None, Some(path)) = (&self.provider_suri, &self.provider_keyfile) {
+            let keyfile = provider_types::read_keyfile(path, key_scheme_flag)?;
+            return Ok((keyfile.seed.expose_secret().clone(), keyfile.key_scheme));
+        }
+        Ok((self.suri()?, key_scheme_flag.unwrap_or_default()))
     }
 }
 
-/// The secret resolved from a SURI or keyfile flag, and the scheme to sign
-/// provider messages with.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoadedKey {
-    /// The seed phrase or derivation path.
-    pub seed: String,
-    /// The signing scheme: `--key-scheme` when given, else a JSON keyfile's
-    /// `keyScheme`, else sr25519.
-    pub scheme: KeyScheme,
-}
-
-/// The SURI given inline, or else the secret in the keyfile and the
-/// `keyScheme` it records. A keyfile is the JSON file `provider generate-key`
-/// writes or a plain seed; it must not be group- or world-readable.
-fn resolve_secret(
-    suri: Option<&str>,
-    keyfile: Option<&Path>,
-) -> Result<(String, Option<KeyScheme>)> {
+/// The SURI given inline, or else the secret in the keyfile. A keyfile is the
+/// JSON file `provider generate-key` writes or a plain seed; it must not be
+/// group- or world-readable.
+fn resolve_secret(suri: Option<&str>, keyfile: Option<&Path>) -> Result<String> {
     match (suri, keyfile) {
-        (Some(suri), _) => Ok((suri.to_string(), None)),
-        (None, Some(path)) => {
-            let secret = provider_types::read_keyfile(path)?;
-            let scheme = secret
-                .key_scheme
-                .map(|name| {
-                    KeyScheme::from_str(&name, true).map_err(|_| {
-                        anyhow!("keyfile {} has unknown keyScheme {name:?}", path.display())
-                    })
-                })
-                .transpose()?;
-            Ok((secret.seed.expose_secret().clone(), scheme))
-        }
+        (Some(suri), _) => Ok(suri.to_string()),
+        (None, Some(path)) => Ok(provider_types::read_keyfile(path, None)?
+            .seed
+            .expose_secret()
+            .clone()),
         (None, None) => bail!("no SURI or keyfile given"),
     }
-}
-
-/// The name of `scheme` as `--key-scheme` and a keyfile's `keyScheme`
-/// spell it: the clap value name, so what is written is what
-/// `resolve_secret` parses.
-pub fn key_scheme_name(scheme: KeyScheme) -> String {
-    scheme
-        .to_possible_value()
-        .expect("every KeyScheme variant has a clap value")
-        .get_name()
-        .to_string()
 }
 
 /// Build the client config (chain RPC + provider URL) from the global flags.
@@ -155,55 +125,48 @@ pub(crate) mod tests {
         }
     }
 
-    /// A JSON keyfile supplies the seed and, unless `--key-scheme` is given,
-    /// the scheme; `--provider-suri` and a plain seed file default to sr25519.
+    /// `--provider-keyfile` reads the JSON keyfile the provider node's
+    /// `--keyfile` reads, so an operator passes the same file to both
+    /// programs.
     #[test]
-    fn provider_key_reads_scheme_from_json_keyfile() {
+    fn provider_key_reads_json_keyfile() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.json");
         write_keyfile(
             &path,
-            r#"{"secretPhrase": "//Dave", "keyScheme": "ecdsa", "ss58Address": "5abc"}"#,
+            r#"{"secretPhrase": "//Dave", "ss58Address": "5abc"}"#,
         );
-        assert_eq!(
-            provider_keyfile(path.clone()).load(None).unwrap(),
-            LoadedKey {
-                seed: "//Dave".to_string(),
-                scheme: KeyScheme::Ecdsa,
-            }
-        );
-        assert_eq!(
-            provider_keyfile(path.clone())
-                .load(Some(KeyScheme::Ed25519))
-                .unwrap()
-                .scheme,
-            KeyScheme::Ed25519
-        );
+        assert_eq!(provider_keyfile(path).suri().unwrap(), "//Dave");
+    }
 
-        // No keyScheme (as subkey writes it): sr25519.
-        write_keyfile(
-            &path,
-            r#"{"secretPhrase": "//Dave", "networkId": "substrate"}"#,
-        );
+    /// `register` writes the key of this scheme on chain and the node signs
+    /// with the scheme of the same keyfile, so `register` must not select
+    /// another scheme than the keyfile records. An inline SURI records no
+    /// scheme: the flag applies, else sr25519.
+    #[test]
+    fn signing_key_scheme_is_the_keyfile_value_else_the_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provider.json");
+        write_keyfile(&path, r#"{"secretPhrase": "//Dave", "keyScheme": "ecdsa"}"#);
+        let key = provider_keyfile(path);
         assert_eq!(
-            provider_keyfile(path.clone()).load(None).unwrap().scheme,
-            KeyScheme::Sr25519
+            key.signing_key(None).unwrap(),
+            ("//Dave".to_string(), KeyScheme::Ecdsa)
         );
+        let err = key
+            .signing_key(Some(KeyScheme::Eth))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("differs from --key-scheme"), "{err}");
 
-        write_keyfile(&path, r#"{"secretPhrase": "//Dave", "keyScheme": "rsa"}"#);
-        let err = provider_keyfile(path).load(None).unwrap_err().to_string();
-        assert!(err.contains("unknown keyScheme"), "unexpected error: {err}");
-
-        let inline = ProviderKey {
-            provider_suri: Some("//Alice".to_string()),
+        let key = ProviderKey {
+            provider_suri: Some("//Dave".to_string()),
             provider_keyfile: None,
         };
+        assert_eq!(key.signing_key(None).unwrap().1, KeyScheme::Sr25519);
         assert_eq!(
-            inline.load(None).unwrap(),
-            LoadedKey {
-                seed: "//Alice".to_string(),
-                scheme: KeyScheme::Sr25519,
-            }
+            key.signing_key(Some(KeyScheme::Eth)).unwrap().1,
+            KeyScheme::Eth
         );
     }
 
@@ -223,21 +186,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// The written scheme name is the clap value name, for every scheme.
-    #[test]
-    fn key_scheme_names_round_trip() {
-        for scheme in [
-            KeyScheme::Sr25519,
-            KeyScheme::Ed25519,
-            KeyScheme::Ecdsa,
-            KeyScheme::Eth,
-        ] {
-            let name = key_scheme_name(scheme);
-            assert_eq!(KeyScheme::from_str(&name, true).unwrap(), scheme);
-        }
-        assert_eq!(key_scheme_name(KeyScheme::Sr25519), "sr25519");
-    }
-
     /// The printed address is the signer's account under the generic prefix.
     #[test]
     fn account_ss58_is_the_signer_account() {
@@ -250,14 +198,14 @@ pub(crate) mod tests {
 
     #[test]
     fn returns_inline_suri() {
-        assert_eq!(resolve_secret(Some("//Alice"), None).unwrap().0, "//Alice");
+        assert_eq!(resolve_secret(Some("//Alice"), None).unwrap(), "//Alice");
     }
 
     #[test]
     fn reads_and_trims_keyfile() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         writeln!(file, "  //Bob").unwrap();
-        assert_eq!(resolve_secret(None, Some(file.path())).unwrap().0, "//Bob");
+        assert_eq!(resolve_secret(None, Some(file.path())).unwrap(), "//Bob");
     }
 
     #[test]
@@ -296,6 +244,6 @@ pub(crate) mod tests {
         assert!(parse(&[]).is_err());
         assert!(parse(&["--provider-suri", "//Alice", "--provider-keyfile", "k"]).is_err());
         let wrapper = parse(&["--provider-suri", "//Alice"]).unwrap();
-        assert_eq!(wrapper.key.load(None).unwrap().seed, "//Alice");
+        assert_eq!(wrapper.key.suri().unwrap(), "//Alice");
     }
 }

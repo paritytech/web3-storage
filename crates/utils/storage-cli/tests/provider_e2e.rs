@@ -276,8 +276,6 @@ async fn manages_a_generated_provider_account() {
     cli.run(&["generate-key"])
         .assert_rejected("second generate-key", "exists");
     assert_eq!(keyfile_json(&cli.keyfile), keyfile, "keyfile overwritten");
-    cli.run(&["generate-key", "--key-scheme", "ecdsa"])
-        .assert_rejected("ecdsa generate-key", "only sr25519");
 
     let ss58_address = printed["ss58Address"].as_str().unwrap().to_string();
     let account_hex = printed["accountId"].as_str().unwrap();

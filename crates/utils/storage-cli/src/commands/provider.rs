@@ -6,16 +6,15 @@
 use std::path::{Path, PathBuf};
 
 use crate::provider::ProviderManager;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
-use provider_types::Keyfile;
 use provider_types::{KeyScheme, ProviderKeypair};
 use sp_core::crypto::{Ss58AddressFormat, Ss58Codec};
 use storage_client::substrate::SubstrateClient;
 use storage_client::{ProviderClient, ProviderSettings, ProviderSettingsUpdate, Signer};
 
 use crate::cli::GlobalArgs;
-use crate::common::{build_config, key_scheme_name, ProviderKey};
+use crate::common::{build_config, ProviderKey};
 use crate::provider::GENERIC_SS58_PREFIX;
 
 /// Stake locked at registration by default: `MinProviderStake` of the
@@ -35,10 +34,10 @@ pub enum ProviderAction {
         #[arg(long, value_name = "FILE")]
         provider_keyfile: PathBuf,
 
-        /// Scheme of the signing key the keyfile records. Only sr25519 is
-        /// supported for now; any other value is rejected.
-        #[arg(long, value_enum, value_name = "SCHEME")]
-        key_scheme: Option<KeyScheme>,
+        /// Scheme of the provider's signing key. The keyfile records it;
+        /// `register` and the provider node read it from the keyfile.
+        #[arg(long, value_enum, value_name = "SCHEME", default_value_t = KeyScheme::Sr25519)]
+        key_scheme: KeyScheme,
 
         /// Mnemonic length in words.
         #[arg(
@@ -83,8 +82,9 @@ pub struct RegisterArgs {
     pub stake: u128,
 
     /// Scheme of the signing key to register as the on-chain `public_key`.
-    /// Must match the provider node's `--key-scheme`. Defaults to a JSON
-    /// keyfile's `keyScheme`, else sr25519. The extrinsics are always signed
+    /// Defaults to the `keyScheme` of a JSON keyfile, else sr25519. A value
+    /// that differs from the keyfile's `keyScheme` is an error. The provider
+    /// node must sign with the same scheme. The extrinsics are always signed
     /// by the sr25519 account.
     #[arg(long, value_enum, value_name = "SCHEME")]
     pub key_scheme: Option<KeyScheme>,
@@ -187,8 +187,6 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
             key_scheme,
             words,
         } => {
-            // Reject an unsupported scheme before connecting anywhere.
-            let scheme = supported_scheme(key_scheme.unwrap_or_default())?;
             let ss58_prefix = match SubstrateClient::connect(&global.chain_rpc).await {
                 Ok(client) => ss58_prefix(&client).await?,
                 Err(e) => {
@@ -198,7 +196,7 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
                     GENERIC_SS58_PREFIX
                 }
             };
-            let output = generate_key(&provider_keyfile, scheme, words, ss58_prefix)?;
+            let output = generate_key(&provider_keyfile, key_scheme, words, ss58_prefix)?;
             println!("{}", serde_json::to_string_pretty(&output)?);
             return Ok(());
         }
@@ -207,8 +205,8 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
         ProviderAction::Deregister { ref provider } => (provider, None),
     };
 
-    let key = provider.load(key_scheme)?;
-    let signer = Signer::from_seed(&key.seed).context("failed to derive keypair from SURI")?;
+    let (seed, key_scheme) = provider.signing_key(key_scheme)?;
+    let signer = Signer::from_seed(&seed).context("failed to derive keypair from SURI")?;
     let mut client = ProviderClient::new(build_config(global), signer.clone())?;
     client.connect().await?;
     let ss58_prefix = ss58_prefix(client.chain()?).await?;
@@ -221,7 +219,7 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
         ProviderAction::Register(RegisterArgs {
             multiaddr, stake, ..
         }) => {
-            let public_key = ProviderKeypair::from_seed(&key.seed, key.scheme)
+            let public_key = ProviderKeypair::from_seed(&seed, key_scheme)
                 .map_err(anyhow::Error::msg)?
                 .public_key_bytes();
             let block_hash = manager
@@ -264,17 +262,6 @@ async fn ss58_prefix(client: &SubstrateClient) -> Result<u16> {
         .context("failed to read the chain's SS58Prefix")
 }
 
-/// `generate-key` supports sr25519 only for now.
-fn supported_scheme(scheme: KeyScheme) -> Result<KeyScheme> {
-    match scheme {
-        KeyScheme::Sr25519 => Ok(scheme),
-        other => Err(anyhow!(
-            "key scheme {} is not supported by storage-cli provider generate-key yet; only sr25519 is",
-            key_scheme_name(other)
-        )),
-    }
-}
-
 /// Create the keyfile and return its public part for printing: the keyfile
 /// without `secretPhrase`, plus the path. The secret is only in the file,
 /// which is the copy to back up; a terminal is often logged.
@@ -285,7 +272,7 @@ fn supported_scheme(scheme: KeyScheme) -> Result<KeyScheme> {
 /// chain (`keyScheme`, `publicKey`).
 fn generate_key(
     path: &Path,
-    scheme: KeyScheme,
+    key_scheme: KeyScheme,
     words: usize,
     ss58_prefix: u16,
 ) -> Result<serde_json::Value> {
@@ -293,37 +280,21 @@ fn generate_key(
     let account = Signer::from_seed(&mnemonic)
         .context("failed to derive keypair from mnemonic")?
         .account_id();
-    let public_key = ProviderKeypair::from_seed(&mnemonic, scheme)
+    let public_key = ProviderKeypair::from_seed(&mnemonic, key_scheme)
         .map_err(anyhow::Error::msg)?
         .public_key_bytes();
-    let keyfile = Keyfile {
-        secret_phrase: mnemonic,
-        key_scheme: Some(key_scheme_name(scheme)),
-        identity: [
-            ("ss58Prefix", serde_json::Value::from(ss58_prefix)),
-            (
-                "ss58Address",
-                account
-                    .to_ss58check_with_version(Ss58AddressFormat::custom(ss58_prefix))
-                    .into(),
-            ),
-            (
-                "accountId",
-                array_bytes::bytes2hex("0x", account.as_ref() as &[u8]).into(),
-            ),
-            ("publicKey", array_bytes::bytes2hex("0x", public_key).into()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v))
-        .collect(),
-    };
-    crate::provider::write_keyfile(path, &keyfile)?;
-
-    let mut public = serde_json::Map::new();
-    public.insert("keyfile".into(), path.display().to_string().into());
-    public.insert("keyScheme".into(), key_scheme_name(scheme).into());
-    public.extend(keyfile.identity);
-    Ok(serde_json::Value::Object(public))
+    let mut output = serde_json::json!({
+        "ss58Prefix": ss58_prefix,
+        "ss58Address": account.to_ss58check_with_version(Ss58AddressFormat::custom(ss58_prefix)),
+        "accountId": array_bytes::bytes2hex("0x", account.as_ref() as &[u8]),
+        "keyScheme": key_scheme,
+        "publicKey": array_bytes::bytes2hex("0x", public_key),
+    });
+    let mut keyfile = output.clone();
+    keyfile["secretPhrase"] = mnemonic.into();
+    crate::provider::write_keyfile(path, &serde_json::to_string_pretty(&keyfile)?)?;
+    output["keyfile"] = path.display().to_string().into();
+    Ok(output)
 }
 
 /// One `name: value` line per setting, in the pallet's field order.
@@ -381,29 +352,31 @@ mod tests {
         }
     }
 
-    /// `generate-key` writes a JSON keyfile that `--keyfile` loads, with the
-    /// scheme recorded, and its output names the account that file derives,
-    /// encoded with the requested SS58 prefix. Any scheme other than sr25519
-    /// is rejected before anything is written.
+    /// `generate-key` writes a JSON keyfile that `--keyfile` loads. The file
+    /// records the requested scheme and the signing key of that scheme, so
+    /// `register` and the node select the same key without a scheme flag.
+    /// The account is the sr25519 account for every scheme, encoded with the
+    /// requested SS58 prefix.
     #[test]
     fn generate_key_writes_a_loadable_keyfile() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.json");
 
-        let err = supported_scheme(KeyScheme::Ecdsa).unwrap_err().to_string();
-        assert!(err.contains("ecdsa") && err.contains("sr25519"), "{err}");
-
-        let scheme = supported_scheme(KeyScheme::default()).unwrap();
-        let output = generate_key(&path, scheme, 24, 0).unwrap();
-        let loaded = provider_keyfile(path.clone()).load(None).unwrap();
-        assert_eq!(loaded.scheme, KeyScheme::Sr25519);
-        let seed = loaded.seed;
+        let output = generate_key(&path, KeyScheme::Ecdsa, 24, 0).unwrap();
+        let (seed, key_scheme) = provider_keyfile(path.clone()).signing_key(None).unwrap();
+        assert_eq!(key_scheme, KeyScheme::Ecdsa);
         assert_eq!(seed.split(' ').count(), 24);
         let file: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(file["secretPhrase"], seed);
-        assert_eq!(file["keyScheme"], "sr25519");
         assert_eq!(file["ss58Address"], output["ss58Address"]);
+        assert_eq!(file["keyScheme"], "ecdsa");
+        let signing_key = ProviderKeypair::from_seed(&seed, KeyScheme::Ecdsa)
+            .unwrap()
+            .public_key_bytes();
+        assert_eq!(file["publicKey"], array_bytes::bytes2hex("0x", signing_key));
+        assert_eq!(output["keyScheme"], file["keyScheme"]);
+        assert_eq!(output["publicKey"], file["publicKey"]);
 
         let expected =
             AccountId32::from(sr25519::Pair::from_string(&seed, None).unwrap().public().0);
@@ -417,12 +390,12 @@ mod tests {
             output["accountId"],
             array_bytes::bytes2hex("0x", expected.as_ref() as &[u8])
         );
-        assert_eq!(output["keyScheme"], "sr25519");
-        assert_eq!(output["publicKey"], output["accountId"]);
         assert_eq!(output["keyfile"], path.display().to_string());
         assert!(output.get("secretPhrase").is_none());
 
-        let err = generate_key(&path, scheme, 24, 0).unwrap_err().to_string();
+        let err = generate_key(&path, KeyScheme::Ecdsa, 24, 0)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("exists"), "{err}");
     }
 

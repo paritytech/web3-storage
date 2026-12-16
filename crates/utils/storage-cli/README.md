@@ -47,25 +47,25 @@ storage-cli provider deregister --provider-keyfile ./provider.json
 | `update-settings` | Change the given settings; every other setting keeps its on-chain value. A no-op submits nothing.            |
 | `deregister`      | Deregister the provider and release its stake. The chain rejects it while the provider has agreements or pending challenges. |
 
-`register --key-scheme <SCHEME>` names the scheme of the key `register` puts on chain: `sr25519`, `ed25519`, `ecdsa` or `eth`.
-It must match the node's `--key-scheme`.
-Without the flag, `register` uses a JSON keyfile's `keyScheme`, else `sr25519`.
+`generate-key --key-scheme <SCHEME>` selects the scheme of the provider's signing key: `sr25519` (default), `ed25519`, `ecdsa` or `eth`.
+The keyfile records it as `keyScheme`. `register` puts the key of that scheme on chain and the provider node signs with it, so neither needs a scheme flag.
+With a keyfile that records no `keyScheme` (a plain seed file, `subkey` JSON) or with `--provider-suri`, pass `--key-scheme` to `register` and to the node; the default is `sr25519`.
+A `--key-scheme` that differs from the keyfile's `keyScheme` is an error.
 The extrinsics are always signed by the sr25519 account.
-`generate-key` supports only `sr25519` for now.
 
 The provider node can start before or after registration.
 If it starts after, it reads the registration when it connects and can sign terms on its first request.
 
 `generate-key` writes the keyfile with owner-only permissions.
 Its address uses the chain's SS58 prefix, read from `--chain-rpc`; when the chain is unreachable the generic prefix 42 is used and reported.
-The file is JSON with the field names `subkey generate --output-type json` uses:
+The file is JSON with the field names `subkey generate --output-type json` uses, plus `keyScheme`. `publicKey` is the signing key of that scheme, the key `register` puts on chain:
 
 ```json
 {
-  "secretPhrase": "<12-word BIP39 mnemonic>",
-  "keyScheme": "sr25519",
   "accountId": "0x...",
+  "keyScheme": "sr25519",
   "publicKey": "0x...",
+  "secretPhrase": "<12-word BIP39 mnemonic>",
   "ss58Address": "1...",
   "ss58Prefix": 0
 }

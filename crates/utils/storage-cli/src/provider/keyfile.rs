@@ -2,15 +2,8 @@
 
 //! Keyfile generation: a BIP39 mnemonic, written as JSON to a file only its
 //! owner can read. Reading is [`provider_types::read_keyfile`].
-//!
-//! A BIP39 English mnemonic is the secret format every supported chain
-//! derives accounts from, so generation is chain-agnostic. Which account
-//! and public key a mnemonic yields is the chain's concern; the chain
-//! binary records them in [`provider_types::Keyfile::identity`].
 
 use std::path::Path;
-
-use provider_types::Keyfile;
 
 /// Word count of a generated mnemonic when the caller does not choose one.
 ///
@@ -61,11 +54,11 @@ pub fn generate_mnemonic(words: usize) -> Result<String, KeyfileWriteError> {
         })
 }
 
-/// Write `keyfile` as JSON to `path`, which must not exist. On Unix the
-/// file is created with mode 0600, the permission the node's `--keyfile`
+/// Write `contents` and a newline to `path`, which must not exist. On Unix
+/// the file is created with mode 0600, the permission the node's `--keyfile`
 /// check requires. A file whose write failed is removed again, so a retry
 /// does not see a half-written file as an existing secret.
-pub fn write_keyfile(path: &Path, keyfile: &Keyfile) -> Result<(), KeyfileWriteError> {
+pub fn write_keyfile(path: &Path, contents: &str) -> Result<(), KeyfileWriteError> {
     use std::io::Write;
 
     let io = |source| KeyfileWriteError::Io {
@@ -88,7 +81,7 @@ pub fn write_keyfile(path: &Path, keyfile: &Keyfile) -> Result<(), KeyfileWriteE
         }
     })?;
     let written = file
-        .write_all(keyfile.to_json().as_bytes())
+        .write_all(contents.as_bytes())
         .and_then(|()| file.write_all(b"\n"))
         .and_then(|()| file.sync_all());
     if written.is_err() {
@@ -101,18 +94,6 @@ pub fn write_keyfile(path: &Path, keyfile: &Keyfile) -> Result<(), KeyfileWriteE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
-
-    fn keyfile() -> Keyfile {
-        Keyfile {
-            secret_phrase: generate_mnemonic(DEFAULT_MNEMONIC_WORDS).unwrap(),
-            key_scheme: Some("sr25519".to_string()),
-            identity: BTreeMap::from([
-                ("ss58Address".to_string(), "5abc".into()),
-                ("ss58Prefix".to_string(), 42.into()),
-            ]),
-        }
-    }
 
     #[test]
     fn generates_valid_mnemonics_of_every_bip39_length() {
@@ -141,12 +122,10 @@ mod tests {
     fn writes_owner_only_file_and_never_overwrites() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.json");
-        let keyfile = keyfile();
 
-        write_keyfile(&path, &keyfile).unwrap();
+        write_keyfile(&path, "first").unwrap();
         let contents = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(contents, format!("{}\n", keyfile.to_json()));
-        assert_eq!(Keyfile::from_json(&contents).unwrap(), keyfile);
+        assert_eq!(contents, "first\n");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -154,11 +133,7 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600, "mode {mode:o}");
         }
 
-        let other = Keyfile {
-            secret_phrase: "other".to_string(),
-            ..keyfile.clone()
-        };
-        let err = write_keyfile(&path, &other).unwrap_err();
+        let err = write_keyfile(&path, "second").unwrap_err();
         assert!(matches!(err, KeyfileWriteError::Exists(_)), "{err}");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -169,8 +144,7 @@ mod tests {
 
     #[test]
     fn reports_unwritable_path() {
-        let err =
-            write_keyfile(Path::new("/nonexistent-dir/provider.json"), &keyfile()).unwrap_err();
+        let err = write_keyfile(Path::new("/nonexistent-dir/provider.json"), "first").unwrap_err();
         assert!(matches!(err, KeyfileWriteError::Io { .. }), "{err}");
     }
 }
