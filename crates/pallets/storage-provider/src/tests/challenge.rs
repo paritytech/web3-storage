@@ -3529,6 +3529,57 @@ mod challenge_tests {
         });
     }
 
+    /// `Deleted` verifies the admin's signature under the agreement id stored
+    /// in the challenge, so it is still valid after the agreement ends.
+    #[test]
+    fn deleted_is_accepted_after_the_agreement_ends() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 0..1, so seq 1 is past its end.
+            setup_primary_with_snapshot(snap_root, 0, 1);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
+            let agreement_id = agreement_id_of(2, 0);
+
+            assert_ok!(StorageProvider::end_agreement(
+                RuntimeOrigin::signed(1),
+                0,
+                2,
+                EndAction::Pay
+            ));
+            assert!(StorageAgreements::<Test>::get(0, 2).is_none());
+
+            // Signatures verify against a registered key, so the admin
+            // (account 1) registers one.
+            register_provider(1, 200);
+            let deletion = Commitment {
+                mmr_root: H256::repeat_byte(0x77),
+                start_seq: 2,
+                leaf_count: 0,
+            };
+            let deleted = |agreement_id| ChallengeResponse::<Test>::Deleted {
+                new_mmr_root: deletion.mmr_root,
+                new_start_seq: deletion.start_seq,
+                admin: 1,
+                admin_signature: sign_commitment_under(1, 0, agreement_id, deletion),
+            };
+            // Signing stamps the admin's key into storage, so both responses
+            // are built before `assert_noop!`.
+            let under_other_id = deleted(storage_primitives::AgreementId(agreement_id.0 + 1));
+            let under_challenged_id = deleted(agreement_id);
+            assert_noop!(
+                StorageProvider::respond_to_challenge(RuntimeOrigin::signed(2), id, under_other_id),
+                Error::<Test>::InvalidDeletionClaim
+            );
+            assert_ok!(StorageProvider::respond_to_challenge(
+                RuntimeOrigin::signed(2),
+                id,
+                under_challenged_id
+            ));
+            assert_eq!(pending_challenges(2), 0);
+        });
+    }
+
     /// `claim_expired_agreement` pays the provider while a challenge is
     /// open. The challenge keeps the stake locked, and its timeout slashes
     /// the stake after the payment.
