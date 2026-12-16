@@ -12,7 +12,8 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
   connectToChain,
@@ -391,6 +392,25 @@ export async function getProviderAgreements(address: string): Promise<OnChainAgr
   return out
 }
 
+/**
+ * The buckets whose agreement `address` can claim now with
+ * `claim_expired_agreement`. The runtime applies the rule; this reads every
+ * page of the `claimable_agreements` runtime API. Empty after a failed read,
+ * for example on a runtime without the API.
+ */
+export async function getClaimableBuckets(address: string): Promise<Set<number>> {
+  try {
+    const api = requireApi()
+    // 256 is the page limit and equals the runtime maximum; the runtime clamps a larger value.
+    return await collectClaimableBuckets((startAfter) =>
+      api.apis.StorageProviderApi.claimable_agreements(address, startAfter, 256),
+    )
+  } catch (err) {
+    console.warn('Reading claimable agreements failed; no claim button shows:', err)
+    return new Set()
+  }
+}
+
 export async function getAgreementRequests(_address: string): Promise<OnChainAgreementRequest[]> {
   // const entries = await requireApi().query.StorageProvider.AgreementRequests.getEntries()
   // const out: OnChainAgreementRequest[] = []
@@ -438,10 +458,7 @@ export async function getBucketDetails(
     const bucket = await a.query.StorageProvider.Buckets.getValue(BigInt(bucketId))
     if (!bucket) continue
 
-    const members: OnChainBucketMember[] = bucket.members.map((m) => ({
-      account: m.account,
-      role: m.role.type as 'Admin' | 'Writer' | 'Reader',
-    }))
+    const members: OnChainBucketMember[] = await getBucketMembers(a, BigInt(bucketId))
 
     const snapshot: OnChainBucketSnapshot | null = bucket.snapshot
       ? {
@@ -587,6 +604,27 @@ export async function submitDeregisterProvider(
   onProgress?.({ type: 'signing', message: 'Signing de-registration...' })
   const tx = a.tx.StorageProvider.deregister_provider()
   await submit(tx, signer, 'Deregister provider', onProgress)
+}
+
+// ── Agreement settlement ────────────────────────────────────────────────────
+
+/**
+ * Build and submit a `claim_expired_agreement` extrinsic for the signer's own
+ * agreement, after the owner's settlement window: pays the provider the
+ * agreement's locked payment and releases its committed bytes.
+ */
+export async function submitClaimExpiredAgreement(
+  bucketId: number,
+  signer: InjectedPolkadotAccount,
+  onProgress?: TxProgressCallback,
+): Promise<void> {
+  const a = requireApi()
+  onProgress?.({ type: 'signing', message: 'Signing claim...' })
+  const tx = a.tx.StorageProvider.claim_expired_agreement({
+    bucket_id: BigInt(bucketId),
+    provider: signer.address,
+  })
+  await submit(tx, signer, 'Claim expired agreement', onProgress)
 }
 
 // ── Challenge resolution ────────────────────────────────────────────────────

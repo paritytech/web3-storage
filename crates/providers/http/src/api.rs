@@ -5,14 +5,17 @@
 use crate::auth::{require_agreement, require_bucket, require_role};
 use crate::error::Error;
 use crate::negotiate::{self, AgreementTermsOf, NegotiateRequest, SignedTerms};
+use crate::server::TrustedProxies;
 use crate::types::*;
 use crate::ProviderState;
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
-    middleware::{from_fn_with_state, Next},
+    body::{Body, HttpBody},
+    extract::{ConnectInfo, MatchedPath, Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{from_fn, from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use codec::Encode;
@@ -20,11 +23,12 @@ use provider_auth::LocalBucketAgreement;
 use provider_storage::ChunkTreeNode;
 use provider_types::SigningRefused;
 use sp_core::H256;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 use storage_primitives::{AgreementTerms, BucketId, Role};
 use storage_primitives::{Commitment, CommitmentPayload};
-use tokio_rate_limit::RateLimiter;
+use tokio_rate_limit::{algorithm::TokenBucket, RateLimiter};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
@@ -33,6 +37,8 @@ const NEGOTIATE_RATE_LIMIT_PER_SEC: u64 = 5;
 /// Per-IP token-bucket capacity: a single client may burst up to this many
 /// `/negotiate` requests before being throttled to the refill rate.
 const NEGOTIATE_RATE_LIMIT_BURST: u64 = 16;
+/// Drop a per-IP bucket idle this long (longer than a full refill).
+const NEGOTIATE_RATE_LIMIT_IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// Largest request body the node reads. The largest valid body is one
 /// `PUT /node` with a `DEFAULT_CHUNK_SIZE` chunk in base64 (4/3 of the chunk
@@ -40,22 +46,78 @@ const NEGOTIATE_RATE_LIMIT_BURST: u64 = 16;
 /// `/fetch_nodes`.
 const MAX_REQUEST_BODY: usize = 4 * storage_primitives::DEFAULT_CHUNK_SIZE as usize;
 
+/// Time a client has to send a whole request body.
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// `status` value of `GET /health` and `GET /info`.
 const HEALTHY: &str = "healthy";
+
+/// Read the request body before the handler runs: at most
+/// [`MAX_REQUEST_BODY`] bytes within [`BODY_READ_TIMEOUT`], so a slow client
+/// cannot hold its connection.
+async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode> {
+    if request.body().is_end_stream() {
+        return Ok(next.run(request).await);
+    }
+    let (parts, body) = request.into_parts();
+    let bytes = tokio::time::timeout(
+        BODY_READ_TIMEOUT,
+        axum::body::to_bytes(body, MAX_REQUEST_BODY),
+    )
+    .await
+    .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    .map_err(|error| {
+        if error.into_inner().is::<http_body_util::LengthLimitError>() {
+            StatusCode::PAYLOAD_TOO_LARGE
+        } else {
+            StatusCode::BAD_REQUEST
+        }
+    })?;
+    Ok(next
+        .run(Request::from_parts(parts, Body::from(bytes)))
+        .await)
+}
+
+/// Every route except `/negotiate`.
+fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
+    Router::new()
+        // Health and info
+        .route("/health", get(health))
+        .route("/info", get(info))
+        // Node operations
+        .route("/node", get(get_node).put(upload_node))
+        .route("/exists", post(check_exists))
+        // Commit and read
+        .route("/commit", post(commit))
+        .route("/read", get(read_chunks))
+        // Commitment and proofs
+        .route("/commitment", get(get_commitment))
+        .route("/checkpoint-signature", get(get_checkpoint_signature))
+        .route("/mmr_proof", get(get_mmr_proof))
+        .route("/chunk_proof", get(get_chunk_proof))
+        // Bucket operations
+        .route("/delete", post(delete_data))
+        // Replica sync
+        .route("/mmr_peaks", get(get_mmr_peaks))
+        .route("/fetch_nodes", post(fetch_nodes))
+        // Replica sync status
+        .route("/replica/historical_roots", get(get_historical_roots))
+        .route("/replica/sync_status", get(get_replica_sync_status))
+}
 
 /// Create the API router with all endpoints.
 ///
 /// `cors_allowed_origins` lists the browser origins allowed via CORS. `None`
 /// or an empty list keeps the permissive policy.
+///
+/// `/negotiate` works only when [`crate::server::serve`] serves the router.
 pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
-    let negotiate_limiter = Arc::new(
-        RateLimiter::builder()
-            .requests_per_second(NEGOTIATE_RATE_LIMIT_PER_SEC)
-            .burst(NEGOTIATE_RATE_LIMIT_BURST)
-            .build()
-            .expect("static `/negotiate` rate-limit config is valid"),
-    );
+    let negotiate_limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
+        NEGOTIATE_RATE_LIMIT_BURST,
+        NEGOTIATE_RATE_LIMIT_PER_SEC,
+        NEGOTIATE_RATE_LIMIT_IDLE_TTL,
+    )));
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match cors_allowed_origins {
@@ -83,41 +145,32 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         _ => CorsLayer::permissive(),
     };
 
-    Router::new()
-        // Health and info
-        .route("/health", get(health))
-        .route("/info", get(info))
-        // Node operations
-        .route("/node", get(get_node).put(upload_node))
-        .route("/exists", post(check_exists))
-        // Commit and read
-        .route("/commit", post(commit))
-        .route("/read", get(read_chunks))
-        // Commitment and proofs
-        .route("/commitment", get(get_commitment))
-        .route("/checkpoint-signature", get(get_checkpoint_signature))
-        .route("/mmr_proof", get(get_mmr_proof))
-        .route("/chunk_proof", get(get_chunk_proof))
-        // Bucket operations
-        .route("/delete", post(delete_data))
-        // Replica sync
-        .route("/mmr_peaks", get(get_mmr_peaks))
-        .route("/fetch_nodes", post(fetch_nodes))
+    routes_without_rate_limit()
+        .layer(from_fn(read_body))
         // Off-chain term negotiation: signed AgreementTerms the caller redeems
         // on-chain (create_bucket_with_primary / add_primary_provider /
-        // add_replica_provider).
+        // add_replica_provider). Added after `read_body` so the rate limit
+        // applies before the body is read.
         .route(
             "/negotiate",
-            post(negotiate_terms).layer(from_fn_with_state(
-                negotiate_limiter,
-                rate_limit_by_ip_middleware,
-            )),
+            post(negotiate_terms)
+                .layer(from_fn(read_body))
+                .layer(from_fn_with_state(
+                    negotiate_limiter,
+                    rate_limit_by_ip_middleware,
+                )),
         )
-        // Replica sync status
-        .route("/replica/historical_roots", get(get_historical_roots))
-        .route("/replica/sync_status", get(get_replica_sync_status))
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY))
-        .layer(TraceLayer::new_for_http())
+        // Log the route template, not the URI: query strings carry content
+        // hashes that act as read capabilities.
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &Request| {
+                let route = request
+                    .extensions()
+                    .get::<MatchedPath>()
+                    .map_or("unmatched", MatchedPath::as_str);
+                tracing::debug_span!("request", method = %request.method(), route)
+            }),
+        )
         .layer(cors)
         // Last layer, so latency includes the body limit, tracing and CORS.
         .layer(from_fn_with_state(
@@ -127,13 +180,56 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         .with_state(state)
 }
 
+/// The client's IP. When `peer` is a trusted proxy, this is the last
+/// `X-Forwarded-For` entry that is not a trusted proxy: each proxy appends
+/// the address it saw, and the client writes the entries before those.
+/// Falls back to `peer` on an entry that [`forwarded_ip`] cannot read.
+fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> IpAddr {
+    let peer = peer.to_canonical();
+    if !trusted_proxies.contains(peer) {
+        return peer;
+    }
+    let entries: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .collect();
+    for entry in entries.into_iter().rev() {
+        let Some(ip) = forwarded_ip(entry) else {
+            return peer;
+        };
+        let ip = ip.to_canonical();
+        if !trusted_proxies.contains(ip) {
+            return ip;
+        }
+    }
+    peer
+}
+
+/// The IP address of one `X-Forwarded-For` entry. Some proxies write the
+/// entry as `ip:port`.
+fn forwarded_ip(entry: &str) -> Option<IpAddr> {
+    let entry = entry.trim();
+    entry
+        .parse()
+        .or_else(|_| entry.parse::<SocketAddr>().map(|address| address.ip()))
+        .ok()
+}
+
+/// Rate-limit key of `ip`; see [`crate::server::client_key`].
+fn rate_limit_key(ip: IpAddr) -> String {
+    crate::server::client_key(ip).to_string()
+}
+
 async fn rate_limit_by_ip_middleware(
     State(limiter): State<Arc<RateLimiter>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(trusted_proxies): Extension<TrustedProxies>,
     request: Request,
     next: Next,
 ) -> Result<Response, Error> {
-    let ip = addr.ip().to_string();
+    let ip = rate_limit_key(client_ip(addr.ip(), request.headers(), &trusted_proxies));
     match limiter.check(&ip).await {
         Ok(decision) if decision.permitted => Ok(next.run(request).await),
         Ok(_) => Err(Error::RateLimited),
@@ -685,4 +781,115 @@ async fn get_replica_sync_status(
         last_sync_block: None, // Would be tracked by coordinator
         syncing: false,        // Would check coordinator state
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    /// Status of a `POST` with `body` through [`read_body`].
+    async fn read_body_status(body: Body) -> StatusCode {
+        let app = Router::new()
+            .route("/", post(|| async { "handled" }))
+            .layer(from_fn(read_body));
+        let request = Request::post("/").body(body).unwrap();
+        app.oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_not_sent_in_time_gets_408() {
+        let stalled = futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        assert_eq!(
+            read_body_status(Body::from_stream(stalled)).await,
+            StatusCode::REQUEST_TIMEOUT
+        );
+    }
+
+    #[tokio::test]
+    async fn read_body_maps_body_errors_to_status() {
+        assert_eq!(
+            read_body_status(Body::from(vec![0u8; MAX_REQUEST_BODY + 1])).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let failing = futures::stream::once(async {
+            Err::<axum::body::Bytes, _>(std::io::Error::other("connection reset"))
+        });
+        assert_eq!(
+            read_body_status(Body::from_stream(failing)).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(read_body_status(Body::from("{}")).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn client_ip_trusts_forwarded_for_only_from_trusted_proxies() {
+        let proxy: IpAddr = "10.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "1.1.1.1, 2.2.2.2".parse().unwrap());
+
+        // The proxy appends the address it saw; earlier entries are the client's.
+        assert_eq!(
+            client_ip(proxy, &headers, &TrustedProxies::new(&[proxy])),
+            "2.2.2.2".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(client_ip(proxy, &headers, &TrustedProxies::new(&[])), proxy);
+        assert_eq!(
+            client_ip(proxy, &HeaderMap::new(), &TrustedProxies::new(&[proxy])),
+            proxy
+        );
+    }
+
+    #[test]
+    fn client_ip_skips_trusted_proxies_in_a_chain() {
+        let cdn: IpAddr = "10.0.0.2".parse().unwrap();
+        let nginx: IpAddr = "10.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "9.9.9.9, 1.1.1.1, 10.0.0.2".parse().unwrap(),
+        );
+
+        assert_eq!(
+            client_ip(nginx, &headers, &TrustedProxies::new(&[cdn, nginx])),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        );
+        // An IPv4-mapped peer matches the IPv4 entry.
+        let mapped: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
+        assert_eq!(
+            client_ip(mapped, &headers, &TrustedProxies::new(&[cdn, nginx])),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    /// Some proxies write the client's port into the entry. Such a client
+    /// must still get its own rate-limit bucket, not the proxy's.
+    #[test]
+    fn client_ip_reads_an_entry_with_a_port() {
+        let proxy: IpAddr = "10.0.0.1".parse().unwrap();
+        let trusted_proxies = TrustedProxies::new(&[proxy]);
+        let forwarded = |entry: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-for", entry.parse().unwrap());
+            client_ip(proxy, &headers, &trusted_proxies)
+        };
+
+        assert_eq!(
+            forwarded("1.1.1.1:80"),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(
+            forwarded("[2001:db8::1]:443"),
+            "2001:db8::1".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(forwarded("unknown"), proxy);
+    }
+
+    #[test]
+    fn rate_limit_key_groups_ipv6_by_slash_64() {
+        let key = |ip: &str| rate_limit_key(ip.parse().unwrap());
+        assert_eq!(key("1.2.3.4"), "1.2.3.4");
+        assert_eq!(key("2001:db8:1:2::1"), key("2001:db8:1:2:ffff::9"));
+        assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
+    }
 }

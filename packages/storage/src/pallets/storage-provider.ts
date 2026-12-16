@@ -632,6 +632,13 @@ export async function setMinProviders(
   );
 }
 
+/**
+ * Collect the payment of an expired agreement that its owner did not settle.
+ * Any account can call it, for a bucket that the `claimable_agreements`
+ * runtime API lists: the owner's settlement window has passed. It pays the
+ * provider in full, removes the agreement and releases its bytes from the
+ * provider's `committed_bytes`.
+ */
 export async function claimExpiredAgreement(
   api: ParachainApi,
   caller: ChainSigner,

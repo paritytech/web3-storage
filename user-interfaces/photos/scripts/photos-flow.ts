@@ -24,6 +24,7 @@ import assert from "node:assert";
 import {
   computeDataRoot,
   connect,
+  getBucketMembers,
   h160ToSubstrate,
   isSameAddress,
   makeSigner,
@@ -152,9 +153,9 @@ async function main() {
     assert.ok(contractLogs.some((l) => l.eventName === "LibraryCreated"), "LibraryCreated event not emitted");
 
     // Soft cross-check: the user shows up as a member of the bucket.
-    const bucket: any = await api.query.StorageProvider.Buckets.getValue(bucketId, READ_OPTS);
-    const member = bucket?.members?.find((m: any) => isSameAddress(m.account, user.address));
-    console.log("  bucket member role for user:", member ? (member.role?.type ?? member.role) : "(not found)");
+    const bucketMembers = await getBucketMembers(api, bucketId, READ_OPTS);
+    const member = bucketMembers.find((m) => isSameAddress(m.account, user.address));
+    console.log("  bucket member role for user:", member ? member.role : "(not found)");
 
     // Unsigned state-detection read (the path the UI uses). rootCid is still
     // zero here — it is anchored later, in the M2 section below.
@@ -333,12 +334,12 @@ async function main() {
     // only — never ownership or ACLs.
     assert.ok(editAnchored.exists, "libraryOf.exists became false after edit");
     assert.strictEqual(editAnchored.bucketId, bucketId, "libraryOf.bucketId changed after edit");
-    const bucketAfterEdit: any = await api.query.StorageProvider.Buckets.getValue(bucketId, READ_OPTS);
+    const membersAfterEdit = await getBucketMembers(api, bucketId, READ_OPTS);
     assert.ok(
-      bucketAfterEdit?.members?.some((m: any) => isSameAddress(m.account, contractAccount.address) && (m.role?.type ?? m.role) === "Admin"),
+      membersAfterEdit.some((m) => isSameAddress(m.account, contractAccount.address) && m.role === "Admin"),
       "contract account is no longer the bucket admin after edit",
     );
-    assert.ok(bucketAfterEdit?.members?.some((m: any) => isSameAddress(m.account, user.address)), "user lost the Writer grant after edit");
+    assert.ok(membersAfterEdit.some((m) => isSameAddress(m.account, user.address)), "user lost the Writer grant after edit");
 
     // End state — the contract this flow deployed (an ephemeral instance,
     // distinct from `just photos deploy`) now holds the post-edit anchored root.

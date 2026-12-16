@@ -3,7 +3,7 @@
 use crate::*;
 use alloc::vec::Vec;
 use frame_support::pallet_prelude::*;
-use sp_runtime::traits::SaturatedConversion;
+use sp_runtime::traits::{SaturatedConversion, Saturating};
 use storage_primitives::BucketId;
 
 fn challenge_to_response<T: Config>(
@@ -157,14 +157,8 @@ impl<T: Config> Pallet<T> {
     pub fn query_bucket_info(bucket_id: BucketId) -> Option<crate::runtime_api::BucketResponse> {
         Buckets::<T>::get(bucket_id).map(|bucket| crate::runtime_api::BucketResponse {
             bucket_id,
-            members: bucket
-                .members
-                .iter()
-                .map(|m| crate::runtime_api::BucketMemberResponse {
-                    account: m.account.encode(),
-                    role: m.role,
-                })
-                .collect(),
+            member_count: bucket.member_count,
+            admin_count: bucket.admin_count,
             frozen_start_seq: bucket.frozen_start_seq,
             min_providers: bucket.min_providers,
             primary_providers: bucket
@@ -180,6 +174,30 @@ impl<T: Config> Pallet<T> {
             total_snapshots: bucket.total_snapshots,
             visibility: bucket.visibility,
         })
+    }
+
+    /// Query a bucket's members, at most `limit` (clamped to
+    /// `MAX_BUCKET_MEMBERS_PAGE`), in `BucketMembers` key order, starting after
+    /// `start_after`.
+    pub fn query_bucket_members(
+        bucket_id: BucketId,
+        start_after: Option<T::AccountId>,
+        limit: u32,
+    ) -> Vec<(T::AccountId, storage_primitives::Role)> {
+        let limit = limit.min(crate::runtime_api::MAX_BUCKET_MEMBERS_PAGE) as usize;
+        match start_after {
+            Some(account) => BucketMembers::<T>::iter_prefix_from(
+                bucket_id,
+                BucketMembers::<T>::hashed_key_for(bucket_id, account),
+            )
+            .take(limit)
+            .map(|(account, member)| (account, member.role))
+            .collect(),
+            None => BucketMembers::<T>::iter_prefix(bucket_id)
+                .take(limit)
+                .map(|(account, member)| (account, member.role))
+                .collect(),
+        }
     }
 
     /// Query bucket providers.
@@ -230,6 +248,76 @@ impl<T: Config> Pallet<T> {
                 agreement_to_response::<T>(bucket_id, provider, agreement)
             })
             .collect()
+    }
+
+    /// Check that `agreement` can be claimed now: the owner's settlement
+    /// window has passed. An open challenge does not block the claim.
+    pub(crate) fn ensure_claimable(agreement: &StorageAgreement<T>) -> DispatchResult {
+        Self::ensure_claimable_at(
+            agreement,
+            Self::current_anchor_block(),
+            T::SettlementTimeout::get(),
+        )
+    }
+
+    /// Check [`Self::ensure_claimable`] against `anchor_block` and
+    /// `settlement_timeout`. A caller that checks many agreements reads both
+    /// values once and passes them in.
+    fn ensure_claimable_at(
+        agreement: &StorageAgreement<T>,
+        anchor_block: BlockNumberFor<T>,
+        settlement_timeout: BlockNumberFor<T>,
+    ) -> DispatchResult {
+        let settlement_deadline = agreement.expires_at.saturating_add(settlement_timeout);
+        ensure!(
+            anchor_block > settlement_deadline,
+            Error::<T>::AgreementNotExpired
+        );
+        Ok(())
+    }
+
+    /// Query one page of the buckets whose agreement `provider` can claim
+    /// now with `claim_expired_agreement`.
+    ///
+    /// Reads at most `limit` agreements of the provider, starting after the
+    /// bucket `start_after`, and returns the claimable ones. The second value
+    /// is the `start_after` of the next page, `None` after the last page. A
+    /// page can be empty before the last page. `limit` is clamped to
+    /// `1..=MAX_CLAIMABLE_AGREEMENTS_PAGE`.
+    ///
+    /// The page order is the storage key order, not the bucket id order.
+    pub fn query_claimable_agreements(
+        provider: &T::AccountId,
+        start_after: Option<BucketId>,
+        limit: u32,
+    ) -> (Vec<BucketId>, Option<BucketId>) {
+        let limit = limit.clamp(1, crate::runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE) as usize;
+        // TODO(#507): this iterates the agreements of every provider and
+        // filters by `provider`. Iterate the provider's buckets from the
+        // `ProviderBuckets` index instead.
+        let agreements = match start_after {
+            Some(bucket_id) => StorageAgreements::<T>::iter_from(
+                StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
+            ),
+            None => StorageAgreements::<T>::iter(),
+        };
+        let page: Vec<_> = agreements
+            .filter(|(_, p, _)| p == provider)
+            .take(limit)
+            .collect();
+        let next = (page.len() == limit)
+            .then(|| page.last().map(|(bucket_id, _, _)| *bucket_id))
+            .flatten();
+        let anchor_block = Self::current_anchor_block();
+        let settlement_timeout = T::SettlementTimeout::get();
+        let claimable = page
+            .into_iter()
+            .filter(|(_, _, agreement)| {
+                Self::ensure_claimable_at(agreement, anchor_block, settlement_timeout).is_ok()
+            })
+            .map(|(bucket_id, _, _)| bucket_id)
+            .collect();
+        (claimable, next)
     }
 
     /// Query challenges expiring at a specific deadline. `block` is an anchor

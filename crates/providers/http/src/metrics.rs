@@ -18,7 +18,7 @@ use substrate_prometheus_endpoint::{
 
 /// Request and client-traffic metrics of the HTTP API. The names carry no
 /// binary prefix; the node's registry adds it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct HttpMetrics {
     /// Completed requests by route, method, and status.
     requests: CounterVec<U64>,
@@ -31,6 +31,9 @@ pub struct HttpMetrics {
     upload_bytes: Counter<U64>,
     /// Chunk-tree node bytes served by `GET /node` and `GET /read`.
     download_bytes: Counter<U64>,
+    /// Connections that [`crate::server::serve`] closed because the client
+    /// had `max_connections_per_ip` connections open.
+    connections_over_client_limit: Counter<U64>,
 }
 
 impl HttpMetrics {
@@ -74,7 +77,18 @@ impl HttpMetrics {
                 )?,
                 registry,
             )?,
+            connections_over_client_limit: register(
+                Counter::new(
+                    "http_connections_over_client_limit_total",
+                    "Connections closed because the client was at the per-client connection limit.",
+                )?,
+                registry,
+            )?,
         })
+    }
+
+    pub(crate) fn count_connection_over_client_limit(&self) {
+        self.connections_over_client_limit.inc();
     }
 }
 
