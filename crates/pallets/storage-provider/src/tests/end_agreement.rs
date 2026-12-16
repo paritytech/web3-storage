@@ -233,7 +233,8 @@ fn claim_expired_agreement_works() {
 
         assert_ok!(StorageProvider::claim_expired_agreement(
             RuntimeOrigin::signed(2),
-            bucket_id
+            bucket_id,
+            2
         ));
 
         assert_eq!(Balances::free_balance(2), provider_balance_before + payment);
@@ -246,13 +247,61 @@ fn claim_expired_agreement_works() {
     });
 }
 
+/// Anyone can settle after the owner's window. An account with no role in
+/// the bucket claims for a slashed provider that does not act: the provider
+/// is paid, the caller receives nothing, and the owner can delete the bucket.
+#[test]
+fn claim_expired_agreement_by_another_account_pays_the_provider() {
+    new_test_ext().execute_with(|| {
+        register_provider_with_settings(
+            2,
+            200,
+            ProviderSettings {
+                price_per_byte: 1,
+                accepting_primary: true,
+                ..Default::default()
+            },
+        );
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        let payment = agreement.payment_locked;
+        super::slash_provider_stake(2);
+
+        run_to_block(agreement.expires_at + 51);
+        assert_noop!(
+            StorageProvider::end_agreement(RuntimeOrigin::signed(1), bucket_id, 2, EndAction::Pay),
+            Error::<Test>::SettlementWindowPassed
+        );
+
+        let provider_free = Balances::free_balance(2);
+        let caller_free = Balances::free_balance(5);
+        assert_ok!(StorageProvider::claim_expired_agreement(
+            RuntimeOrigin::signed(5),
+            bucket_id,
+            2
+        ));
+
+        assert_eq!(Balances::free_balance(2), provider_free + payment);
+        assert_eq!(Balances::free_balance(5), caller_free);
+        assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
+        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
+
+        assert_ok!(StorageProvider::delete_bucket(
+            RuntimeOrigin::signed(1),
+            bucket_id
+        ));
+        assert_eq!(held(HoldReason::StorageDeposit, 1), 0);
+        assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
 #[test]
 fn claim_expired_agreement_fails_not_expired() {
     new_test_ext().execute_with(|| {
         let bucket_id = setup_active_agreement(2, 1, 50, 100);
 
         assert_noop!(
-            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), bucket_id),
+            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), bucket_id, 2),
             Error::<Test>::AgreementNotExpired
         );
     });
@@ -268,7 +317,7 @@ fn claim_expired_agreement_fails_within_settlement() {
         run_to_block(agreement.expires_at + 1);
 
         assert_noop!(
-            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), bucket_id),
+            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), bucket_id, 2),
             Error::<Test>::AgreementNotExpired
         );
     });

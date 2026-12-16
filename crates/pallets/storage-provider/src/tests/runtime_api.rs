@@ -187,18 +187,14 @@ fn query_claimable_agreements_lists_only_what_the_claim_accepts() {
 
         // The extrinsic rejects the bucket that the query does not list.
         assert_noop!(
-            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), long),
+            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), long, 2),
             Error::<Test>::AgreementNotExpired
         );
 
-        // A pending challenge on the bucket blocks the claim.
-        PendingChallengesByBucket::<Test>::insert(short, 2, 1);
-        assert!(all_claimable(2, 10).is_empty());
-        PendingChallengesByBucket::<Test>::remove(short, 2);
-
         assert_ok!(StorageProvider::claim_expired_agreement(
             RuntimeOrigin::signed(2),
-            short
+            short,
+            2
         ));
         assert!(all_claimable(2, 10).is_empty());
     });
@@ -233,7 +229,8 @@ fn query_claimable_agreements_pages_cover_every_agreement_once() {
         // page still starts after it.
         assert_ok!(StorageProvider::claim_expired_agreement(
             RuntimeOrigin::signed(2),
-            page[1]
+            page[1],
+            2
         ));
         let (rest, _) = StorageProvider::query_claimable_agreements(&2, next, 10);
         assert_eq!(rest.len(), 3);
