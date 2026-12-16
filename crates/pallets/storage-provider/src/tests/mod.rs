@@ -121,6 +121,7 @@ mod member_buckets;
 mod migration_v2;
 mod misc;
 mod primary_provider;
+mod provider_buckets;
 mod provider;
 mod replica;
 mod runtime_api;

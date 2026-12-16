@@ -231,7 +231,7 @@ impl<T: Config> Pallet<T> {
         keys.take(limit).collect()
     }
 
-    /// Query one page of a provider's agreements, in `StorageAgreements` key
+    /// Query one page of a provider's agreements, in `ProviderBuckets` key
     /// order.
     ///
     /// The page starts after the agreement for bucket `start_after`, or at
@@ -252,25 +252,49 @@ impl<T: Config> Pallet<T> {
             .collect()
     }
 
-    /// A provider's agreements, in `StorageAgreements` key order, starting
-    /// after the agreement for `(start_after, provider)`.
+    /// Query one page of the buckets a provider has an agreement in, in
+    /// `ProviderBuckets` key order.
     ///
-    /// Scans every agreement after the cursor and keeps this provider's.
-    /// Replace the scan here when a reverse index of a provider's buckets
-    /// exists.
+    /// The page starts after the bucket `start_after`, or at the first
+    /// bucket when it is `None`. `start_after` need not be in the index
+    /// still. `limit` is clamped to
+    /// [`crate::runtime_api::MAX_PROVIDER_BUCKETS_PAGE`].
+    pub fn query_provider_buckets(
+        provider: &T::AccountId,
+        start_after: Option<BucketId>,
+        limit: u32,
+    ) -> Vec<BucketId> {
+        let limit = limit.min(crate::runtime_api::MAX_PROVIDER_BUCKETS_PAGE) as usize;
+        Self::provider_bucket_ids_from(provider, start_after)
+            .take(limit)
+            .collect()
+    }
+
+    /// A provider's bucket ids in `ProviderBuckets` key order, starting
+    /// after `start_after`.
+    fn provider_bucket_ids_from(
+        provider: &T::AccountId,
+        start_after: Option<BucketId>,
+    ) -> impl Iterator<Item = BucketId> + '_ {
+        match start_after {
+            Some(bucket_id) => ProviderBuckets::<T>::iter_key_prefix_from(
+                provider,
+                ProviderBuckets::<T>::hashed_key_for(provider, bucket_id),
+            ),
+            None => ProviderBuckets::<T>::iter_key_prefix(provider),
+        }
+    }
+
+    /// A provider's agreements in `ProviderBuckets` key order, starting
+    /// after the agreement for `(start_after, provider)`.
     fn provider_agreements_from(
         provider: &T::AccountId,
         start_after: Option<BucketId>,
     ) -> impl Iterator<Item = (BucketId, StorageAgreement<T>)> + '_ {
-        let agreements = match start_after {
-            Some(bucket_id) => StorageAgreements::<T>::iter_from(
-                StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
-            ),
-            None => StorageAgreements::<T>::iter(),
-        };
-        agreements
-            .filter(move |(_, p, _)| p == provider)
-            .map(|(bucket_id, _, agreement)| (bucket_id, agreement))
+        Self::provider_bucket_ids_from(provider, start_after).filter_map(move |bucket_id| {
+            StorageAgreements::<T>::get(bucket_id, provider)
+                .map(|agreement| (bucket_id, agreement))
+        })
     }
 
     /// Query challenges expiring at a specific deadline. `block` is an anchor

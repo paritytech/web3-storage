@@ -818,6 +818,10 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_provider_agreements(&provider, start_after, limit)
         }
 
+        fn provider_buckets(provider: AccountId, start_after: Option<storage_primitives::BucketId>, limit: u32) -> Vec<storage_primitives::BucketId> {
+            StorageProvider::query_provider_buckets(&provider, start_after, limit)
+        }
+
         fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
             StorageProvider::query_challenges_at(block)
         }

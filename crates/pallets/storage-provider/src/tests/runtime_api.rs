@@ -796,7 +796,12 @@ fn query_provider_agreements_continues_after_the_cursor_agreement_is_removed() {
         let cursor = StorageProvider::query_provider_agreements(&2, None, 2)[1].bucket_id;
         assert_eq!(cursor, order[1]);
 
-        StorageAgreements::<Test>::remove(cursor, 2);
+        StorageProvider::remove_agreement(
+            cursor,
+            &2,
+            StorageAgreements::<Test>::get(cursor, 2).unwrap(),
+        )
+        .unwrap();
 
         let next: Vec<u64> = StorageProvider::query_provider_agreements(&2, Some(cursor), 10)
             .into_iter()
@@ -815,6 +820,7 @@ fn query_provider_agreements_limit_is_clamped_to_the_page_maximum() {
         let max = crate::runtime_api::MAX_PROVIDER_AGREEMENTS_PAGE as u64;
         for id in 1000..1000 + max + 44 {
             StorageAgreements::<Test>::insert(id, 2, agreement.clone());
+            ProviderBuckets::<Test>::insert(2, id, ());
         }
 
         assert_eq!(

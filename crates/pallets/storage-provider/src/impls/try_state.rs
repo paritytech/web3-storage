@@ -29,6 +29,25 @@ impl<T: Config> Pallet<T> {
         Self::check_storage_deposits()?;
         Self::check_no_empty_index_entries()?;
         Self::check_agreement_nonce_owners_exist()?;
+        Self::check_provider_buckets()?;
+        Ok(())
+    }
+
+    /// `ProviderBuckets` has the same keys as `StorageAgreements`, with the
+    /// provider first.
+    fn check_provider_buckets() -> Result<(), TryRuntimeError> {
+        for (bucket_id, provider) in StorageAgreements::<T>::iter_keys() {
+            ensure!(
+                ProviderBuckets::<T>::contains_key(&provider, bucket_id),
+                "StorageAgreements entry without a ProviderBuckets entry"
+            );
+        }
+        for (provider, bucket_id) in ProviderBuckets::<T>::iter_keys() {
+            ensure!(
+                StorageAgreements::<T>::contains_key(bucket_id, &provider),
+                "ProviderBuckets entry without a StorageAgreements entry"
+            );
+        }
         Ok(())
     }
 
