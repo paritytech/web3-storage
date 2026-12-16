@@ -129,7 +129,7 @@ fn query_provider_agreements_returns_data() {
         let bucket_a = setup_agreement(2, 1, 50, 200);
         let bucket_b = setup_agreement(2, 3, 50, 200);
 
-        let agreements = StorageProvider::query_provider_agreements(&2);
+        let agreements = StorageProvider::query_provider_agreements(&2, None, 10);
         assert_eq!(agreements.len(), 2);
         assert!(agreements.iter().all(|a| a.provider == 2u64.encode()));
         assert!(agreements.iter().any(|a| a.bucket_id == bucket_a));
@@ -143,7 +143,7 @@ fn query_provider_agreements_empty_for_unknown() {
         register_provider(2, 200);
         setup_agreement(2, 1, 50, 200);
 
-        let agreements = StorageProvider::query_provider_agreements(&99);
+        let agreements = StorageProvider::query_provider_agreements(&99, None, 10);
         assert!(agreements.is_empty());
     });
 }
@@ -582,11 +582,276 @@ fn query_providers_reports_lifetime_revenue() {
             storage_primitives::EndAction::Pay
         ));
 
-        let listed = StorageProvider::query_providers(0, 10);
+        let listed = StorageProvider::query_providers(None, 10);
         assert_eq!(listed.len(), 1);
         assert_eq!(
             listed[0].1.stats.lifetime_revenue,
             Providers::<Test>::get(2).unwrap().stats.lifetime_revenue as u128,
         );
+    });
+}
+
+/// Every page of `query_providers`, `limit` providers per page.
+fn all_providers_by_cursor(limit: u32) -> Vec<u64> {
+    let mut accounts = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = StorageProvider::query_providers(start_after, limit);
+        let full = page.len() == limit as usize;
+        accounts.extend(page.iter().map(|(account, _)| *account));
+        match page.last() {
+            Some((last, _)) if full => start_after = Some(*last),
+            _ => return accounts,
+        }
+    }
+}
+
+/// Every page of `query_bucket_ids`, `limit` ids per page.
+fn all_bucket_ids_by_cursor(limit: u32) -> Vec<u64> {
+    let mut ids = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = StorageProvider::query_bucket_ids(start_after, limit);
+        let full = page.len() == limit as usize;
+        ids.extend(page.iter().copied());
+        match page.last() {
+            Some(last) if full => start_after = Some(*last),
+            _ => return ids,
+        }
+    }
+}
+
+#[test]
+fn query_providers_pages_return_each_provider_once() {
+    new_test_ext().execute_with(|| {
+        for account in 1..=7 {
+            register_provider(account, 200);
+        }
+        let mut expected: Vec<u64> = Providers::<Test>::iter_keys().collect();
+        assert_eq!(expected.len(), 7);
+
+        // 7 providers in pages of 3 end with a short page; pages of 7 end
+        // with a full page followed by an empty one.
+        assert_eq!(all_providers_by_cursor(3), expected);
+        assert_eq!(all_providers_by_cursor(7), expected);
+
+        expected.truncate(2);
+        let first: Vec<u64> = StorageProvider::query_providers(None, 2)
+            .into_iter()
+            .map(|(account, _)| account)
+            .collect();
+        assert_eq!(first, expected);
+    });
+}
+
+#[test]
+fn query_providers_continues_after_the_cursor_provider_is_removed() {
+    new_test_ext().execute_with(|| {
+        for account in 1..=6 {
+            register_provider(account, 200);
+        }
+        let order: Vec<u64> = Providers::<Test>::iter_keys().collect();
+        let page = StorageProvider::query_providers(None, 2);
+        let cursor = page.last().unwrap().0;
+        assert_eq!(cursor, order[1]);
+
+        Providers::<Test>::remove(cursor);
+
+        let next: Vec<u64> = StorageProvider::query_providers(Some(cursor), 10)
+            .into_iter()
+            .map(|(account, _)| account)
+            .collect();
+        assert_eq!(next, order[2..].to_vec());
+    });
+}
+
+#[test]
+fn query_providers_limit_is_clamped_to_the_page_maximum() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let info = Providers::<Test>::get(2).unwrap();
+        let max = crate::runtime_api::MAX_PROVIDERS_PAGE as u64;
+        for account in 100..100 + max + 44 {
+            Providers::<Test>::insert(account, info.clone());
+        }
+
+        assert_eq!(
+            StorageProvider::query_providers(None, u32::MAX).len(),
+            max as usize
+        );
+        assert_eq!(
+            StorageProvider::query_providers(None, max as u32 + 1).len(),
+            max as usize
+        );
+        // The entries past the first page are reachable by cursor.
+        assert_eq!(all_providers_by_cursor(u32::MAX).len(), max as usize);
+        assert_eq!(all_providers_by_cursor(100).len(), max as usize + 45);
+    });
+}
+
+#[test]
+fn query_bucket_ids_pages_return_each_bucket_once() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        for client in 1..=7 {
+            setup_agreement(2, client, 10, 100);
+        }
+        let expected: Vec<u64> = Buckets::<Test>::iter_keys().collect();
+        assert_eq!(expected.len(), 7);
+
+        assert_eq!(all_bucket_ids_by_cursor(3), expected);
+        assert_eq!(all_bucket_ids_by_cursor(7), expected);
+    });
+}
+
+#[test]
+fn query_bucket_ids_continues_after_the_cursor_bucket_is_removed() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        for client in 1..=6 {
+            setup_agreement(2, client, 10, 100);
+        }
+        let order: Vec<u64> = Buckets::<Test>::iter_keys().collect();
+        let cursor = StorageProvider::query_bucket_ids(None, 2)[1];
+        assert_eq!(cursor, order[1]);
+
+        Buckets::<Test>::remove(cursor);
+
+        assert_eq!(
+            StorageProvider::query_bucket_ids(Some(cursor), 10),
+            order[2..].to_vec()
+        );
+    });
+}
+
+#[test]
+fn query_bucket_ids_limit_is_clamped_to_the_page_maximum() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100);
+        let bucket = Buckets::<Test>::get(bucket_id).unwrap();
+        let max = crate::runtime_api::MAX_BUCKET_IDS_PAGE as u64;
+        for id in 1000..1000 + max + 44 {
+            Buckets::<Test>::insert(id, bucket.clone());
+        }
+
+        assert_eq!(
+            StorageProvider::query_bucket_ids(None, u32::MAX).len(),
+            max as usize
+        );
+        assert_eq!(
+            StorageProvider::query_bucket_ids(None, max as u32 + 1).len(),
+            max as usize
+        );
+        assert_eq!(all_bucket_ids_by_cursor(100).len(), max as usize + 45);
+    });
+}
+
+/// Bucket ids of every page of `query_provider_agreements`, `limit`
+/// agreements per page.
+fn all_provider_agreements_by_cursor(provider: u64, limit: u32) -> Vec<u64> {
+    let mut buckets = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = StorageProvider::query_provider_agreements(&provider, start_after, limit);
+        let full = page.len() == limit as usize;
+        buckets.extend(page.iter().map(|a| a.bucket_id));
+        match page.last() {
+            Some(last) if full => start_after = Some(last.bucket_id),
+            _ => return buckets,
+        }
+    }
+}
+
+#[test]
+fn query_provider_agreements_pages_return_each_agreement_once() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        for client in 1..=7 {
+            setup_agreement(2, client, 10, 100);
+        }
+        let expected: Vec<u64> = StorageAgreements::<Test>::iter()
+            .filter(|(_, provider, _)| *provider == 2)
+            .map(|(bucket_id, _, _)| bucket_id)
+            .collect();
+        assert_eq!(expected.len(), 7);
+
+        // 7 agreements in pages of 3 end with a short page; pages of 7 end
+        // with a full page followed by an empty one.
+        assert_eq!(all_provider_agreements_by_cursor(2, 3), expected);
+        assert_eq!(all_provider_agreements_by_cursor(2, 7), expected);
+    });
+}
+
+#[test]
+fn query_provider_agreements_continues_after_the_cursor_agreement_is_removed() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        for client in 1..=6 {
+            setup_agreement(2, client, 10, 100);
+        }
+        let order: Vec<u64> = StorageAgreements::<Test>::iter()
+            .map(|(bucket_id, _, _)| bucket_id)
+            .collect();
+        let cursor = StorageProvider::query_provider_agreements(&2, None, 2)[1].bucket_id;
+        assert_eq!(cursor, order[1]);
+
+        StorageAgreements::<Test>::remove(cursor, 2);
+
+        let next: Vec<u64> = StorageProvider::query_provider_agreements(&2, Some(cursor), 10)
+            .into_iter()
+            .map(|a| a.bucket_id)
+            .collect();
+        assert_eq!(next, order[2..].to_vec());
+    });
+}
+
+#[test]
+fn query_provider_agreements_limit_is_clamped_to_the_page_maximum() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        let max = crate::runtime_api::MAX_PROVIDER_AGREEMENTS_PAGE as u64;
+        for id in 1000..1000 + max + 44 {
+            StorageAgreements::<Test>::insert(id, 2, agreement.clone());
+        }
+
+        assert_eq!(
+            StorageProvider::query_provider_agreements(&2, None, u32::MAX).len(),
+            max as usize
+        );
+        assert_eq!(
+            StorageProvider::query_provider_agreements(&2, None, max as u32 + 1).len(),
+            max as usize
+        );
+        assert_eq!(
+            all_provider_agreements_by_cursor(2, 100).len(),
+            max as usize + 45
+        );
+    });
+}
+
+#[test]
+fn query_provider_agreements_skips_other_providers_in_the_same_bucket() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        register_provider(3, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100);
+        setup_added_primary(3, 1, bucket_id, 10, 100);
+        let other = setup_agreement(3, 4, 10, 100);
+
+        for provider in [2u64, 3] {
+            let page = StorageProvider::query_provider_agreements(&provider, None, 10);
+            assert!(page.iter().all(|a| a.provider == provider.encode()));
+        }
+        // Provider 3 holds two agreements, provider 2 holds one; a cursor on
+        // the shared bucket leaves no agreement of provider 3 out or repeated.
+        let mut buckets_of_3 = all_provider_agreements_by_cursor(3, 1);
+        buckets_of_3.sort();
+        let mut expected = vec![bucket_id, other];
+        expected.sort();
+        assert_eq!(buckets_of_3, expected);
+        assert_eq!(all_provider_agreements_by_cursor(2, 1), vec![bucket_id]);
     });
 }

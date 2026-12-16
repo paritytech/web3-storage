@@ -790,16 +790,16 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_provider_info(&provider)
         }
 
-        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse)> {
-            StorageProvider::query_providers(offset, limit)
+        fn providers(start_after: Option<AccountId>, limit: u32) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse)> {
+            StorageProvider::query_providers(start_after, limit)
         }
 
         fn bucket_info(bucket_id: storage_primitives::BucketId) -> Option<pallet_storage_provider::runtime_api::BucketResponse> {
             StorageProvider::query_bucket_info(bucket_id)
         }
 
-        fn bucket_ids(offset: u32, limit: u32) -> Vec<storage_primitives::BucketId> {
-            StorageProvider::query_bucket_ids(offset, limit)
+        fn bucket_ids(start_after: Option<storage_primitives::BucketId>, limit: u32) -> Vec<storage_primitives::BucketId> {
+            StorageProvider::query_bucket_ids(start_after, limit)
         }
 
         fn bucket_providers(bucket_id: storage_primitives::BucketId) -> Vec<AccountId> {
@@ -814,8 +814,8 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_bucket_agreements(bucket_id)
         }
 
-        fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
-            StorageProvider::query_provider_agreements(&provider)
+        fn provider_agreements(provider: AccountId, start_after: Option<storage_primitives::BucketId>, limit: u32) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
+            StorageProvider::query_provider_agreements(&provider, start_after, limit)
         }
 
         fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {

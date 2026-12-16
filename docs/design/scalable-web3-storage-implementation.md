@@ -1721,9 +1721,11 @@ sp_api::decl_runtime_apis! {
         // ── Provider directory ────────────────────────────────────────────
         /// Provider info for a single account.
         fn provider_info(provider: AccountId) -> Option<ProviderInfoResponse>;
-        /// Paginated list of all registered providers. Discovery filters and
-        /// ranks off-chain from these pages (see below).
-        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, ProviderInfoResponse)>;
+        /// All registered providers, at most `limit` (clamped to 256), in
+        /// `Providers` key order, starting after `start_after`. For the next
+        /// page, pass the last account of this page as `start_after`.
+        /// Discovery filters and ranks off-chain from these pages (see below).
+        fn providers(start_after: Option<AccountId>, limit: u32) -> Vec<(AccountId, ProviderInfoResponse)>;
 
         // ── Buckets ───────────────────────────────────────────────────────
         /// Contains `member_count` and `admin_count`, not the member list.
@@ -1733,15 +1735,21 @@ sp_api::decl_runtime_apis! {
         /// bucket). For the next page, pass the last account of this page as
         /// `start_after`.
         fn bucket_members(bucket_id: BucketId, start_after: Option<AccountId>, limit: u32) -> Vec<(AccountId, Role)>;
-        fn bucket_ids(offset: u32, limit: u32) -> Vec<BucketId>;
+        /// All bucket ids, at most `limit` (clamped to 256), in `Buckets` key
+        /// order, starting after `start_after`. For the next page, pass the
+        /// last id of this page as `start_after`.
+        fn bucket_ids(start_after: Option<BucketId>, limit: u32) -> Vec<BucketId>;
         fn bucket_providers(bucket_id: BucketId) -> Vec<AccountId>;
 
         // ── Agreements ────────────────────────────────────────────────────
         fn agreement_info(bucket_id: BucketId, provider: AccountId) -> Option<AgreementResponse>;
         fn bucket_agreements(bucket_id: BucketId) -> Vec<AgreementResponse>;
         /// "Which buckets do I serve." Paged; backed by the `ProviderBuckets`
-        /// reverse index (not a full scan of `StorageAgreements`).
-        fn provider_agreements(provider: AccountId, offset: u32, limit: u32) -> Vec<AgreementResponse>;
+        /// reverse index (not a full scan of `StorageAgreements`). At most
+        /// `limit` (clamped to 256) agreements, starting after the agreement
+        /// for bucket `start_after`. For the next page, pass the bucket id of
+        /// the last agreement of this page as `start_after`.
+        fn provider_agreements(provider: AccountId, start_after: Option<BucketId>, limit: u32) -> Vec<AgreementResponse>;
 
         // ── Reverse lookups (convenience — see "Reverse indexes") ──────────
         /// "Which buckets is this account a member of." Paged; backed by

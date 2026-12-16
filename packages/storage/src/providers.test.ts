@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   findMatchingProviders,
+  listProviders,
   NO_PRICE_CAP,
   providerIneligibleReasons,
   rankProviders,
@@ -223,7 +224,7 @@ describe("findMatchingProviders", () => {
     );
     const ranked = await findMatchingProviders(api, REQ, 10);
 
-    expect(providers).toHaveBeenCalledWith(0, 0xffff_ffff, { at: "finalized" });
+    expect(providers).toHaveBeenCalledWith(undefined, 256, { at: "finalized" });
     expect(minStake).toHaveBeenCalled();
     expect(ranked.map((p) => [p.account, p.ineligibleReasons])).toEqual([
       ["5rich", []],
@@ -254,6 +255,40 @@ describe("findMatchingProviders", () => {
     );
     const ranked = await findMatchingProviders(api, REQ, 2, { at: "best" });
     expect(ranked).toHaveLength(2);
-    expect(providers).toHaveBeenCalledWith(0, 0xffff_ffff, { at: "best" });
+    expect(providers).toHaveBeenCalledWith(undefined, 256, { at: "best" });
+  });
+});
+
+describe("reading every provider by cursor", () => {
+  // Runtime behavior: key order, start after the cursor, at most 256 per page.
+  function pagedChain(accounts: string[]) {
+    const providers = vi.fn(async (startAfter: string | undefined, limit: number) => {
+      const from = startAfter === undefined ? 0 : accounts.indexOf(startAfter) + 1;
+      return accounts.slice(from, from + Math.min(limit, 256)).map((a) => [a, chainInfo()] as const);
+    });
+    const api = { apis: { StorageProviderApi: { providers } } } as never;
+    return { api, providers };
+  }
+
+  it("returns each of 600 providers once, 256 per call, never asking for u32::MAX", async () => {
+    const accounts = Array.from({ length: 600 }, (_, i) => `5acct${String(i).padStart(3, "0")}`);
+    const { api, providers } = pagedChain(accounts);
+
+    const listed = await listProviders(api);
+
+    expect(listed.map((p) => p.account).sort()).toEqual(accounts);
+    expect(providers.mock.calls).toEqual([
+      [undefined, 256],
+      [accounts[255], 256],
+      [accounts[511], 256],
+    ]);
+  });
+
+  it("asks once more after a final page that is exactly full", async () => {
+    const accounts = Array.from({ length: 256 }, (_, i) => `5acct${String(i).padStart(3, "0")}`);
+    const { api, providers } = pagedChain(accounts);
+
+    expect(await listProviders(api)).toHaveLength(256);
+    expect(providers).toHaveBeenCalledTimes(2);
   });
 });

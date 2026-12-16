@@ -20,6 +20,10 @@ use storage_primitives::BucketId;
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 
+/// Agreements per `provider_agreements` request: the runtime's page maximum.
+/// Keep equal to `MAX_PROVIDER_AGREEMENTS_PAGE` in the pallet.
+const AGREEMENTS_PAGE: u32 = 256;
+
 /// Client for storage providers.
 pub struct ProviderClient {
     base: BaseClient,
@@ -290,19 +294,32 @@ impl ProviderClient {
         let chain = self.base.chain()?;
         let provider = convert::to_subxt_account(&self.provider_account());
 
+        // One block for every page: a cursor on a moving block could skip or
+        // repeat an agreement.
         let at = chain.at_current_block().await?;
 
-        let agreements = at
-            .runtime_apis()
-            .call(
-                api::runtime_apis()
-                    .storage_provider_api()
-                    .provider_agreements(provider),
-            )
-            .await
-            .map_err(|e| {
-                ClientError::Chain(format!("provider_agreements runtime API failed: {e}"))
-            })?;
+        let mut agreements = Vec::new();
+        let mut start_after = None;
+        loop {
+            let page = at
+                .runtime_apis()
+                .call(
+                    api::runtime_apis()
+                        .storage_provider_api()
+                        .provider_agreements(provider, start_after, AGREEMENTS_PAGE),
+                )
+                .await
+                .map_err(|e| {
+                    ClientError::Chain(format!("provider_agreements runtime API failed: {e}"))
+                })?;
+            let full = page.len() == AGREEMENTS_PAGE as usize;
+            if !full {
+                agreements.extend(page);
+                break;
+            }
+            start_after = page.last().map(|a| a.bucket_id);
+            agreements.extend(page);
+        }
 
         Ok(agreements
             .into_iter()
