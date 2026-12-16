@@ -41,6 +41,9 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Agreements per `provider_agreements` request: the runtime's page maximum.
+const AGREEMENTS_PAGE: u32 = 256;
+
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
 enum Attempt {
@@ -443,9 +446,9 @@ impl ReplicaSyncChainClient for SubxtChainClient {
 
     /// This provider's replica agreements for the buckets it stores locally.
     ///
-    /// Calls the pallet's `StorageProviderApi::provider_agreements` runtime
-    /// API, which filters the `StorageAgreements` map to this provider
-    /// on-chain, then keeps the `Replica` roles whose bucket appears in
+    /// Reads every page of the pallet's
+    /// `StorageProviderApi::provider_agreements` runtime API at one block,
+    /// then keeps the `Replica` roles whose bucket appears in
     /// `local_buckets` — syncing a bucket with no local storage behind it has
     /// nothing to sync into.
     async fn fetch_replica_agreements(
@@ -458,18 +461,28 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         let account = sp_core::crypto::AccountId32::from_str(provider_account)
             .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
 
-        let payload = storage_subxt::api::runtime_apis()
-            .storage_provider_api()
-            .provider_agreements(subxt_account(&account))
-            .unvalidated();
-
-        let agreements = self
-            .at_current_block()
-            .await?
-            .runtime_apis()
-            .call(payload)
-            .await
-            .map_err(|e| ChainClientError::query("provider agreements", e))?;
+        // One block for every page: a cursor on a moving block could skip or
+        // repeat an agreement.
+        let at = self.at_current_block().await?;
+        let mut agreements = Vec::new();
+        let mut start_after = None;
+        loop {
+            let payload = storage_subxt::api::runtime_apis()
+                .storage_provider_api()
+                .provider_agreements(subxt_account(&account), start_after, AGREEMENTS_PAGE)
+                .unvalidated();
+            let page = at
+                .runtime_apis()
+                .call(payload)
+                .await
+                .map_err(|e| ChainClientError::query("provider agreements", e))?;
+            let full = page.len() == AGREEMENTS_PAGE as usize;
+            start_after = page.last().map(|a| a.bucket_id);
+            agreements.extend(page);
+            if !full {
+                break;
+            }
+        }
 
         Ok(replica_agreements_for_local_buckets(
             agreements,
