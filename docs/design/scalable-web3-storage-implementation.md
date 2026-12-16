@@ -1745,8 +1745,11 @@ sp_api::decl_runtime_apis! {
         fn agreement_info(bucket_id: BucketId, provider: AccountId) -> Option<AgreementResponse>;
         fn bucket_agreements(bucket_id: BucketId) -> Vec<AgreementResponse>;
         /// "Which buckets do I serve." Paged; backed by the `ProviderBuckets`
-        /// reverse index (not a full scan of `StorageAgreements`).
-        fn provider_agreements(provider: AccountId, offset: u32, limit: u32) -> Vec<AgreementResponse>;
+        /// reverse index (not a full scan of `StorageAgreements`). At most
+        /// `limit` (clamped to 256) agreements, starting after the agreement
+        /// for bucket `start_after`. For the next page, pass the bucket id of
+        /// the last agreement of this page as `start_after`.
+        fn provider_agreements(provider: AccountId, start_after: Option<BucketId>, limit: u32) -> Vec<AgreementResponse>;
 
         // ── Reverse lookups (convenience — see "Reverse indexes") ──────────
         /// "Which buckets is this account a member of." Paged; backed by
