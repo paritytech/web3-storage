@@ -13,8 +13,8 @@ use crate::agreement::SignedTerms;
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
 use crate::convert;
 use crate::substrate::{
-    created_bucket_id, extrinsics, fetch_bucket, fetch_bucket_agreements, fetch_bucket_members, fetch_member_bucket_ids,
-    SubstrateClient,
+    created_bucket_id, extrinsics, fetch_bucket, fetch_bucket_agreements, fetch_bucket_members,
+    fetch_member_bucket_ids, SubstrateClient,
 };
 use crate::Signer;
 use sp_core::H256;

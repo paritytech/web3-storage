@@ -526,10 +526,7 @@ impl ReplicaSyncChainClient for SubxtChainClient {
             if full {
                 let last = page.last().expect("a full page is not empty");
                 let account = <[u8; 32]>::try_from(last.provider.as_slice()).map_err(|_| {
-                    ChainClientError::query(
-                        "bucket agreements",
-                        "provider account is not 32 bytes",
-                    )
+                    ChainClientError::query("bucket agreements", "provider account is not 32 bytes")
                 })?;
                 start_after = Some(subxt::utils::AccountId32(account));
             }
