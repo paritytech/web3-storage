@@ -19073,10 +19073,7 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Reverse index: provider → buckets it has an agreement in. It has one"]
-                #[doc = " entry for each [`StorageAgreements`] entry, written and removed with"]
-                #[doc = " it. Only the `provider_agreements` and `provider_buckets` runtime APIs"]
-                #[doc = " and `try_state` read it."]
+                #[doc = " Reverse index: provider → buckets it has an agreement in."]
                 pub fn provider_buckets(
                     &self,
                 ) -> ::subxt::storage::StaticAddress<
