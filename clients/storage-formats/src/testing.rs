@@ -52,7 +52,6 @@ impl MemoryStore {
                 leaf_version: LEAF_VERSION,
                 data_root,
                 data_size: 0,
-                total_size: 0,
             })
             .collect()
     }

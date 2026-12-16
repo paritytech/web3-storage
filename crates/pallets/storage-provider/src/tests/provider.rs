@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use frame_support::traits::fungible::InspectHold;
 
 #[test]
 fn register_provider_works() {
@@ -92,235 +93,49 @@ fn add_stake_fails_if_not_registered() {
 }
 
 #[test]
-fn deregister_provider_full_flow_announce_then_complete() {
+fn deregister_provider_removes_provider_in_one_step() {
     new_test_ext().execute_with(|| {
+        System::set_block_number(1);
         let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
-
         assert_ok!(StorageProvider::register_provider(
             RuntimeOrigin::signed(1),
             multiaddr.try_into().unwrap(),
             test_public_key(),
             200
         ));
+        let free_before = Balances::free_balance(1);
 
-        let balance_before = Balances::free_balance(1);
-
-        // Announce step: provider record stays, stake stays reserved,
-        // acceptance flags are forced false, deregister_at is stamped.
         assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
             1
         )));
-        let provider = Providers::<Test>::get(1).unwrap();
-        assert_eq!(
-            provider.deregister_at,
-            Some(System::block_number() + 150) // DeregisterAnnouncementPeriod in mock
-        );
-        assert!(!provider.settings.accepting_primary);
-        assert!(!provider.settings.accepting_extensions);
-        assert_eq!(Balances::free_balance(1), balance_before); // not yet refunded
 
-        // Premature completion is rejected.
-        assert_noop!(
-            StorageProvider::complete_deregister(RuntimeOrigin::signed(1)),
-            Error::<Test>::DeregisterPeriodNotElapsed
-        );
-
-        // After the period, complete succeeds and stake comes back.
-        let deregister_at = provider.deregister_at.unwrap();
-        run_to_block(deregister_at);
-        assert_ok!(StorageProvider::complete_deregister(RuntimeOrigin::signed(
-            1
-        )));
         assert!(Providers::<Test>::get(1).is_none());
-        // Stake and the record's storage deposit both come back.
-        assert_eq!(Balances::free_balance(1), balance_before + 210);
+        assert_eq!(Balances::free_balance(1), free_before + 210);
+        assert_eq!(
+            Balances::balance_on_hold(&HoldReason::ProviderStake.into(), &1),
+            0
+        );
+        assert_eq!(
+            Balances::balance_on_hold(&HoldReason::StorageDeposit.into(), &1),
+            0
+        );
+        System::assert_last_event(
+            Event::<Test>::ProviderDeregistered {
+                provider: 1,
+                stake_returned: 200,
+            }
+            .into(),
+        );
+        assert_ok!(StorageProvider::do_try_state());
     });
 }
 
 #[test]
-fn deregister_provider_announcement_is_one_shot() {
+fn deregister_provider_fails_for_unknown_provider() {
     new_test_ext().execute_with(|| {
-        let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
-        assert_ok!(StorageProvider::register_provider(
-            RuntimeOrigin::signed(1),
-            multiaddr.try_into().unwrap(),
-            test_public_key(),
-            200
-        ));
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            1
-        )));
         assert_noop!(
             StorageProvider::deregister_provider(RuntimeOrigin::signed(1)),
-            Error::<Test>::DeregisterAnnounced
-        );
-    });
-}
-
-#[test]
-fn cancel_deregister_clears_announcement() {
-    new_test_ext().execute_with(|| {
-        let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
-        assert_ok!(StorageProvider::register_provider(
-            RuntimeOrigin::signed(1),
-            multiaddr.try_into().unwrap(),
-            test_public_key(),
-            200
-        ));
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            1
-        )));
-        assert!(Providers::<Test>::get(1).unwrap().deregister_at.is_some());
-
-        assert_ok!(StorageProvider::cancel_deregister(RuntimeOrigin::signed(1)));
-        let restored = Providers::<Test>::get(1).unwrap();
-        assert!(restored.deregister_at.is_none());
-        // Cancel mirrors announce: flags that announce forced to false
-        // are restored to true.
-        assert!(restored.settings.accepting_primary);
-        assert!(restored.settings.accepting_extensions);
-
-        // And settings updates work again post-cancel.
-        let tweak = ProviderSettings {
-            min_duration: 10u64,
-            max_duration: 1000u64,
-            price_per_byte: 5u64,
-            accepting_primary: true,
-            replica_sync_price: None,
-            accepting_extensions: true,
-            max_capacity: 0,
-            min_agreement_bytes: 0,
-        };
-        assert_ok!(StorageProvider::update_provider_settings(
-            RuntimeOrigin::signed(1),
-            tweak
-        ));
-    });
-}
-
-#[test]
-fn cancel_deregister_fails_without_announcement() {
-    new_test_ext().execute_with(|| {
-        let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
-        assert_ok!(StorageProvider::register_provider(
-            RuntimeOrigin::signed(1),
-            multiaddr.try_into().unwrap(),
-            test_public_key(),
-            200
-        ));
-        assert_noop!(
-            StorageProvider::cancel_deregister(RuntimeOrigin::signed(1)),
-            Error::<Test>::DeregisterNotAnnounced
-        );
-    });
-}
-
-#[test]
-fn complete_deregister_fails_without_announcement() {
-    new_test_ext().execute_with(|| {
-        let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
-        assert_ok!(StorageProvider::register_provider(
-            RuntimeOrigin::signed(1),
-            multiaddr.try_into().unwrap(),
-            test_public_key(),
-            200
-        ));
-        assert_noop!(
-            StorageProvider::complete_deregister(RuntimeOrigin::signed(1)),
-            Error::<Test>::DeregisterNotAnnounced
-        );
-    });
-}
-
-#[test]
-fn update_provider_settings_blocked_while_announcement_pending() {
-    new_test_ext().execute_with(|| {
-        let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
-        assert_ok!(StorageProvider::register_provider(
-            RuntimeOrigin::signed(1),
-            multiaddr.try_into().unwrap(),
-            test_public_key(),
-            200
-        ));
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            1
-        )));
-
-        let resumed = ProviderSettings {
-            min_duration: 10u64,
-            max_duration: 1000u64,
-            price_per_byte: 5u64,
-            accepting_primary: true, // attempts to un-freeze
-            replica_sync_price: None,
-            accepting_extensions: true,
-            max_capacity: 0,
-            min_agreement_bytes: 0,
-        };
-        assert_noop!(
-            StorageProvider::update_provider_settings(RuntimeOrigin::signed(1), resumed),
-            Error::<Test>::DeregisterAnnounced
-        );
-    });
-}
-
-#[test]
-fn agreement_entry_points_reject_deregistering_provider() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-
-        // Set up an existing agreement — this happens BEFORE announce.
-        let bucket_id = setup_agreement(2, 1, 50, 100);
-
-        // End the agreement so committed_bytes drops back to 0 and
-        // announce is allowed. Wait past expires_at + SettlementTimeout
-        // so claim_expired_agreement succeeds.
-        run_to_block(200);
-        assert_ok!(StorageProvider::claim_expired_agreement(
-            RuntimeOrigin::signed(2),
-            bucket_id
-        ));
-
-        // Now announce.
-        assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
-            2
-        )));
-
-        // Every agreement-creating entry point now rejects with
-        // DeregisterAnnounced. The check runs after the owner's nonce
-        // counter advances, so assert the error only.
-        let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::New, 50, 100);
-        assert_err!(
-            StorageProvider::create_bucket_with_primary(
-                RuntimeOrigin::signed(1),
-                2,
-                terms,
-                sig,
-                storage_primitives::Visibility::Public
-            ),
-            Error::<Test>::DeregisterAnnounced
-        );
-
-        let (terms, sig) = signed_replica_terms(
-            2,
-            1,
-            bucket_id,
-            50,
-            100,
-            storage_primitives::ReplicaTerms {
-                sync_balance: 0,
-                min_sync_interval: 10,
-                sync_price: 10,
-            },
-        );
-        assert_err!(
-            StorageProvider::add_replica_provider(
-                RuntimeOrigin::signed(1),
-                bucket_id,
-                2,
-                terms,
-                sig
-            ),
-            Error::<Test>::DeregisterAnnounced
+            Error::<Test>::ProviderNotFound
         );
     });
 }

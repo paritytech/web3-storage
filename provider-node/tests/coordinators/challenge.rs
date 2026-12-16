@@ -152,7 +152,6 @@ fn test_challenge_responder_config_new() {
     let config = ChallengeResponderConfig::new(alice_account());
     assert_eq!(config.provider_account, alice_account());
     assert_eq!(config.poll_interval, Duration::from_secs(300));
-    assert!(config.auto_respond);
 }
 
 #[test]
@@ -173,10 +172,7 @@ async fn test_no_challenges() {
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     tokio::time::sleep(Duration::from_millis(200)).await;
 
@@ -185,47 +181,57 @@ async fn test_no_challenges() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn test_paused_skips_poll() {
-    let mock =
-        Arc::new(MockChallengeChainClient::new().with_challenges(vec![make_challenge(1, 100, 0)]));
-    let (storage, _dir) = temp_rocksdb();
-    let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_millis(50),
-        ..ChallengeResponderConfig::new(alice_account())
-    };
-    let responder =
-        ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
-
-    handle.pause().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-
-    assert!(mock.submitted.lock().unwrap().is_empty());
-
-    handle.stop().await.unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn test_stop_command() {
+async fn test_stop() {
     let mock = MockChallengeChainClient::new();
     let (storage, _dir) = temp_rocksdb();
-    let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_secs(60),
-        ..ChallengeResponderConfig::new(alice_account())
-    };
-    let responder = ChallengeResponder::new(config, proof_source(&storage), Box::new(mock));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let responder = ChallengeResponder::new(
+        ChallengeResponderConfig::new(alice_account()),
+        proof_source(&storage),
+        Box::new(mock),
+    );
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
-    assert!(handle.is_running());
     handle.stop().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!handle.is_running());
+}
+
+/// A chain client whose scan panics, standing in for a bug in the responder.
+struct PanickingChainClient;
+
+#[async_trait::async_trait]
+impl ChallengeChainClient for PanickingChainClient {
+    async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, ChallengeError> {
+        panic!("scan failed");
+    }
+
+    async fn fetch_challenge(
+        &self,
+        _deadline: u32,
+        _index: u16,
+    ) -> Result<Option<DetectedChallenge>, ChallengeError> {
+        unimplemented!()
+    }
+
+    async fn submit_response(
+        &self,
+        _challenge_id: (u32, u16),
+        _response: ChallengeResponse,
+    ) -> Result<H256, ChallengeError> {
+        unimplemented!()
+    }
+}
+
+/// `finished` resolves with the panic; the node then stops.
+#[tokio::test(start_paused = true)]
+async fn test_finished_on_panic() {
+    let (storage, _dir) = temp_rocksdb();
+    let responder = ChallengeResponder::new(
+        ChallengeResponderConfig::new(alice_account()),
+        proof_source(&storage),
+        Box::new(PanickingChainClient),
+    );
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
+
+    assert!(handle.finished().await.unwrap_err().is_panic());
 }
 
 // --- Tests with realistic storage data ---
@@ -237,15 +243,11 @@ async fn test_successful_challenge_response() {
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, None);
 
     let mock_ref = Arc::clone(&mock);
     assert!(
@@ -343,15 +345,11 @@ async fn test_submission_failed() {
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(
@@ -388,15 +386,11 @@ async fn test_callback_invoked_on_success() {
 
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder =
         ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(
@@ -420,41 +414,6 @@ async fn test_callback_invoked_on_success() {
         }
         other => panic!("expected Success callback, got {:?}", other),
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn test_resume_after_pause() {
-    let (storage, challenge, _dir) = test_storage_with_data();
-    let mock = Arc::new(MockChallengeChainClient::new().with_challenges(vec![challenge]));
-
-    let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_millis(50),
-        auto_respond: true,
-        ..ChallengeResponderConfig::new(alice_account())
-    };
-    let responder =
-        ChallengeResponder::new(config, proof_source(&storage), Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, None)
-        .await
-        .unwrap();
-
-    handle.pause().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(mock.submitted.lock().unwrap().is_empty());
-
-    handle.resume().await.unwrap();
-    let mock_ref = Arc::clone(&mock);
-    assert!(
-        wait_for(5, 10, || {
-            let m = Arc::clone(&mock_ref);
-            async move { !m.submitted.lock().unwrap().is_empty() }
-        })
-        .await,
-        "timed out waiting for submission after resume"
-    );
-
-    handle.stop().await.unwrap();
 }
 
 /// Proof source that returns the real MMR proof with its leaf changed by `edit`.
@@ -519,14 +478,10 @@ async fn respond_once_with(
     let mock = Arc::new(mock);
     let config = ChallengeResponderConfig {
         poll_interval: Duration::from_millis(50),
-        auto_respond: true,
         ..ChallengeResponderConfig::new(alice_account())
     };
     let responder = ChallengeResponder::new(config, source, Box::new(Arc::clone(&mock)));
-    let handle = responder
-        .start(tokio::sync::broadcast::channel(16).1, Some(callback))
-        .await
-        .unwrap();
+    let handle = responder.start(tokio::sync::broadcast::channel(16).1, Some(callback));
 
     let result_ref = Arc::clone(&result);
     assert!(

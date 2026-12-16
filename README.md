@@ -59,7 +59,8 @@ just demo
    terminals first.
 
 2. **Inspect chain health**: `bash scripts/check-chain.sh` (relay + parachain
-   status), `just health` (provider node health), `just stats` (provider stats).
+   status), `just health` (provider node health), `just stats` (local provider's storage
+   totals, from its metrics).
 
 3. **Build something on top**: see [Client Documentation](./clients/storage/README.md)
    for the storage SDK, or [`FILE_SYSTEM_QUICKSTART.md`](./docs/getting-started/FILE_SYSTEM_QUICKSTART.md)
@@ -132,7 +133,7 @@ just setup                   # One-time: download binaries + build everything
 just start-chain             # Start relay + parachain
 just start-provider          # Start provider node
 just health                  # Check provider health
-just stats                   # Provider storage stats
+just stats                   # Local provider's storage totals, from its metrics
 
 # End-to-end demos (require chain + provider running)
 just demo                    # Storage PAPI demo: setup, upload, 2 challenges

@@ -203,7 +203,7 @@ impl<T: Config> Pallet<T> {
         sig: &sp_runtime::MultiSignature,
     ) -> DispatchResult {
         let mut bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-        Self::ensure_admin(admin, &bucket)?;
+        Self::ensure_admin(admin, bucket_id)?;
         bucket
             .primary_providers
             .try_push(provider.clone())
@@ -340,7 +340,6 @@ impl<T: Config> Pallet<T> {
             Ok(())
         })?;
 
-        Self::ensure_provider_active(&provider_info)?;
         match kind {
             QuoteKind::Primary => ensure!(
                 provider_info.settings.accepting_primary,
@@ -447,6 +446,7 @@ impl<T: Config> Pallet<T> {
         agreement: StorageAgreement<T>,
     ) -> DispatchResult {
         StorageAgreements::<T>::remove(bucket_id, provider);
+        Self::remove_agreement_owner(bucket_id, &agreement.owner);
         agreement.deposit.drop(&agreement.depositor)
     }
 
@@ -465,6 +465,20 @@ impl<T: Config> Pallet<T> {
             );
             Ok(agreement_id)
         })
+    }
+
+    /// Counts one more agreement of `owner` on `bucket_id`.
+    pub(crate) fn add_agreement_owner(bucket_id: BucketId, owner: &T::AccountId) {
+        AgreementOwners::<T>::mutate(bucket_id, owner, |count| *count = count.saturating_add(1));
+    }
+
+    /// Counts one agreement less of `owner` on `bucket_id` and removes the
+    /// entry at zero.
+    pub(crate) fn remove_agreement_owner(bucket_id: BucketId, owner: &T::AccountId) {
+        AgreementOwners::<T>::mutate_exists(bucket_id, owner, |count| {
+            let remaining = count.unwrap_or(0).saturating_sub(1);
+            *count = (remaining > 0).then_some(remaining);
+        });
     }
 
     /// Stores the agreement an accepted quote pays for, holds its storage
@@ -514,6 +528,7 @@ impl<T: Config> Pallet<T> {
                 deposit: T::StorageDeposit::new(owner, Self::agreement_footprint())?,
             },
         );
+        Self::add_agreement_owner(bucket_id, owner);
         Ok(OpenedAgreement {
             agreement_id,
             payment_locked: payment,

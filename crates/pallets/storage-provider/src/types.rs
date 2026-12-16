@@ -65,15 +65,12 @@ pub struct ProviderInfo<T: Config> {
     pub settings: ProviderSettings<T>,
     /// Agreement and challenge counters.
     pub stats: ProviderStats<T>,
-    /// Earliest block at which `complete_deregister` can succeed. It also
-    /// requires no agreements and no pending challenges. `None` means no
-    /// deregistration is announced. Until `complete_deregister` succeeds, the
-    /// provider stays registered, a failed challenge still slashes it, and its
-    /// stake stays held.
-    pub deregister_at: Option<BlockNumberFor<T>>,
+    /// Open challenges against this provider. While it is above 0,
+    /// `deregister_provider` fails with `ProviderHasPendingChallenges`.
+    pub pending_challenges: u32,
     /// Storage deposit for this record: held on the provider at
     /// registration, separate from the stake, released by
-    /// `complete_deregister`.
+    /// `deregister_provider`.
     pub deposit: TicketOf<T>,
 }
 
@@ -230,28 +227,32 @@ impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInf
     }
 }
 
-/// Bucket member with role.
+/// Bucket member with role. The member's account is the `BucketMembers` key.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Member<T: Config> {
-    /// The member's account.
-    pub account: T::AccountId,
     /// Role of the member in the bucket.
     pub role: Role,
     /// The admin that added the member and paid `deposit`. Fixed for the
     /// lifetime of the entry.
     pub depositor: T::AccountId,
-    /// Storage deposit for this entry and its `MemberBuckets` entry, held
-    /// on `depositor` until the member or the bucket is removed.
+    /// Storage deposit, released to `depositor` when the member or the bucket
+    /// is removed. Footprint: one item, the maximum encoded length of an
+    /// account, a `Member` and a bucket id. It covers the `BucketMembers`
+    /// entry and the `MemberBuckets` entry.
     pub deposit: TicketOf<T>,
 }
 
-/// A bucket: its members, primary providers, visibility and checkpoint state.
+/// A bucket: its member counts, primary providers, visibility and checkpoint
+/// state. The members are in `BucketMembers`.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Bucket<T: Config> {
-    /// Members who can interact with this bucket.
-    pub members: BoundedVec<Member<T>, T::MaxMembers>,
+    /// Number of `BucketMembers` entries for this bucket, at most
+    /// `T::MaxMembers`.
+    pub member_count: u32,
+    /// Number of members with role `Admin`, at least 1.
+    pub admin_count: u32,
     /// Id for the next agreement opened on this bucket. Incremented for each
     /// agreement, so no two agreements of the bucket have the same id.
     pub next_agreement_id: AgreementId,
@@ -345,8 +346,6 @@ pub struct ChallengeId<BlockNumber> {
     Debug,
 )]
 pub enum RemovalReason {
-    /// A failed challenge slashed the provider.
-    Slashed,
     /// The bucket admin ended the agreement early.
     AdminTerminated,
     /// The agreement reached `expires_at`.
@@ -360,13 +359,11 @@ pub enum RemovalReason {
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProviderRole<Balance, BlockNumber> {
     /// Receives data directly from writers. Only a bucket admin can add a
-    /// primary provider. Before `expires_at`, only a bucket admin or
-    /// `remove_slashed` can end its agreement.
+    /// primary provider. Before `expires_at`, only a bucket admin can end
+    /// its agreement.
     Primary,
     /// Syncs data from other providers. Anyone can add a replica. Replicas
-    /// do not count toward `min_providers`. Before `expires_at`, only
-    /// `remove_slashed` can end a replica agreement. The pallet pays `sync_price`
-    /// from `sync_balance` for each confirmed sync.
+    /// do not count toward `min_providers`.
     Replica {
         /// Balance for per-sync payments, reduced on each confirmed sync.
         sync_balance: Balance,
@@ -471,6 +468,9 @@ pub struct Challenge<T: Config> {
     /// The commitment being challenged; its `leaf_count` binds the proof
     /// to the exact `leaf_index` in `respond_to_challenge`.
     pub commitment: Commitment,
+    /// The call that created the challenge. It decides which responses are
+    /// valid: `Superseded` only for `Offchain`, `Deleted` not for `Replica`.
+    pub kind: ChallengeKind,
     /// Leaf index and chunk index that the challenge targets.
     pub target: ChunkLocation,
     /// Challenger's deposit, held under `HoldReason::ChallengeDeposit`.
@@ -486,7 +486,30 @@ pub struct Challenge<T: Config> {
     pub created_at: BlockNumberFor<T>,
 }
 
-/// Challenge response from provider.
+/// The call that created a `Challenge`.
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Encode,
+    Decode,
+    DecodeWithMemTracking,
+    TypeInfo,
+    MaxEncodedLen,
+    Debug,
+)]
+pub enum ChallengeKind {
+    /// `challenge_checkpoint`: the bucket's snapshot at creation.
+    Checkpoint,
+    /// `challenge_offchain`: a commitment that the provider signed off chain.
+    Offchain,
+    /// `challenge_replica`: the replica's last confirmed sync.
+    Replica,
+}
+
+/// Challenge response from provider. A challenge on a deleted bucket needs
+/// no response.
 #[derive(
     CloneNoBound,
     PartialEqNoBound,
@@ -500,7 +523,7 @@ pub struct Challenge<T: Config> {
 #[scale_info(skip_type_params(T))]
 pub enum ChallengeResponse<T: Config> {
     /// The challenged chunk with an MMR proof for its leaf and a Merkle proof
-    /// for the chunk.
+    /// for the chunk. Still valid after `delete_bucket`.
     Proof {
         /// Bytes of the challenged chunk.
         chunk_data: BoundedVec<u8, T::MaxChunkSize>,
@@ -513,14 +536,17 @@ pub enum ChallengeResponse<T: Config> {
     /// The challenged `chunk_index` is at or beyond the leaf's chunk count,
     /// so the leaf has no such chunk. Valid when the proof is for the
     /// challenged `leaf_index` and the leaf's chunk count (from
-    /// `data_size` and `leaf_version`) is at most the index.
+    /// `data_size` and `leaf_version`) is at most the index. Still valid
+    /// after `delete_bucket`.
     ChunkOutOfRange {
         /// Proves the leaf is part of the committed MMR.
         mmr_proof: MmrProof,
     },
     /// The bucket admin signed a commitment that starts after the challenged
     /// sequence number.
-    /// Primary providers only; a replica gets `InvalidDeletionClaim`.
+    /// Not valid for a `challenge_replica` challenge
+    /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
+    /// Not valid after `delete_bucket` (`InvalidDeletionClaim`).
     Deleted {
         /// Root of the newer commitment that no longer contains the
         /// challenged sequence number.
@@ -537,7 +563,15 @@ pub enum ChallengeResponse<T: Config> {
         admin_signature: sp_runtime::MultiSignature,
     },
     /// The bucket's current snapshot has a different root from the challenged
-    /// commitment and still covers the challenged sequence number.
-    /// Primary providers only; a replica gets `InvalidSupersededClaim`.
+    /// commitment and covers the challenged sequence number.
+    /// Valid only for a `challenge_offchain` challenge
+    /// (`InvalidSupersededClaim` otherwise). `challenge_offchain` rejects a
+    /// leaf that the snapshot covers, so a snapshot that covers the leaf is
+    /// newer than the challenge. The commitment of a `challenge_checkpoint`
+    /// challenge was the snapshot. `Proof` against that commitment answers
+    /// after any later checkpoint, so the provider keeps the leaves of a
+    /// snapshot it signed while a challenge on it is open. If a later
+    /// checkpoint deletes the leaf, `Deleted` also answers.
+    /// Not valid after `delete_bucket` (`InvalidSupersededClaim`).
     Superseded,
 }

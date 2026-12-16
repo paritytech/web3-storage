@@ -44,7 +44,7 @@ fn set_member_fails_max_members() {
         // 101st member should fail
         assert_noop!(
             StorageProvider::set_member(RuntimeOrigin::signed(1), 0, 101, Role::Reader),
-            Error::<Test>::MaxMembersReached
+            Error::<Test>::TooManyMembers
         );
     });
 }

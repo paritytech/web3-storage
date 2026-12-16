@@ -15,7 +15,7 @@ use sp_runtime::traits::{Bounded, SaturatedConversion};
 use sp_runtime::Saturating;
 use storage_primitives::{
     AgreementId, AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms,
-    Visibility,
+    Role, Visibility,
 };
 
 const SEED: u32 = 0;
@@ -271,6 +271,7 @@ fn add_primary_to_bucket<T: Config>(
             .expect("benchmark admin cannot fund the agreement deposit"),
     };
     StorageAgreements::<T>::insert(bucket_id, provider, agreement);
+    StorageProvider::<T>::add_agreement_owner(bucket_id, admin);
 
     Providers::<T>::mutate(provider, |maybe| {
         if let Some(p) = maybe {
@@ -281,6 +282,7 @@ fn add_primary_to_bucket<T: Config>(
 }
 
 /// Insert a single challenge at `deadline = 200` and return its `ChallengeId`.
+/// Its kind is `Offchain`, which every response can answer.
 fn insert_challenge<T: Config>(
     bucket_id: BucketId,
     provider: &T::AccountId,
@@ -295,6 +297,7 @@ fn insert_challenge<T: Config>(
         challenger: challenger.clone(),
         agreement_id: agreement_id_of::<T>(bucket_id, provider),
         commitment,
+        kind: ChallengeKind::Offchain,
         target,
         deposit: 100u32.into(),
         authorized: true,
@@ -411,32 +414,6 @@ mod benchmarks {
 
         #[extrinsic_call]
         deregister_provider(RawOrigin::Signed(provider2));
-    }
-
-    #[benchmark]
-    fn complete_deregister() {
-        let provider = create_provider::<T>(0);
-
-        // Announce step.
-        let _ = Pallet::<T>::deregister_provider(RawOrigin::Signed(provider.clone()).into());
-
-        // Advance past `DeregisterAnnouncementPeriod` so completion is allowed.
-        let announce_block = StorageProvider::<T>::current_anchor_block();
-        let complete_after = announce_block.saturating_add(T::DeregisterAnnouncementPeriod::get());
-        set_block_number::<T>(complete_after);
-
-        #[extrinsic_call]
-        complete_deregister(RawOrigin::Signed(provider));
-    }
-
-    /// Single provider mutate: clears `deregister_at` and restores acceptance flags.
-    #[benchmark]
-    fn cancel_deregister() {
-        let provider = create_provider::<T>(0);
-        let _ = Pallet::<T>::deregister_provider(RawOrigin::Signed(provider.clone()).into());
-
-        #[extrinsic_call]
-        cancel_deregister(RawOrigin::Signed(provider));
     }
 
     #[benchmark]
@@ -569,23 +546,6 @@ mod benchmarks {
         remove_member(RawOrigin::Signed(admin), bucket_id, member);
     }
 
-    #[benchmark]
-    fn remove_slashed() {
-        let admin = funded_account::<T>("admin", 0);
-        let provider = create_provider::<T>(0);
-        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
-
-        // Simulate slashing: set provider stake to zero
-        Providers::<T>::mutate(&provider, |maybe_provider| {
-            if let Some(p) = maybe_provider {
-                p.stake = 0u32.into();
-            }
-        });
-
-        #[extrinsic_call]
-        remove_slashed(RawOrigin::Signed(admin), bucket_id, provider);
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
     // Agreement Management
     // ─────────────────────────────────────────────────────────────────────────
@@ -598,27 +558,54 @@ mod benchmarks {
         create_bucket(RawOrigin::Signed(admin), 1, Visibility::Private);
     }
 
-    /// Worst case: a bucket with `MaxMembers` members, each with a deposit
-    /// to release and a reverse-index entry to clear.
+    /// Worst case: the caller, the depositor of the caller's member deposit
+    /// and the bucket creator are three different accounts, so the call
+    /// releases holds on two accounts. The caller's reverse index is full, so
+    /// the call scans `MaxBucketsPerMember` entries and rewrites the index
+    /// instead of deleting it.
     #[benchmark]
-    fn delete_bucket(m: Linear<1, { T::MaxMembers::get() }>) {
-        let admin = funded_account::<T>("admin", 0);
-        let bucket_id = setup_bucket::<T>(&admin);
-        for i in 1..m {
-            let member = funded_account::<T>("member", i);
-            Pallet::<T>::set_member_internal(
-                &admin,
-                bucket_id,
-                member,
-                storage_primitives::Role::Reader,
-            )
-            .expect("benchmark admin cannot add a member");
-        }
+    fn delete_bucket() {
+        let creator = funded_account::<T>("creator", 0);
+        let depositor = funded_account::<T>("depositor", 1);
+        let caller = funded_account::<T>("caller", 2);
+        let bucket_id = setup_bucket::<T>(&creator);
+
+        // Fill the caller's reverse index with other bucket ids, leaving one
+        // slot for `bucket_id`. Ids count down from `BucketId::MAX` so they do
+        // not match `bucket_id`.
+        let other_buckets: BoundedVec<BucketId, T::MaxBucketsPerMember> = (0
+            ..T::MaxBucketsPerMember::get().saturating_sub(1))
+            .map(|i| BucketId::MAX - BucketId::from(i))
+            .collect::<alloc::vec::Vec<_>>()
+            .try_into()
+            .expect("fewer than MaxBucketsPerMember ids");
+        MemberBuckets::<T>::insert(&caller, other_buckets);
+
+        // The creator adds `depositor` as admin, `depositor` adds the caller
+        // as admin, then the creator and `depositor` remove themselves. The
+        // caller remains as the only member, with a member deposit held on
+        // `depositor`.
+        Pallet::<T>::set_member_internal(&creator, bucket_id, depositor.clone(), Role::Admin)
+            .expect("creator adds depositor");
+        Pallet::<T>::set_member_internal(&depositor, bucket_id, caller.clone(), Role::Admin)
+            .expect("depositor adds caller");
+        Pallet::<T>::remove_member_internal(&creator, bucket_id, creator.clone())
+            .expect("creator removes itself");
+        Pallet::<T>::remove_member_internal(&depositor, bucket_id, depositor.clone())
+            .expect("depositor removes itself");
+        assert_eq!(
+            BucketMembers::<T>::get(bucket_id, &caller).map(|m| m.depositor),
+            Some(depositor)
+        );
 
         #[extrinsic_call]
-        delete_bucket(RawOrigin::Signed(admin), bucket_id);
+        delete_bucket(RawOrigin::Signed(caller.clone()), bucket_id);
 
         assert!(Buckets::<T>::get(bucket_id).is_none());
+        assert_eq!(
+            MemberBuckets::<T>::get(&caller).len() as u32,
+            T::MaxBucketsPerMember::get().saturating_sub(1)
+        );
     }
 
     /// Worst case: full signature verification + owner-nonce check and
@@ -808,8 +795,10 @@ mod benchmarks {
             .saturating_add(1u32.into());
         set_block_number::<T>(target_block);
 
+        let caller = funded_account::<T>("caller", 0);
+
         #[extrinsic_call]
-        claim_expired_agreement(RawOrigin::Signed(provider), bucket_id);
+        claim_expired_agreement(RawOrigin::Signed(caller), bucket_id, provider);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -961,6 +950,20 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
+        // A snapshot over seq 0..1, so the call compares the challenged leaf
+        // with the snapshot's range.
+        checkpoint_signed_by::<T>(
+            &admin,
+            bucket_id,
+            &provider,
+            0,
+            Commitment {
+                mmr_root: H256::repeat_byte(0xCD),
+                start_seq: 0,
+                leaf_count: 1,
+            },
+        );
+
         // Generate sr25519 keypair via host functions (works in no_std benchmarks)
         let key_type = sp_core::crypto::KeyTypeId(*b"bnch");
         let public_key = sp_io::crypto::sr25519_generate(key_type, Some(b"//Benchmark".to_vec()));
@@ -970,14 +973,13 @@ mod benchmarks {
             }
         });
 
-        // Sign the commitment payload via host function. leaf_count = 1 (with
-        // leaf_index 0 below) so create_challenge's leaf_index < leaf_count guard
-        // is satisfied.
+        // Sign the commitment payload via host function. The snapshot ends
+        // at seq 1, so `challenge_offchain` accepts leaf 1 of this commitment.
         let mmr_root = H256::repeat_byte(0xAB);
         let commitment = Commitment {
             mmr_root,
             start_seq: 0,
-            leaf_count: 1,
+            leaf_count: 2,
         };
         let agreement_id = agreement_id_of::<T>(bucket_id, &provider);
         let encoded = commitment_payload::<T>(bucket_id, &provider, commitment);
@@ -993,7 +995,7 @@ mod benchmarks {
             agreement_id,
             commitment,
             ChunkLocation {
-                leaf_index: 0,
+                leaf_index: 1,
                 chunk_index: 0,
             },
             signature,
@@ -1070,7 +1072,6 @@ mod benchmarks {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: H256::zero(),
             data_size,
-            total_size: data_size,
         };
         let depth = size_only.chunk_count().unwrap().ilog2();
         let siblings: alloc::vec::Vec<H256> = (0..depth)
@@ -1123,7 +1124,6 @@ mod benchmarks {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: H256::repeat_byte(0xAA),
             data_size: 1,
-            total_size: 1,
         };
         let chunk_index = leaf.chunk_count().unwrap();
         let (commitment, mmr_proof) = worst_case_mmr_proof(leaf);
@@ -1150,8 +1150,7 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // `verify_signature` looks up the signer (admin) in `Providers`, so admin
-        // must have a provider record with a valid sr25519 public key.
+        // Worst case: the admin's account key fails, then its provider key verifies.
         let _ = Pallet::<T>::register_provider(
             RawOrigin::Signed(admin.clone()).into(),
             b"/ip4/127.0.0.1/tcp/3001".to_vec().try_into().unwrap(),
@@ -1272,17 +1271,16 @@ mod benchmarks {
                 chunk_index: 0,
             },
         );
-        PendingChallenges::<T>::insert(&provider, 1);
-        PendingChallengesByBucket::<T>::insert(bucket_id, &provider, 1);
+        Providers::<T>::mutate(&provider, |p| p.as_mut().unwrap().pending_challenges = 1);
 
         #[extrinsic_call]
         cancel_challenge(RawOrigin::Signed(admin.clone()), challenge_id);
 
         assert!(Challenges::<T>::get(challenge_id.deadline, challenge_id.index).is_none());
-        assert!(!PendingChallenges::<T>::contains_key(&provider));
-        assert!(!PendingChallengesByBucket::<T>::contains_key(
-            bucket_id, &provider
-        ));
+        assert_eq!(
+            Providers::<T>::get(&provider).unwrap().pending_challenges,
+            0
+        );
         let still_held = <T::Currency as frame_support::traits::fungible::InspectHold<
             T::AccountId,
         >>::balance_on_hold(&HoldReason::ChallengeDeposit.into(), &admin);
@@ -1360,7 +1358,10 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let challenger = funded_account::<T>("challenger", 0);
         let _ = StorageProvider::<T>::hold_challenge_deposit(&challenger, deposit);
-        let bucket_id: BucketId = 0;
+        // The bucket exists, so the call slashes. The refund for a deleted
+        // bucket writes less.
+        let admin = funded_account::<T>("admin", 0);
+        let bucket_id = setup_bucket::<T>(&admin);
         let challenge = Challenge::<T> {
             bucket_id,
             provider: provider.clone(),
@@ -1371,6 +1372,7 @@ mod benchmarks {
                 start_seq: 0,
                 leaf_count: 1,
             },
+            kind: ChallengeKind::Checkpoint,
             target: ChunkLocation {
                 leaf_index: 0,
                 chunk_index: 0,
@@ -1380,8 +1382,7 @@ mod benchmarks {
             created_at: deadline.saturating_sub(T::ChallengeTimeout::get()),
         };
         Challenges::<T>::insert(deadline, 0u16, challenge);
-        PendingChallenges::<T>::insert(&provider, 1u32);
-        PendingChallengesByBucket::<T>::insert(bucket_id, &provider, 1u32);
+        Providers::<T>::mutate(&provider, |p| p.as_mut().unwrap().pending_challenges = 1);
         NextChallengeIndex::<T>::insert(deadline, 1u16);
         let caller = funded_account::<T>("caller", 0);
         set_block_number::<T>(deadline.saturating_add(1u32.into()));
@@ -1393,6 +1394,10 @@ mod benchmarks {
         );
 
         assert!(Challenges::<T>::get(deadline, 0).is_none());
+        assert_eq!(
+            Providers::<T>::get(&provider).unwrap().stake,
+            BalanceOf::<T>::default()
+        );
     }
 
     impl_benchmark_test_suite!(Pallet, crate::mock::new_test_ext(), crate::mock::Test);

@@ -36,7 +36,6 @@ fn genesis_provider_is_registered_with_settings_and_reserved_stake() {
             assert_eq!(provider.stake, 200);
             assert_eq!(provider.committed_bytes, 0);
             assert_eq!(provider.stats.registered_at, 0);
-            assert!(provider.deregister_at.is_none());
 
             assert_eq!(provider.settings.min_duration, 5);
             assert_eq!(provider.settings.max_duration, 50);
@@ -61,7 +60,7 @@ fn genesis_bucket_holds_its_deposit_on_the_admin() {
     new_test_ext_with_genesis(vec![(1, 10_000)], vec![], vec![(1, 1)]).execute_with(|| {
         let bucket = Buckets::<Test>::get(0).expect("bucket created at genesis");
         assert_eq!(bucket.creator, 1);
-        assert_eq!(bucket.members[0].depositor, 1);
+        assert_eq!(BucketMembers::<Test>::get(0, 1).unwrap().depositor, 1);
         assert_eq!(held(HoldReason::StorageDeposit, 1), 20);
         assert_eq!(Balances::free_balance(1), 9_980);
     });

@@ -580,9 +580,9 @@ pub struct Member<T: Config> {
     /// lifetime of the entry.
     pub depositor: T::AccountId,
     /// Storage deposit, released to `depositor` when the member or the bucket
-    /// is removed. Footprint: two items, the `BucketMembers` entry and the
-    /// `MemberBuckets` entry. Each item counts at the maximum encoded length
-    /// of its keys and value.
+    /// is removed. Footprint: one item, the maximum encoded length of an
+    /// account, a `Member` and a bucket id. It covers the `BucketMembers`
+    /// entry and the `MemberBuckets` entry.
     pub deposit: T::StorageDeposit,
 }
 
@@ -763,9 +763,9 @@ pub struct StorageAgreement<T: Config> {
     /// Provider role for this bucket.
     pub role: ProviderRole<T>,
     /// Start of the current payment stretch: the agreement's creation, its
-    /// last `extend_agreement`, or the activation of its replacement. Each of
-    /// the last two pays the elapsed period pro rata from this block, then
-    /// sets this field to `now`.
+    /// last `extend_agreement` or `top_up_agreement`, or the activation of its
+    /// replacement. Each of the last three pays the elapsed period pro rata
+    /// from this block, then sets this field to `now`.
     pub started_at: BlockNumberFor<T>,
     /// The account that opened the agreement and paid `deposit`. Fixed at
     /// creation; `transfer_agreement_ownership` does not change it.
@@ -2258,6 +2258,10 @@ impl<T: Config> Pallet<T> {
 
     /// Top up quota for an existing agreement (owner only).
     /// Increases max_bytes, does not change duration.
+    /// First settles the elapsed period as `extend_agreement` step 1 does; the
+    /// owner can no longer burn that share. The top-up pays only for the
+    /// remaining blocks, so without this step a later step 1 would pay part of
+    /// it for blocks before the top-up.
     /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
     /// Fails with `ProviderVersionMismatch` if `expected_version != provider.version`
     /// (see "Term Pinning") — the pin replaces a `max_payment` bound here too.
@@ -3553,7 +3557,7 @@ GET /info
 Response:
 {
   "status": "healthy",
-  "version": "0.1.0",
+  "version": "0.5.2-378804c25e3",  // crate version and build commit
   "leaf_versions": [1]   // MmrLeaf.leaf_version values /commit accepts
 }
 
@@ -3785,24 +3789,18 @@ Health Check
 GET /health
 
 Response (200 OK):
-{ "status": "healthy", "version": "0.1.0" }
+{ "status": "healthy", "version": "0.5.2-378804c25e3" }
 
-Stats
-─────
-GET /stats
+`version` is the crate version and the 11-character commit the binary was
+built from, as `--version` prints it. The commit is `unknown` when the build
+could not read it from git.
 
-Response:
-{
-  "provider_id": "5G...",            // SS58 address
-  "total_buckets": 3,
-  "total_nodes": 1234,
-  "total_bytes": 42949672960
-}
-
-Note: Public observability endpoint. The node also exports these totals as
+Storage totals
+──────────────
+No HTTP endpoint. The node exports its buckets, nodes and stored bytes as
 Prometheus metrics on its metrics port, localhost-only by default. Aggregate
-totals only — a per-bucket breakdown would let anyone enumerate the node's
-buckets, sidestepping the per-bucket read gates.
+totals only — a per-bucket breakdown would let anyone who reads the metrics
+enumerate the node's buckets, sidestepping the per-bucket read gates.
 ```
 
 ### Replica Sync Status

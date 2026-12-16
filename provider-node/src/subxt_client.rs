@@ -16,11 +16,12 @@ use crate::challenge_responder::{
 };
 use crate::runtime_conversions::{
     bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
-    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, to_runtime_hash,
-    to_runtime_mmr_proof, to_runtime_signature,
+    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
+    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
-use provider_replica::{ChainClientError, ReplicaSyncChainClient, SignedSyncRoots};
+use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
+use provider_types::ChainClientError;
 use sp_core::crypto::Ss58Codec;
 use sp_core::H256;
 use std::str::FromStr;
@@ -39,6 +40,12 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 /// but it keeps [`SubxtChainClient::submit_lock`] — held until finalization —
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The chain at one block, read through the node's connection.
+pub(crate) type BlockClient = subxt::client::ClientAtBlock<
+    subxt::PolkadotConfig,
+    subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
+>;
 
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
@@ -75,28 +82,18 @@ pub struct SubxtChainClient {
     submit_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-/// Turning the configured seed into a keypair is all [`SubxtChainClient::new`]
-/// can fail at, and it happens once at startup: `command.rs` logs it and runs
-/// without a chain client. It never reaches a request, so it is deliberately
-/// not an HTTP error.
-#[derive(Debug, thiserror::Error)]
-pub enum SignerSetupError {
-    /// The `--keyfile` contents are not a valid seed URI.
-    #[error("invalid seed URI: {0}")]
-    SecretUri(#[from] subxt_signer::SecretUriError),
-    /// The seed parsed but no sr25519 keypair could be derived from it.
-    #[error("cannot build keypair from seed: {0}")]
-    Keypair(#[from] subxt_signer::sr25519::Error),
-}
-
 impl SubxtChainClient {
     /// Create the signing chain client from the connection watch channel and
     /// the provider's seed URI (e.g. `//Alice` or a mnemonic), which
     /// reproduces the provider's registered account — the identity every
-    /// on-chain action must be signed by.
-    pub fn new(chain_rx: ChainWatch, seed: &str) -> Result<Self, SignerSetupError> {
-        let uri: subxt_signer::SecretUri = seed.parse()?;
-        let signer = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
+    /// on-chain action must be signed by. Fails if the seed does not sign as
+    /// `provider_id`.
+    pub fn new(
+        chain_rx: ChainWatch,
+        seed: &str,
+        provider_id: &str,
+    ) -> Result<Self, SignerSetupError> {
+        let signer = subxt_keypair(seed, provider_id)?;
 
         tracing::info!(
             "Chain client signing as {}",
@@ -110,6 +107,11 @@ impl SubxtChainClient {
         })
     }
 
+    /// The account this client signs extrinsics with.
+    pub fn account(&self) -> sp_core::crypto::AccountId32 {
+        sp_core::crypto::AccountId32::from(self.signer.public_key().0)
+    }
+
     /// The current live connection, or an error while the chain has never
     /// been reached yet.
     fn api(
@@ -121,15 +123,7 @@ impl SubxtChainClient {
     /// The block handle every chain read starts from: the live connection,
     /// resolved to the current block. Both steps report the same failure, so
     /// the mapping lives here rather than at each call site.
-    async fn at_current_block(
-        &self,
-    ) -> Result<
-        subxt::client::ClientAtBlock<
-            subxt::PolkadotConfig,
-            subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
-        >,
-        ChainClientError,
-    > {
+    pub(crate) async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
         self.api()
             .map_err(|e| ChainClientError::query("chain connection", e))?
             .at_current_block()
@@ -186,7 +180,7 @@ impl SubxtChainClient {
     ///
     /// Returns the finalized block hash, or `None` when success was inferred
     /// from a duplicate rejection rather than observed directly.
-    async fn submit_and_finalize<C: subxt::tx::Payload>(
+    pub(crate) async fn submit_and_finalize<C: subxt::tx::Payload>(
         &self,
         tx: &C,
         what: &'static str,
@@ -694,10 +688,20 @@ impl ChallengeChainClient for SubxtChainClient {
         let block_hash = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await
-            .map_err(|e| ChallengeError::Chain {
-                reason: e.to_string(),
-            })?;
+            .map_err(response_submission_error)?;
 
         Ok(block_hash.unwrap_or_default())
+    }
+}
+
+/// Map a [`ChainClientError`] to a [`ChallengeError`].
+fn response_submission_error(e: ChainClientError) -> ChallengeError {
+    match e {
+        ChainClientError::TxRejected { .. } => ChallengeError::Rejected {
+            reason: e.to_string(),
+        },
+        e => ChallengeError::Chain {
+            reason: e.to_string(),
+        },
     }
 }

@@ -67,7 +67,6 @@ export interface ProviderRow {
   availableCapacity: bigint | undefined
   settings: ProviderSettings
   stats: ProviderStats
-  deregisterAt: number | undefined
 }
 
 export interface AgreementRow {
@@ -199,7 +198,6 @@ async function fetchProviders(opts: ReadOptions): Promise<ProviderRow[]> {
           lifetimeRevenue: info.stats.lifetime_revenue,
           reputation: info.stats.reputation,
         },
-        deregisterAt: info.deregister_at ?? undefined,
       })
     }
 
@@ -288,9 +286,17 @@ async function loadNetworkSnapshotAt(at: string): Promise<NetworkSnapshot> {
 
       safe('buckets', [] as BucketRow[], async () => {
         const entries = await api.query.StorageProvider.Buckets.getEntries(opts)
+        const memberEntries = await api.query.StorageProvider.BucketMembers.getEntries(opts)
+        const membersByBucket = new Map<bigint, { account: string; role: string }[]>()
+        for (const { keyArgs, value } of memberEntries) {
+          const [bucketId, account] = keyArgs
+          const list = membersByBucket.get(bucketId) ?? []
+          list.push({ account, role: value.role.type })
+          membersByBucket.set(bucketId, list)
+        }
         return entries.map(({ keyArgs, value }) => ({
           id: Number(keyArgs[0]),
-          members: value.members.map((m) => ({ account: m.account, role: m.role.type })),
+          members: membersByBucket.get(keyArgs[0]) ?? [],
           minProviders: value.min_providers,
           primaryProviders: value.primary_providers,
           hasSnapshot: value.snapshot !== undefined,

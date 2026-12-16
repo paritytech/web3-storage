@@ -50,6 +50,10 @@ pub enum Error {
     #[error("Storage task failed: {0}")]
     StorageTaskFailed(String),
 
+    /// Too many storage calls are running; retry later.
+    #[error("Storage is busy")]
+    StorageBusy,
+
     #[error(transparent)]
     Auth(#[from] AuthError),
 
@@ -83,9 +87,6 @@ pub enum Error {
         requested: u64,
         min_agreement_bytes: u64,
     },
-
-    #[error("Provider is deregistering; not accepting new agreements")]
-    ProviderDeregistering,
 
     #[error(
         "Chain state not ready: the node has not yet read the anchor block or the request timeout from the chain"
@@ -501,16 +502,6 @@ impl IntoResponse for Error {
                     })),
                 },
             ),
-            Error::ProviderDeregistering => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                ErrorResponse {
-                    error: "provider_deregistering".to_string(),
-                    details: Some(serde_json::json!({
-                        "message": "provider has announced deregistration and is no \
-                                    longer accepting new storage agreements"
-                    })),
-                },
-            ),
             Error::RateLimited => (
                 StatusCode::TOO_MANY_REQUESTS,
                 ErrorResponse {
@@ -518,9 +509,24 @@ impl IntoResponse for Error {
                     details: None,
                 },
             ),
+            Error::StorageBusy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorResponse {
+                    error: "storage_busy".to_string(),
+                    details: None,
+                },
+            ),
         };
 
-        (status, Json(error_response)).into_response()
+        let mut response = (status, Json(error_response)).into_response();
+        if matches!(self, Error::StorageBusy) {
+            // The blocking pool frees up within seconds.
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("1"),
+            );
+        }
+        response
     }
 }
 
@@ -533,6 +539,18 @@ mod tests {
 
     fn status_of(err: Error) -> StatusCode {
         err.into_response().status()
+    }
+
+    #[test]
+    fn storage_busy_tells_the_client_when_to_retry() {
+        let response = Error::StorageBusy.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
+        assert!(Error::RateLimited
+            .into_response()
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .is_none());
     }
 
     #[test]

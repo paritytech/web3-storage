@@ -25,6 +25,16 @@ fn try_state_holds_on_real_state() {
     });
 }
 
+/// P0: an invalid config is caught.
+#[test]
+fn try_state_detects_config_violation() {
+    new_test_ext().execute_with(|| {
+        assert_ok!(StorageProvider::do_try_state());
+        SettlementTimeout::set(0);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
 /// P1.1: a `committed_bytes` that no longer matches the sum of agreement
 /// `max_bytes` is caught.
 #[test]
@@ -87,6 +97,65 @@ fn try_state_detects_member_index_gap() {
     });
 }
 
+/// `member_count` and `admin_count` equal the `BucketMembers` entries; a
+/// drifted counter, a zero admin count and a missing entry are all caught.
+#[test]
+fn try_state_detects_member_counter_corruption() {
+    new_test_ext().execute_with(|| {
+        let bucket = create_bucket(1, 1);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket,
+            3,
+            Role::Reader
+        ));
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().member_count += 1);
+        assert!(StorageProvider::do_try_state().is_err());
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().member_count -= 1);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().admin_count += 1);
+        assert!(StorageProvider::do_try_state().is_err());
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().admin_count -= 1);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().admin_count = 0);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
+/// A `BucketMembers` entry removed behind the pallet's back is caught.
+#[test]
+fn try_state_detects_removed_member_entry() {
+    new_test_ext().execute_with(|| {
+        let bucket = create_bucket(1, 1);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket,
+            3,
+            Role::Reader
+        ));
+        assert_ok!(StorageProvider::do_try_state());
+
+        BucketMembers::<Test>::remove(bucket, 3);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
+/// A `BucketMembers` entry of a bucket that does not exist is caught.
+#[test]
+fn try_state_detects_member_entry_without_bucket() {
+    new_test_ext().execute_with(|| {
+        let bucket = create_bucket(1, 1);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::remove(bucket);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
 /// Storage-deposit holds equal the recorded tickets; a hold released behind
 /// the pallet's back is caught.
 #[test]
@@ -130,21 +199,12 @@ fn try_state_detects_a_storage_deposit_hold_without_a_record() {
     });
 }
 
-/// A pending-challenge counter or a reverse-index entry left at zero is
-/// caught.
+/// An empty reverse-index entry is caught.
 #[test]
 fn try_state_detects_leftover_empty_entries() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
         assert_ok!(StorageProvider::do_try_state());
-
-        PendingChallenges::<Test>::insert(2, 0);
-        assert!(StorageProvider::do_try_state().is_err());
-        PendingChallenges::<Test>::remove(2);
-
-        PendingChallengesByBucket::<Test>::insert(0, 2, 0);
-        assert!(StorageProvider::do_try_state().is_err());
-        PendingChallengesByBucket::<Test>::remove(0, 2);
 
         MemberBuckets::<Test>::insert(5, frame_support::BoundedVec::default());
         assert!(StorageProvider::do_try_state().is_err());
@@ -194,6 +254,19 @@ fn try_state_detects_invalid_agreement_ids() {
         StorageAgreements::<Test>::mutate(bucket, 3, |agreement| {
             agreement.as_mut().unwrap().agreement_id = next;
         });
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
+/// A provider's `pending_challenges` must equal the number of challenges
+/// naming it.
+#[test]
+fn try_state_detects_pending_challenges_mismatch() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Providers::<Test>::mutate(2, |p| p.as_mut().unwrap().pending_challenges = 1);
         assert!(StorageProvider::do_try_state().is_err());
     });
 }

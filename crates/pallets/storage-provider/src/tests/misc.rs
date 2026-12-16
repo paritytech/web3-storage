@@ -123,90 +123,6 @@ fn lifetime_revenue_accumulates_across_agreements() {
 }
 
 #[test]
-fn remove_slashed_works() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        let bucket_id = setup_agreement(2, 1, 50, 200);
-
-        // Slash provider's entire held stake (mirrors production
-        // `slash_provider_for_failed_challenge`).
-        super::slash_provider_stake(2);
-
-        let owner_balance_before = Balances::free_balance(1);
-        let owner_deposits_before = held(HoldReason::StorageDeposit, 1);
-        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
-        let payment_locked = agreement.payment_locked;
-
-        // Anyone can call remove_slashed
-        assert_ok!(StorageProvider::remove_slashed(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2
-        ));
-
-        // Agreement removed
-        assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
-        // Payment and the agreement's storage deposit returned to owner
-        let released_deposit = owner_deposits_before - held(HoldReason::StorageDeposit, 1);
-        assert_eq!(released_deposit, 10);
-        assert_eq!(
-            Balances::free_balance(1),
-            owner_balance_before + payment_locked + released_deposit
-        );
-        // Provider removed from bucket
-        let bucket = Buckets::<Test>::get(bucket_id).unwrap();
-        assert!(!bucket.primary_providers.contains(&2));
-    });
-}
-
-#[test]
-fn remove_slashed_fails_not_slashed() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        let bucket_id = setup_agreement(2, 1, 50, 200);
-
-        // Provider has stake > 0
-        assert_noop!(
-            StorageProvider::remove_slashed(RuntimeOrigin::signed(3), bucket_id, 2),
-            Error::<Test>::ProviderNotSlashed
-        );
-    });
-}
-
-#[test]
-fn remove_slashed_fails_no_agreement() {
-    new_test_ext().execute_with(|| {
-        register_provider(2, 200);
-        create_bucket(1, 1);
-
-        // Zero out stake
-        Providers::<Test>::mutate(2, |maybe_provider| {
-            if let Some(provider) = maybe_provider {
-                assert_ok!(StorageProvider::release_stake(&2, provider.stake));
-                provider.stake = 0;
-            }
-        });
-
-        assert_noop!(
-            StorageProvider::remove_slashed(RuntimeOrigin::signed(3), 0, 2),
-            Error::<Test>::AgreementNotFound
-        );
-    });
-}
-
-#[test]
-fn remove_slashed_fails_provider_not_found() {
-    new_test_ext().execute_with(|| {
-        create_bucket(1, 1);
-
-        assert_noop!(
-            StorageProvider::remove_slashed(RuntimeOrigin::signed(3), 0, 99),
-            Error::<Test>::ProviderNotFound
-        );
-    });
-}
-
-#[test]
 fn set_extensions_blocked_fails_no_agreement() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
@@ -454,48 +370,6 @@ fn end_agreement_emits_event() {
     });
 }
 
-/// Answering a challenge reads the responder's agreement, so `remove_slashed`
-/// keeps the agreement while a challenge on it is open.
-#[test]
-fn remove_slashed_waits_for_open_challenge() {
-    new_test_ext().execute_with(|| {
-        frame_system::Pallet::<Test>::set_block_number(1);
-        let bucket_id = super::challenge::setup_with_snapshot(2, 1);
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            storage_primitives::ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
-        super::slash_provider_stake(2);
-
-        assert_noop!(
-            StorageProvider::remove_slashed(RuntimeOrigin::signed(3), bucket_id, 2),
-            Error::<Test>::AgreementHasPendingChallenge
-        );
-        assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_some());
-
-        // Once the challenge is resolved, the cleanup goes through.
-        run_to_block(102);
-        assert_ok!(StorageProvider::resolve_expired_challenge(
-            RuntimeOrigin::signed(3),
-            ChallengeId {
-                deadline: 101,
-                index: 0,
-            },
-        ));
-        assert_ok!(StorageProvider::remove_slashed(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2
-        ));
-        assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
-    });
-}
-
 #[test]
 fn plain_account_signature_verifies_against_the_account_key_bytes() {
     use sp_core::Pair as _;
@@ -510,34 +384,25 @@ fn plain_account_signature_verifies_against_the_account_key_bytes() {
     let key_bytes = pair.public().0; // == AccountId32::from(pair.public()).encode()
 
     use crate::impls::signatures::plain_account_verifies;
-    assert_eq!(
-        plain_account_verifies(&sig, message, &key_bytes),
-        Some(true)
-    );
-    assert_eq!(
-        plain_account_verifies(&sig, b"tampered", &key_bytes),
-        Some(false)
-    );
+    assert!(plain_account_verifies(&sig, message, &key_bytes));
+    assert!(!plain_account_verifies(&sig, b"tampered", &key_bytes));
     // An account whose encoding is not 32 bytes has no plain-account
     // identity to verify against (e.g. this mock's u64 AccountId, whose
     // SCALE encoding is its 8 LE bytes).
-    assert_eq!(
-        plain_account_verifies(&sig, message, &999u64.to_le_bytes()),
-        None
-    );
+    assert!(!plain_account_verifies(
+        &sig,
+        message,
+        &999u64.to_le_bytes()
+    ));
 }
 
 #[test]
-fn verify_signature_unregistered_signer_maps_plain_account_errors() {
+fn verify_signature_rejects_unregistered_signer() {
     new_test_ext().execute_with(|| {
         let sig = sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from([0u8; 64]));
-        // An unregistered signer must fall through to the plain-account
-        // path (not error with ProviderNotFound). The mock's u64
-        // AccountId has no 32-byte identity, so the fallback reports
-        // InvalidPublicKey.
         assert_noop!(
             StorageProvider::verify_signature(&sig, b"msg", &999),
-            Error::<Test>::InvalidPublicKey
+            Error::<Test>::ProviderNotFound
         );
     });
 }
