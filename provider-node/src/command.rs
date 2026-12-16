@@ -21,9 +21,9 @@ use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
 use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
 use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
-use provider_types::ChainClientError;
-use sp_core::crypto::{AccountId32, ExposeSecret, Ss58Codec};
-use sp_core::H256;
+use provider_types::{pair_from_seed, ChainClientError};
+use sp_core::crypto::{AccountId32, ExposeSecret};
+use sp_core::{sr25519, Pair, H256};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,9 +78,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed, whatever the signing scheme.
     let seed = cli.key.load_seed()?;
-    let provider_id = ProviderState::provider_id_from_seed(seed.expose_secret())?;
-    let provider_account = AccountId32::from_ss58check(&provider_id)
-        .map_err(|e| format!("invalid provider account '{provider_id}': {e:?}"))?;
+    let provider_account =
+        AccountId32::from(pair_from_seed::<sr25519::Pair>(seed.expose_secret())?.public());
 
     // Membership-based auth over the chain's bucket member sets, resolved
     // through the shared watch connection. Subscribed here rather than after
