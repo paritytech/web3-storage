@@ -27,9 +27,11 @@ pub fn alice_account() -> AccountId32 {
 /// A signer for `//Alice` with no registration in its chain state, so it
 /// rejects every signing request.
 pub fn alice_signer() -> Arc<provider_types::ProviderSigner> {
-    let keypair =
-        provider_types::ProviderKeypair::from_seed("//Alice", provider_types::KeyScheme::Sr25519)
-            .expect("invalid //Alice seed");
+    let keypair = provider_types::ProviderKeypair::from_seed(
+        &sp_core::crypto::SecretString::new("//Alice".to_string()),
+        provider_types::KeyScheme::Sr25519,
+    )
+    .expect("invalid //Alice seed");
     Arc::new(provider_types::ProviderSigner::new(keypair, Arc::default()))
 }
 

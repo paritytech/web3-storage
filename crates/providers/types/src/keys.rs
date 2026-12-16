@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use provider_negotiation::{AgreementTermsOf, SignedTerms};
-use sp_core::crypto::{ByteArray, SecretStringError};
+use sp_core::crypto::{ByteArray, ExposeSecret, SecretString, SecretStringError};
 use sp_core::{ecdsa, ed25519, sr25519, Pair};
 use sp_runtime::MultiSignature;
 
@@ -49,7 +49,7 @@ pub enum ProviderKeypair {
 
 impl ProviderKeypair {
     /// Derive from a SURI (e.g. `//Alice` or a mnemonic) for the given scheme.
-    pub fn from_seed(seed: &str, scheme: KeyScheme) -> Result<Self, String> {
+    pub fn from_seed(seed: &SecretString, scheme: KeyScheme) -> Result<Self, String> {
         Ok(match scheme {
             KeyScheme::Sr25519 => Self::Sr25519(pair_from_seed(seed)?),
             KeyScheme::Ed25519 => Self::Ed25519(pair_from_seed(seed)?),
@@ -94,8 +94,8 @@ impl ProviderKeypair {
 /// Derive a key pair from a SURI (e.g. `//Alice` or a mnemonic).
 ///
 /// The error does not contain the SURI, because the node prints the error.
-pub fn pair_from_seed<P: Pair>(seed: &str) -> Result<P, String> {
-    P::from_string(seed, None).map_err(|error| {
+pub fn pair_from_seed<P: Pair>(seed: &SecretString) -> Result<P, String> {
+    P::from_string(seed.expose_secret(), None).map_err(|error| {
         let reason = match error {
             SecretStringError::InvalidFormat(_) => "invalid character or empty derivation path",
             SecretStringError::InvalidPhrase => "invalid phrase",
@@ -155,7 +155,9 @@ mod tests {
             KeyScheme::Ecdsa,
             KeyScheme::Eth,
         ] {
-            let keypair = ProviderKeypair::from_seed("//Alice", scheme).unwrap();
+            let keypair =
+                ProviderKeypair::from_seed(&SecretString::new("//Alice".to_string()), scheme)
+                    .unwrap();
             let key = keypair.public_key_bytes();
             let signed = keypair.sign_terms(terms.clone());
             assert_eq!(
@@ -188,7 +190,9 @@ mod tests {
             (KeyScheme::Ecdsa, 33),
             (KeyScheme::Eth, 33),
         ] {
-            let keypair = ProviderKeypair::from_seed("//Alice", scheme).unwrap();
+            let keypair =
+                ProviderKeypair::from_seed(&SecretString::new("//Alice".to_string()), scheme)
+                    .unwrap();
             let key = keypair.public_key_bytes();
             assert_eq!(key.len(), key_len, "{scheme:?} key length");
 
@@ -224,7 +228,7 @@ mod tests {
             ),
             ("yelow", "Failed to create keypair: invalid phrase"),
         ] {
-            let seed = format!("{phrase} {last_word}");
+            let seed = SecretString::new(format!("{phrase} {last_word}"));
             for scheme in [
                 KeyScheme::Sr25519,
                 KeyScheme::Ed25519,

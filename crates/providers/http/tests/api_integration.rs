@@ -29,7 +29,7 @@ impl TestServer {
     /// Signing provider (`//Alice`) under the given scheme.
     async fn new_with_scheme(scheme: KeyScheme) -> Self {
         Self::start(move |deps| {
-            ProviderState::with_seed_scheme(deps, server::PROVIDER_SEED, scheme)
+            ProviderState::with_seed_scheme(deps, &server::provider_seed(), scheme)
                 .expect("//Alice is a valid SURI")
         })
         .await
@@ -40,7 +40,8 @@ impl TestServer {
     /// the chain does not (yet) know about.
     async fn new_unregistered() -> Self {
         Self::start_unregistered(|deps| {
-            ProviderState::with_seed(deps, server::PROVIDER_SEED).expect("//Alice is a valid SURI")
+            ProviderState::with_seed(deps, &server::provider_seed())
+                .expect("//Alice is a valid SURI")
         })
         .await
     }
@@ -1665,7 +1666,7 @@ async fn test_read_chunks_maps_bytes_to_chunks() {
 async fn test_read_chunks_respects_configured_limits() {
     for (limits, expected) in [((u64::MAX, 2), 2), ((12, u64::MAX), 1)] {
         let server = TestServer::start(|deps| {
-            ProviderState::with_seed(deps, server::PROVIDER_SEED)
+            ProviderState::with_seed(deps, &server::provider_seed())
                 .unwrap()
                 .with_read_limits(provider_http::ReadLimits {
                     max_bytes: limits.0,
@@ -1788,7 +1789,7 @@ async fn metrics_record_requests_and_client_traffic() {
     // Prefixed as the node's registry is.
     let registry = Registry::new_custom(Some("provider".into()), None).unwrap();
     let server = TestServer::start(|deps| {
-        ProviderState::with_seed(deps, server::PROVIDER_SEED)
+        ProviderState::with_seed(deps, &server::provider_seed())
             .expect("//Alice is a valid SURI")
             .with_metrics(Some(
                 provider_http::HttpMetrics::register(&registry).expect("fresh registry"),

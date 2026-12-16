@@ -25,7 +25,7 @@ pub use types::*;
 use codec::Encode;
 use provider_storage::StorageBackend;
 use provider_types::{KeyScheme, ProviderKeypair, ProviderSigner};
-use sp_core::crypto::Ss58Codec;
+use sp_core::crypto::{SecretString, Ss58Codec};
 use sp_core::{sr25519, Pair};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -111,7 +111,7 @@ pub struct ProviderState {
 impl ProviderState {
     /// Create with a seed phrase or derivation path (e.g., "//Alice", "//Bob"),
     /// signing with the default sr25519 scheme.
-    pub fn with_seed(deps: ProviderDeps, seed: &str) -> Result<Self, String> {
+    pub fn with_seed(deps: ProviderDeps, seed: &SecretString) -> Result<Self, String> {
         Self::with_seed_scheme(deps, seed, KeyScheme::Sr25519)
     }
 
@@ -125,7 +125,7 @@ impl ProviderState {
     /// registered with.
     pub fn with_seed_scheme(
         deps: ProviderDeps,
-        seed: &str,
+        seed: &SecretString,
         scheme: KeyScheme,
     ) -> Result<Self, String> {
         let provider_id = Self::provider_id_from_seed(seed)?;
@@ -153,7 +153,7 @@ impl ProviderState {
     /// The provider id for `seed`: its sr25519 account, SS58-encoded. This is
     /// the extrinsic-submission account the provider is keyed by on-chain,
     /// whatever signing scheme the node runs with.
-    pub fn provider_id_from_seed(seed: &str) -> Result<String, String> {
+    pub fn provider_id_from_seed(seed: &SecretString) -> Result<String, String> {
         let account: sr25519::Pair = provider_types::pair_from_seed(seed)?;
         Ok(account.public().to_ss58check())
     }
@@ -238,6 +238,10 @@ mod tests {
     use provider_types::SigningRefused;
     use sp_runtime::MultiSignature;
 
+    fn secret(suri: &str) -> SecretString {
+        SecretString::new(suri.to_string())
+    }
+
     /// Deps over a throwaway backend. Keep the returned guard bound for as
     /// long as the state is used.
     fn test_deps() -> (ProviderDeps, tempfile::TempDir) {
@@ -292,7 +296,7 @@ mod tests {
     #[tokio::test]
     async fn blocking_storage_maps_a_panicking_task_to_storage_task_failed() {
         let (deps, _dir) = test_deps();
-        let state = ProviderState::with_seed(deps, "//Alice").unwrap();
+        let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
 
         let result: Result<(), crate::error::Error> = state
             .blocking_storage(|_| panic!("storage call panicked"))
@@ -307,7 +311,7 @@ mod tests {
     #[tokio::test]
     async fn blocking_storage_fails_fast_when_every_permit_is_taken() {
         let (deps, _dir) = test_deps();
-        let state = ProviderState::with_seed(deps, "//Alice").unwrap();
+        let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         let _taken = state
             .blocking_permits
             .acquire_many(MAX_BLOCKING_STORAGE_CALLS as u32)
@@ -325,7 +329,7 @@ mod tests {
     #[tokio::test]
     async fn a_storage_call_keeps_its_permit_after_the_caller_is_dropped() {
         let (deps, _dir) = test_deps();
-        let state = Arc::new(ProviderState::with_seed(deps, "//Alice").unwrap());
+        let state = Arc::new(ProviderState::with_seed(deps, &secret("//Alice")).unwrap());
         let (start_sender, start_receiver) = tokio::sync::oneshot::channel();
         let (finish_sender, finish_receiver) = std::sync::mpsc::channel::<()>();
         let caller = tokio::spawn({
@@ -366,8 +370,9 @@ mod tests {
     /// a typo must not put the seed into the node log.
     #[test]
     fn provider_id_from_seed_error_does_not_contain_the_seed() {
-        let seed = "legal winner thank year wave sausage worth useful legal winner thank yellow.";
-        let error = ProviderState::provider_id_from_seed(seed).unwrap_err();
+        let seed =
+            secret("legal winner thank year wave sausage worth useful legal winner thank yellow.");
+        let error = ProviderState::provider_id_from_seed(&seed).unwrap_err();
         assert_eq!(
             error,
             "Failed to create keypair: invalid character or empty derivation path"
@@ -379,11 +384,11 @@ mod tests {
     fn getters_return_the_constructed_parts() {
         let (deps, _dir) = test_deps();
         let storage = Arc::clone(&deps.storage);
-        let state = ProviderState::with_seed(deps, "//Alice").unwrap();
+        let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         assert!(Arc::ptr_eq(state.storage(), &storage));
         assert_eq!(
             state.provider_id(),
-            ProviderState::provider_id_from_seed("//Alice").unwrap()
+            ProviderState::provider_id_from_seed(&secret("//Alice")).unwrap()
         );
         // The signer signs once its registration is in `chain_state()`.
         let signer = state.signer();
@@ -404,7 +409,7 @@ mod tests {
         // also catches the more subtle case where the bytes look random but
         // aren't valid sr25519.
         let (deps, _dir) = test_deps();
-        let state = ProviderState::with_seed(deps, "//Alice").unwrap();
+        let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         publish_matching_registration(&state);
         let message = b"commitment-payload-bytes";
 
@@ -431,7 +436,7 @@ mod tests {
         // path must refuse a key the chain doesn't know rather than emit
         // signatures that can never verify.
         let (deps, _dir) = test_deps();
-        let state = ProviderState::with_seed(deps, "//Alice").unwrap();
+        let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         let local_key = state.signer.public_key_bytes().to_vec();
 
         state
@@ -484,7 +489,7 @@ mod tests {
         // test guards against accidentally swapping to a backend that
         // returns a constant value (e.g. zero bytes).
         let (deps, _dir) = test_deps();
-        let state = ProviderState::with_seed(deps, "//Alice").unwrap();
+        let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         publish_matching_registration(&state);
         let alice_pub = keypair_for("//Alice").public();
         let msg = b"commitment-payload";
@@ -507,8 +512,8 @@ mod tests {
         // stops checking the message or the key.
         let (alice_deps, _alice_dir) = test_deps();
         let (bob_deps, _bob_dir) = test_deps();
-        let alice = ProviderState::with_seed(alice_deps, "//Alice").unwrap();
-        let bob = ProviderState::with_seed(bob_deps, "//Bob").unwrap();
+        let alice = ProviderState::with_seed(alice_deps, &secret("//Alice")).unwrap();
+        let bob = ProviderState::with_seed(bob_deps, &secret("//Bob")).unwrap();
         publish_matching_registration(&alice);
         publish_matching_registration(&bob);
         let alice_pub = keypair_for("//Alice").public();
@@ -526,7 +531,7 @@ mod tests {
     fn provider_state_chain_defaults_on_new() {
         use std::sync::atomic::Ordering;
         let (deps, _dir) = test_deps();
-        let state = ProviderState::with_seed(deps, "//Alice").unwrap();
+        let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         assert_eq!(
             state
                 .chain_state

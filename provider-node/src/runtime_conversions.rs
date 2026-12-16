@@ -7,6 +7,7 @@
 
 use crate::challenge_responder::DetectedChallenge;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
+use sp_core::crypto::{ExposeSecret, SecretString};
 use sp_core::H256;
 use std::collections::HashSet;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
@@ -46,11 +47,11 @@ pub enum SignerSetupError {
 /// The `subxt` sr25519 keypair for a seed URI (e.g. `//Alice` or a mnemonic).
 /// Fails if the keypair does not sign as `provider_id` (SS58).
 pub(crate) fn subxt_keypair(
-    seed: &str,
+    seed: &SecretString,
     provider_id: &str,
 ) -> Result<subxt_signer::sr25519::Keypair, SignerSetupError> {
     use sp_core::crypto::{AccountId32, Ss58Codec};
-    let uri: subxt_signer::SecretUri = seed.parse()?;
+    let uri: subxt_signer::SecretUri = seed.expose_secret().parse()?;
     let keypair = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
     let signer = AccountId32::from(keypair.public_key().0);
     if AccountId32::from_ss58check(provider_id).ok() != Some(signer.clone()) {
@@ -288,6 +289,10 @@ mod tests {
         },
     };
 
+    fn secret(suri: &str) -> SecretString {
+        SecretString::new(suri.to_string())
+    }
+
     /// The chain client and `ProviderState` parse the seed with different
     /// libraries; the node stops if their accounts differ.
     #[test]
@@ -300,31 +305,34 @@ mod tests {
             format!("{mnemonic}///password"),
             format!("0x{}", "11".repeat(32)),
         ];
-        for seed in seeds {
+        for suri in seeds {
+            let seed = secret(&suri);
             let provider_id = provider_http::ProviderState::provider_id_from_seed(&seed).unwrap();
-            assert!(subxt_keypair(&seed, &provider_id).is_ok(), "seed {seed}");
+            assert!(subxt_keypair(&seed, &provider_id).is_ok(), "seed {suri}");
         }
     }
 
     #[test]
     fn subxt_keypair_rejects_invalid_seed() {
-        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
+        let alice =
+            provider_http::ProviderState::provider_id_from_seed(&secret("//Alice")).unwrap();
         assert!(matches!(
-            subxt_keypair("bad!seed", &alice),
+            subxt_keypair(&secret("bad!seed"), &alice),
             Err(SignerSetupError::SecretUri(_))
         ));
         assert!(matches!(
-            subxt_keypair("not a valid mnemonic", &alice),
+            subxt_keypair(&secret("not a valid mnemonic"), &alice),
             Err(SignerSetupError::Keypair(_))
         ));
     }
 
     #[test]
     fn subxt_keypair_rejects_other_account() {
-        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
+        let alice =
+            provider_http::ProviderState::provider_id_from_seed(&secret("//Alice")).unwrap();
         for provider_id in [alice.as_str(), "not-an-account"] {
             assert!(matches!(
-                subxt_keypair("//Bob", provider_id),
+                subxt_keypair(&secret("//Bob"), provider_id),
                 Err(SignerSetupError::AccountMismatch { .. })
             ));
         }

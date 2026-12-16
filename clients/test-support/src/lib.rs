@@ -5,7 +5,7 @@
 use provider_auth::{Authenticator, StaticMembershipResolver};
 use provider_http::{create_router, ProviderDeps, ProviderState};
 use provider_storage::temp_rocksdb;
-use sp_core::crypto::Ss58Codec;
+use sp_core::crypto::{SecretString, Ss58Codec};
 use sp_core::Pair;
 use sp_runtime::AccountId32;
 use std::sync::atomic::Ordering;
@@ -291,7 +291,8 @@ async fn start_provider(resolver: StaticMembershipResolver) -> String {
         auth: Arc::new(Authenticator::new(resolver)),
         version: "test",
     };
-    let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is a valid SURI");
+    let state = ProviderState::with_seed(deps, &SecretString::new("//Alice".to_string()))
+        .expect("//Alice is a valid SURI");
     publish_matching_registration(&state);
     publish_anchor_block(&state);
     let app = create_router(Arc::new(state), None);

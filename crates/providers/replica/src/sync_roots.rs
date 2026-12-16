@@ -135,7 +135,7 @@ mod tests {
         let pair = sp_core::sr25519::Pair::from_string("//Alice", None).unwrap();
         let account = MultiSigner::Sr25519(pair.public()).into_account();
         let keypair = provider_types::ProviderKeypair::from_seed(
-            "//Alice",
+            &sp_core::crypto::SecretString::new("//Alice".to_string()),
             provider_types::KeyScheme::Sr25519,
         )
         .unwrap();
