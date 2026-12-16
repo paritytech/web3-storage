@@ -286,8 +286,7 @@ sp_api::decl_runtime_apis! {
 
         /// Get one page of the buckets whose agreement the provider can claim
         /// now with `claim_expired_agreement`: the owner's settlement window
-        /// has passed and no challenge against the provider is pending for the
-        /// bucket.
+        /// has passed.
         ///
         /// The call reads at most `limit` agreements of the provider, starting
         /// after the bucket `start_after`, and returns the claimable ones. The
