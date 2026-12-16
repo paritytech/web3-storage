@@ -154,8 +154,7 @@ impl ProviderState {
     /// the extrinsic-submission account the provider is keyed by on-chain,
     /// whatever signing scheme the node runs with.
     pub fn provider_id_from_seed(seed: &str) -> Result<String, String> {
-        let account = sr25519::Pair::from_string(seed, None)
-            .map_err(|e| format!("Failed to create keypair: {e:?}"))?;
+        let account: sr25519::Pair = provider_types::pair_from_seed(seed)?;
         Ok(account.public().to_ss58check())
     }
 
@@ -360,6 +359,18 @@ mod tests {
         assert!(
             every_permit.is_ok(),
             "the finished call did not return its permit"
+        );
+    }
+
+    /// The node prints this error when it stops at startup. A key file with
+    /// a typo must not put the seed into the node log.
+    #[test]
+    fn provider_id_from_seed_error_does_not_contain_the_seed() {
+        let seed = "legal winner thank year wave sausage worth useful legal winner thank yellow.";
+        let error = ProviderState::provider_id_from_seed(seed).unwrap_err();
+        assert_eq!(
+            error,
+            "Failed to create keypair: invalid character or empty derivation path"
         );
     }
 

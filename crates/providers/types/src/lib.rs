@@ -11,7 +11,7 @@ mod signer;
 
 pub use chain::ChainClientError;
 pub use chain_state::{ChainState, PalletConstants};
-pub use keys::{KeyScheme, ProviderKeypair, SigningRefused};
+pub use keys::{pair_from_seed, KeyScheme, ProviderKeypair, SigningRefused};
 pub use provider_info::{ProviderInfo, ProviderSettings, ProviderStats};
 pub use runtime_type::{Balance, BlockNumber};
 pub use signer::ProviderSigner;
