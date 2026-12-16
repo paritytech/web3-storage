@@ -1522,6 +1522,38 @@ pub mod api {
                         ],
                     )
                 }
+                #[doc = " Get one page of the buckets a provider has an agreement in."]
+                #[doc = ""]
+                #[doc = " The page starts after the bucket `start_after`, or at the first"]
+                #[doc = " bucket when it is `None`. `limit` is clamped to"]
+                #[doc = " [`MAX_PROVIDER_BUCKETS_PAGE`]. A page shorter than `limit` is the"]
+                #[doc = " last one; otherwise pass the last id of the page as `start_after`"]
+                #[doc = " to get the next page. A `start_after` the provider has no"]
+                #[doc = " agreement in anymore still continues correctly."]
+                pub fn provider_buckets(
+                    &self,
+                    provider: provider_buckets::Provider,
+                    start_after: provider_buckets::StartAfter,
+                    limit: provider_buckets::Limit,
+                ) -> ::subxt::runtime_apis::StaticPayload<
+                    (
+                        provider_buckets::Provider,
+                        provider_buckets::StartAfter,
+                        provider_buckets::Limit,
+                    ),
+                    provider_buckets::output::Output,
+                > {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "StorageProviderApi",
+                        "provider_buckets",
+                        (provider, start_after, limit),
+                        [
+                            45u8, 2u8, 154u8, 193u8, 248u8, 37u8, 10u8, 39u8, 129u8, 245u8, 252u8,
+                            225u8, 95u8, 15u8, 6u8, 37u8, 109u8, 92u8, 87u8, 128u8, 0u8, 93u8,
+                            52u8, 75u8, 53u8, 219u8, 112u8, 39u8, 100u8, 25u8, 13u8, 12u8,
+                        ],
+                    )
+                }
                 #[doc = " Get challenges expiring at a specific deadline. `block` is an anchor"]
                 #[doc = " block (see `current_anchor_block`), not a parachain height."]
                 pub fn challenges_at(
@@ -1732,6 +1764,17 @@ pub mod api {
                     pub type Output = ::subxt::alloc::vec::Vec<
                         runtime_types::pallet_storage_provider::runtime_api::AgreementResponse,
                     >;
+                }
+            }
+            pub mod provider_buckets {
+                use super::root_mod;
+                use super::runtime_types;
+                pub type Provider = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<::core::primitive::u64>;
+                pub type Limit = ::core::primitive::u32;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = ::subxt::alloc::vec::Vec<::core::primitive::u64>;
                 }
             }
             pub mod challenges_at {
@@ -4028,9 +4071,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                240u8, 229u8, 34u8, 232u8, 156u8, 21u8, 71u8, 141u8, 96u8, 217u8, 84u8, 123u8,
-                83u8, 210u8, 70u8, 133u8, 92u8, 240u8, 29u8, 197u8, 16u8, 131u8, 187u8, 50u8,
-                123u8, 71u8, 230u8, 231u8, 111u8, 107u8, 10u8, 133u8,
+                19u8, 252u8, 23u8, 232u8, 66u8, 162u8, 115u8, 165u8, 131u8, 181u8, 39u8, 208u8,
+                65u8, 159u8, 83u8, 71u8, 169u8, 108u8, 249u8, 133u8, 17u8, 252u8, 4u8, 58u8, 1u8,
+                74u8, 84u8, 221u8, 228u8, 216u8, 155u8, 14u8,
             ]
     }
     pub mod system {
@@ -19030,6 +19073,30 @@ pub mod api {
                         ],
                     )
                 }
+                #[doc = " Reverse index: provider → buckets it has an agreement in. It has one"]
+                #[doc = " entry for each [`StorageAgreements`] entry, written and removed with"]
+                #[doc = " it. Only the `provider_agreements` and `provider_buckets` runtime APIs"]
+                #[doc = " and `try_state` read it."]
+                pub fn provider_buckets(
+                    &self,
+                ) -> ::subxt::storage::StaticAddress<
+                    (
+                        provider_buckets::input::Param0,
+                        provider_buckets::input::Param1,
+                    ),
+                    provider_buckets::Output,
+                    ::subxt::utils::Maybe,
+                > {
+                    ::subxt::storage::StaticAddress::new_static(
+                        "StorageProvider",
+                        "ProviderBuckets",
+                        [
+                            125u8, 8u8, 115u8, 26u8, 245u8, 151u8, 209u8, 3u8, 43u8, 127u8, 38u8,
+                            133u8, 29u8, 181u8, 225u8, 18u8, 144u8, 27u8, 188u8, 97u8, 36u8, 175u8,
+                            240u8, 253u8, 136u8, 89u8, 33u8, 138u8, 78u8, 241u8, 149u8, 51u8,
+                        ],
+                    )
+                }
                 #[doc = " Reverse index: account → bucket IDs they are a member of."]
                 pub fn member_buckets(
                     &self,
@@ -19122,6 +19189,16 @@ pub mod api {
                     pub type Param1 = ::subxt::utils::AccountId32;
                 }
                 pub type Output = ::core::primitive::u32;
+            }
+            pub mod provider_buckets {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod input {
+                    use super::runtime_types;
+                    pub type Param0 = ::subxt::utils::AccountId32;
+                    pub type Param1 = ::core::primitive::u64;
+                }
+                pub type Output = ();
             }
             pub mod member_buckets {
                 use super::root_mod;
