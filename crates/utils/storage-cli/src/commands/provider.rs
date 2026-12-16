@@ -176,12 +176,9 @@ impl SettingsUpdateArgs {
     }
 }
 
-/// Run one provider action.
-///
-/// Connects once, signs with the account's sr25519 keypair (the account the
-/// provider is keyed by on chain), and prints the outcome.
+/// Run one provider action and print the outcome.
 pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
-    let (provider, key_scheme) = match action {
+    match action {
         ProviderAction::GenerateKey {
             provider_keyfile,
             key_scheme,
@@ -198,27 +195,15 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
             };
             let output = generate_key(&provider_keyfile, key_scheme, words, ss58_prefix)?;
             println!("{}", serde_json::to_string_pretty(&output)?);
-            return Ok(());
         }
-        ProviderAction::Register(ref args) => (&args.provider, args.key_scheme),
-        ProviderAction::UpdateSettings(ref args) => (&args.provider, None),
-        ProviderAction::Deregister { ref provider } => (provider, None),
-    };
-
-    let (seed, key_scheme) = provider.signing_key(key_scheme)?;
-    let signer = Signer::from_seed(&seed).context("failed to derive keypair from SURI")?;
-    let mut client = ProviderClient::new(build_config(global), signer.clone())?;
-    client.connect().await?;
-    let ss58_prefix = ss58_prefix(client.chain()?).await?;
-    let manager = ProviderManager::new(client, &signer, ss58_prefix);
-    let account = manager.account();
-
-    match action {
-        // Returned above; the chain operations follow.
-        ProviderAction::GenerateKey { .. } => {}
         ProviderAction::Register(RegisterArgs {
-            multiaddr, stake, ..
+            provider,
+            multiaddr,
+            stake,
+            key_scheme,
         }) => {
+            let (seed, key_scheme) = provider.signing_key(key_scheme)?;
+            let manager = connect(global, &seed).await?;
             let public_key = ProviderKeypair::from_seed(&seed, key_scheme)
                 .map_err(anyhow::Error::msg)?
                 .public_key_bytes();
@@ -226,11 +211,14 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
                 .register(multiaddr.clone(), public_key, stake)
                 .await?;
             println!(
-                "Registered provider {account} at {multiaddr} with stake {stake}{}",
+                "Registered provider {} at {multiaddr} with stake {stake}{}",
+                manager.account(),
                 included_in(&block_hash)
             );
         }
         ProviderAction::UpdateSettings(args) => {
+            let manager = connect(global, &args.provider.suri()?).await?;
+            let account = manager.account();
             let outcome = manager.update_settings(&args.settings.update()).await?;
             match outcome.block_hash {
                 Some(block_hash) => println!(
@@ -241,16 +229,28 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
             }
             print_settings(&outcome.settings);
         }
-        ProviderAction::Deregister { .. } => {
+        ProviderAction::Deregister { provider } => {
+            let manager = connect(global, &provider.suri()?).await?;
             let block_hash = manager.deregister().await?;
             println!(
-                "Deregistered provider {account}{}; the stake is released.",
+                "Deregistered provider {}{}; the stake is released.",
+                manager.account(),
                 included_in(&block_hash)
             );
         }
     }
 
     Ok(())
+}
+
+/// Connect to the chain and sign with the sr25519 account of `seed`, which
+/// is the provider's account on chain.
+async fn connect(global: &GlobalArgs, seed: &str) -> Result<ProviderManager> {
+    let signer = Signer::from_seed(seed).context("failed to derive keypair from SURI")?;
+    let mut client = ProviderClient::new(build_config(global), signer.clone())?;
+    client.connect().await?;
+    let ss58_prefix = ss58_prefix(client.chain()?).await?;
+    Ok(ProviderManager::new(client, &signer, ss58_prefix))
 }
 
 /// The chain's `System::SS58Prefix` constant: the prefix every address the
