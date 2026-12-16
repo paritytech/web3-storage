@@ -431,7 +431,7 @@
       "items": [
         "Providers: provider_info, providers (paged; clients filter and rank off-chain)",
         "Buckets: bucket_info, bucket_members, bucket_ids, bucket_providers",
-        "Agreements: agreement_info, bucket_agreements, provider_agreements",
+        "Agreements: agreement_info, bucket_agreements (paged by provider cursor), provider_agreements",
         "Reverse lookups: member_buckets, provider_buckets",
         "Challenges: challenges_at, bucket_challenges, provider_challenges, challenger_challenges",
         "ProviderInfoResponse reports version, stake and locked_stake; for a virtual provider also per_provider_stake, k, member_count and the member accounts"

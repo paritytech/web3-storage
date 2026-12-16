@@ -219,15 +219,31 @@ impl<T: Config> Pallet<T> {
             .map(|agreement| agreement_to_response::<T>(bucket_id, provider, agreement))
     }
 
-    /// Query all agreements for a bucket.
+    /// Query a bucket's agreements, at most `limit` (clamped to
+    /// `MAX_BUCKET_AGREEMENTS_PAGE`), in `StorageAgreements` key order,
+    /// starting after the provider `start_after`.
     pub fn query_bucket_agreements(
         bucket_id: BucketId,
+        start_after: Option<T::AccountId>,
+        limit: u32,
     ) -> Vec<crate::runtime_api::AgreementResponse> {
-        StorageAgreements::<T>::iter_prefix(bucket_id)
-            .map(|(provider, agreement)| {
-                agreement_to_response::<T>(bucket_id, &provider, agreement)
-            })
-            .collect()
+        let limit = limit.min(crate::runtime_api::MAX_BUCKET_AGREEMENTS_PAGE) as usize;
+        let to_response = |(provider, agreement): (T::AccountId, StorageAgreement<T>)| {
+            agreement_to_response::<T>(bucket_id, &provider, agreement)
+        };
+        match start_after {
+            Some(provider) => StorageAgreements::<T>::iter_prefix_from(
+                bucket_id,
+                StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
+            )
+            .take(limit)
+            .map(to_response)
+            .collect(),
+            None => StorageAgreements::<T>::iter_prefix(bucket_id)
+                .take(limit)
+                .map(to_response)
+                .collect(),
+        }
     }
 
     /// Query all bucket IDs (paginated).

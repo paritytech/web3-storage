@@ -41,6 +41,9 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 /// from being wedged forever by a watch that neither resolves nor errors.
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Largest page the `bucket_agreements` runtime API returns.
+const BUCKET_AGREEMENTS_PAGE_LIMIT: u32 = 256;
+
 /// The chain at one block, read through the node's connection.
 pub(crate) type BlockClient = subxt::client::ClientAtBlock<
     subxt::PolkadotConfig,
@@ -505,18 +508,33 @@ impl ReplicaSyncChainClient for SubxtChainClient {
     ) -> Result<Vec<String>, ChainClientError> {
         let provider_account = self.signer.public_key().0.to_vec();
 
-        let payload = storage_subxt::api::runtime_apis()
-            .storage_provider_api()
-            .bucket_agreements(bucket_id)
-            .unvalidated();
-
-        let agreements = self
-            .at_current_block()
-            .await?
-            .runtime_apis()
-            .call(payload)
-            .await
-            .map_err(|e| ChainClientError::query("bucket agreements", e))?;
+        // Every page is read at one block so the list is consistent.
+        let at = self.at_current_block().await?;
+        let mut agreements = Vec::new();
+        let mut start_after = None;
+        loop {
+            let payload = storage_subxt::api::runtime_apis()
+                .storage_provider_api()
+                .bucket_agreements(bucket_id, start_after.take(), BUCKET_AGREEMENTS_PAGE_LIMIT)
+                .unvalidated();
+            let page = at
+                .runtime_apis()
+                .call(payload)
+                .await
+                .map_err(|e| ChainClientError::query("bucket agreements", e))?;
+            let full = page.len() >= BUCKET_AGREEMENTS_PAGE_LIMIT as usize;
+            if full {
+                let last = page.last().expect("a full page is not empty");
+                let account = <[u8; 32]>::try_from(last.provider.as_slice()).map_err(|_| {
+                    ChainClientError::query("bucket agreements", "provider account is not 32 bytes")
+                })?;
+                start_after = Some(subxt::utils::AccountId32(account));
+            }
+            agreements.extend(page);
+            if !full {
+                break;
+            }
+        }
 
         let accounts: Vec<subxt::utils::AccountId32> = agreements
             .into_iter()

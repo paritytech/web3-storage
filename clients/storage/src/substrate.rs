@@ -12,6 +12,7 @@ use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::str::FromStr;
 use storage_primitives::{ChunkLocation, Commitment};
+use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse;
 use subxt::{OnlineClient, PolkadotConfig};
 
 /// Substrate client for chain interactions.
@@ -519,6 +520,49 @@ where
                 .map_err(|e| ClientError::Chain(format!("Failed to decode bucket: {e}")))
         })
         .transpose()
+}
+
+/// Largest page the `bucket_agreements` runtime API returns.
+const BUCKET_AGREEMENTS_PAGE_LIMIT: u32 = 256;
+
+/// Agreements of `bucket_id`, read through the `bucket_agreements` runtime API
+/// at `at`, page by page.
+pub async fn fetch_bucket_agreements<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+) -> Result<Vec<AgreementResponse>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let mut agreements = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = at
+            .runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .bucket_agreements(bucket_id, start_after.take(), BUCKET_AGREEMENTS_PAGE_LIMIT),
+            )
+            .await
+            .map_err(|e| {
+                ClientError::Chain(format!("bucket_agreements runtime API failed: {e}"))
+            })?;
+        let full = page.len() >= BUCKET_AGREEMENTS_PAGE_LIMIT as usize;
+        if full {
+            let last = page.last().expect("a full page is not empty");
+            let account = <[u8; 32]>::try_from(last.provider.as_slice()).map_err(|_| {
+                ClientError::Chain(
+                    "bucket_agreements returned a provider that is not 32 bytes".into(),
+                )
+            })?;
+            start_after = Some(subxt::utils::AccountId32(account));
+        }
+        agreements.extend(page);
+        if !full {
+            return Ok(agreements);
+        }
+    }
 }
 
 /// Largest page the `bucket_members` runtime API returns.
