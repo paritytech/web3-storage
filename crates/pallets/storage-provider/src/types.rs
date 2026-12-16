@@ -354,8 +354,7 @@ pub enum ProviderRole<Balance, BlockNumber> {
     /// primary provider.
     Primary,
     /// Syncs data from other providers. Anyone can add a replica. Replicas
-    /// do not count toward `min_providers`. The pallet pays `sync_price`
-    /// from `sync_balance` for each confirmed sync.
+    /// do not count toward `min_providers`.
     Replica {
         /// Balance for per-sync payments, reduced on each confirmed sync.
         sync_balance: Balance,
@@ -494,7 +493,8 @@ pub enum ChallengeKind {
     Replica,
 }
 
-/// Challenge response from provider.
+/// Challenge response from provider. A challenge on a deleted bucket needs
+/// no response.
 #[derive(
     CloneNoBound,
     PartialEqNoBound,
@@ -508,7 +508,7 @@ pub enum ChallengeKind {
 #[scale_info(skip_type_params(T))]
 pub enum ChallengeResponse<T: Config> {
     /// The challenged chunk with an MMR proof for its leaf and a Merkle proof
-    /// for the chunk.
+    /// for the chunk. Still valid after `delete_bucket`.
     Proof {
         /// Bytes of the challenged chunk.
         chunk_data: BoundedVec<u8, T::MaxChunkSize>,
@@ -521,7 +521,8 @@ pub enum ChallengeResponse<T: Config> {
     /// The challenged `chunk_index` is at or beyond the leaf's chunk count,
     /// so the leaf has no such chunk. Valid when the proof is for the
     /// challenged `leaf_index` and the leaf's chunk count (from
-    /// `data_size` and `leaf_version`) is at most the index.
+    /// `data_size` and `leaf_version`) is at most the index. Still valid
+    /// after `delete_bucket`.
     ChunkOutOfRange {
         /// Proves the leaf is part of the committed MMR.
         mmr_proof: MmrProof,
@@ -530,8 +531,7 @@ pub enum ChallengeResponse<T: Config> {
     /// sequence number.
     /// Not valid for a `challenge_replica` challenge
     /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
-    /// Not valid after `delete_bucket`; a challenge on a deleted bucket needs
-    /// no response.
+    /// Not valid after `delete_bucket` (`InvalidDeletionClaim`).
     Deleted {
         /// Root of the newer commitment that no longer contains the
         /// challenged sequence number.
@@ -556,5 +556,6 @@ pub enum ChallengeResponse<T: Config> {
     /// after any later checkpoint, so the provider keeps the leaves of a
     /// snapshot it signed while a challenge on it is open. If a later
     /// checkpoint deletes the leaf, `Deleted` also answers.
+    /// Not valid after `delete_bucket` (`InvalidSupersededClaim`).
     Superseded,
 }
