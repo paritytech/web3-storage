@@ -58,10 +58,22 @@ pub(crate) async fn require_bucket(
     bucket_id: BucketId,
     required: Role,
 ) -> Result<BucketInfo, Error> {
+    Ok(require_bucket_and_agreement(state, bucket_id, required)
+        .await?
+        .0)
+}
+
+/// [`require_bucket`], together with the agreement that allows the request.
+pub(crate) async fn require_bucket_and_agreement(
+    state: &ProviderState,
+    bucket_id: BucketId,
+    required: Role,
+) -> Result<(BucketInfo, LocalBucketAgreement), Error> {
     // coupling agreement validity with local bucket storage
-    require_agreement(state, bucket_id, required).await?;
-    Ok(state
+    let agreement = require_agreement(state, bucket_id, required).await?;
+    let bucket = state
         .blocking_storage(move |storage| storage.get_bucket(bucket_id))
         .await??
-        .ok_or(provider_storage::Error::BucketNotFound(bucket_id))?)
+        .ok_or(provider_storage::Error::BucketNotFound(bucket_id))?;
+    Ok((bucket, agreement))
 }

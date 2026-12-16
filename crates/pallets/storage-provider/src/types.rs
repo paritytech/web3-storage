@@ -9,7 +9,9 @@ use bitvec::prelude::{BitVec, Lsb0};
 use frame_support::{pallet_prelude::*, traits::fungible::Inspect, DefaultNoBound};
 use sp_core::H256;
 use sp_runtime::traits::{Bounded, SaturatedConversion, Saturating, Zero};
-use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof, Role, Visibility};
+use storage_primitives::{
+    AgreementId, BucketId, ChunkLocation, Commitment, MmrProof, Role, Visibility,
+};
 
 /// Balance type of the configured currency.
 pub type BalanceOf<T> =
@@ -251,6 +253,9 @@ pub struct Bucket<T: Config> {
     pub member_count: u32,
     /// Number of members with role `Admin`, at least 1.
     pub admin_count: u32,
+    /// Id for the next agreement opened on this bucket. Incremented for each
+    /// agreement, so no two agreements of the bucket have the same id.
+    pub next_agreement_id: AgreementId,
     /// Read visibility (see [`Visibility`]). On-chain, only challenge
     /// creation reads it: `Private` allows only bucket members and owners of
     /// primary agreements to challenge a primary provider.
@@ -397,6 +402,10 @@ pub struct ReplicaSyncRecord<BlockNumber> {
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct StorageAgreement<T: Config> {
+    /// Id of this agreement, unique within the bucket. A provider signs it
+    /// into every commitment (`CommitmentPayload.agreement_id`), so the
+    /// commitment is valid only while this agreement is live.
+    pub agreement_id: AgreementId,
     /// Account that owns the agreement. Only the owner can top up the
     /// agreement, transfer ownership, extend it at a higher price, and settle
     /// it within `SettlementTimeout` after expiry.
@@ -454,6 +463,8 @@ pub struct Challenge<T: Config> {
     pub provider: T::AccountId,
     /// Account that issued the challenge.
     pub challenger: T::AccountId,
+    /// The provider's agreement at challenge creation.
+    pub agreement_id: AgreementId,
     /// The commitment being challenged; its `leaf_count` binds the proof
     /// to the exact `leaf_index` in `respond_to_challenge`.
     pub commitment: Commitment,
@@ -545,9 +556,10 @@ pub enum ChallengeResponse<T: Config> {
         new_start_seq: u64,
         /// Bucket admin who authorized the deletion.
         admin: T::AccountId,
-        /// The admin's signature over the SCALE-encoded
-        /// `CommitmentPayload::new(bucket_id, Commitment { mmr_root:
-        /// new_mmr_root, start_seq: new_start_seq, leaf_count: 0 })`.
+        /// The admin's signature over the SCALE-encoded `CommitmentPayload`
+        /// with this chain's genesis hash, the challenge's `bucket_id` and
+        /// `agreement_id`, and `Commitment { mmr_root: new_mmr_root,
+        /// start_seq: new_start_seq, leaf_count: 0 }`.
         admin_signature: sp_runtime::MultiSignature,
     },
     /// The bucket's current snapshot has a different root from the challenged

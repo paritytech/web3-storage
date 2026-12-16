@@ -2,7 +2,7 @@
 
 //! HTTP API handlers for the provider node.
 
-use crate::auth::{require_agreement, require_bucket, require_role};
+use crate::auth::{require_agreement, require_bucket, require_bucket_and_agreement, require_role};
 use crate::error::Error;
 use crate::negotiate::{self, AgreementTermsOf, NegotiateRequest, SignedTerms};
 use crate::server::TrustedProxies;
@@ -18,7 +18,6 @@ use axum::{
     Extension, Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use codec::Encode;
 use provider_auth::LocalBucketAgreement;
 use provider_storage::ChunkTreeNode;
 use provider_types::SigningRefused;
@@ -26,8 +25,7 @@ use sp_core::H256;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use storage_primitives::{AgreementTerms, BucketId, Role};
-use storage_primitives::{Commitment, CommitmentPayload};
+use storage_primitives::{AgreementTerms, BucketId, Commitment, Role};
 use tokio_rate_limit::{algorithm::TokenBucket, RateLimiter};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
@@ -382,7 +380,7 @@ async fn commit(
     Json(request): Json<CommitRequest>,
 ) -> Result<Json<CommitResponse>, Error> {
     require_role(&state, &headers, "POST", request.bucket_id, Role::Writer).await?;
-    require_agreement(&state, request.bucket_id, Role::Writer).await?;
+    let agreement = require_agreement(&state, request.bucket_id, Role::Writer).await?;
 
     let data_roots: Vec<H256> = request
         .data_roots
@@ -395,17 +393,18 @@ async fn commit(
         .blocking_storage(move |storage| storage.commit(bucket_id, data_roots))
         .await??;
 
-    let payload = CommitmentPayload::new(
+    let signature = state.sign_commitment(
         request.bucket_id,
+        agreement.agreement_id,
         Commitment {
             mmr_root: outcome.mmr_root,
             start_seq: outcome.start_seq,
             leaf_count: outcome.leaf_count,
         },
-    );
-    let signature = state.sign(&payload.encode())?;
+    )?;
 
     Ok(Json(CommitResponse {
+        agreement_id: agreement.agreement_id,
         mmr_root: outcome.mmr_root,
         start_seq: outcome.start_seq,
         leaf_count: outcome.leaf_count,
@@ -467,20 +466,22 @@ async fn get_commitment(
 ) -> Result<Json<CommitmentResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
 
-    let bucket = require_bucket(&state, query.bucket_id, Role::Reader).await?;
+    let (bucket, agreement) =
+        require_bucket_and_agreement(&state, query.bucket_id, Role::Reader).await?;
 
-    let payload = CommitmentPayload::new(
+    let signature = state.sign_commitment(
         query.bucket_id,
+        agreement.agreement_id,
         Commitment {
             mmr_root: bucket.mmr_root,
             start_seq: bucket.start_seq,
             leaf_count: bucket.leaf_count,
         },
-    );
-    let signature = state.sign(&payload.encode())?;
+    )?;
 
     Ok(Json(CommitmentResponse {
         bucket_id: query.bucket_id,
+        agreement_id: agreement.agreement_id,
         mmr_root: bucket.mmr_root,
         start_seq: bucket.start_seq,
         leaf_count: bucket.leaf_count,
@@ -497,23 +498,25 @@ async fn get_checkpoint_signature(
 ) -> Result<Json<CheckpointSignatureResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
 
-    let bucket = require_bucket(&state, query.bucket_id, Role::Reader).await?;
+    let (bucket, agreement) =
+        require_bucket_and_agreement(&state, query.bucket_id, Role::Reader).await?;
 
     let leaf_count = bucket.leaf_count;
 
     // Sign with real leaf_count for on-chain checkpoint verification.
-    let payload = CommitmentPayload::new(
+    let signature = state.sign_commitment(
         query.bucket_id,
+        agreement.agreement_id,
         Commitment {
             mmr_root: bucket.mmr_root,
             start_seq: bucket.start_seq,
             leaf_count,
         },
-    );
-    let signature = state.sign(&payload.encode())?;
+    )?;
 
     Ok(Json(CheckpointSignatureResponse {
         bucket_id: query.bucket_id,
+        agreement_id: agreement.agreement_id,
         mmr_root: bucket.mmr_root,
         start_seq: bucket.start_seq,
         leaf_count,
@@ -583,7 +586,7 @@ async fn delete_data(
     // `new_start_seq`) and so changes the commitment, unlike the Writer-level
     // node uploads and commits.
     require_role(&state, &headers, "POST", request.bucket_id, Role::Admin).await?;
-    require_agreement(&state, request.bucket_id, Role::Admin).await?;
+    let agreement = require_agreement(&state, request.bucket_id, Role::Admin).await?;
 
     let (bucket_id, new_start_seq) = (request.bucket_id, request.new_start_seq);
     let commitment = state
@@ -595,10 +598,10 @@ async fn delete_data(
         leaf_count,
     } = commitment;
 
-    let payload = CommitmentPayload::new(request.bucket_id, commitment);
-    let signature = state.sign(&payload.encode())?;
+    let signature = state.sign_commitment(request.bucket_id, agreement.agreement_id, commitment)?;
 
     Ok(Json(DeleteResponse {
+        agreement_id: agreement.agreement_id,
         mmr_root,
         start_seq,
         leaf_count,

@@ -78,7 +78,8 @@ pub mod pallet {
     #[cfg(feature = "try-runtime")]
     use sp_runtime::TryRuntimeError;
     use storage_primitives::{
-        BucketId, ChunkLocation, Commitment, CommitmentPayload, EndAction, Role, Visibility,
+        AgreementId, BucketId, ChunkLocation, Commitment, CommitmentPayload, EndAction,
+        ReplicaSyncPayload, Role, Visibility,
     };
 
     const STORAGE_VERSION: StorageVersion = StorageVersion::new(2);
@@ -137,7 +138,9 @@ pub mod pallet {
     }
 
     #[pallet::config]
-    pub trait Config: frame_system::Config<RuntimeEvent: From<Event<Self>>> {
+    pub trait Config:
+        frame_system::Config<RuntimeEvent: From<Event<Self>>, Hash = sp_core::H256>
+    {
         /// Currency for payments and staking.
         type Currency: Mutate<Self::AccountId>
             + MutateHold<Self::AccountId, Reason = Self::RuntimeHoldReason>
@@ -640,12 +643,16 @@ pub mod pallet {
         StorageAgreementEstablished {
             /// The bucket.
             bucket_id: BucketId,
+            /// Id of the new agreement, unique within the bucket.
+            agreement_id: AgreementId,
             /// The provider.
             provider: T::AccountId,
             /// Owner who redeemed the terms.
             owner: T::AccountId,
             /// The provider-signed terms.
             terms: AgreementTermsOf<T>,
+            /// Storage fee held on the owner.
+            payment_locked: BalanceOf<T>,
             /// Anchor block the agreement expires at.
             expires_at: BlockNumberFor<T>,
         },
@@ -654,12 +661,16 @@ pub mod pallet {
         ReplicaAgreementEstablished {
             /// The bucket.
             bucket_id: BucketId,
+            /// Id of the new agreement, unique within the bucket.
+            agreement_id: AgreementId,
             /// The replica provider.
             provider: T::AccountId,
             /// Owner who redeemed the terms.
             owner: T::AccountId,
             /// The provider-signed terms.
             terms: AgreementTermsOf<T>,
+            /// Storage fee held on the owner.
+            payment_locked: BalanceOf<T>,
             /// Anchor block the agreement expires at.
             expires_at: BlockNumberFor<T>,
         },
@@ -804,7 +815,10 @@ pub mod pallet {
         NotAuthorizedForPrivateBucket,
 
         // Agreement errors
-        /// No agreement between this bucket and provider.
+        /// No agreement between this bucket and provider, or the
+        /// `agreement_id` passed to `challenge_offchain` is not the id of the
+        /// provider's current agreement. `StorageAgreements` and the
+        /// `agreement_info` runtime API return the current id.
         AgreementNotFound,
         /// This bucket and provider already have an agreement.
         AgreementAlreadyExists,
@@ -909,7 +923,9 @@ pub mod pallet {
         TooManyChallengesThisBlock,
 
         // Checkpoint errors
-        /// A provider signature does not verify against the commitment.
+        /// A signature does not verify against the payload the pallet
+        /// rebuilt: the commitment or the replica sync roots, with this
+        /// chain's genesis hash, the bucket and the signer's agreement id.
         InvalidSignature,
         /// The bucket has no checkpoint yet.
         NoSnapshot,
@@ -1857,6 +1873,10 @@ pub mod pallet {
         /// repeated signature counts once. A frozen bucket only accepts
         /// commitments that keep its `frozen_start_seq`.
         ///
+        /// Each provider signs the SCALE-encoded `CommitmentPayload` with
+        /// this chain's genesis hash, `bucket_id`, the id of its own
+        /// agreement on the bucket and `commitment`.
+        ///
         /// A checkpoint never moves the bucket backwards. With the same start
         /// as the current snapshot, its end must be past the current end. A
         /// deletion moves the start forward and keeps the end, so with a later
@@ -1898,10 +1918,8 @@ pub mod pallet {
                     );
                 }
 
-                // Verify signatures and build signer bitfield
-                let payload = CommitmentPayload::new(bucket_id, commitment);
-                let encoded_payload = payload.encode();
-
+                // Verify signatures and build signer bitfield. Each provider
+                // signs the commitment under its own agreement id.
                 let mut primary_signers =
                     BitVec::<u8, Lsb0>::repeat(false, bucket.primary_providers.len());
                 let mut providers = Vec::new();
@@ -1913,7 +1931,15 @@ pub mod pallet {
                         .position(|p| *p == signer)
                         .ok_or(Error::<T>::ProviderNotInSnapshot)?;
 
-                    Self::verify_signature(&signature, &encoded_payload, &signer)?;
+                    let agreement = StorageAgreements::<T>::get(bucket_id, &signer)
+                        .ok_or(Error::<T>::AgreementNotFound)?;
+                    Self::verify_commitment_signature(
+                        bucket_id,
+                        agreement.agreement_id,
+                        commitment,
+                        &signer,
+                        &signature,
+                    )?;
 
                     let already_signed = primary_signers
                         .get_mut(idx)
@@ -1955,7 +1981,9 @@ pub mod pallet {
 
         /// Anyone may call. Add late signatures from primary providers to the
         /// current snapshot; each added primary becomes challengeable for it.
-        /// Signers already recorded are skipped without verification. Emits
+        /// A late signer signs the same `CommitmentPayload` as for
+        /// `checkpoint`, with the snapshot's commitment and its own agreement
+        /// id. Signers already recorded are skipped without verification. Emits
         /// `BucketCheckpointed` only if a signer is added.
         #[pallet::call_index(31)]
         #[pallet::weight(T::WeightInfo::extend_checkpoint())]
@@ -1975,12 +2003,8 @@ pub mod pallet {
                 // Must have existing snapshot
                 let snapshot = bucket.snapshot.as_mut().ok_or(Error::<T>::NoSnapshot)?;
 
-                // Verify and add signatures. The late signer signs the same
-                // payload the original signers signed, reconstructed from the
-                // snapshot's commitment.
-                let payload = CommitmentPayload::new(bucket_id, snapshot.commitment);
-                let encoded_payload = payload.encode();
-
+                // Verify and add signatures. A late signer signs the snapshot's
+                // commitment under its own agreement id.
                 let mut primary_signers = snapshot.primary_signers.clone();
                 let mut added_providers = Vec::new();
 
@@ -1999,8 +2023,15 @@ pub mod pallet {
                         continue;
                     }
 
-                    // Verify signature
-                    Self::verify_signature(signature, &encoded_payload, signer)?;
+                    let agreement = StorageAgreements::<T>::get(bucket_id, signer)
+                        .ok_or(Error::<T>::AgreementNotFound)?;
+                    Self::verify_commitment_signature(
+                        bucket_id,
+                        agreement.agreement_id,
+                        snapshot.commitment,
+                        signer,
+                        signature,
+                    )?;
 
                     *signed = true;
                     added_providers.push(signer.clone());
@@ -2050,6 +2081,12 @@ pub mod pallet {
         /// the owner of a primary agreement may challenge a primary
         /// (`NotAuthorizedForPrivateBucket`).
         ///
+        /// Pass the `agreement_id` and `commitment` the provider signed,
+        /// unchanged. Fails with `AgreementNotFound` if `agreement_id` is not
+        /// the provider's current agreement for the bucket, and with
+        /// `AgreementExpired` once that agreement has expired: a commitment
+        /// is valid only while its agreement is live.
+        ///
         /// The signature proves the provider committed to this data. The
         /// challenged leaf must be past the end of the bucket's snapshot, or
         /// the bucket must have no snapshot. For a leaf that the snapshot
@@ -2062,6 +2099,7 @@ pub mod pallet {
             origin: OriginFor<T>,
             bucket_id: BucketId,
             provider: T::AccountId,
+            agreement_id: AgreementId,
             commitment: Commitment,
             target: ChunkLocation,
             provider_signature: sp_runtime::MultiSignature,
@@ -2072,13 +2110,15 @@ pub mod pallet {
             // gate and the challenger tier read its visibility and members).
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
 
-            // Verify provider has an ACTIVE agreement for this bucket. An
-            // expired-but-unswept agreement leaves a stale row in
-            // `StorageAgreements`; challengeability must track genuine
-            // obligation, so a challenge can only open while the agreement is
-            // live (not into the settlement window).
+            // The commitment is valid only under the agreement it names. A
+            // provider that left and joined again has a new id, so a
+            // commitment signed under the ended agreement does not match.
             let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
+            ensure!(
+                agreement.agreement_id == agreement_id,
+                Error::<T>::AgreementNotFound
+            );
             ensure!(
                 Self::current_anchor_block() < agreement.expires_at,
                 Error::<T>::AgreementExpired
@@ -2099,21 +2139,13 @@ pub mod pallet {
                 );
             }
 
-            // Build the commitment payload that the provider signed.
-            //
-            // TODO(#316): the liveness check above is keyed `(bucket_id,
-            // provider)`, which a re-join reuses, so it cannot tell a
-            // commitment signed under the previous agreement from one signed
-            // under the current one. A provider that left, legitimately
-            // deleted the data and re-joined is still slashable on the old
-            // commitment. The removed nonce recency window (#337) used to cap
-            // that at 24h; the real bound is the agreement's lifetime, which
-            // arrives with `agreement_id` in #316.
-            let payload = CommitmentPayload::new(bucket_id, commitment);
-            let encoded_payload = payload.encode();
-
-            // Verify the provider's signature on this commitment
-            Self::verify_signature(&provider_signature, &encoded_payload, &provider)?;
+            Self::verify_commitment_signature(
+                bucket_id,
+                agreement_id,
+                commitment,
+                &provider,
+                &provider_signature,
+            )?;
 
             // Create the challenge
             Self::create_challenge(
@@ -2121,7 +2153,7 @@ pub mod pallet {
                 bucket_id,
                 &bucket,
                 provider,
-                &agreement.role,
+                &agreement,
                 commitment,
                 ChallengeKind::Offchain,
                 target,
@@ -2173,7 +2205,7 @@ pub mod pallet {
                 bucket_id,
                 &bucket,
                 provider,
-                &agreement.role,
+                &agreement,
                 commitment,
                 ChallengeKind::Replica,
                 target,
@@ -2280,7 +2312,9 @@ pub mod pallet {
                         Error::<T>::InvalidDeletionClaim
                     );
                     let deletion_payload = CommitmentPayload::new(
+                        Self::genesis_hash(),
                         challenge.bucket_id,
+                        challenge.agreement_id,
                         Commitment {
                             mmr_root: new_mmr_root,
                             start_seq: new_start_seq,
@@ -2470,8 +2504,10 @@ pub mod pallet {
         // Replica Sync
         // ─────────────────────────────────────────────────────────────────────
 
-        /// Replica provider only. Attest, with a signature over `roots`, that
-        /// the replica holds the bucket at one of them. If a root matches the
+        /// Replica provider only. Attest that the replica has the bucket at
+        /// one of `roots`. `signature` is over the SCALE-encoded
+        /// `ReplicaSyncPayload` with this chain's genesis hash, `bucket_id`,
+        /// the replica agreement's id and `roots`. If a root matches the
         /// current snapshot or recent history and is newer than the state of
         /// the previous sync (`InvalidSyncRoot` otherwise), the replica is
         /// paid `sync_price` from its sync balance. With several matching
@@ -2488,13 +2524,6 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            // The replica attests which roots it actually holds by signing
-            // the SCALE-encoded `roots` array with its registered key.
-            // There is no nonce: a replayed confirmation re-attests the same
-            // roots. It is paid only if the sync interval has passed and one
-            // of those roots is newer than the last sync.
-            Self::verify_signature(&signature, &roots.encode(), &who)?;
-
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
 
             StorageAgreements::<T>::try_mutate(
@@ -2504,6 +2533,20 @@ pub mod pallet {
                     let agreement = maybe_agreement
                         .as_mut()
                         .ok_or(Error::<T>::AgreementNotFound)?;
+
+                    // The replica attests which roots it has by signing them
+                    // with its registered key, for this agreement on this
+                    // chain. There is no nonce: a replayed confirmation
+                    // attests the same roots again. It is paid only if the
+                    // sync interval has passed and one of those roots is
+                    // newer than the last sync.
+                    let payload = ReplicaSyncPayload::new(
+                        Self::genesis_hash(),
+                        bucket_id,
+                        agreement.agreement_id,
+                        roots,
+                    );
+                    Self::verify_signature(&signature, &payload.encode(), &who)?;
 
                     let (sync_balance, sync_price, min_sync_interval, last_sync) =
                         match &mut agreement.role {

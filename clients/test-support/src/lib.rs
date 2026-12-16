@@ -290,6 +290,7 @@ async fn start_provider(resolver: StaticMembershipResolver) -> String {
         storage,
         auth: Arc::new(Authenticator::new(resolver)),
         version: "test",
+        genesis_hash: Default::default(),
     };
     let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is a valid SURI");
     publish_matching_registration(&state);

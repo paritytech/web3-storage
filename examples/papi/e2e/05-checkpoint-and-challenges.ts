@@ -21,6 +21,7 @@ import {
   decodeMultiSignature,
   ensureProviderRegistered,
   fetchCheckpointSignature,
+  hexToBytes,
   makeSigner,
   setBucketVisibility,
   submitClientCheckpoint,
@@ -63,6 +64,7 @@ async function main() {
     mmrRoot: upload.commit.mmr_root,
     startSeq: upload.commit.start_seq,
     leafCount: upload.commit.leaf_count,
+    agreementId: upload.commit.agreement_id,
     providerSignature: upload.commit.provider_signature,
   };
 
@@ -186,6 +188,7 @@ async function main() {
       const tx = api.tx.StorageProvider.challenge_offchain({
         bucket_id: bucketId,
         provider: provider.address,
+        agreement_id: uploadInfo.agreementId,
         commitment: {
           mmr_root: asHex(uploadInfo.mmrRoot),
           start_seq: BigInt(uploadInfo.startSeq),
@@ -210,17 +213,22 @@ async function main() {
         start_seq: BigInt(uploadInfo.startSeq),
         leaf_count: 1000n,
       };
-      // SCALE `CommitmentPayload { version: 1, bucket_id, commitment }`.
-      const payload = new Uint8Array(1 + 8 + 32 + 8 + 8);
+      // SCALE `CommitmentPayload { version: 2, genesis_hash, bucket_id,
+      // agreement_id, commitment }`.
+      const genesisHash = hexToBytes((await papi.getChainSpecData()).genesisHash);
+      const payload = new Uint8Array(1 + 32 + 8 + 4 + 32 + 8 + 8);
       const view = new DataView(payload.buffer);
-      payload[0] = 1;
-      view.setBigUint64(1, bucketId, true);
-      payload.set(commitment.mmr_root, 9);
-      view.setBigUint64(41, commitment.start_seq, true);
-      view.setBigUint64(49, commitment.leaf_count, true);
+      payload[0] = 2;
+      payload.set(genesisHash, 1);
+      view.setBigUint64(33, bucketId, true);
+      view.setUint32(41, uploadInfo.agreementId, true);
+      payload.set(commitment.mmr_root, 45);
+      view.setBigUint64(77, commitment.start_seq, true);
+      view.setBigUint64(85, commitment.leaf_count, true);
       const signature = provider.keypair!.sign(payload);
 
       const challengeId = await challengeOffchain(api, client, provider, bucketId, {
+        agreementId: uploadInfo.agreementId,
         mmrRoot: toHex(commitment.mmr_root),
         startSeq: commitment.start_seq.toString(),
         leafCount: commitment.leaf_count.toString(),
