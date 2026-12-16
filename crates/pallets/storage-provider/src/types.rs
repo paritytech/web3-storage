@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use bitvec::prelude::{BitVec, Lsb0};
 use frame_support::{pallet_prelude::*, traits::fungible::Inspect, DefaultNoBound};
 use sp_core::H256;
-use sp_runtime::traits::{Bounded, SaturatedConversion, Saturating, Zero};
+use sp_runtime::traits::{Bounded, Saturating, Zero};
 use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof, Role, Visibility};
 
 /// Balance type of the configured currency.
@@ -205,10 +205,12 @@ impl<T: Config> ProviderStats<T> {
     }
 }
 
-impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInfo {
+impl<T: Config> From<&ProviderStats<T>>
+    for crate::runtime_api::ProviderStatsInfo<BalanceOf<T>, BlockNumberFor<T>>
+{
     fn from(stats: &ProviderStats<T>) -> Self {
         Self {
-            registered_at: stats.registered_at.saturated_into::<u32>(),
+            registered_at: stats.registered_at,
             agreements_total: stats.agreements_total,
             agreements_extended: stats.agreements_extended,
             agreements_not_extended: stats.agreements_not_extended,
@@ -217,7 +219,7 @@ impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInf
             challenges_received_authorized: stats.challenges_received_authorized,
             challenges_received_public: stats.challenges_received_public,
             challenges_failed: stats.challenges_failed,
-            lifetime_revenue: stats.lifetime_revenue.saturated_into::<u128>(),
+            lifetime_revenue: stats.lifetime_revenue,
             reputation: stats.reputation(),
         }
     }

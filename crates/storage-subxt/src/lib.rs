@@ -27,3 +27,4 @@ pub mod storage_paseo_runtime;
 pub use storage_paseo_runtime::*;
 
 mod primitive_conversions;
+pub mod runtime_api_binding;

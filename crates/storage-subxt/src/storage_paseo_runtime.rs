@@ -1390,9 +1390,9 @@ pub mod api {
                         "bucket_info",
                         (bucket_id,),
                         [
-                            138u8, 167u8, 78u8, 223u8, 164u8, 214u8, 92u8, 21u8, 210u8, 210u8,
-                            102u8, 200u8, 2u8, 242u8, 194u8, 123u8, 23u8, 136u8, 165u8, 3u8, 13u8,
-                            52u8, 238u8, 55u8, 230u8, 100u8, 103u8, 193u8, 232u8, 5u8, 158u8, 68u8,
+                            249u8, 196u8, 105u8, 141u8, 210u8, 206u8, 242u8, 124u8, 31u8, 36u8,
+                            2u8, 201u8, 71u8, 28u8, 161u8, 248u8, 78u8, 231u8, 246u8, 131u8, 21u8,
+                            41u8, 236u8, 179u8, 21u8, 83u8, 245u8, 40u8, 0u8, 161u8, 100u8, 219u8,
                         ],
                     )
                 }
@@ -1450,9 +1450,10 @@ pub mod api {
                         "agreement_info",
                         (bucket_id, provider),
                         [
-                            54u8, 115u8, 72u8, 52u8, 77u8, 212u8, 24u8, 77u8, 31u8, 216u8, 163u8,
-                            8u8, 223u8, 185u8, 26u8, 78u8, 110u8, 203u8, 140u8, 2u8, 11u8, 135u8,
-                            60u8, 202u8, 238u8, 132u8, 127u8, 103u8, 228u8, 217u8, 232u8, 118u8,
+                            127u8, 189u8, 165u8, 191u8, 145u8, 125u8, 249u8, 24u8, 49u8, 225u8,
+                            54u8, 34u8, 174u8, 212u8, 233u8, 15u8, 236u8, 93u8, 72u8, 8u8, 208u8,
+                            253u8, 150u8, 38u8, 115u8, 251u8, 34u8, 136u8, 109u8, 193u8, 156u8,
+                            224u8,
                         ],
                     )
                 }
@@ -1469,9 +1470,9 @@ pub mod api {
                         "bucket_agreements",
                         (bucket_id,),
                         [
-                            39u8, 164u8, 145u8, 254u8, 45u8, 99u8, 175u8, 198u8, 122u8, 211u8, 8u8,
-                            234u8, 91u8, 215u8, 146u8, 220u8, 4u8, 65u8, 100u8, 10u8, 160u8, 58u8,
-                            139u8, 203u8, 220u8, 45u8, 184u8, 150u8, 132u8, 206u8, 195u8, 125u8,
+                            56u8, 232u8, 39u8, 67u8, 102u8, 60u8, 15u8, 236u8, 103u8, 208u8, 179u8,
+                            78u8, 21u8, 0u8, 234u8, 196u8, 206u8, 186u8, 41u8, 33u8, 150u8, 55u8,
+                            206u8, 141u8, 88u8, 213u8, 18u8, 164u8, 140u8, 131u8, 17u8, 61u8,
                         ],
                     )
                 }
@@ -1488,9 +1489,9 @@ pub mod api {
                         "provider_agreements",
                         (provider,),
                         [
-                            196u8, 169u8, 194u8, 163u8, 31u8, 208u8, 207u8, 98u8, 75u8, 88u8, 73u8,
-                            247u8, 32u8, 137u8, 47u8, 133u8, 27u8, 90u8, 189u8, 151u8, 193u8, 64u8,
-                            210u8, 154u8, 210u8, 149u8, 228u8, 25u8, 52u8, 124u8, 25u8, 222u8,
+                            36u8, 166u8, 214u8, 170u8, 200u8, 34u8, 109u8, 17u8, 198u8, 115u8,
+                            132u8, 162u8, 58u8, 60u8, 39u8, 176u8, 73u8, 204u8, 3u8, 97u8, 43u8,
+                            247u8, 246u8, 86u8, 187u8, 3u8, 183u8, 87u8, 123u8, 4u8, 253u8, 146u8,
                         ],
                     )
                 }
@@ -1508,10 +1509,10 @@ pub mod api {
                         "challenges_at",
                         (block,),
                         [
-                            15u8, 79u8, 43u8, 145u8, 39u8, 17u8, 239u8, 176u8, 173u8, 122u8, 211u8,
-                            225u8, 136u8, 174u8, 218u8, 50u8, 160u8, 190u8, 171u8, 188u8, 32u8,
-                            30u8, 30u8, 90u8, 12u8, 200u8, 175u8, 253u8, 130u8, 124u8, 194u8,
-                            127u8,
+                            110u8, 79u8, 196u8, 132u8, 187u8, 110u8, 163u8, 97u8, 148u8, 127u8,
+                            172u8, 123u8, 91u8, 247u8, 143u8, 238u8, 104u8, 250u8, 22u8, 159u8,
+                            239u8, 175u8, 113u8, 255u8, 242u8, 10u8, 81u8, 80u8, 231u8, 111u8,
+                            57u8, 194u8,
                         ],
                     )
                 }
@@ -1528,10 +1529,10 @@ pub mod api {
                         "bucket_challenges",
                         (bucket_id,),
                         [
-                            146u8, 43u8, 118u8, 165u8, 62u8, 233u8, 63u8, 138u8, 131u8, 113u8,
-                            74u8, 172u8, 201u8, 154u8, 52u8, 55u8, 81u8, 98u8, 246u8, 206u8, 179u8,
-                            68u8, 170u8, 164u8, 19u8, 254u8, 226u8, 43u8, 250u8, 151u8, 172u8,
-                            225u8,
+                            165u8, 212u8, 80u8, 171u8, 247u8, 156u8, 44u8, 141u8, 41u8, 119u8,
+                            93u8, 75u8, 19u8, 88u8, 126u8, 238u8, 68u8, 193u8, 61u8, 53u8, 7u8,
+                            231u8, 168u8, 204u8, 240u8, 92u8, 250u8, 222u8, 243u8, 200u8, 111u8,
+                            114u8,
                         ],
                     )
                 }
@@ -1549,10 +1550,9 @@ pub mod api {
                         "provider_challenges",
                         (provider,),
                         [
-                            89u8, 29u8, 166u8, 61u8, 232u8, 184u8, 220u8, 223u8, 131u8, 152u8,
-                            106u8, 197u8, 9u8, 16u8, 218u8, 193u8, 218u8, 189u8, 74u8, 224u8,
-                            162u8, 187u8, 190u8, 221u8, 21u8, 28u8, 243u8, 113u8, 155u8, 21u8,
-                            91u8, 159u8,
+                            186u8, 251u8, 62u8, 64u8, 254u8, 26u8, 147u8, 159u8, 31u8, 90u8, 59u8,
+                            1u8, 134u8, 55u8, 126u8, 197u8, 203u8, 61u8, 159u8, 118u8, 81u8, 112u8,
+                            202u8, 27u8, 97u8, 58u8, 167u8, 60u8, 189u8, 87u8, 167u8, 193u8,
                         ],
                     )
                 }
@@ -1569,9 +1569,10 @@ pub mod api {
                         "challenger_challenges",
                         (challenger,),
                         [
-                            149u8, 8u8, 115u8, 28u8, 147u8, 142u8, 255u8, 66u8, 99u8, 6u8, 199u8,
-                            240u8, 6u8, 163u8, 5u8, 189u8, 30u8, 214u8, 122u8, 117u8, 116u8, 22u8,
-                            72u8, 161u8, 79u8, 125u8, 241u8, 17u8, 93u8, 160u8, 8u8, 83u8,
+                            18u8, 236u8, 151u8, 43u8, 225u8, 220u8, 91u8, 254u8, 247u8, 96u8, 94u8,
+                            226u8, 242u8, 48u8, 145u8, 216u8, 63u8, 183u8, 160u8, 167u8, 229u8,
+                            135u8, 6u8, 240u8, 101u8, 153u8, 189u8, 153u8, 226u8, 213u8, 179u8,
+                            136u8,
                         ],
                     )
                 }
@@ -1623,7 +1624,10 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::core::option::Option<
-                        runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse<
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1636,7 +1640,10 @@ pub mod api {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<(
                         ::subxt::utils::AccountId32,
-                        runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse<
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     )>;
                 }
             }
@@ -1647,7 +1654,10 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::core::option::Option<
-                        runtime_types::pallet_storage_provider::runtime_api::BucketResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::BucketResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1678,7 +1688,11 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::core::option::Option<
-                        runtime_types::pallet_storage_provider::runtime_api::AgreementResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::AgreementResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1689,7 +1703,11 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::AgreementResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::AgreementResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1700,7 +1718,11 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::AgreementResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::AgreementResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1711,7 +1733,11 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1722,7 +1748,11 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1733,7 +1763,11 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -1744,7 +1778,11 @@ pub mod api {
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse<
+                            ::subxt::utils::AccountId32,
+                            ::core::primitive::u128,
+                            ::core::primitive::u32,
+                        >,
                     >;
                 }
             }
@@ -3998,9 +4036,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                183u8, 36u8, 75u8, 94u8, 88u8, 252u8, 160u8, 158u8, 122u8, 185u8, 105u8, 217u8,
-                92u8, 180u8, 140u8, 154u8, 0u8, 54u8, 49u8, 92u8, 224u8, 78u8, 5u8, 77u8, 208u8,
-                82u8, 137u8, 88u8, 213u8, 88u8, 176u8, 208u8,
+                166u8, 70u8, 85u8, 143u8, 231u8, 100u8, 90u8, 155u8, 36u8, 125u8, 126u8, 60u8,
+                48u8, 204u8, 207u8, 107u8, 65u8, 224u8, 38u8, 70u8, 76u8, 254u8, 210u8, 30u8, 53u8,
+                195u8, 242u8, 23u8, 38u8, 172u8, 164u8, 161u8,
             ]
     }
     pub mod system {
@@ -20807,9 +20845,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
-                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
-                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
+                            179u8, 162u8, 199u8, 87u8, 83u8, 149u8, 103u8, 85u8, 27u8, 198u8, 37u8,
+                            64u8, 199u8, 203u8, 177u8, 180u8, 196u8, 63u8, 141u8, 255u8, 63u8,
+                            215u8, 198u8, 51u8, 46u8, 222u8, 214u8, 240u8, 58u8, 11u8, 84u8, 51u8,
                         ],
                     )
                 }
@@ -27945,20 +27983,17 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct AgreementResponse {
+                pub struct AgreementResponse<_0, _1, _2> {
                     pub bucket_id: ::core::primitive::u64,
-                    pub owner: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    pub provider: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
+                    pub owner: _0,
+                    pub provider: _0,
                     pub max_bytes: ::core::primitive::u64,
-                    pub payment_locked: ::core::primitive::u128,
-                    pub price_per_byte: ::core::primitive::u128,
-                    pub expires_at: ::core::primitive::u32,
+                    pub payment_locked: _1,
+                    pub price_per_byte: _1,
+                    pub expires_at: _2,
                     pub extensions_blocked: ::core::primitive::bool,
-                    pub role: runtime_types::pallet_storage_provider::types::ProviderRole<
-                        ::core::primitive::u128,
-                        ::core::primitive::u32,
-                    >,
-                    pub started_at: ::core::primitive::u32,
+                    pub role: runtime_types::pallet_storage_provider::types::ProviderRole<_1, _2>,
+                    pub started_at: _2,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -27970,8 +28005,8 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct BucketMemberResponse {
-                    pub account: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
+                pub struct BucketMemberResponse<_0> {
+                    pub account: _0,
                     pub role: runtime_types::storage_primitives::Role,
                 }
                 #[derive(
@@ -27984,19 +28019,18 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct BucketResponse {
+                pub struct BucketResponse<_0, _1> {
                     pub bucket_id: ::core::primitive::u64,
                     pub members: ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::BucketMemberResponse,
+                        runtime_types::pallet_storage_provider::runtime_api::BucketMemberResponse<
+                            _0,
+                        >,
                     >,
                     pub frozen_start_seq: ::core::option::Option<::core::primitive::u64>,
                     pub min_providers: ::core::primitive::u32,
-                    pub primary_providers:
-                        ::subxt::alloc::vec::Vec<::subxt::alloc::vec::Vec<::core::primitive::u8>>,
+                    pub primary_providers: ::subxt::alloc::vec::Vec<_0>,
                     pub snapshot: ::core::option::Option<
-                        runtime_types::pallet_storage_provider::types::BucketSnapshot<
-                            ::core::primitive::u32,
-                        >,
+                        runtime_types::pallet_storage_provider::types::BucketSnapshot<_1>,
                     >,
                     pub total_snapshots: ::core::primitive::u32,
                     pub visibility: runtime_types::storage_primitives::Visibility,
@@ -28011,15 +28045,15 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct ChallengeResponse {
+                pub struct ChallengeResponse<_0, _1, _2> {
                     pub bucket_id: ::core::primitive::u64,
-                    pub provider: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    pub challenger: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
+                    pub provider: _0,
+                    pub challenger: _0,
                     pub commitment: runtime_types::storage_primitives::Commitment,
                     pub target: runtime_types::storage_primitives::ChunkLocation,
-                    pub deadline: ::core::primitive::u32,
+                    pub deadline: _2,
                     pub index: ::core::primitive::u16,
-                    pub deposit: ::core::primitive::u128,
+                    pub deposit: _1,
                     pub authorized: ::core::primitive::bool,
                 }
                 #[derive(
@@ -28032,22 +28066,25 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct ProviderInfoResponse {
+                pub struct ProviderInfoResponse<_0, _1> {
                     pub multiaddr: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
                     pub public_key: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    pub stake: ::core::primitive::u128,
+                    pub stake: _0,
                     pub committed_bytes: ::core::primitive::u64,
-                    pub min_duration: ::core::primitive::u32,
-                    pub max_duration: ::core::primitive::u32,
-                    pub price_per_byte: ::core::primitive::u128,
+                    pub min_duration: _1,
+                    pub max_duration: _1,
+                    pub price_per_byte: _0,
                     pub accepting_primary: ::core::primitive::bool,
-                    pub replica_sync_price: ::core::option::Option<::core::primitive::u128>,
+                    pub replica_sync_price: ::core::option::Option<_0>,
                     pub accepting_extensions: ::core::primitive::bool,
                     pub max_capacity: ::core::primitive::u64,
                     pub min_agreement_bytes: ::core::primitive::u64,
                     pub available_capacity: ::core::option::Option<::core::primitive::u64>,
                     pub stats:
-                        runtime_types::pallet_storage_provider::runtime_api::ProviderStatsInfo,
+                        runtime_types::pallet_storage_provider::runtime_api::ProviderStatsInfo<
+                            _0,
+                            _1,
+                        >,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -28059,8 +28096,8 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct ProviderStatsInfo {
-                    pub registered_at: ::core::primitive::u32,
+                pub struct ProviderStatsInfo<_0, _1> {
+                    pub registered_at: _1,
                     pub agreements_total: ::core::primitive::u32,
                     pub agreements_extended: ::core::primitive::u32,
                     pub agreements_not_extended: ::core::primitive::u32,
@@ -28069,7 +28106,7 @@ pub mod api {
                     pub challenges_received_authorized: ::core::primitive::u32,
                     pub challenges_received_public: ::core::primitive::u32,
                     pub challenges_failed: ::core::primitive::u32,
-                    pub lifetime_revenue: ::core::primitive::u128,
+                    pub lifetime_revenue: _0,
                     pub reputation: ::core::primitive::u8,
                 }
             }
