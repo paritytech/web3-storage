@@ -15,7 +15,7 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
+    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, open_challenges,
     provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
     to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
@@ -561,6 +561,9 @@ impl ReplicaSyncChainClient for SubxtChainClient {
     }
 }
 
+/// Largest page the `provider_challenges` runtime API returns.
+const CHALLENGES_PAGE_LIMIT: u32 = 256;
+
 /// Query the pallet's `StorageProviderApi::current_anchor_block` runtime API —
 /// the block every on-chain duration (timeouts, expiries, `valid_until`) is
 /// measured against. Reading it through the runtime API keeps the
@@ -587,30 +590,53 @@ where
 impl ChallengeChainClient for SubxtChainClient {
     /// Poll for active challenges against this provider.
     ///
-    /// Calls the pallet's `StorageProviderApi::provider_challenges` runtime API,
-    /// which filters the `Challenges` map to this provider on-chain. That makes
-    /// this one round trip returning only actionable challenges, rather than an
-    /// iteration over every unexpired deadline filtered client-side.
+    /// Reads every page of the pallet's `StorageProviderApi::provider_challenges`
+    /// runtime API at one block, so a challenge cannot appear on two pages
+    /// or on none. The API also returns expired challenges; those with
+    /// `deadline` below the current anchor block are dropped.
     async fn poll_challenges(&self) -> Result<Vec<DetectedChallenge>, ChallengeError> {
-        let payload = storage_subxt::api::runtime_apis()
-            .storage_provider_api()
-            .provider_challenges(subxt::utils::AccountId32(self.signer.public_key().0))
-            .unvalidated();
-
-        let challenges = self
+        let provider = subxt::utils::AccountId32(self.signer.public_key().0);
+        let at = self
             .at_current_block()
             .await
             .map_err(|e| ChallengeError::Chain {
                 reason: e.to_string(),
-            })?
-            .runtime_apis()
-            .call(payload)
-            .await
-            .map_err(|e| ChallengeError::Chain {
-                reason: format!("provider_challenges runtime API call failed: {e}"),
             })?;
+        let anchor_block =
+            fetch_current_anchor_block(&at)
+                .await
+                .map_err(|e| ChallengeError::Chain {
+                    reason: e.to_string(),
+                })?;
 
-        Ok(challenges.into_iter().map(detected_from_response).collect())
+        let mut challenges = Vec::new();
+        let mut start_after = None;
+        loop {
+            let payload = storage_subxt::api::runtime_apis()
+                .storage_provider_api()
+                .provider_challenges(provider.clone(), start_after.take(), CHALLENGES_PAGE_LIMIT)
+                .unvalidated();
+            let page =
+                at.runtime_apis()
+                    .call(payload)
+                    .await
+                    .map_err(|e| ChallengeError::Chain {
+                        reason: format!("provider_challenges runtime API call failed: {e}"),
+                    })?;
+            let full = page.len() >= CHALLENGES_PAGE_LIMIT as usize;
+            start_after = page.last().map(|c| {
+                storage_subxt::api::runtime_types::pallet_storage_provider::types::ChallengeId {
+                    deadline: c.deadline,
+                    index: c.index,
+                }
+            });
+            challenges.extend(page);
+            if !full {
+                break;
+            }
+        }
+
+        Ok(open_challenges(challenges, anchor_block))
     }
 
     /// Point-read a single challenge at `(deadline, index)`.

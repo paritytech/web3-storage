@@ -81,6 +81,9 @@ export interface ChallengeResult {
   respondBy: number;
 }
 
+/** Largest page the `provider_challenges` runtime API returns. */
+const CHALLENGES_PAGE_LIMIT = 256;
+
 export interface OpenChallenge {
   deadline: number;
   index: number;
@@ -421,32 +424,46 @@ export class S3Client {
     return entry !== undefined;
   }
 
-  async getOpenChallenges(bucketId: bigint): Promise<OpenChallenge[]> {
+  /**
+   * Every challenge on `bucketId`, open and expired, read through
+   * `provider_challenges` once per provider with an agreement on the bucket.
+   * All reads use the block `at`, so a challenge is on exactly one page.
+   */
+  async getOpenChallenges(bucketId: bigint, at: string = "finalized"): Promise<OpenChallenge[]> {
     const api = this.requireApi();
-    // Challenges is a StorageDoubleMap keyed by (deadline, index): each entry
-    // is a single challenge with keyArgs = [deadline, index] and value = the
-    // Challenge (there is no per-deadline Vec to iterate).
-    const entries = await api.query.StorageProvider.Challenges.getEntries();
+    const agreements = await api.apis.StorageProviderApi.bucket_agreements(bucketId, { at });
     const result: OpenChallenge[] = [];
 
-    for (const entry of entries) {
-      const [deadline, index] = entry.keyArgs as [number, number];
-      const c = entry.value;
-      if (c.bucket_id === bucketId) {
-        result.push({
-          deadline,
-          index,
-          bucketId: c.bucket_id,
-          provider: c.provider,
-          challenger: c.challenger,
-          leafIndex: c.target.leaf_index,
-          chunkIndex: c.target.chunk_index,
-          deposit: c.deposit,
-        });
+    for (const agreement of agreements) {
+      const provider = toSs58(agreement.provider);
+      let startAfter: { deadline: number; index: number } | undefined;
+      for (;;) {
+        const page = await api.apis.StorageProviderApi.provider_challenges(
+          provider,
+          startAfter,
+          CHALLENGES_PAGE_LIMIT,
+          { at },
+        );
+        for (const c of page) {
+          if (c.bucket_id !== bucketId) continue;
+          result.push({
+            deadline: c.deadline,
+            index: c.index,
+            bucketId: c.bucket_id,
+            provider,
+            challenger: toSs58(c.challenger),
+            leafIndex: c.target.leaf_index,
+            chunkIndex: c.target.chunk_index,
+            deposit: c.deposit,
+          });
+        }
+        if (page.length < CHALLENGES_PAGE_LIMIT) break;
+        const last = page[page.length - 1]!;
+        startAfter = { deadline: last.deadline, index: last.index };
       }
     }
 
-    return result.sort((a, b) => a.deadline - b.deadline);
+    return result.sort((a, b) => a.deadline - b.deadline || a.index - b.index);
   }
 
   /** Report the outcome events of the challenge `challengeId`. */

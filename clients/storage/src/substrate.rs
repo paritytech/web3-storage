@@ -559,6 +559,94 @@ where
     }
 }
 
+/// Largest page the `provider_challenges` and `challenger_challenges` runtime
+/// APIs return.
+const CHALLENGES_PAGE_LIMIT: u32 = 256;
+
+type ChallengeResponse =
+    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse;
+
+/// Every challenge against `provider`, open and expired, read through the
+/// `provider_challenges` runtime API at `at`, page by page.
+pub async fn fetch_provider_challenges<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    provider: subxt::utils::AccountId32,
+) -> Result<Vec<ChallengeResponse>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let mut challenges = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = at
+            .runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .provider_challenges(
+                        provider.clone(),
+                        start_after.take(),
+                        CHALLENGES_PAGE_LIMIT,
+                    ),
+            )
+            .await
+            .map_err(|e| {
+                ClientError::Chain(format!("provider_challenges runtime API failed: {e}"))
+            })?;
+        let full = page.len() >= CHALLENGES_PAGE_LIMIT as usize;
+        start_after = page.last().map(challenge_cursor);
+        challenges.extend(page);
+        if !full {
+            return Ok(challenges);
+        }
+    }
+}
+
+/// Every challenge `challenger` opened, open and expired, read through the
+/// `challenger_challenges` runtime API at `at`, page by page.
+pub async fn fetch_challenger_challenges<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    challenger: subxt::utils::AccountId32,
+) -> Result<Vec<ChallengeResponse>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let mut challenges = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = at
+            .runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .challenger_challenges(
+                        challenger.clone(),
+                        start_after.take(),
+                        CHALLENGES_PAGE_LIMIT,
+                    ),
+            )
+            .await
+            .map_err(|e| {
+                ClientError::Chain(format!("challenger_challenges runtime API failed: {e}"))
+            })?;
+        let full = page.len() >= CHALLENGES_PAGE_LIMIT as usize;
+        start_after = page.last().map(challenge_cursor);
+        challenges.extend(page);
+        if !full {
+            return Ok(challenges);
+        }
+    }
+}
+
+fn challenge_cursor(
+    c: &ChallengeResponse,
+) -> storage_subxt::api::runtime_types::pallet_storage_provider::types::ChallengeId<u32> {
+    storage_subxt::api::runtime_types::pallet_storage_provider::types::ChallengeId {
+        deadline: c.deadline,
+        index: c.index,
+    }
+}
+
 /// Ids of the buckets `account` is a member of, owned or shared, read from
 /// `StorageProvider::MemberBuckets` at `at`. Empty if the account has none.
 pub async fn fetch_member_bucket_ids<C>(

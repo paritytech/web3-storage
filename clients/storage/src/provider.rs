@@ -12,7 +12,9 @@
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
 use crate::convert;
 use crate::discovery::ProviderInfo;
-use crate::substrate::{extrinsics, SubstrateClient};
+use crate::substrate::{
+    extrinsics, fetch_current_anchor_block, fetch_provider_challenges, SubstrateClient,
+};
 use crate::Signer;
 use sp_core::H256;
 use sp_runtime::AccountId32;
@@ -385,27 +387,19 @@ impl ProviderClient {
         Ok(())
     }
 
-    /// List all active challenges against this provider.
+    /// List the open challenges against this provider: those it can still
+    /// answer (`deadline >= current anchor block`).
     pub async fn list_active_challenges(&self) -> ClientResult<Vec<ChallengeInfo>> {
         let chain = self.base.chain()?;
         let provider = convert::to_subxt_account(&self.provider_account());
 
         let at = chain.at_current_block().await?;
-
-        let challenges = at
-            .runtime_apis()
-            .call(
-                api::runtime_apis()
-                    .storage_provider_api()
-                    .provider_challenges(provider),
-            )
-            .await
-            .map_err(|e| {
-                ClientError::Chain(format!("provider_challenges runtime API failed: {e}"))
-            })?;
+        let anchor = fetch_current_anchor_block(&at).await?;
+        let challenges = fetch_provider_challenges(&at, provider).await?;
 
         Ok(challenges
             .into_iter()
+            .filter(|c| c.deadline >= anchor)
             .map(|c| ChallengeInfo {
                 // The stable index is carried by the response, never derived
                 // from result position.
