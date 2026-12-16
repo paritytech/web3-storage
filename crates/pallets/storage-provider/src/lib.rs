@@ -332,10 +332,7 @@ pub mod pallet {
         ValueQuery,
     >;
 
-    /// Reverse index: provider → buckets it has an agreement in. It has one
-    /// entry for each [`StorageAgreements`] entry, written and removed with
-    /// it. Only the `provider_agreements` and `provider_buckets` runtime APIs
-    /// and `try_state` read it.
+    /// Reverse index: provider → buckets it has an agreement in.
     #[pallet::storage]
     pub type ProviderBuckets<T: Config> = StorageDoubleMap<
         _,
