@@ -5,6 +5,7 @@
 use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
 use provider_storage::StorageBackendSpec;
+use sp_core::crypto::{ExposeSecret, SecretString};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -296,7 +297,7 @@ pub struct KeyParams {
 
 impl KeyParams {
     /// Read the signing seed from `--keyfile`, with permission checks.
-    pub fn load_seed(&self) -> Result<String, String> {
+    pub fn load_seed(&self) -> Result<SecretString, String> {
         read_secret_file(&self.keyfile)
     }
 }
@@ -304,11 +305,14 @@ impl KeyParams {
 /// Read a secret from a file, rejecting insecure permissions on Unix.
 ///
 /// Opens the file, checks permissions on the open handle (Unix), and then
-/// reads and trims the contents, and rejects empty files.
-fn read_secret_file(path: &std::path::Path) -> Result<String, String> {
+/// reads and trims the contents, and rejects empty files. The function puts
+/// the file contents in a [`SecretString`] before it checks the read result,
+/// and returns the trimmed secret in a second one. A `SecretString` clears
+/// its memory on drop.
+fn read_secret_file(path: &std::path::Path) -> Result<SecretString, String> {
     use std::io::Read;
 
-    let file = std::fs::File::open(path)
+    let mut file = std::fs::File::open(path)
         .map_err(|e| format!("Failed to open keyfile {}: {e}", path.display()))?;
 
     #[cfg(unix)]
@@ -330,16 +334,16 @@ fn read_secret_file(path: &std::path::Path) -> Result<String, String> {
     }
 
     let mut contents = String::new();
-    std::io::BufReader::new(file)
-        .read_to_string(&mut contents)
-        .map_err(|e| format!("Failed to read keyfile {}: {e}", path.display()))?;
+    let read_result = file.read_to_string(&mut contents);
+    let contents = SecretString::new(contents);
+    read_result.map_err(|e| format!("Failed to read keyfile {}: {e}", path.display()))?;
 
-    let seed = contents.trim().to_string();
+    let seed = contents.expose_secret().trim();
     if seed.is_empty() {
         return Err(format!("Keyfile {} is empty", path.display()));
     }
 
-    Ok(seed)
+    Ok(SecretString::new(seed.to_string()))
 }
 
 /// Parameters for authentication and authorization.
@@ -829,10 +833,12 @@ mod tests {
         assert!(err.contains("empty"), "unexpected error: {err}");
     }
 
+    /// A key file in another encoding, for example UTF-16, must produce the
+    /// read error and not the "empty" error.
     #[test]
-    fn load_seed_from_keyfile() {
-        let path = std::env::temp_dir().join("cli-test-keyfile");
-        std::fs::write(&path, "//Charlie\n").unwrap();
+    fn load_seed_rejects_a_file_that_is_not_utf8() {
+        let path = std::env::temp_dir().join("cli-test-not-utf8-keyfile");
+        std::fs::write(&path, [0xff, 0xfe, b'/', 0, b'/', 0]).unwrap();
 
         #[cfg(unix)]
         {
@@ -844,7 +850,29 @@ mod tests {
             keyfile: path,
             key_scheme: provider_types::KeyScheme::Sr25519,
         };
-        assert_eq!(params.load_seed().unwrap(), "//Charlie");
+        let err = params.load_seed().unwrap_err();
+        assert!(err.contains("Failed to read"), "unexpected error: {err}");
+    }
+
+    /// An editor adds a newline at the end of the file. A mnemonic with that
+    /// newline derives no key, and a derivation path with it derives a
+    /// different key.
+    #[test]
+    fn load_seed_removes_the_whitespace_around_the_seed() {
+        let path = std::env::temp_dir().join("cli-test-keyfile");
+        std::fs::write(&path, " \t//Charlie\n").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        let params = KeyParams {
+            keyfile: path,
+            key_scheme: provider_types::KeyScheme::Sr25519,
+        };
+        assert_eq!(params.load_seed().unwrap().expose_secret(), "//Charlie");
     }
 
     #[cfg(unix)]

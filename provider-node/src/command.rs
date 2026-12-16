@@ -22,7 +22,7 @@ use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPA
 use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
 use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
 use provider_types::ChainClientError;
-use sp_core::crypto::{AccountId32, Ss58Codec};
+use sp_core::crypto::{AccountId32, ExposeSecret, Ss58Codec};
 use sp_core::H256;
 use std::path::Path;
 use std::sync::Arc;
@@ -78,7 +78,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed, whatever the signing scheme.
     let seed = cli.key.load_seed()?;
-    let provider_id = ProviderState::provider_id_from_seed(&seed)?;
+    let provider_id = ProviderState::provider_id_from_seed(seed.expose_secret())?;
     let provider_account = AccountId32::from_ss58check(&provider_id)
         .map_err(|e| format!("invalid provider account '{provider_id}': {e:?}"))?;
 
@@ -128,7 +128,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let state = Arc::new(
-        ProviderState::with_seed_scheme(deps, &seed, cli.key.key_scheme)?
+        ProviderState::with_seed_scheme(deps, seed.expose_secret(), cli.key.key_scheme)?
             .with_read_limits(cli.read_limits)
             .with_metrics(http_metrics.clone()),
     );
@@ -142,7 +142,9 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // provider's own account) over the shared watch connection; coordinators
     // each get a cheap clone. The node stops if the client cannot sign as
     // `provider_id`, because it could not answer challenges.
-    let chain_client = SubxtChainClient::new(chain_rx.clone(), &seed, state.provider_id())?;
+    let chain_client =
+        SubxtChainClient::new(chain_rx.clone(), seed.expose_secret(), state.provider_id())?;
+    drop(seed);
 
     // Subscribe the coordinators before the follower starts, so none of them
     // can miss the initial `Resubscribed` bootstrap event.
