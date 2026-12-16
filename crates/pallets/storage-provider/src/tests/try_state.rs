@@ -249,3 +249,37 @@ fn try_state_detects_pending_challenges_mismatch() {
         assert!(StorageProvider::do_try_state().is_err());
     });
 }
+
+/// `ProviderChallenges` and `ChallengerChallenges` must hold exactly one
+/// entry per challenge.
+#[test]
+fn try_state_detects_challenge_index_mismatch() {
+    new_test_ext().execute_with(|| {
+        let bucket_id = super::challenge::setup_with_snapshot(2, 1);
+        assert_ok!(StorageProvider::challenge_checkpoint(
+            RuntimeOrigin::signed(3),
+            bucket_id,
+            2,
+            storage_primitives::ChunkLocation {
+                leaf_index: 0,
+                chunk_index: 0,
+            },
+        ));
+        assert_ok!(StorageProvider::do_try_state());
+        let (deadline, index, _) = Challenges::<Test>::iter().next().unwrap();
+        let id = ChallengeId { deadline, index };
+
+        ProviderChallenges::<Test>::remove(2, id);
+        assert!(StorageProvider::do_try_state().is_err());
+        ProviderChallenges::<Test>::insert(2, id, ());
+        assert_ok!(StorageProvider::do_try_state());
+
+        ChallengerChallenges::<Test>::remove(3, id);
+        assert!(StorageProvider::do_try_state().is_err());
+        ChallengerChallenges::<Test>::insert(3, id, ());
+        assert_ok!(StorageProvider::do_try_state());
+
+        ProviderChallenges::<Test>::insert(2, ChallengeId { deadline, index: index + 1 }, ());
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}

@@ -327,6 +327,8 @@ fn respond_to_challenge_superseded_works() {
 
         // Challenge should be removed
         assert!(Challenges::<Test>::get(101, 0).is_none());
+        assert!(!ProviderChallenges::<Test>::contains_key(2, challenge_id));
+        assert!(!ChallengerChallenges::<Test>::contains_key(3, challenge_id));
     });
 }
 
@@ -403,6 +405,8 @@ fn resolve_expired_challenge_refunds_challenger_without_provider_record() {
         ));
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert!(Challenges::<Test>::get(101, 0).is_none());
+        assert_eq!(ProviderChallenges::<Test>::iter().count(), 0);
+        assert_eq!(ChallengerChallenges::<Test>::iter().count(), 0);
         assert_eq!(pending_challenges(2), 0);
         assert!(!PendingChallengesByBucket::<Test>::contains_key(
             bucket_id, 2
@@ -1231,6 +1235,8 @@ fn cancel_challenge_refunds_deposit_and_resolves_counters() {
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 100);
         assert_eq!(pending_challenges(2), 1);
         assert_eq!(PendingChallengesByBucket::<Test>::get(bucket_id, 2), 1);
+        assert!(ProviderChallenges::<Test>::contains_key(2, challenge_id));
+        assert!(ChallengerChallenges::<Test>::contains_key(3, challenge_id));
 
         run_to_block(5);
         assert_ok!(StorageProvider::cancel_challenge(
@@ -1239,6 +1245,8 @@ fn cancel_challenge_refunds_deposit_and_resolves_counters() {
         ));
 
         assert!(Challenges::<Test>::get(101, 0).is_none());
+        assert!(!ProviderChallenges::<Test>::contains_key(2, challenge_id));
+        assert!(!ChallengerChallenges::<Test>::contains_key(3, challenge_id));
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert_eq!(Balances::free_balance(3), free_before);
         assert_eq!(pending_challenges(2), 0);
