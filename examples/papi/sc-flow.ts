@@ -43,6 +43,7 @@ import {
   waitForChainReady,
   waitForChallengeDefended,
   waitForNextBlock,
+  waitForRelayBlock,
 } from "@web3-storage/sdk";
 import {
   callContract,
@@ -192,8 +193,16 @@ async function main() {
     console.log("  ChallengeDefended ✓");
 
     // 6) End the agreement *through the contract*. Only the original buyer
-    //    (the marketplace's bucket-owner mapping) can call this.
+    //    (the marketplace's bucket-owner mapping) can call this, and only
+    //    after the agreement expired.
     console.log("\n[6/6] endMyAgreement via contract…");
+    const agreement = (await api.query.StorageProvider.StorageAgreements.getValue(
+      bucketId,
+      provider.address,
+      READ_OPTS
+    ))!;
+    console.log("  Waiting for expiry at block %d...", Number(agreement.expires_at));
+    await waitForRelayBlock(papi, api, Number(agreement.expires_at));
     const providerBytes32 = provider.publicKey; // the provider's AccountId32 (32 raw bytes)
     const endData = encodeCall(abi, "endMyAgreement", [
       bucketId,

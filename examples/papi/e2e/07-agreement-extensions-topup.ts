@@ -3,7 +3,8 @@
 /**
  * E2E Workflow 07 — Agreement Extensions & Top-up
  *
- * Accounts: //Alice (provider), //Bob (client), //Charlie (non-party)
+ * Accounts: //Alice (provider), //Bob (client), //Charlie (non-party; the
+ * second admin and agreement owner from 7.6)
  *
  * Tests: extend duration, top up bytes, block extensions, failure cases.
  *
@@ -18,6 +19,7 @@ import {
   READ_OPTS,
   sameAddress,
   setExtensionsBlocked,
+  setMember,
   topUpAgreement,
   transferAgreementOwnership,
   updateProviderSettings,
@@ -169,41 +171,31 @@ async function main() {
   });
 
   tests.push({
-    name: "7.5 Non-owner can extend by paying",
+    name: "7.5 Non-owner cannot extend",
     fn: async () => {
-      // extend_agreement intentionally lets ANY caller extend by paying for it:
-      // the extension payment is reserved from the caller, not the bucket owner
-      // (pallet extend_agreement). Only a price increase restricts extension to
-      // the owner (NotAgreementOwner). So Charlie — neither owner nor admin —
-      // can extend Bob's agreement; this is a feature, not a violation.
-      const before = (await api.query.StorageProvider.StorageAgreements.getValue(
-        bucketId,
-        provider.address,
-        READ_OPTS
-      ))!;
-      const extDuration = 300;
-      const result = await extendAgreement(api, charlie, bucketId, provider, {
-        additional_duration: extDuration,
-        max_payment: maxBytes * BigInt(extDuration) * 10n,
+      // Only the agreement owner extends. Charlie is neither owner nor admin.
+      const tx = api.tx.StorageProvider.extend_agreement({
+        bucket_id: bucketId,
+        provider: provider.address,
+        additional_duration: 300,
+        max_payment: maxBytes * 300n * 10n,
       });
-      const events = api.event.StorageProvider.AgreementExtended.filter(result.events as never);
-      assert.strictEqual(events.length, 1, "Expected AgreementExtended event");
-      const after = (await api.query.StorageProvider.StorageAgreements.getValue(
-        bucketId,
-        provider.address,
-        READ_OPTS
-      ))!;
-      assert.strictEqual(
-        after.expires_at,
-        before.expires_at + extDuration,
-        "expires_at should increase by additional_duration"
-      );
+      await submitTxExpectFailure(tx, charlie.signer, "NotAgreementOwner", "7.5");
     },
   });
 
   tests.push({
     name: "7.6 Transfer agreement ownership",
     fn: async () => {
+      // The owner of a primary agreement is always a bucket admin.
+      const transfer = api.tx.StorageProvider.transfer_agreement_ownership({
+        bucket_id: bucketId,
+        provider: provider.address,
+        new_owner: charlie.address,
+      });
+      await submitTxExpectFailure(transfer, client.signer, "NewOwnerNotAdmin", "7.6");
+      await setMember(api, client, bucketId, charlie, "Admin");
+
       const result = await transferAgreementOwnership(api, client, bucketId, provider, charlie);
       const events = api.event.StorageProvider.AgreementOwnershipTransferred.filter(
         result.events as never
@@ -237,7 +229,8 @@ async function main() {
         additional_duration: 10,
         max_payment: 1n, // Way too low
       });
-      await submitTxExpectFailure(tx, client.signer, "PaymentExceedsMax", "7.7");
+      // Charlie owns the agreement since 7.6.
+      await submitTxExpectFailure(tx, charlie.signer, "PaymentExceedsMax", "7.7");
     },
   });
 

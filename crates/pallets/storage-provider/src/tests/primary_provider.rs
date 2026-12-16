@@ -399,6 +399,11 @@ fn primary_added_after_the_only_signer_left_becomes_challengeable_after_it_signs
     new_test_ext().execute_with(|| {
         let (bucket_id, commitment) = setup_signed_checkpoint();
 
+        run_to_block(
+            StorageAgreements::<Test>::get(bucket_id, 2)
+                .unwrap()
+                .expires_at,
+        );
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,

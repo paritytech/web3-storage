@@ -133,19 +133,21 @@ async function main() {
   // ── Failure ───────────────────────────────────────────────────────────────
 
   tests.push({
-    name: "2.4 Non-owner ends agreement",
+    name: "2.4 End agreement fails for a non-owner and before expiry",
     fn: async () => {
       const { bucketId } = await negotiateAndEstablish(api, PROVIDER_URL, client, provider, {
         maxBytes,
         duration: 50,
       });
-      // Charlie is not bucket admin — should fail.
       const tx = api.tx.StorageProvider.end_agreement({
         bucket_id: bucketId,
         provider: provider.address,
         action: Enum("Pay"),
       });
-      await submitTxExpectFailure(tx, charlie.signer, "NotBucketAdmin", "2.4");
+      // Charlie does not own the agreement.
+      await submitTxExpectFailure(tx, charlie.signer, "NotAgreementOwner", "2.4");
+      // The owner cannot end the agreement before it expires.
+      await submitTxExpectFailure(tx, client.signer, "AgreementNotExpired", "2.4");
     },
   });
 

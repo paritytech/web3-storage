@@ -16,9 +16,8 @@
  *   `extend_checkpoint`, the client commits new data on the new primary and
  *   checkpoints it without the old primary, and ends the old agreement after
  *   it expires;
- * - 15.9-15.12: an admin ending a primary agreement early on a
- *   `min_providers = 2` bucket. These tests run while the switch scenario
- *   waits for the old agreement to expire.
+ * - 15.9-15.12: a primary agreement that expires and is ended on a
+ *   `min_providers = 2` bucket.
  *
  * Usage: node e2e/15-multi-primary-providers.js [chain_ws] [provider_url] [second_provider_url]
  */
@@ -96,16 +95,19 @@ async function main() {
   const maxBytes = 1_048_576n;
   const duration = 200;
 
-  /** Creates a `min_providers = 2` bucket with //Alice and //Charlie as primaries. */
-  async function bucketWithTwoPrimaries(): Promise<bigint> {
+  /**
+   * Creates a `min_providers = 2` bucket with //Alice and //Charlie as
+   * primaries. //Alice's agreement has a duration of `firstDuration` blocks.
+   */
+  async function bucketWithTwoPrimaries(firstDuration = duration): Promise<bigint> {
     const { bucketId } = await createBucket(api, client, { minProviders: 2 });
-    for (const [provider, url] of [
-      [first, PROVIDER_URL],
-      [second, SECOND_PROVIDER_URL],
+    for (const [provider, url, providerDuration] of [
+      [first, PROVIDER_URL, firstDuration],
+      [second, SECOND_PROVIDER_URL, duration],
     ] as const) {
       const signed = await negotiateSigned(api, url, client, provider, {
         maxBytes,
-        duration,
+        duration: providerDuration,
         bucketId,
       });
       await addPrimaryProvider(api, client, provider, signed, { mode: "finalized" });
@@ -351,32 +353,25 @@ async function main() {
     },
   });
 
-  // ── Admin ends a primary early (runs during the 15.13 expiry wait) ────────
+  // ── A primary leaves a `min_providers = 2` bucket ─────────────────────────
 
   tests.push({
-    name: "15.9 Admin ends a primary agreement before expiry",
+    name: "15.9 A primary agreement ends on a min_providers = 2 bucket",
     fn: async () => {
-      const bucketId = await bucketWithTwoPrimaries();
-      const uploads = await uploadToBoth(bucketId, `admin-ends @ ${Date.now()}`);
+      const bucketId = await bucketWithTwoPrimaries(30);
+      const uploads = await uploadToBoth(bucketId, `primary-leaves @ ${Date.now()}`);
       await submitClientCheckpoint(api, client, bucketId, [
         { provider: first, commit: uploads.first.commit },
         { provider: second, commit: uploads.second.commit },
       ], { label: "checkpoint (2 signers)" });
       const agreement = await getAgreement(bucketId, first);
-      assert.ok(
-        (await currentRelayBlock(api)) < Number(agreement.expires_at),
-        "agreement should not have expired yet"
-      );
+      console.log("    Waiting for expiry at block %d...", Number(agreement.expires_at));
+      await waitForRelayBlock(papi, api, Number(agreement.expires_at));
       const result = await endAgreement(api, client, first, bucketId, "Pay");
       const events = api.event.StorageProvider.PrimaryProviderRemoved.filter(
         result.events as never
       );
       assert.strictEqual(events.length, 1, "Expected PrimaryProviderRemoved event");
-      assert.strictEqual(
-        events[0].payload.reason.type,
-        "AdminTerminated",
-        "removal should take the early termination path"
-      );
       const bucket = await getBucket(bucketId);
       assert.strictEqual(bucket.primary_providers.length, 1, "bucket should have one primary");
       assert.ok(sameAddress(bucket.primary_providers[0], second.address), "second primary remains");
@@ -462,7 +457,6 @@ async function main() {
         result.events as never
       );
       assert.strictEqual(events.length, 1, "Expected PrimaryProviderRemoved event");
-      assert.strictEqual(events[0].payload.reason.type, "Expired", "removal should take the expiry path");
       const bucket = await getBucket(moved);
       assert.strictEqual(bucket.primary_providers.length, 1, "bucket should have one primary");
       assert.ok(

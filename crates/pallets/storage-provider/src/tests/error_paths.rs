@@ -85,7 +85,7 @@ fn freeze_bucket_fails_min_providers_not_met() {
 }
 
 #[test]
-fn end_agreement_cannot_terminate_replica_early() {
+fn end_agreement_fails_for_a_replica_before_expiry() {
     new_test_ext().execute_with(|| {
         register_provider_with_settings(
             2,
@@ -113,7 +113,7 @@ fn end_agreement_cannot_terminate_replica_early() {
             },
         );
 
-        // Admin tries to early-terminate replica
+        // Account 1 owns the replica agreement and is the bucket admin.
         assert_noop!(
             StorageProvider::end_agreement(
                 RuntimeOrigin::signed(1),
@@ -121,7 +121,7 @@ fn end_agreement_cannot_terminate_replica_early() {
                 2,
                 storage_primitives::EndAction::Pay
             ),
-            Error::<Test>::CannotTerminateReplica
+            Error::<Test>::AgreementNotExpired
         );
     });
 }

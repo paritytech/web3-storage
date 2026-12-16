@@ -44,6 +44,10 @@ fn counts_every_agreement_the_owner_has_on_the_bucket() {
 fn ending_an_agreement_lowers_the_count_and_removes_it_at_zero() {
     new_test_ext().execute_with(|| {
         let bucket_id = open_primary_and_replica();
+        let expires_at = StorageAgreements::<Test>::get(bucket_id, REPLICA)
+            .unwrap()
+            .expires_at;
+        run_to_block(expires_at + 1);
 
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(OWNER),
@@ -53,10 +57,6 @@ fn ending_an_agreement_lowers_the_count_and_removes_it_at_zero() {
         ));
         assert_eq!(AgreementOwners::<Test>::get(bucket_id, OWNER), 1);
 
-        let expires_at = StorageAgreements::<Test>::get(bucket_id, REPLICA)
-            .unwrap()
-            .expires_at;
-        run_to_block(expires_at + 1);
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(OWNER),
             bucket_id,
@@ -82,6 +82,13 @@ fn transfer_moves_the_count_to_the_new_owner() {
         assert_eq!(AgreementOwners::<Test>::get(bucket_id, OWNER), 1);
         assert_eq!(AgreementOwners::<Test>::get(bucket_id, NEW_OWNER), 1);
 
+        // A primary agreement goes to a bucket admin only.
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(OWNER),
+            bucket_id,
+            NEW_OWNER,
+            Role::Admin,
+        ));
         assert_ok!(StorageProvider::transfer_agreement_ownership(
             RuntimeOrigin::signed(OWNER),
             bucket_id,

@@ -140,57 +140,6 @@ fn settling_an_agreement_clears_the_escrow_hold() {
 }
 
 #[test]
-fn third_party_extension_escrows_on_the_owner() {
-    new_test_ext().execute_with(|| {
-        // Extending is permissionless while the price has not risen — account 5
-        // keeps account 1's data alive. The escrow must still land on the
-        // owner, because that is the account settlement pays out from;
-        // escrowing it on the payer would leave `payment_locked` and the hold
-        // on two different accounts, and settlement would find nothing there.
-        priced_provider(2, 200);
-        let bucket_id = setup_agreement(2, 1, 50, 100);
-        let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
-        let payer_free_before = Balances::free_balance(5);
-
-        assert_ok!(StorageProvider::extend_agreement(
-            RuntimeOrigin::signed(5),
-            bucket_id,
-            2,
-            50,
-            10_000,
-        ));
-
-        let after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
-        let added = after.payment_locked - before.payment_locked;
-        assert!(added > 0, "extension should have escrowed something");
-        assert_eq!(
-            held(HoldReason::AgreementPayment, 1),
-            after.payment_locked,
-            "the whole escrow sits on the owner, matching payment_locked"
-        );
-        assert_eq!(held(HoldReason::AgreementPayment, 5), 0);
-        assert_eq!(Balances::free_balance(5), payer_free_before - added);
-
-        // The invariant check agrees, and settlement can now actually pay out.
-        assert_ok!(StorageProvider::do_try_state());
-        let provider_before = Balances::free_balance(2);
-        // The settlement window starts at the extended expiry.
-        run_to_block(after.expires_at + 1);
-        assert_ok!(StorageProvider::end_agreement(
-            RuntimeOrigin::signed(1),
-            bucket_id,
-            2,
-            storage_primitives::EndAction::Pay,
-        ));
-        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
-        assert_eq!(
-            Balances::free_balance(2),
-            provider_before + after.payment_locked
-        );
-    });
-}
-
-#[test]
 fn try_state_catches_bookkeeping_with_no_funds_behind_it() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
@@ -263,6 +212,46 @@ fn ending_a_replica_agreement_releases_the_unspent_sync_balance() {
             owner_free + 100 + released_deposit
         );
         assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
+/// `top_up_replica_sync_balance` is open to any account. The amount is held
+/// on the agreement owner, because settlement pays and releases from the
+/// owner's hold.
+#[test]
+fn third_party_sync_top_up_is_held_on_the_owner() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, fee) = setup_replica_escrow();
+        let payer_free = Balances::free_balance(5);
+
+        assert_ok!(StorageProvider::top_up_replica_sync_balance(
+            RuntimeOrigin::signed(5),
+            bucket_id,
+            2,
+            40
+        ));
+
+        assert_eq!(held(HoldReason::AgreementPayment, 1), fee + 140);
+        assert_eq!(held(HoldReason::AgreementPayment, 5), 0);
+        assert_eq!(Balances::free_balance(5), payer_free - 40);
+        assert_ok!(StorageProvider::do_try_state());
+
+        // Settlement releases the whole sync balance to the owner.
+        let owner_free = Balances::free_balance(1);
+        let owner_deposits = held(HoldReason::StorageDeposit, 1);
+        run_to_block(101);
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            storage_primitives::EndAction::Pay,
+        ));
+        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
+        let released_deposit = owner_deposits - held(HoldReason::StorageDeposit, 1);
+        assert_eq!(
+            Balances::free_balance(1),
+            owner_free + 140 + released_deposit
+        );
     });
 }
 

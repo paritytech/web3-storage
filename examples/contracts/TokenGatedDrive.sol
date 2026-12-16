@@ -36,7 +36,9 @@ import "./IWeb3Storage.sol";
 ///      loses bucket membership.
 ///   4. Holder (or publisher, for a takedown) calls `burn(tokenId)`.
 ///
-/// The bucket has no delete: it remains until its agreement expires.
+/// The bucket has no delete: it remains until its agreement expires. The
+/// contract owns the agreement and has no function that calls
+/// `extendAgreement`, so the agreement cannot be extended.
 contract TokenGatedDrive {
     IWeb3Storage constant WEB3_STORAGE =
         IWeb3Storage(0x0000000000000000000000000000000009010000);
