@@ -1756,8 +1756,10 @@ sp_api::decl_runtime_apis! {
         /// `MemberBuckets`.
         fn member_buckets(account: AccountId, offset: u32, limit: u32) -> Vec<BucketId>;
         /// "Which buckets does this provider have an agreement in." Paged;
-        /// backed by `ProviderBuckets`.
-        fn provider_buckets(provider: AccountId, offset: u32, limit: u32) -> Vec<BucketId>;
+        /// backed by `ProviderBuckets`. At most `limit` (clamped to 256) ids,
+        /// starting after bucket `start_after`. For the next page, pass the
+        /// last id of this page as `start_after`.
+        fn provider_buckets(provider: AccountId, start_after: Option<BucketId>, limit: u32) -> Vec<BucketId>;
 
         // ── Challenges ────────────────────────────────────────────────────
         fn challenges_at(block: BlockNumber) -> Vec<ChallengeResponse>;
