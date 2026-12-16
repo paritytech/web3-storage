@@ -97,7 +97,8 @@ interface IWeb3Storage {
     function freezeBucket(uint64 bucketId) external;
 
     /// Delete a bucket with no agreements (admin only); releases its
-    /// storage deposits. Open challenges do not block the call.
+    /// storage deposits. Open challenges do not block the call. The caller
+    /// must be the bucket's only member.
     function deleteBucket(uint64 bucketId) external;
 
     /// Set bucket read visibility (admin only).

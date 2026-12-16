@@ -751,8 +751,10 @@ export async function freezeBucket(
 
 /**
  * Delete a bucket that has no agreements (admin only). Open challenges do
- * not block the call.
- * Releases the bucket's and every member's storage deposit to whoever paid it.
+ * not block the call. The caller must be the bucket's only member
+ * (`BucketHasMembers` otherwise).
+ * Releases the bucket's and the caller's member storage deposit to whoever
+ * paid it.
  */
 export async function deleteBucket(
   api: ParachainApi,
