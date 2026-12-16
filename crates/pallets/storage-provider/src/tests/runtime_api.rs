@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use codec::Encode;
+use codec::{Decode, Encode};
 use sp_core::H256;
 use storage_primitives::{ChunkLocation, Commitment};
 
@@ -107,7 +107,7 @@ fn query_bucket_agreements_returns_data() {
         let bucket_id = setup_agreement(2, 1, 50, 200);
         setup_added_primary(4, 1, bucket_id, 30, 200);
 
-        let agreements = StorageProvider::query_bucket_agreements(bucket_id);
+        let agreements = StorageProvider::query_bucket_agreements(bucket_id, None, 10);
         assert_eq!(agreements.len(), 2);
         assert!(agreements.iter().all(|a| a.bucket_id == bucket_id));
         assert!(agreements.iter().any(|a| a.provider == 2u64.encode()));
@@ -116,9 +116,37 @@ fn query_bucket_agreements_returns_data() {
 }
 
 #[test]
+fn query_bucket_agreements_pages_through_every_agreement_once() {
+    new_test_ext().execute_with(|| {
+        for provider in [2u64, 4, 5] {
+            register_provider(provider, 200);
+        }
+        let bucket_id = setup_agreement(2, 1, 50, 200);
+        setup_added_primary(4, 1, bucket_id, 30, 200);
+        setup_added_primary(5, 1, bucket_id, 30, 200);
+
+        let first = StorageProvider::query_bucket_agreements(bucket_id, None, 2);
+        assert_eq!(first.len(), 2);
+        let cursor = u64::decode(&mut &first[1].provider[..]).unwrap();
+        let second = StorageProvider::query_bucket_agreements(bucket_id, Some(cursor), 2);
+        // Fewer than `limit` entries: the last page.
+        assert_eq!(second.len(), 1);
+
+        let mut providers: Vec<_> = first
+            .iter()
+            .chain(second.iter())
+            .map(|a| u64::decode(&mut &a.provider[..]).unwrap())
+            .collect();
+        providers.sort();
+        assert_eq!(providers, vec![2, 4, 5]);
+        assert!(StorageProvider::query_bucket_agreements(bucket_id, None, 0).is_empty());
+    });
+}
+
+#[test]
 fn query_bucket_agreements_empty_for_unknown() {
     new_test_ext().execute_with(|| {
-        let agreements = StorageProvider::query_bucket_agreements(999);
+        let agreements = StorageProvider::query_bucket_agreements(999, None, 10);
         assert!(agreements.is_empty());
     });
 }

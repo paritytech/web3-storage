@@ -172,7 +172,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 4_022,
+    spec_version: 4_023,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -818,8 +818,12 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_agreement_info(bucket_id, &provider)
         }
 
-        fn bucket_agreements(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
-            StorageProvider::query_bucket_agreements(bucket_id)
+        fn bucket_agreements(
+            bucket_id: storage_primitives::BucketId,
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
+            StorageProvider::query_bucket_agreements(bucket_id, start_after, limit)
         }
 
         fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {

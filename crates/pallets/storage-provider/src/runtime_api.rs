@@ -188,6 +188,10 @@ pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_BUCKET_MEMBERS_PAGE: u32 = 256;
 
+/// Upper bound on the number of agreements `bucket_agreements` returns per
+/// call, so a caller-supplied `limit` cannot ask for an unbounded response.
+pub const MAX_BUCKET_AGREEMENTS_PAGE: u32 = 256;
+
 /// Upper bound on the agreements of the provider in one
 /// `claimable_agreements` page, so a caller-supplied `limit` cannot ask for
 /// an unbounded page.
@@ -244,7 +248,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(5)]
+    #[api_version(6)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -278,8 +282,15 @@ sp_api::decl_runtime_apis! {
         /// Get agreement information.
         fn agreement_info(bucket_id: BucketId, provider: AccountId) -> Option<AgreementResponse>;
 
-        /// Get all agreements for a bucket.
-        fn bucket_agreements(bucket_id: BucketId) -> Vec<AgreementResponse>;
+        /// A bucket's agreements, at most `limit` (clamped to
+        /// [`MAX_BUCKET_AGREEMENTS_PAGE`]), in `StorageAgreements` key order,
+        /// starting after the provider `start_after`. A page shorter than the
+        /// clamped limit is the last page.
+        fn bucket_agreements(
+            bucket_id: BucketId,
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<AgreementResponse>;
 
         /// Get all agreements for a provider.
         fn provider_agreements(provider: AccountId) -> Vec<AgreementResponse>;
