@@ -65,7 +65,7 @@ async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientEr
         |bucket_id| async move {
             let tx = storage_subxt::api::tx()
                 .storage_provider()
-                .claim_expired_agreement(bucket_id);
+                .claim_expired_agreement(bucket_id, subxt_account(&chain_client.account()));
             chain_client
                 .submit_and_finalize(&tx, "claim_expired_agreement")
                 .await
@@ -220,7 +220,7 @@ mod tests {
         let (result, cursors, claims) = run(&pages, |bucket_id| match bucket_id {
             1 => Some(ChainClientError::tx_rejected(
                 "claim_expired_agreement",
-                "AgreementHasPendingChallenge",
+                "AgreementNotExpired",
             )),
             _ => None,
         })

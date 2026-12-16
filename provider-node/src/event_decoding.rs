@@ -26,7 +26,6 @@ fn is_membership_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
         || event.is::<pallet_events::MemberRemoved>()
         || event.is::<pallet_events::BucketDeleted>()
         || event.is::<pallet_events::BucketVisibilityChanged>()
-        || event.is::<pallet_events::SlashedProviderRemoved>()
         || event.is::<pallet_events::StorageAgreementEstablished>()
         || event.is::<pallet_events::AgreementToppedUp>()
         || event.is::<pallet_events::AgreementEnded>()
@@ -160,12 +159,7 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
             Some(BlockEvent::BucketMembershipChanged { bucket_id }),
             None,
         ),
-        StorageProviderEvent::SlashedProviderRemoved {
-            bucket_id,
-            provider,
-            ..
-        }
-        | StorageProviderEvent::StorageAgreementEstablished {
+        StorageProviderEvent::StorageAgreementEstablished {
             bucket_id,
             provider,
             ..
@@ -417,11 +411,6 @@ mod tests {
     fn provider_and_agreement_events_map_bucket_id() {
         let provider = || subxt::utils::AccountId32([3u8; 32]);
         let events = [
-            StorageProviderEvent::SlashedProviderRemoved {
-                bucket_id: 13,
-                provider: provider(),
-                payment_returned_to_owner: 0,
-            },
             StorageProviderEvent::StorageAgreementEstablished {
                 bucket_id: 14,
                 provider: provider(),
@@ -458,7 +447,7 @@ mod tests {
             },
         ];
 
-        for (event, bucket_id) in events.into_iter().zip(13u64..) {
+        for (event, bucket_id) in events.into_iter().zip(14u64..) {
             // Every event here but `AgreementExtended` (bucket 17) changes the
             // provider's `committed_bytes`.
             let expected = if bucket_id == 17 {

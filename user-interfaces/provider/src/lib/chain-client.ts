@@ -609,18 +609,23 @@ export async function submitDeregisterProvider(
 // ── Agreement settlement ────────────────────────────────────────────────────
 
 /**
- * Build and submit a `claim_expired_agreement` extrinsic. Provider only, after
- * the owner's settlement window: pays the provider the agreement's locked
- * payment and releases its committed bytes.
+ * Build and submit a `claim_expired_agreement` extrinsic for the agreement of
+ * `provider` on the bucket, after the owner's settlement window: pays the
+ * provider the agreement's locked payment and releases its committed bytes.
+ * Any account can sign it.
  */
 export async function submitClaimExpiredAgreement(
   bucketId: number,
+  provider: string,
   signer: InjectedPolkadotAccount,
   onProgress?: TxProgressCallback,
 ): Promise<void> {
   const a = requireApi()
   onProgress?.({ type: 'signing', message: 'Signing claim...' })
-  const tx = a.tx.StorageProvider.claim_expired_agreement({ bucket_id: BigInt(bucketId) })
+  const tx = a.tx.StorageProvider.claim_expired_agreement({
+    bucket_id: BigInt(bucketId),
+    provider,
+  })
   await submit(tx, signer, 'Claim expired agreement', onProgress)
 }
 
