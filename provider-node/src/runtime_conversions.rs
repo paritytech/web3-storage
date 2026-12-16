@@ -216,12 +216,7 @@ pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Option<String> {
 }
 
 /// One agreement as returned by the `provider_agreements` runtime API.
-type AgreementFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse<
-        subxt::utils::AccountId32,
-        u128,
-        u32,
-    >;
+type AgreementFromRuntimeApi = storage_subxt::runtime_api_binding::AgreementResponse;
 
 /// Narrow a `provider_agreements` entry to the replica-sync view of it, or
 /// `None` for a primary agreement — the coordinator only has duties for
@@ -252,12 +247,7 @@ fn replica_agreement_info(agreement: AgreementFromRuntimeApi) -> Option<ReplicaA
 }
 
 /// One challenge as returned by the `provider_challenges` runtime API.
-type ChallengeFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse<
-        subxt::utils::AccountId32,
-        u128,
-        u32,
-    >;
+type ChallengeFromRuntimeApi = storage_subxt::runtime_api_binding::ChallengeResponse;
 
 /// Map a `provider_challenges` entry into a `DetectedChallenge`. No provider
 /// check here: the runtime API filtered on-chain.
