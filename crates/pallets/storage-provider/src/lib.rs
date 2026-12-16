@@ -332,6 +332,18 @@ pub mod pallet {
         ValueQuery,
     >;
 
+    /// Reverse index: provider → buckets it has an agreement in.
+    #[pallet::storage]
+    pub type ProviderBuckets<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        T::AccountId,
+        Blake2_128Concat,
+        BucketId,
+        (),
+        ValueQuery,
+    >;
+
     /// Reverse index: account → bucket IDs they are a member of.
     #[pallet::storage]
     pub type MemberBuckets<T: Config> = StorageMap<

@@ -444,6 +444,7 @@ impl<T: Config> Pallet<T> {
         agreement: StorageAgreement<T>,
     ) -> DispatchResult {
         StorageAgreements::<T>::remove(bucket_id, provider);
+        ProviderBuckets::<T>::remove(provider, bucket_id);
         agreement.deposit.drop(&agreement.depositor)
     }
 
@@ -493,6 +494,7 @@ impl<T: Config> Pallet<T> {
                 deposit: T::StorageDeposit::new(owner, Self::agreement_footprint())?,
             },
         );
+        ProviderBuckets::<T>::insert(provider, bucket_id, ());
         Ok(expires_at)
     }
 

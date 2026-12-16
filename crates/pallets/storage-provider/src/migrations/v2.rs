@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Migrates storage version 1, written by release v0.5.3-paseo (spec 5003),
-//! to version 2, which ends two-step provider deregistration and adds `kind`
-//! to [`Challenge`].
+//! to version 2, which ends two-step provider deregistration, adds `kind`
+//! to [`Challenge`] and adds the [`ProviderBuckets`] index.
 //!
 //! - `ProviderInfo.deregister_at` is dropped. A provider that announced
 //!   deregistration keeps `accepting_primary` and `accepting_extensions` as
@@ -10,6 +10,7 @@
 //! - The `PendingChallenges` map moves into `ProviderInfo.pending_challenges`
 //!   and the map is cleared. `PendingChallengesByBucket` is unchanged.
 //! - Every open challenge gets a [`ChallengeKind`].
+//! - [`ProviderBuckets`] gets one entry for each [`StorageAgreements`] entry.
 //!
 //! Version 1 did not record which call created a challenge. It accepted the
 //! `Deleted` and `Superseded` responses from a provider with a primary
@@ -26,8 +27,9 @@
 //! answer a challenge on it.
 
 use crate::{
-    BalanceOf, BlockNumberFor, Challenge, ChallengeKind, Challenges, Config, Pallet, ProviderInfo,
-    ProviderRole, ProviderSettings, ProviderStats, Providers, StorageAgreements, TicketOf,
+    BalanceOf, BlockNumberFor, Challenge, ChallengeKind, Challenges, Config, Pallet,
+    ProviderBuckets, ProviderInfo, ProviderRole, ProviderSettings, ProviderStats, Providers,
+    StorageAgreements, TicketOf,
 };
 #[cfg(feature = "try-runtime")]
 use alloc::vec::Vec;
@@ -128,17 +130,26 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             })
         });
 
+        let mut agreements: u64 = 0;
+        for (bucket_id, provider) in StorageAgreements::<T>::iter_keys() {
+            agreements += 1;
+            ProviderBuckets::<T>::insert(provider, bucket_id, ());
+        }
+
         // Each provider costs two reads (the provider and its old
         // `PendingChallenges` entry) and one write. Each challenge costs two
-        // reads (the challenge and its agreement) and one write.
+        // reads (the challenge and its agreement) and one write. Each agreement
+        // costs one read and one write.
         T::DbWeight::get().reads_writes(
             providers
                 .saturating_mul(2)
                 .saturating_add(u64::from(cleared.loops))
-                .saturating_add(challenges.saturating_mul(2)),
+                .saturating_add(challenges.saturating_mul(2))
+                .saturating_add(agreements),
             providers
                 .saturating_add(u64::from(cleared.unique))
-                .saturating_add(challenges),
+                .saturating_add(challenges)
+                .saturating_add(agreements),
         )
     }
 
@@ -155,12 +166,13 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             })
             .collect();
         let challenges = Challenges::<T>::iter_keys().count() as u64;
-        Ok((pending, challenges).encode())
+        let agreements = StorageAgreements::<T>::iter_keys().count() as u64;
+        Ok((pending, challenges, agreements).encode())
     }
 
     #[cfg(feature = "try-runtime")]
     fn post_upgrade(state: Vec<u8>) -> Result<(), sp_runtime::TryRuntimeError> {
-        let (pending, challenges): (Vec<(T::AccountId, u32)>, u64) =
+        let (pending, challenges, agreements): (Vec<(T::AccountId, u32)>, u64, u64) =
             Decode::decode(&mut &state[..]).map_err(|_| "pre_upgrade state does not decode")?;
         ensure!(
             Providers::<T>::iter_keys().count() == Providers::<T>::iter_values().count(),
@@ -184,6 +196,20 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         ensure!(
             Challenges::<T>::iter_values().count() as u64 == challenges,
             "a Challenges entry does not decode"
+        );
+        ensure!(
+            StorageAgreements::<T>::iter_keys().count() as u64 == agreements,
+            "the number of agreements changed"
+        );
+        ensure!(
+            ProviderBuckets::<T>::iter_keys().count() as u64 == agreements,
+            "ProviderBuckets does not have one entry for each agreement"
+        );
+        ensure!(
+            StorageAgreements::<T>::iter_keys().all(|(bucket_id, provider)| {
+                ProviderBuckets::<T>::contains_key(provider, bucket_id)
+            }),
+            "an agreement has no ProviderBuckets entry"
         );
         Ok(())
     }

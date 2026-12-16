@@ -122,6 +122,7 @@ mod migration_v2;
 mod misc;
 mod primary_provider;
 mod provider;
+mod provider_buckets;
 mod replica;
 mod runtime_api;
 mod signatures;

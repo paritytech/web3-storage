@@ -154,6 +154,32 @@ fn old_map_is_emptied_and_the_bucket_map_is_untouched() {
     });
 }
 
+/// Version 1 has no `ProviderBuckets`; the migration builds it from the
+/// agreements of every provider, replicas included.
+#[test]
+fn provider_buckets_is_built_from_the_agreements() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        register_provider(3, 200);
+        let first = setup_agreement(2, 1, 10, 100);
+        let second = setup_agreement(3, 4, 10, 100);
+        setup_added_primary(3, 1, first, 10, 100);
+        let _ = ProviderBuckets::<Test>::clear(u32::MAX, None);
+        put_v1_state();
+
+        Migration::on_runtime_upgrade();
+
+        let mut of_2: Vec<u64> = ProviderBuckets::<Test>::iter_key_prefix(2).collect();
+        let mut of_3: Vec<u64> = ProviderBuckets::<Test>::iter_key_prefix(3).collect();
+        of_2.sort();
+        of_3.sort();
+        let mut expected_3 = vec![first, second];
+        expected_3.sort();
+        assert_eq!(of_2, vec![first]);
+        assert_eq!(of_3, expected_3);
+    });
+}
+
 #[test]
 fn storage_version_becomes_2_and_a_second_run_changes_nothing() {
     new_test_ext().execute_with(|| {
@@ -245,6 +271,9 @@ fn migration_does_nothing_at_version_2() {
 #[test]
 fn try_runtime_checks_pass() {
     new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        setup_agreement(2, 1, 10, 100);
+        let _ = ProviderBuckets::<Test>::clear(u32::MAX, None);
         put_v1_state();
 
         let state = Migration::pre_upgrade().expect("pre_upgrade");

@@ -235,6 +235,7 @@ fn add_primary_to_bucket<T: Config>(
             .expect("benchmark admin cannot fund the agreement deposit"),
     };
     StorageAgreements::<T>::insert(bucket_id, provider, agreement);
+    ProviderBuckets::<T>::insert(provider, bucket_id, ());
 
     Providers::<T>::mutate(provider, |maybe| {
         if let Some(p) = maybe {

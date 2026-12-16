@@ -190,3 +190,23 @@ fn try_state_detects_pending_challenges_mismatch() {
         assert!(StorageProvider::do_try_state().is_err());
     });
 }
+
+/// An agreement without its `ProviderBuckets` entry, and an entry without its
+/// agreement, are both caught.
+#[test]
+fn try_state_detects_provider_buckets_mismatch() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket = setup_agreement(2, 1, 100, 100);
+        assert_ok!(StorageProvider::do_try_state());
+
+        ProviderBuckets::<Test>::remove(2, bucket);
+        assert!(StorageProvider::do_try_state().is_err());
+
+        ProviderBuckets::<Test>::insert(2, bucket, ());
+        assert_ok!(StorageProvider::do_try_state());
+
+        ProviderBuckets::<Test>::insert(2, bucket + 100, ());
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
