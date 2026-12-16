@@ -927,6 +927,28 @@ pub type Challenges<T: Config> = StorageDoubleMap<
     Challenge<T>,
 >;
 
+/// Reverse index: provider -> the challenges against it, one entry per
+/// `Challenges` entry. Written by `create_challenge`; removed with the
+/// `Challenges` entry on every resolution path. Read by the
+/// `provider_challenges` runtime API.
+#[pallet::storage]
+pub type ProviderChallenges<T: Config> = StorageDoubleMap<
+    _,
+    Blake2_128Concat, T::AccountId,
+    Twox64Concat, ChallengeId<BlockNumberFor<T>>,
+    (),
+>;
+
+/// Reverse index: challenger -> the challenges it opened, kept like
+/// `ProviderChallenges`. Read by the `challenger_challenges` runtime API.
+#[pallet::storage]
+pub type ChallengerChallenges<T: Config> = StorageDoubleMap<
+    _,
+    Blake2_128Concat, T::AccountId,
+    Twox64Concat, ChallengeId<BlockNumberFor<T>>,
+    (),
+>;
+
 /// Per-deadline index allocator for `Challenges`. Monotone: an index is never
 /// reused within a deadline. Removed when the last `Challenges` entry at that
 /// deadline is removed, by any resolution path.
@@ -1753,13 +1775,36 @@ sp_api::decl_runtime_apis! {
 
         // ── Challenges ────────────────────────────────────────────────────
         fn challenges_at(block: BlockNumber) -> Vec<ChallengeResponse>;
-        fn bucket_challenges(bucket_id: BucketId) -> Vec<ChallengeResponse>;
-        /// Challenges the provider can still answer; expired ones are omitted.
-        fn provider_challenges(provider: AccountId) -> Vec<ChallengeResponse>;
-        fn challenger_challenges(challenger: AccountId) -> Vec<ChallengeResponse>;
+        /// The open and expired challenges against a provider, at most `limit`
+        /// (clamped to 256), in `ProviderChallenges` key order, starting after
+        /// `start_after`. A page shorter than the clamped limit is the last
+        /// page. For the next page, pass the last returned
+        /// `ChallengeId { deadline, index }` as `start_after`. A caller that
+        /// acts on open challenges drops those with `deadline` below the
+        /// current anchor block.
+        fn provider_challenges(
+            provider: AccountId,
+            start_after: Option<ChallengeId<BlockNumber>>,
+            limit: u32,
+        ) -> Vec<ChallengeResponse>;
+        /// The open and expired challenges a challenger opened, paged like
+        /// `provider_challenges`, in `ChallengerChallenges` key order.
+        fn challenger_challenges(
+            challenger: AccountId,
+            start_after: Option<ChallengeId<BlockNumber>>,
+            limit: u32,
+        ) -> Vec<ChallengeResponse>;
     }
 }
 ```
+
+**Challenge indexes.** `ProviderChallenges` and `ChallengerChallenges` hold one
+entry per `Challenges` entry. One helper removes a challenge: it takes the
+`Challenges` entry, removes both index entries and decrements the pending
+counters. `respond_to_challenge`, `cancel_challenge` and
+`resolve_expired_challenge` all call it. `try_state` checks that the indexes
+and `Challenges` match. A bucket's challenges are read with `bucket_agreements`
+and one `provider_challenges` call per provider.
 
 **Reverse indexes & client reads.** `MemberBuckets` and `ProviderBuckets` are
 **convenience** reverse indexes that let the runtime API answer "which buckets is

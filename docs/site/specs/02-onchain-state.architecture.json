@@ -398,6 +398,7 @@
         "Challenge has bucket_id, provider, challenger, agreement_id, virtual_liability, commitment, kind, target, deposit, authorized",
         "The challenge copies what its resolution needs; settlement, extension and replacement activation proceed while it is open",
         "Creation increments pending_challenges of the challenged provider; removal of the Challenges entry decrements it",
+        "ProviderChallenges and ChallengerChallenges index each challenge by provider and by challenger; one helper removes a challenge from Challenges and both indexes",
         "Hold: T::ChallengeDeposit on the challenger, as ChallengeDeposit",
         "resolve_expired_challenge (any account) slashes a provider whose challenge expired; on a deleted bucket it slashes nothing"
       ]
@@ -433,7 +434,7 @@
         "Buckets: bucket_info, bucket_members, bucket_ids, bucket_providers",
         "Agreements: agreement_info, bucket_agreements, provider_agreements",
         "Reverse lookups: member_buckets, provider_buckets",
-        "Challenges: challenges_at, bucket_challenges, provider_challenges, challenger_challenges",
+        "Challenges: challenges_at, provider_challenges and challenger_challenges (paged by start_after and limit, at most 256)",
         "ProviderInfoResponse reports version, stake and locked_stake; for a virtual provider also per_provider_stake, k, member_count and the member accounts"
       ]
     }
