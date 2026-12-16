@@ -614,7 +614,7 @@ impl ChallengeChainClient for SubxtChainClient {
         loop {
             let payload = storage_subxt::api::runtime_apis()
                 .storage_provider_api()
-                .provider_challenges(provider.clone(), start_after.take(), CHALLENGES_PAGE_LIMIT)
+                .provider_challenges(provider, start_after.take(), CHALLENGES_PAGE_LIMIT)
                 .unvalidated();
             let page =
                 at.runtime_apis()
