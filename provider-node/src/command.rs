@@ -3,6 +3,7 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
+    agreement_claims_job,
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -18,16 +19,30 @@ use crate::{
 use clap::Parser;
 use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
-use provider_http::{create_router, ProviderDeps, ProviderState};
+use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
+use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
 use provider_types::ChainClientError;
 use sp_core::crypto::{AccountId32, Ss58Codec};
 use sp_core::H256;
-use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Soft limit on open file descriptors (`RLIMIT_NOFILE`) under default
+/// systemd and shell settings.
+const DEFAULT_DESCRIPTOR_LIMIT: usize = 1024;
+
+/// Descriptors for the chain connection, replica fetches, the metrics
+/// endpoint and the standard streams.
+const DESCRIPTOR_RESERVE: usize = 128;
+
+const _: () = assert!(
+    ServeConfig::DEFAULT_MAX_CONNECTIONS + MAX_OPEN_FILES as usize + DESCRIPTOR_RESERVE
+        <= DEFAULT_DESCRIPTOR_LIMIT,
+    "HTTP connections and RocksDB files exceed the default descriptor limit"
+);
 
 /// Parse CLI arguments, initialize the node, and run the server.
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -115,7 +130,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let state = Arc::new(
         ProviderState::with_seed_scheme(deps, &seed, cli.key.key_scheme)?
             .with_read_limits(cli.read_limits)
-            .with_metrics(http_metrics),
+            .with_metrics(http_metrics.clone()),
     );
     tracing::info!(
         "Signing as account {} (scheme: {:?})",
@@ -157,22 +172,25 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             cli.rpc.public_multiaddr.as_deref(),
         )
         .await;
-    tokio::spawn(claim_expired_agreements(chain_client));
+    if let Some(interval) = cli.agreement_claims.interval() {
+        agreement_claims_job::start(chain_client, interval);
+    }
 
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
     let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
-    let serve = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    );
+    let serve_config = ServeConfig {
+        trusted_proxies: cli.rpc.trusted_proxies.clone(),
+        metrics: http_metrics,
+        ..Default::default()
+    };
     // The chain-state coordinator stops only on a chain mismatch or a panic,
     // the challenge responder only on a panic; each ends the node. A node that
     // keeps signing without answering challenges risks its stake.
     let storage_path = &cli.storage.storage_path;
     tokio::select! {
-        result = serve => result?,
+        result = provider_http::server::serve(listener, app, serve_config) => { result?; }
         error = chain_state_fatal_error(chain_state_handle, storage_path) => return Err(error),
         error = challenge_responder_stopped(challenge_responder_handle) => return Err(error),
     }
@@ -192,21 +210,6 @@ async fn chain_state_fatal_error(
         }) => chain_mismatch_message(expected, connected, storage_path).into(),
         Ok(e) => e.into(),
         Err(e) => e.into(),
-    }
-}
-
-/// How often the node claims its agreements past the settlement window.
-const CLAIM_INTERVAL: Duration = Duration::from_secs(600);
-
-/// Claim this provider's agreements past the settlement window every
-/// [`CLAIM_INTERVAL`].
-async fn claim_expired_agreements(chain_client: SubxtChainClient) {
-    let mut interval = tokio::time::interval(CLAIM_INTERVAL);
-    loop {
-        interval.tick().await;
-        if let Err(e) = chain_client.claim_expired_agreements().await {
-            tracing::warn!("claiming expired agreements failed: {e}");
-        }
     }
 }
 

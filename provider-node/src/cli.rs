@@ -57,6 +57,9 @@ pub struct Cli {
 
     #[clap(flatten)]
     pub auth: AuthParams,
+
+    #[clap(flatten)]
+    pub agreement_claims: AgreementClaimParams,
 }
 
 /// Parameters for the storage backend.
@@ -146,6 +149,22 @@ pub struct RpcParams {
     /// `/dns4/example.com/tcp/443/tls/http/http-path/web3-storage-provider`.
     #[arg(long, value_name = "MULTIADDR", env = "PUBLIC_MULTIADDR")]
     pub public_multiaddr: Option<String>,
+
+    /// Comma-separated reverse-proxy IPs. On requests from these, the
+    /// `/negotiate` rate limit keys on the last `X-Forwarded-For` entry that
+    /// is not one of these IPs. Each proxy must append to or overwrite
+    /// `X-Forwarded-For`. The per-IP connection limit does not apply to these
+    /// IPs, so the proxy must limit connections per client. All clients of a
+    /// proxy that is not in this list share the connection limit of one
+    /// client; the `provider_http_connections_over_client_limit_total` metric
+    /// counts the connections the node closes at that limit.
+    #[arg(
+        long,
+        value_name = "IP",
+        env = "TRUSTED_PROXIES",
+        value_delimiter = ','
+    )]
+    pub trusted_proxies: Vec<std::net::IpAddr>,
 
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
@@ -426,6 +445,34 @@ pub struct ChallengeResponderParams {
     pub challenge_retry_interval: u64,
 }
 
+/// Parameters for the job that claims expired agreements.
+#[derive(Debug, clap::Args)]
+pub struct AgreementClaimParams {
+    /// Seconds between passes that call `claim_expired_agreement` for this
+    /// provider's agreements past the settlement window. A claim pays the
+    /// provider and releases its committed capacity, and has no deadline.
+    /// Each claim transaction spends fees from the provider account.
+    /// A pass ends at the first claim that the node cannot submit or that is
+    /// not finalized in time; the next pass claims the remaining agreements.
+    /// The first pass runs at node start. 0 disables the job. Has no effect
+    /// without `--keyfile`.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 43_200,
+        env = "CLAIM_INTERVAL"
+    )]
+    claim_interval: u64,
+}
+
+impl AgreementClaimParams {
+    /// The time between two passes, or `None` when the job is disabled
+    /// (`--claim-interval 0`).
+    pub fn interval(&self) -> Option<std::time::Duration> {
+        (self.claim_interval > 0).then(|| std::time::Duration::from_secs(self.claim_interval))
+    }
+}
+
 /// Parameters for replica synchronization.
 #[derive(Debug, clap::Args)]
 pub struct ReplicaSyncParams {
@@ -498,6 +545,10 @@ mod tests {
         assert_eq!(cli.challenge_responder.challenge_scan_timeout, 300);
         assert_eq!(cli.challenge_responder.challenge_proof_timeout, 30);
         assert_eq!(cli.challenge_responder.challenge_retry_interval, 60);
+        assert_eq!(
+            cli.agreement_claims.interval(),
+            Some(std::time::Duration::from_secs(12 * 60 * 60))
+        );
         assert_eq!(cli.read_limits, provider_http::ReadLimits::default());
     }
 
@@ -628,6 +679,8 @@ mod tests {
             "--enable-replica-sync",
             "--replica-poll-interval",
             "30",
+            "--claim-interval",
+            "0",
         ])
         .unwrap();
 
@@ -645,6 +698,7 @@ mod tests {
         assert_eq!(cli.key.keyfile, PathBuf::from("/tmp/test-key"));
         assert!(cli.replica_sync.enable_replica_sync);
         assert_eq!(cli.replica_sync.replica_poll_interval, 30);
+        assert_eq!(cli.agreement_claims.interval(), None);
     }
 
     /// Values are the engine names, and each maps to the matching spec.
