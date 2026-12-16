@@ -37,8 +37,9 @@
 
 use crate::{
     BalanceOf, BlockNumberFor, Bucket, BucketMembers, BucketSnapshot, Buckets, Challenge,
-    ChallengeId, ChallengeKind, Challenges, ChallengerChallenges, Config, Member, Pallet, ProviderInfo, ProviderChallenges,
-    ProviderRole, ProviderSettings, ProviderStats, Providers, StorageAgreements, TicketOf,
+    ChallengeId, ChallengeKind, ChallengerChallenges, Challenges, Config, Member, Pallet,
+    ProviderChallenges, ProviderInfo, ProviderRole, ProviderSettings, ProviderStats, Providers,
+    StorageAgreements, TicketOf,
 };
 #[cfg(feature = "try-runtime")]
 use alloc::vec::Vec;

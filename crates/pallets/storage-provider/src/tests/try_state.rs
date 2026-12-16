@@ -279,7 +279,14 @@ fn try_state_detects_challenge_index_mismatch() {
         ChallengerChallenges::<Test>::insert(3, id, ());
         assert_ok!(StorageProvider::do_try_state());
 
-        ProviderChallenges::<Test>::insert(2, ChallengeId { deadline, index: index + 1 }, ());
+        ProviderChallenges::<Test>::insert(
+            2,
+            ChallengeId {
+                deadline,
+                index: index + 1,
+            },
+            (),
+        );
         assert!(StorageProvider::do_try_state().is_err());
     });
 }

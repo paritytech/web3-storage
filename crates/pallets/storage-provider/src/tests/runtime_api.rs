@@ -642,8 +642,14 @@ fn query_challenges_include_expired() {
             u64::from(StorageProvider::query_provider_challenges(&2, None, 10)[0].deadline);
 
         System::set_block_number(deadline + 1);
-        assert_eq!(StorageProvider::query_provider_challenges(&2, None, 10).len(), 1);
-        assert_eq!(StorageProvider::query_challenger_challenges(&3, None, 10).len(), 1);
+        assert_eq!(
+            StorageProvider::query_provider_challenges(&2, None, 10).len(),
+            1
+        );
+        assert_eq!(
+            StorageProvider::query_challenger_challenges(&3, None, 10).len(),
+            1
+        );
     });
 }
 
@@ -681,9 +687,14 @@ fn query_challenger_challenges_empty_for_unknown() {
 /// Puts `count` challenges from challenger 3 against provider 2 straight
 /// into storage, with distinct indexes on one deadline.
 fn put_challenges(bucket_id: u64, count: u16) {
-    let template = Challenges::<Test>::iter_values().next().expect("a challenge");
+    let template = Challenges::<Test>::iter_values()
+        .next()
+        .expect("a challenge");
     for index in 1..=count {
-        let id = ChallengeId { deadline: 500, index };
+        let id = ChallengeId {
+            deadline: 500,
+            index,
+        };
         Challenges::<Test>::insert(500, index, template.clone());
         ProviderChallenges::<Test>::insert(2, id, ());
         ChallengerChallenges::<Test>::insert(3, id, ());
@@ -708,7 +719,8 @@ fn challenge_pages_follow_index_key_order() {
         let bucket_id = setup_two_challenges();
         put_challenges(bucket_id, 6);
 
-        let expected: Vec<ChallengeId<u64>> = ProviderChallenges::<Test>::iter_key_prefix(2).collect();
+        let expected: Vec<ChallengeId<u64>> =
+            ProviderChallenges::<Test>::iter_key_prefix(2).collect();
         assert_eq!(expected.len(), 7);
 
         let mut seen = Vec::new();
@@ -724,7 +736,8 @@ fn challenge_pages_follow_index_key_order() {
         }
         assert_eq!(seen, expected);
 
-        let expected: Vec<ChallengeId<u64>> = ChallengerChallenges::<Test>::iter_key_prefix(3).collect();
+        let expected: Vec<ChallengeId<u64>> =
+            ChallengerChallenges::<Test>::iter_key_prefix(3).collect();
         let mut seen = Vec::new();
         let mut start_after = None;
         loop {
