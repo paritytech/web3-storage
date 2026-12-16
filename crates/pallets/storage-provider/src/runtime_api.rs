@@ -185,7 +185,7 @@ pub const MAX_PROVIDER_BUCKETS_PAGE: u32 = 256;
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(7)]
+    #[api_version(5)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
