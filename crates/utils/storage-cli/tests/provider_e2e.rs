@@ -24,6 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use provider_types::{KeyScheme, ProviderKeypair};
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderInfo;
 use storage_subxt::subxt::utils::{AccountId32, MultiAddress, H256};
@@ -248,11 +249,11 @@ async fn manages_a_generated_provider_account() {
         chain_ws,
     };
 
-    // generate-key: the keyfile is written once and carries the chain's prefix.
-    let run = cli.run(&["generate-key"]);
+    // generate-key: writes the keyfile once, with the chain's prefix and the
+    // requested key scheme.
+    let run = cli.run(&["generate-key", "--key-scheme", "ed25519"]);
     run.assert_ok("generate-key");
     let printed: serde_json::Value = serde_json::from_str(&run.stdout).expect("JSON on stdout");
-    assert_eq!(printed["keyScheme"], "sr25519");
     assert_eq!(printed["ss58Prefix"], ss58_prefix);
     assert!(
         printed.get("secretPhrase").is_none(),
@@ -264,6 +265,7 @@ async fn manages_a_generated_provider_account() {
         12
     );
     assert_eq!(keyfile["ss58Address"], printed["ss58Address"]);
+    assert_eq!(keyfile["keyScheme"], "ed25519");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -280,14 +282,26 @@ async fn manages_a_generated_provider_account() {
     let ss58_address = printed["ss58Address"].as_str().unwrap().to_string();
     let account_hex = printed["accountId"].as_str().unwrap();
     let account = AccountId32(array_bytes::hex2array(account_hex).expect("accountId is 32 bytes"));
-    let public_key: Vec<u8> =
-        array_bytes::hex2bytes(printed["publicKey"].as_str().unwrap()).unwrap();
     assert!(
         provider(&api, None, &account).await.is_none(),
         "fresh account is registered"
     );
 
-    // register: the record the chain stores is what the CLI submitted.
+    // register: the record the chain stores is what the CLI submitted. The
+    // keyfile records ed25519, so without `--key-scheme` the registered key
+    // is the ed25519 key of the keyfile's secret, the key a node with the
+    // same keyfile signs with. A `--key-scheme` that differs from the keyfile
+    // would register a key the node does not sign with, so it fails.
+    let signing_key = ProviderKeypair::from_seed(
+        keyfile["secretPhrase"].as_str().unwrap(),
+        KeyScheme::Ed25519,
+    )
+    .unwrap()
+    .public_key_bytes();
+    assert_eq!(
+        keyfile["publicKey"],
+        array_bytes::bytes2hex("0x", &signing_key)
+    );
     let stake = min_stake * 2;
     let multiaddr = "/ip4/127.0.0.1/tcp/3399";
     println!(
@@ -296,6 +310,16 @@ async fn manages_a_generated_provider_account() {
         stake * FUNDING_FACTOR
     );
     fund(&api, account, stake * FUNDING_FACTOR).await;
+    cli.run(&[
+        "register",
+        "--key-scheme",
+        "ecdsa",
+        "--multiaddr",
+        multiaddr,
+        "--stake",
+        &stake.to_string(),
+    ])
+    .assert_rejected("register with a second scheme", "differs from --key-scheme");
     let run = cli.run(&[
         "register",
         "--multiaddr",
@@ -312,7 +336,7 @@ async fn manages_a_generated_provider_account() {
         .expect("registered");
     print_provider(&record);
     assert_eq!(record.multiaddr.0, multiaddr.as_bytes());
-    assert_eq!(record.public_key.0, public_key);
+    assert_eq!(record.public_key.0, signing_key);
     assert_eq!(record.stake, stake);
     assert_eq!(record.committed_bytes, 0);
 
