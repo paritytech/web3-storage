@@ -319,6 +319,30 @@ pub mod pallet {
         OptionQuery,
     >;
 
+    /// Reverse index: provider → the challenges against it. One entry per
+    /// [`Challenges`] entry.
+    #[pallet::storage]
+    pub type ProviderChallenges<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        T::AccountId,
+        Twox64Concat,
+        ChallengeId<BlockNumberFor<T>>,
+        (),
+    >;
+
+    /// Reverse index: challenger → the challenges it opened. One entry per
+    /// [`Challenges`] entry.
+    #[pallet::storage]
+    pub type ChallengerChallenges<T: Config> = StorageDoubleMap<
+        _,
+        Blake2_128Concat,
+        T::AccountId,
+        Twox64Concat,
+        ChallengeId<BlockNumberFor<T>>,
+        (),
+    >;
+
     /// Next stable challenge index to allocate for a given deadline block.
     /// Monotonically increasing per deadline and never decremented when a
     /// challenge is resolved, so sibling ids stay valid. Removed by
@@ -2318,9 +2342,7 @@ pub mod pallet {
             // Consume the challenge and its pending counters up front. Every
             // error below rolls both back (the call runs in a storage layer),
             // so a rejected response leaves the challenge pending.
-            let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
-                .ok_or(Error::<T>::ChallengeNotFound)?;
-            Self::decrement_pending(challenge.bucket_id, &challenge.provider);
+            let challenge = Self::remove_challenge(challenge_id)?;
 
             ensure!(challenge.provider == who, Error::<T>::NotChallengeProvider);
 
@@ -2516,14 +2538,9 @@ pub mod pallet {
 
             // Same shape as `respond_to_challenge`: `take` consumes exactly
             // this challenge, and any error returned below reverts the `take`.
-            let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
-                .ok_or(Error::<T>::ChallengeNotFound)?;
+            let challenge = Self::remove_challenge(challenge_id)?;
 
             ensure!(challenge.challenger == who, Error::<T>::NotChallengeCreator);
-
-            // Cancellation is a resolution: decrement the pending counters
-            // exactly once, mirroring the increment in `create_challenge`.
-            Self::decrement_pending(challenge.bucket_id, &challenge.provider);
 
             // Nobody posted a response, so there is no cost to split: the
             // whole deposit goes back.
@@ -2561,10 +2578,8 @@ pub mod pallet {
                 Self::current_anchor_block() > challenge_id.deadline,
                 Error::<T>::ChallengeNotExpired
             );
-            let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
-                .ok_or(Error::<T>::ChallengeNotFound)?;
+            let challenge = Self::remove_challenge(challenge_id)?;
             NextChallengeIndex::<T>::remove(challenge_id.deadline);
-            Self::decrement_pending(challenge.bucket_id, &challenge.provider);
             Self::slash_provider_for_failed_challenge(&challenge, challenge_id);
             Ok(Pays::No.into())
         }

@@ -160,7 +160,10 @@ impl<T: Config> Pallet<T> {
             *n = n.saturating_add(1);
             i
         });
+        let challenge_id = ChallengeId { deadline, index };
         Challenges::<T>::insert(deadline, index, &challenge);
+        ProviderChallenges::<T>::insert(&provider, challenge_id, ());
+        ChallengerChallenges::<T>::insert(&challenger, challenge_id, ());
 
         // Bump the pending-challenge counters. These are decremented
         // exactly once per resolution (defended in `respond_to_challenge`,
@@ -174,8 +177,6 @@ impl<T: Config> Pallet<T> {
             }
         });
         PendingChallengesByBucket::<T>::mutate(bucket_id, &provider, |n| *n = n.saturating_add(1));
-
-        let challenge_id = ChallengeId { deadline, index };
 
         Self::deposit_event(Event::ChallengeCreated {
             challenge_id,
@@ -226,6 +227,20 @@ impl<T: Config> Pallet<T> {
             provider: challenge.provider.clone(),
             slashed_amount,
         });
+    }
+
+    /// Resolves a challenge: removes it from `Challenges` and both reverse
+    /// indexes and decrements the pending counters. `ChallengeNotFound` when
+    /// no such challenge exists. The caller handles the deposit.
+    pub(crate) fn remove_challenge(
+        challenge_id: ChallengeId<BlockNumberFor<T>>,
+    ) -> Result<Challenge<T>, Error<T>> {
+        let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
+            .ok_or(Error::<T>::ChallengeNotFound)?;
+        ProviderChallenges::<T>::remove(&challenge.provider, challenge_id);
+        ChallengerChallenges::<T>::remove(&challenge.challenger, challenge_id);
+        Self::decrement_pending(challenge.bucket_id, &challenge.provider);
+        Ok(challenge)
     }
 
     /// Marks one challenge against `provider` on `bucket_id` as resolved.

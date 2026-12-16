@@ -247,6 +247,20 @@ fn open_challenges_keep_their_fields_and_get_a_kind() {
             ChallengeKind::Replica
         );
         assert_eq!(Challenges::<Test>::iter().count(), 3);
+
+        let id = |deadline, index| ChallengeId { deadline, index };
+        let mut by_provider: Vec<_> = ProviderChallenges::<Test>::iter_keys().collect();
+        by_provider.sort_by_key(|(provider, id)| (*provider, id.deadline, id.index));
+        assert_eq!(
+            by_provider,
+            vec![(2, id(101, 0)), (5, id(101, 1)), (6, id(150, 0))]
+        );
+        let mut by_challenger: Vec<_> = ChallengerChallenges::<Test>::iter_keys().collect();
+        by_challenger.sort_by_key(|(challenger, id)| (*challenger, id.deadline, id.index));
+        assert_eq!(
+            by_challenger,
+            vec![(7, id(101, 0)), (7, id(101, 1)), (7, id(150, 0))]
+        );
     });
 }
 

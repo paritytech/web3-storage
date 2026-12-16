@@ -32,11 +32,14 @@
 //! - `member_count` and `admin_count` of the bucket are set from the members.
 //! - `MemberBuckets` has the same layout in both versions and stays as it is.
 //! - `AgreementOwners` is built from `StorageAgreements`.
+//! - `ProviderChallenges` and `ChallengerChallenges` are built from
+//!   `Challenges`.
 
 use crate::{
     BalanceOf, BlockNumberFor, Bucket, BucketMembers, BucketSnapshot, Buckets, Challenge,
-    ChallengeKind, Challenges, Config, Member, Pallet, ProviderInfo, ProviderRole,
-    ProviderSettings, ProviderStats, Providers, StorageAgreements, TicketOf,
+    ChallengeId, ChallengeKind, ChallengerChallenges, Challenges, Config, Member, Pallet,
+    ProviderChallenges, ProviderInfo, ProviderRole, ProviderSettings, ProviderStats, Providers,
+    StorageAgreements, TicketOf,
 };
 #[cfg(feature = "try-runtime")]
 use alloc::vec::Vec;
@@ -156,8 +159,11 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         let cleared = v1::PendingChallenges::<T>::clear(u32::MAX, None);
 
         let mut challenges: u64 = 0;
-        Challenges::<T>::translate::<v1::Challenge<T>, _>(|_, _, old| {
+        Challenges::<T>::translate::<v1::Challenge<T>, _>(|deadline, index, old| {
             challenges += 1;
+            let challenge_id = ChallengeId { deadline, index };
+            ProviderChallenges::<T>::insert(&old.provider, challenge_id, ());
+            ChallengerChallenges::<T>::insert(&old.challenger, challenge_id, ());
             let primary = StorageAgreements::<T>::get(old.bucket_id, &old.provider)
                 .is_some_and(|agreement| matches!(agreement.role, ProviderRole::Primary));
             Some(Challenge {
@@ -223,7 +229,8 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
 
         // Each provider costs two reads (the provider and its old
         // `PendingChallenges` entry) and one write. Each challenge costs two
-        // reads (the challenge and its agreement) and one write. Each
+        // reads (the challenge and its agreement) and three writes (the
+        // challenge and its two index entries). Each
         // agreement costs one read and one write.
         T::DbWeight::get().reads_writes(
             providers
@@ -234,7 +241,7 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 .saturating_add(agreements),
             providers
                 .saturating_add(u64::from(cleared.unique))
-                .saturating_add(challenges)
+                .saturating_add(challenges.saturating_mul(3))
                 .saturating_add(buckets)
                 .saturating_add(members)
                 .saturating_add(agreements),
@@ -257,6 +264,11 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         ensure!(
             v1::Buckets::<T>::iter_keys().count() == v1::Buckets::<T>::iter_values().count(),
             "a version 1 Buckets entry does not decode"
+        );
+        ensure!(
+            !ProviderChallenges::<T>::iter().any(|_| true)
+                && !ChallengerChallenges::<T>::iter().any(|_| true),
+            "a challenge index already has entries"
         );
         ensure!(
             !BucketMembers::<T>::iter().any(|_| true),
@@ -299,6 +311,11 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         ensure!(
             Challenges::<T>::iter_values().count() as u64 == challenges,
             "a Challenges entry does not decode"
+        );
+        ensure!(
+            ProviderChallenges::<T>::iter_keys().count() as u64 == challenges
+                && ChallengerChallenges::<T>::iter_keys().count() as u64 == challenges,
+            "a challenge index does not have one entry per challenge"
         );
         ensure!(
             BucketMembers::<T>::iter().count() as u64 == members,

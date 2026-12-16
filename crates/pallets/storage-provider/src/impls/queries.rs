@@ -351,37 +351,62 @@ impl<T: Config> Pallet<T> {
             .collect()
     }
 
-    /// Query all challenges for a specific bucket.
-    pub fn query_bucket_challenges(
-        bucket_id: BucketId,
+    /// Responses for the challenges with these ids, skipping ids with no
+    /// `Challenges` entry.
+    fn challenge_responses(
+        ids: impl Iterator<Item = ChallengeId<BlockNumberFor<T>>>,
     ) -> Vec<crate::runtime_api::ChallengeResponse> {
-        Challenges::<T>::iter()
-            .filter(|(_, _, c)| c.bucket_id == bucket_id)
-            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
-            .collect()
+        ids.filter_map(|id| {
+            Challenges::<T>::get(id.deadline, id.index)
+                .map(|c| challenge_to_response::<T>(id.deadline, id.index, c))
+        })
+        .collect()
     }
 
-    /// Challenges targeting a provider that it can still answer
-    /// (`deadline >= current_anchor_block`). Expired ones are omitted; they
-    /// wait for `resolve_expired_challenge`.
+    /// The open and expired challenges against `provider`, at most `limit`
+    /// (clamped to `MAX_CHALLENGES_PAGE`), in `ProviderChallenges` key order,
+    /// starting after `start_after`.
     pub fn query_provider_challenges(
         provider: &T::AccountId,
+        start_after: Option<ChallengeId<BlockNumberFor<T>>>,
+        limit: u32,
     ) -> Vec<crate::runtime_api::ChallengeResponse> {
-        let now = Self::current_anchor_block();
-        Challenges::<T>::iter()
-            .filter(|(deadline, _, c)| &c.provider == provider && *deadline >= now)
-            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
-            .collect()
+        let limit = limit.min(crate::runtime_api::MAX_CHALLENGES_PAGE) as usize;
+        match start_after {
+            Some(id) => Self::challenge_responses(
+                ProviderChallenges::<T>::iter_key_prefix_from(
+                    provider,
+                    ProviderChallenges::<T>::hashed_key_for(provider, id),
+                )
+                .take(limit),
+            ),
+            None => Self::challenge_responses(
+                ProviderChallenges::<T>::iter_key_prefix(provider).take(limit),
+            ),
+        }
     }
 
-    /// Query all challenges created by a specific challenger.
+    /// The open and expired challenges `challenger` opened, at most `limit`
+    /// (clamped to `MAX_CHALLENGES_PAGE`), in `ChallengerChallenges` key
+    /// order, starting after `start_after`.
     pub fn query_challenger_challenges(
         challenger: &T::AccountId,
+        start_after: Option<ChallengeId<BlockNumberFor<T>>>,
+        limit: u32,
     ) -> Vec<crate::runtime_api::ChallengeResponse> {
-        Challenges::<T>::iter()
-            .filter(|(_, _, c)| &c.challenger == challenger)
-            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
-            .collect()
+        let limit = limit.min(crate::runtime_api::MAX_CHALLENGES_PAGE) as usize;
+        match start_after {
+            Some(id) => Self::challenge_responses(
+                ChallengerChallenges::<T>::iter_key_prefix_from(
+                    challenger,
+                    ChallengerChallenges::<T>::hashed_key_for(challenger, id),
+                )
+                .take(limit),
+            ),
+            None => Self::challenge_responses(
+                ChallengerChallenges::<T>::iter_key_prefix(challenger).take(limit),
+            ),
+        }
     }
 
     /// Check if provider can accept additional bytes.

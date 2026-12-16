@@ -620,34 +620,11 @@ fn setup_two_challenges() -> u64 {
 }
 
 #[test]
-fn query_bucket_challenges_returns_data() {
-    new_test_ext().execute_with(|| {
-        let bucket_id = setup_two_challenges();
-
-        let challenges = StorageProvider::query_bucket_challenges(bucket_id);
-        assert_eq!(challenges.len(), 2);
-        assert!(challenges.iter().all(|c| c.bucket_id == bucket_id));
-        assert!(challenges.iter().any(|c| c.provider == 2u64.encode()));
-        assert!(challenges.iter().any(|c| c.provider == 4u64.encode()));
-    });
-}
-
-#[test]
-fn query_bucket_challenges_empty_for_unknown() {
-    new_test_ext().execute_with(|| {
-        setup_two_challenges();
-
-        let challenges = StorageProvider::query_bucket_challenges(999);
-        assert!(challenges.is_empty());
-    });
-}
-
-#[test]
 fn query_provider_challenges_returns_data() {
     new_test_ext().execute_with(|| {
         let bucket_id = setup_two_challenges();
 
-        let challenges = StorageProvider::query_provider_challenges(&2);
+        let challenges = StorageProvider::query_provider_challenges(&2, None, 10);
         assert_eq!(challenges.len(), 1);
         assert_eq!(challenges[0].bucket_id, bucket_id);
         assert_eq!(challenges[0].provider, 2u64.encode());
@@ -655,21 +632,24 @@ fn query_provider_challenges_returns_data() {
     });
 }
 
-/// The provider responder acts on this list, so an expired challenge (which
-/// `respond_to_challenge` rejects) must drop out of it the block after its
-/// deadline.
+/// An expired challenge stays listed until `resolve_expired_challenge`
+/// removes it; callers that act on open challenges filter on `deadline`.
 #[test]
-fn query_provider_challenges_omits_expired() {
+fn query_challenges_include_expired() {
     new_test_ext().execute_with(|| {
         setup_two_challenges();
-        let deadline = u64::from(StorageProvider::query_provider_challenges(&2)[0].deadline);
-
-        System::set_block_number(deadline);
-        assert_eq!(StorageProvider::query_provider_challenges(&2).len(), 1);
+        let deadline =
+            u64::from(StorageProvider::query_provider_challenges(&2, None, 10)[0].deadline);
 
         System::set_block_number(deadline + 1);
-        assert!(StorageProvider::query_provider_challenges(&2).is_empty());
-        assert_eq!(StorageProvider::query_challenger_challenges(&3).len(), 1);
+        assert_eq!(
+            StorageProvider::query_provider_challenges(&2, None, 10).len(),
+            1
+        );
+        assert_eq!(
+            StorageProvider::query_challenger_challenges(&3, None, 10).len(),
+            1
+        );
     });
 }
 
@@ -678,8 +658,7 @@ fn query_provider_challenges_empty_for_unknown() {
     new_test_ext().execute_with(|| {
         setup_two_challenges();
 
-        let challenges = StorageProvider::query_provider_challenges(&99);
-        assert!(challenges.is_empty());
+        assert!(StorageProvider::query_provider_challenges(&99, None, 10).is_empty());
     });
 }
 
@@ -688,7 +667,7 @@ fn query_challenger_challenges_returns_data() {
     new_test_ext().execute_with(|| {
         let bucket_id = setup_two_challenges();
 
-        let challenges = StorageProvider::query_challenger_challenges(&5);
+        let challenges = StorageProvider::query_challenger_challenges(&5, None, 10);
         assert_eq!(challenges.len(), 1);
         assert_eq!(challenges[0].bucket_id, bucket_id);
         assert_eq!(challenges[0].provider, 4u64.encode());
@@ -701,8 +680,89 @@ fn query_challenger_challenges_empty_for_unknown() {
     new_test_ext().execute_with(|| {
         setup_two_challenges();
 
-        let challenges = StorageProvider::query_challenger_challenges(&99);
-        assert!(challenges.is_empty());
+        assert!(StorageProvider::query_challenger_challenges(&99, None, 10).is_empty());
+    });
+}
+
+/// Puts `count` challenges from challenger 3 against provider 2 straight
+/// into storage, with distinct indexes on one deadline.
+fn put_challenges(bucket_id: u64, count: u16) {
+    let template = Challenges::<Test>::iter_values()
+        .next()
+        .expect("a challenge");
+    for index in 1..=count {
+        let id = ChallengeId {
+            deadline: 500,
+            index,
+        };
+        Challenges::<Test>::insert(500, index, template.clone());
+        ProviderChallenges::<Test>::insert(2, id, ());
+        ChallengerChallenges::<Test>::insert(3, id, ());
+    }
+    let _ = bucket_id;
+}
+
+fn page_ids(page: &[crate::runtime_api::ChallengeResponse]) -> Vec<ChallengeId<u64>> {
+    page.iter()
+        .map(|c| ChallengeId {
+            deadline: u64::from(c.deadline),
+            index: c.index,
+        })
+        .collect()
+}
+
+/// Walking the pages with the last returned id yields every challenge once,
+/// in index key order, and a short page is the last.
+#[test]
+fn challenge_pages_follow_index_key_order() {
+    new_test_ext().execute_with(|| {
+        let bucket_id = setup_two_challenges();
+        put_challenges(bucket_id, 6);
+
+        let expected: Vec<ChallengeId<u64>> =
+            ProviderChallenges::<Test>::iter_key_prefix(2).collect();
+        assert_eq!(expected.len(), 7);
+
+        let mut seen = Vec::new();
+        let mut start_after = None;
+        loop {
+            let page = StorageProvider::query_provider_challenges(&2, start_after, 3);
+            assert!(page.len() <= 3);
+            seen.extend(page_ids(&page));
+            if page.len() < 3 {
+                break;
+            }
+            start_after = seen.last().copied();
+        }
+        assert_eq!(seen, expected);
+
+        let expected: Vec<ChallengeId<u64>> =
+            ChallengerChallenges::<Test>::iter_key_prefix(3).collect();
+        let mut seen = Vec::new();
+        let mut start_after = None;
+        loop {
+            let page = StorageProvider::query_challenger_challenges(&3, start_after, 4);
+            seen.extend(page_ids(&page));
+            if page.len() < 4 {
+                break;
+            }
+            start_after = seen.last().copied();
+        }
+        assert_eq!(seen, expected);
+    });
+}
+
+#[test]
+fn challenge_pages_clamp_the_limit() {
+    new_test_ext().execute_with(|| {
+        use crate::runtime_api::MAX_CHALLENGES_PAGE;
+        let bucket_id = setup_two_challenges();
+        put_challenges(bucket_id, MAX_CHALLENGES_PAGE as u16);
+
+        let page = StorageProvider::query_provider_challenges(&2, None, u32::MAX);
+        assert_eq!(page.len() as u32, MAX_CHALLENGES_PAGE);
+        let page = StorageProvider::query_challenger_challenges(&3, None, u32::MAX);
+        assert_eq!(page.len() as u32, MAX_CHALLENGES_PAGE);
     });
 }
 

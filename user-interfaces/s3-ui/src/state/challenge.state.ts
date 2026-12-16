@@ -130,7 +130,8 @@ export async function refreshOpenChallenges(bucketId: bigint | null): Promise<vo
   if (!client.hasApi()) return;
   openChallengesLoading$.next(true);
   try {
-    const challenges = await client.getOpenChallenges(bucketId);
+    const finalized = await getClient()?.getFinalizedBlock();
+    const challenges = await client.getOpenChallenges(bucketId, finalized?.hash);
     openChallenges$.next(challenges);
   } catch {
     // keep stale data on error

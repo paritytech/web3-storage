@@ -23,6 +23,7 @@ impl<T: Config> Pallet<T> {
     pub fn do_try_state() -> Result<(), TryRuntimeError> {
         Self::check_config()?;
         Self::check_pending_challenges()?;
+        Self::check_challenge_indexes()?;
         Self::check_committed_bytes()?;
         Self::check_buckets_and_membership()?;
         Self::check_holds_back_bookkeeping()?;
@@ -207,6 +208,34 @@ impl<T: Config> Pallet<T> {
         ensure!(
             counted.is_empty(),
             "Challenges entry names a provider without a record"
+        );
+        Ok(())
+    }
+
+    /// `ProviderChallenges` and `ChallengerChallenges` contain exactly one
+    /// entry per `Challenges` entry, under the challenge's provider and
+    /// challenger.
+    fn check_challenge_indexes() -> Result<(), TryRuntimeError> {
+        let mut count: u32 = 0;
+        for (deadline, index, challenge) in Challenges::<T>::iter() {
+            let id = ChallengeId { deadline, index };
+            ensure!(
+                ProviderChallenges::<T>::contains_key(&challenge.provider, id),
+                "Challenges entry missing from ProviderChallenges"
+            );
+            ensure!(
+                ChallengerChallenges::<T>::contains_key(&challenge.challenger, id),
+                "Challenges entry missing from ChallengerChallenges"
+            );
+            count += 1;
+        }
+        ensure!(
+            ProviderChallenges::<T>::iter_keys().count() as u32 == count,
+            "ProviderChallenges entry with no Challenges entry"
+        );
+        ensure!(
+            ChallengerChallenges::<T>::iter_keys().count() as u32 == count,
+            "ChallengerChallenges entry with no Challenges entry"
         );
         Ok(())
     }

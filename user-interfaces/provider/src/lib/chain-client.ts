@@ -12,7 +12,7 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx, toSs58 } from '@web3-storage/sdk'
 import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
@@ -493,31 +493,47 @@ export async function getBucketDetails(
   return out
 }
 
+/** Largest page the `provider_challenges` runtime API returns. */
+const CHALLENGES_PAGE_LIMIT = 256
+
+/**
+ * Every challenge against `address`, open and expired, read through the paged
+ * `provider_challenges` runtime API. All pages read one finalized block, so a
+ * challenge is on exactly one page.
+ */
 export async function getProviderChallenges(address: string): Promise<OnChainChallenge[]> {
-  const entries = await requireApi().query.StorageProvider.Challenges.getEntries()
+  const api = requireApi()
+  const { hash } = await requireClient().getFinalizedBlock()
   // Challenge deadlines are on the pallet's anchor clock.
   const anchorBlock = anchorBlock$.getValue() || 0
   const challenges: OnChainChallenge[] = []
-  // Challenges is a StorageDoubleMap keyed by (deadline, index): each entry is
-  // a single challenge with keyArgs = [deadline, index] and value = Challenge.
-  for (const { keyArgs, value: ch } of entries) {
-    const deadline = Number(keyArgs[0])
-    const index = Number(keyArgs[1])
-    if (!isSameAddress(ch.provider, address)) continue
-    challenges.push({
-      id: index,
-      bucketId: Number(ch.bucket_id),
-      challenger: ch.challenger,
-      provider: ch.provider,
-      leafIndex: Number(ch.target.leaf_index),
-      chunkIndex: Number(ch.target.chunk_index),
-      mmrRoot: ch.commitment.mmr_root,
-      startSeq: Number(ch.commitment.start_seq),
-      status: anchorBlock > deadline ? 'expired' : 'pending',
-      authorized: ch.authorized,
-      createdAt: 0,
-      deadline,
-    })
+  let startAfter: { deadline: number; index: number } | undefined
+  for (;;) {
+    const page = await api.apis.StorageProviderApi.provider_challenges(
+      address,
+      startAfter,
+      CHALLENGES_PAGE_LIMIT,
+      { at: hash },
+    )
+    for (const ch of page) {
+      challenges.push({
+        id: ch.index,
+        bucketId: Number(ch.bucket_id),
+        challenger: toSs58(ch.challenger),
+        provider: address,
+        leafIndex: Number(ch.target.leaf_index),
+        chunkIndex: Number(ch.target.chunk_index),
+        mmrRoot: ch.commitment.mmr_root,
+        startSeq: Number(ch.commitment.start_seq),
+        status: anchorBlock > ch.deadline ? 'expired' : 'pending',
+        authorized: ch.authorized,
+        createdAt: 0,
+        deadline: ch.deadline,
+      })
+    }
+    if (page.length < CHALLENGES_PAGE_LIMIT) break
+    const last = page[page.length - 1]!
+    startAfter = { deadline: last.deadline, index: last.index }
   }
   return challenges.sort((a, b) => b.deadline - a.deadline)
 }

@@ -10,7 +10,10 @@
 
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
 use crate::convert;
-use crate::substrate::{extrinsics, fetch_bucket, fetch_current_anchor_block, SubstrateClient};
+use crate::substrate::{
+    extrinsics, fetch_bucket, fetch_challenger_challenges, fetch_current_anchor_block,
+    SubstrateClient,
+};
 use crate::Signer;
 use sp_runtime::AccountId32;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
@@ -290,17 +293,7 @@ impl ChallengerClient {
         let at = chain.at_current_block().await?;
         let anchor = fetch_current_anchor_block(&at).await?;
 
-        let challenges = at
-            .runtime_apis()
-            .call(
-                api::runtime_apis()
-                    .storage_provider_api()
-                    .challenger_challenges(challenger),
-            )
-            .await
-            .map_err(|e| {
-                ClientError::Chain(format!("challenger_challenges runtime API failed: {e}"))
-            })?;
+        let challenges = fetch_challenger_challenges(&at, challenger).await?;
 
         Ok(challenges
             .into_iter()

@@ -7,7 +7,7 @@
 
 extern crate alloc;
 
-use crate::{BucketSnapshot, ProviderRole};
+use crate::{BucketSnapshot, ChallengeId, ProviderRole};
 use alloc::vec::Vec;
 use codec::{Decode, Encode};
 use scale_info::TypeInfo;
@@ -193,6 +193,11 @@ pub const MAX_BUCKET_MEMBERS_PAGE: u32 = 256;
 /// an unbounded page.
 pub const MAX_CLAIMABLE_AGREEMENTS_PAGE: u32 = 256;
 
+/// Upper bound on the challenges one `provider_challenges` or
+/// `challenger_challenges` page returns, so a caller-supplied `limit` cannot
+/// ask for an unbounded page.
+pub const MAX_CHALLENGES_PAGE: u32 = 256;
+
 /// A provider worth challenging: it holds at least one storage agreement and
 /// its reputation is below the caller's threshold.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
@@ -304,15 +309,25 @@ sp_api::decl_runtime_apis! {
         /// block (see `current_anchor_block`), not a parachain height.
         fn challenges_at(block: BlockNumber) -> Vec<ChallengeResponse>;
 
-        /// Get all challenges for a specific bucket.
-        fn bucket_challenges(bucket_id: BucketId) -> Vec<ChallengeResponse>;
+        /// The open and expired challenges against a provider, at most
+        /// `limit` (clamped to [`MAX_CHALLENGES_PAGE`]), in `ProviderChallenges`
+        /// key order, starting after `start_after`. A page shorter than the
+        /// clamped limit is the last page; continue with the last returned
+        /// `ChallengeId { deadline, index }`. A response is due by `deadline`;
+        /// an expired one waits for `resolve_expired_challenge`.
+        fn provider_challenges(
+            provider: AccountId,
+            start_after: Option<ChallengeId<BlockNumber>>,
+            limit: u32,
+        ) -> Vec<ChallengeResponse>;
 
-        /// Challenges targeting a provider that it can still answer; expired
-        /// ones are omitted.
-        fn provider_challenges(provider: AccountId) -> Vec<ChallengeResponse>;
-
-        /// Get all challenges created by a specific challenger.
-        fn challenger_challenges(challenger: AccountId) -> Vec<ChallengeResponse>;
+        /// The open and expired challenges a challenger opened, paged like
+        /// `provider_challenges`, in `ChallengerChallenges` key order.
+        fn challenger_challenges(
+            challenger: AccountId,
+            start_after: Option<ChallengeId<BlockNumber>>,
+            limit: u32,
+        ) -> Vec<ChallengeResponse>;
 
         /// Check if a provider has sufficient stake for additional bytes.
         fn can_accept_bytes(provider: AccountId, additional_bytes: u64) -> bool;

@@ -252,7 +252,7 @@ type ChallengeFromRuntimeApi =
     storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse;
 
 /// Map a `provider_challenges` entry into a `DetectedChallenge`. No provider
-/// check here: the runtime API filtered on-chain.
+/// check here: the runtime API returns only this provider's challenges.
 pub(crate) fn detected_from_response(challenge: ChallengeFromRuntimeApi) -> DetectedChallenge {
     DetectedChallenge {
         bucket_id: challenge.bucket_id,
@@ -261,6 +261,20 @@ pub(crate) fn detected_from_response(challenge: ChallengeFromRuntimeApi) -> Dete
         commitment: commitment(challenge.commitment),
         target: chunk_location(challenge.target),
     }
+}
+
+/// The `DetectedChallenge`s among `challenges` that the provider can still
+/// answer: `deadline >= anchor_block`. The runtime API also returns expired
+/// challenges, which `respond_to_challenge` rejects.
+pub(crate) fn open_challenges(
+    challenges: Vec<ChallengeFromRuntimeApi>,
+    anchor_block: u32,
+) -> Vec<DetectedChallenge> {
+    challenges
+        .into_iter()
+        .filter(|challenge| challenge.deadline >= anchor_block)
+        .map(detected_from_response)
+        .collect()
 }
 
 /// The replica agreements among `agreements` whose bucket is in
@@ -403,6 +417,19 @@ mod tests {
             deposit: 1_000_000_000_000,
             authorized: false,
         }
+    }
+
+    #[test]
+    fn open_challenges_drops_expired_ones() {
+        let at = |deadline, index| ChallengeFromRuntimeApi {
+            deadline,
+            index,
+            ..runtime_api_challenge()
+        };
+        let detected = open_challenges(vec![at(9, 0), at(10, 1), at(11, 2)], 10);
+
+        let kept: Vec<(u32, u16)> = detected.iter().map(|c| (c.deadline, c.index)).collect();
+        assert_eq!(kept, vec![(10, 1), (11, 2)]);
     }
 
     #[test]

@@ -838,16 +838,20 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_challenges_at(block)
         }
 
-        fn bucket_challenges(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
-            StorageProvider::query_bucket_challenges(bucket_id)
+        fn provider_challenges(
+            provider: AccountId,
+            start_after: Option<pallet_storage_provider::ChallengeId<BlockNumber>>,
+            limit: u32,
+        ) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+            StorageProvider::query_provider_challenges(&provider, start_after, limit)
         }
 
-        fn provider_challenges(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
-            StorageProvider::query_provider_challenges(&provider)
-        }
-
-        fn challenger_challenges(challenger: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
-            StorageProvider::query_challenger_challenges(&challenger)
+        fn challenger_challenges(
+            challenger: AccountId,
+            start_after: Option<pallet_storage_provider::ChallengeId<BlockNumber>>,
+            limit: u32,
+        ) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+            StorageProvider::query_challenger_challenges(&challenger, start_after, limit)
         }
 
         fn can_accept_bytes(provider: AccountId, additional_bytes: u64) -> bool {
