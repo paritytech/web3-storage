@@ -1274,8 +1274,7 @@ pub mod pallet {
         /// Fails with `MaxBytesBelowMinimum` if `terms.max_bytes` is below the
         /// provider's `min_agreement_bytes`.
         #[pallet::call_index(17)]
-        // TODO: needs re-benchmarking (one `ProviderBuckets` write)
-        #[pallet::weight(T::WeightInfo::create_bucket_with_primary().saturating_add(T::DbWeight::get().writes(1)))]
+        #[pallet::weight(T::WeightInfo::create_bucket_with_primary())]
         pub fn create_bucket_with_primary(
             origin: OriginFor<T>,
             provider: T::AccountId,
@@ -1301,8 +1300,7 @@ pub mod pallet {
         /// Fails with `MaxBytesBelowMinimum` if `terms.max_bytes` is below the
         /// provider's `min_agreement_bytes`.
         #[pallet::call_index(18)]
-        // TODO: needs re-benchmarking (one `ProviderBuckets` write)
-        #[pallet::weight(T::WeightInfo::add_primary_provider().saturating_add(T::DbWeight::get().writes(1)))]
+        #[pallet::weight(T::WeightInfo::add_primary_provider())]
         pub fn add_primary_provider(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1451,8 +1449,7 @@ pub mod pallet {
         /// this provider on this bucket is open: the agreement remains until
         /// every challenge on it resolves.
         #[pallet::call_index(15)]
-        // TODO: needs re-benchmarking (one `ProviderBuckets` write)
-        #[pallet::weight(T::WeightInfo::remove_slashed().saturating_add(T::DbWeight::get().writes(1)))]
+        #[pallet::weight(T::WeightInfo::remove_slashed())]
         pub fn remove_slashed(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1529,8 +1526,7 @@ pub mod pallet {
         /// Fails with `MaxBytesBelowMinimum` if `terms.max_bytes` is below the
         /// provider's `min_agreement_bytes`.
         #[pallet::call_index(20)]
-        // TODO: needs re-benchmarking (one `ProviderBuckets` write)
-        #[pallet::weight(T::WeightInfo::add_replica_provider().saturating_add(T::DbWeight::get().writes(1)))]
+        #[pallet::weight(T::WeightInfo::add_replica_provider())]
         pub fn add_replica_provider(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1556,12 +1552,10 @@ pub mod pallet {
         /// Fails with `AgreementHasPendingChallenge` while a challenge against
         /// the agreement is pending.
         #[pallet::call_index(25)]
-        // TODO: needs re-benchmarking (one `ProviderBuckets` write)
         #[pallet::weight(match action {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
             EndAction::Burn { .. } => T::WeightInfo::end_agreement(1),
-        }
-        .saturating_add(T::DbWeight::get().writes(1)))]
+        })]
         pub fn end_agreement(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1620,8 +1614,7 @@ pub mod pallet {
         /// owner's `SettlementTimeout` window has passed without settlement.
         /// Blocked while a challenge against the agreement is pending.
         #[pallet::call_index(26)]
-        // TODO: needs re-benchmarking (one `ProviderBuckets` write)
-        #[pallet::weight(T::WeightInfo::claim_expired_agreement().saturating_add(T::DbWeight::get().writes(1)))]
+        #[pallet::weight(T::WeightInfo::claim_expired_agreement())]
         pub fn claim_expired_agreement(
             origin: OriginFor<T>,
             bucket_id: BucketId,
