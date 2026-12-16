@@ -176,7 +176,8 @@ pub struct AgreementResponse {
     pub extensions_blocked: bool,
     /// Primary or replica, with the replica's sync state.
     pub role: ProviderRole<u128, u32>,
-    /// Anchor block the agreement started at.
+    /// Anchor block at which the current payment period started: agreement
+    /// creation, or the last extension or top-up.
     pub started_at: u32,
 }
 

@@ -680,6 +680,10 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
+        // Worst case: some blocks elapsed, so the call pays the provider.
+        let elapsed_at = StorageProvider::<T>::current_anchor_block().saturating_add(10u32.into());
+        set_block_number::<T>(elapsed_at);
+
         let additional_bytes = 500_000u64;
         let max_payment = funding::<T>() / 10u32.into();
 
