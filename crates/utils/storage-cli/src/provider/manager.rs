@@ -5,7 +5,7 @@
 use sp_core::crypto::{AccountId32, Ss58AddressFormat, Ss58Codec};
 use sp_core::H256;
 use storage_client::discovery::{ProviderInfo, ProviderInfoError};
-use storage_client::{ProviderClient, ProviderSettings, ProviderSettingsUpdate, Signer};
+use storage_client::{ProviderClient, ProviderSettings, Signer};
 
 /// Outcome of [`ProviderManager::update_settings`].
 #[derive(Debug)]
@@ -68,22 +68,22 @@ impl ProviderManager {
         Ok(tx.block_hash)
     }
 
-    /// Apply `update` to the signing account's current settings and submit
-    /// the result.
+    /// Submit the settings `update` returns for the signing account's
+    /// current settings.
     ///
-    /// Rejects an unregistered account and merged settings the chain would reject (see
-    /// [`ProviderSettings::validate`]). Submits nothing when the merged settings
-    /// equal the current ones.
+    /// Rejects an unregistered account and new settings the chain would
+    /// reject (see [`ProviderSettings::validate`]). Submits nothing when the
+    /// new settings equal the current ones.
     pub async fn update_settings(
         &self,
-        update: &ProviderSettingsUpdate,
+        update: impl FnOnce(&ProviderSettings) -> ProviderSettings,
     ) -> Result<SettingsUpdateOutcome, ProviderInfoError> {
         let provider = ProviderInfo::active_provider(
             &self.display_account,
             self.client.get_provider_info(&self.account).await?,
         )?;
         let min_stake_per_byte = self.client.min_stake_per_byte().await?;
-        let settings = update.apply(&provider.settings());
+        let settings = update(&provider.settings());
         settings.validate(
             &provider.multiaddr,
             provider.committed_bytes,

@@ -152,7 +152,7 @@ pub use discovery::{
     DiscoveryClient, MatchedProvider, ProviderRecommendation, StorageRequirements,
 };
 pub use provider::{ProviderClient, ProviderSettings};
-pub use settings::{ProviderSettingsUpdate, SettingsError};
+pub use settings::SettingsError;
 pub use signer::Signer;
 pub use storage_user::{
     CheckpointSignatureResponse, CommitResponse, CommitmentResponse, ExistsResponse,

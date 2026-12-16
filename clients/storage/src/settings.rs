@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Provider settings checks and partial updates.
+//! Provider settings checks.
 
 use crate::ProviderSettings;
 
@@ -130,53 +130,5 @@ impl ProviderSettings {
             });
         }
         Ok(())
-    }
-}
-
-/// A partial change to [`ProviderSettings`]: every `Some` field replaces the
-/// current value, every `None` field keeps it.
-///
-/// `replica_sync_price` is an `Option<Option<_>>`: the outer `None` keeps
-/// the current value, `Some(None)` stops accepting replicas, `Some(Some(p))`
-/// sets the price.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProviderSettingsUpdate {
-    /// New `min_duration`, if changed.
-    pub min_duration: Option<u32>,
-    /// New `max_duration`, if changed.
-    pub max_duration: Option<u32>,
-    /// New `price_per_byte`, if changed.
-    pub price_per_byte: Option<u128>,
-    /// New `accepting_primary`, if changed.
-    pub accepting_primary: Option<bool>,
-    /// New `replica_sync_price`, if changed.
-    pub replica_sync_price: Option<Option<u128>>,
-    /// New `accepting_extensions`, if changed.
-    pub accepting_extensions: Option<bool>,
-    /// New `max_capacity`, if changed.
-    pub max_capacity: Option<u64>,
-    /// New `min_agreement_bytes`, if changed.
-    pub min_agreement_bytes: Option<u64>,
-}
-
-impl ProviderSettingsUpdate {
-    /// `current` with every `Some` field of this update applied.
-    pub fn apply(&self, current: &ProviderSettings) -> ProviderSettings {
-        ProviderSettings {
-            min_duration: self.min_duration.unwrap_or(current.min_duration),
-            max_duration: self.max_duration.unwrap_or(current.max_duration),
-            price_per_byte: self.price_per_byte.unwrap_or(current.price_per_byte),
-            accepting_primary: self.accepting_primary.unwrap_or(current.accepting_primary),
-            replica_sync_price: self
-                .replica_sync_price
-                .unwrap_or(current.replica_sync_price),
-            accepting_extensions: self
-                .accepting_extensions
-                .unwrap_or(current.accepting_extensions),
-            max_capacity: self.max_capacity.unwrap_or(current.max_capacity),
-            min_agreement_bytes: self
-                .min_agreement_bytes
-                .unwrap_or(current.min_agreement_bytes),
-        }
     }
 }

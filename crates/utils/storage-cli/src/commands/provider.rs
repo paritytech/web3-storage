@@ -11,7 +11,7 @@ use clap::{Args, Subcommand};
 use provider_types::{KeyScheme, ProviderKeypair};
 use sp_core::crypto::{Ss58AddressFormat, Ss58Codec};
 use storage_client::substrate::SubstrateClient;
-use storage_client::{ProviderClient, ProviderSettings, ProviderSettingsUpdate, Signer};
+use storage_client::{ProviderClient, ProviderSettings, Signer};
 
 use crate::cli::GlobalArgs;
 use crate::common::{build_config, ProviderKey};
@@ -156,22 +156,25 @@ pub struct SettingsUpdateArgs {
 }
 
 impl SettingsUpdateArgs {
-    /// The partial update these flags describe.
-    pub fn update(&self) -> ProviderSettingsUpdate {
-        let replica_sync_price = if self.no_replicas {
-            Some(None)
-        } else {
-            self.replica_sync_price.map(Some)
-        };
-        ProviderSettingsUpdate {
-            min_duration: self.min_duration,
-            max_duration: self.max_duration,
-            price_per_byte: self.price_per_byte,
-            accepting_primary: self.accepting_primary,
-            replica_sync_price,
-            accepting_extensions: self.accepting_extensions,
-            max_capacity: self.max_capacity,
-            min_agreement_bytes: self.min_agreement_bytes,
+    /// `current` with the value of every flag that is set.
+    pub fn apply(&self, current: &ProviderSettings) -> ProviderSettings {
+        ProviderSettings {
+            min_duration: self.min_duration.unwrap_or(current.min_duration),
+            max_duration: self.max_duration.unwrap_or(current.max_duration),
+            price_per_byte: self.price_per_byte.unwrap_or(current.price_per_byte),
+            accepting_primary: self.accepting_primary.unwrap_or(current.accepting_primary),
+            replica_sync_price: if self.no_replicas {
+                None
+            } else {
+                self.replica_sync_price.or(current.replica_sync_price)
+            },
+            accepting_extensions: self
+                .accepting_extensions
+                .unwrap_or(current.accepting_extensions),
+            max_capacity: self.max_capacity.unwrap_or(current.max_capacity),
+            min_agreement_bytes: self
+                .min_agreement_bytes
+                .unwrap_or(current.min_agreement_bytes),
         }
     }
 }
@@ -219,7 +222,9 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
         ProviderAction::UpdateSettings(args) => {
             let manager = connect(global, &args.provider.suri()?).await?;
             let account = manager.account();
-            let outcome = manager.update_settings(&args.settings.update()).await?;
+            let outcome = manager
+                .update_settings(|current| args.settings.apply(current))
+                .await?;
             match outcome.block_hash {
                 Some(block_hash) => println!(
                     "Updated settings of provider {account}{}",
@@ -399,30 +404,45 @@ mod tests {
         assert!(err.contains("exists"), "{err}");
     }
 
+    /// `update-settings` submits the complete settings, so a setting without
+    /// a flag must keep its on-chain value. Otherwise a price change would
+    /// also reset the durations and the capacity.
     #[test]
-    fn update_settings_flags_map_to_a_partial_update() {
-        assert_eq!(
-            SettingsUpdateArgs::default().update(),
-            ProviderSettingsUpdate::default()
-        );
+    fn update_settings_flags_replace_only_their_settings() {
+        let current = ProviderSettings {
+            price_per_byte: 1,
+            min_duration: 5,
+            max_duration: 50,
+            accepting_primary: true,
+            replica_sync_price: Some(2),
+            accepting_extensions: false,
+            max_capacity: 4096,
+            min_agreement_bytes: 16,
+        };
+        assert_eq!(SettingsUpdateArgs::default().apply(&current), current);
 
         let args = SettingsUpdateArgs {
             min_duration: Some(10),
+            max_duration: Some(100),
             price_per_byte: Some(7),
             accepting_primary: Some(false),
             replica_sync_price: Some(3),
+            accepting_extensions: Some(true),
             max_capacity: Some(1024),
-            ..Default::default()
+            min_agreement_bytes: Some(32),
+            no_replicas: false,
         };
         assert_eq!(
-            args.update(),
-            ProviderSettingsUpdate {
-                min_duration: Some(10),
-                price_per_byte: Some(7),
-                accepting_primary: Some(false),
-                replica_sync_price: Some(Some(3)),
-                max_capacity: Some(1024),
-                ..Default::default()
+            args.apply(&current),
+            ProviderSettings {
+                price_per_byte: 7,
+                min_duration: 10,
+                max_duration: 100,
+                accepting_primary: false,
+                replica_sync_price: Some(3),
+                accepting_extensions: true,
+                max_capacity: 1024,
+                min_agreement_bytes: 32,
             }
         );
 
@@ -430,6 +450,12 @@ mod tests {
             no_replicas: true,
             ..Default::default()
         };
-        assert_eq!(args.update().replica_sync_price, Some(None));
+        assert_eq!(
+            args.apply(&current),
+            ProviderSettings {
+                replica_sync_price: None,
+                ..current
+            }
+        );
     }
 }
