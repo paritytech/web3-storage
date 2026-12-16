@@ -28,6 +28,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  getBucketMembers,
   connect,
   ensureProviderRegistered,
   hexToBytes,
@@ -180,11 +181,7 @@ async function main() {
     contractEvent(r.events, "Burned");
 
     // Remaining members: the contract (Admin) and Bob (Writer).
-    const bucket = (await api.query.StorageProvider.Buckets.getValue(bucketId, READ_OPTS))!;
-    const roles = bucket.members.map((m: { account: string; role: { type: string } }) => ({
-      account: m.account,
-      role: m.role.type,
-    }));
+    const roles = await getBucketMembers(api, bucketId, READ_OPTS);
     assert.strictEqual(roles.length, 2, `expected 2 members, got ${JSON.stringify(roles)}`);
     assert.ok(
       roles.some((m) => sameAddress(m.account, contractAccount.address) && m.role === "Admin"),

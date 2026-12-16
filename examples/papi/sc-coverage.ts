@@ -26,6 +26,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  getBucketMembers,
   connect,
   ensureProviderRegistered,
   fetchCheckpointSignature,
@@ -160,12 +161,9 @@ async function main() {
       SolRole.Writer,
     ]);
     assertEvent(r.events, "MemberSet", "setMember");
-    const bucket = (await api.query.StorageProvider.Buckets.getValue(
-      bucketA,
-      READ_OPTS
-    ))!;
+    const members = await getBucketMembers(api, bucketA, READ_OPTS);
     assert.ok(
-      bucket.members.some((m: { account: string }) => sameAddress(m.account, member.address)),
+      members.some((m) => sameAddress(m.account, member.address)),
       "Charlie should be in bucket members after setMember"
     );
 
