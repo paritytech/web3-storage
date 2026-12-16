@@ -132,3 +132,156 @@ impl ProviderSettings {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN_STAKE_PER_BYTE: u128 = 1_000;
+    const CAPACITY: u64 = 1_000;
+    const STAKE: u128 = 1_000_000;
+
+    fn settings() -> ProviderSettings {
+        ProviderSettings {
+            price_per_byte: 1,
+            min_duration: 10,
+            max_duration: 100,
+            accepting_primary: true,
+            replica_sync_price: None,
+            accepting_extensions: true,
+            max_capacity: CAPACITY,
+            min_agreement_bytes: 10,
+        }
+    }
+
+    fn validate(
+        settings: &ProviderSettings,
+        committed_bytes: u64,
+        stake: u128,
+    ) -> Result<(), SettingsError> {
+        settings.validate(
+            "/ip4/127.0.0.1/tcp/3333",
+            committed_bytes,
+            stake,
+            MIN_STAKE_PER_BYTE,
+        )
+    }
+
+    /// The pallet accepts each limit at its boundary value. A stricter client
+    /// check would reject settings the chain accepts.
+    #[test]
+    fn accepts_settings_at_every_limit() {
+        let settings = ProviderSettings {
+            min_duration: 100,
+            max_duration: 100,
+            min_agreement_bytes: CAPACITY,
+            ..settings()
+        };
+        assert_eq!(validate(&settings, CAPACITY, STAKE), Ok(()));
+    }
+
+    /// A `max_capacity` of 0 is unlimited in the pallet: the committed
+    /// bytes, the minimum agreement size and the stake do not limit it.
+    #[test]
+    fn unlimited_capacity_has_no_capacity_checks() {
+        let settings = ProviderSettings {
+            max_capacity: 0,
+            min_agreement_bytes: 10,
+            ..settings()
+        };
+        assert_eq!(validate(&settings, 5_000, 1), Ok(()));
+    }
+
+    /// Each rule rejects the first value past its limit with the error of
+    /// the pallet rule it copies, so the operator reads the reason without
+    /// paying the fee of a rejected transaction.
+    #[test]
+    fn rejects_settings_past_each_limit() {
+        let inverted = ProviderSettings {
+            min_duration: 101,
+            ..settings()
+        };
+        assert_eq!(
+            validate(&inverted, 0, STAKE),
+            Err(SettingsError::MinDurationExceedsMaxDuration {
+                min_duration: 101,
+                max_duration: 100,
+            })
+        );
+
+        assert_eq!(
+            validate(&settings(), CAPACITY + 1, STAKE),
+            Err(SettingsError::CapacityBelowCommitted {
+                max_capacity: CAPACITY,
+                committed_bytes: CAPACITY + 1,
+            })
+        );
+
+        let oversized_minimum = ProviderSettings {
+            min_agreement_bytes: CAPACITY + 1,
+            ..settings()
+        };
+        assert_eq!(
+            validate(&oversized_minimum, 0, STAKE),
+            Err(SettingsError::MinAgreementBytesExceedsMaxCapacity {
+                min_agreement_bytes: CAPACITY + 1,
+                max_capacity: CAPACITY,
+            })
+        );
+
+        assert_eq!(
+            validate(&settings(), 0, STAKE - 1),
+            Err(SettingsError::InsufficientStakeForCapacity {
+                stake: STAKE - 1,
+                max_capacity: CAPACITY,
+                min_stake_per_byte: MIN_STAKE_PER_BYTE,
+                required_stake: STAKE,
+            })
+        );
+
+        let largest = ProviderSettings {
+            max_capacity: u64::MAX,
+            ..settings()
+        };
+        assert_eq!(
+            largest.validate("/ip4/127.0.0.1/tcp/3333", 0, u128::MAX, u128::MAX),
+            Err(SettingsError::ArithmeticOverflow {
+                max_capacity: u64::MAX,
+                min_stake_per_byte: u128::MAX,
+            })
+        );
+    }
+
+    /// The pallet checks the durations, then the committed bytes, then the
+    /// minimum agreement size, then the stake. The error must be the one the
+    /// chain would report for the same settings.
+    #[test]
+    fn reports_the_first_failing_rule_in_pallet_order() {
+        let mut settings = ProviderSettings {
+            min_duration: 101,
+            min_agreement_bytes: CAPACITY + 1,
+            ..settings()
+        };
+        let committed_bytes = CAPACITY + 1;
+        let stake = STAKE - 1;
+
+        assert!(matches!(
+            validate(&settings, committed_bytes, stake),
+            Err(SettingsError::MinDurationExceedsMaxDuration { .. })
+        ));
+        settings.min_duration = 10;
+        assert!(matches!(
+            validate(&settings, committed_bytes, stake),
+            Err(SettingsError::CapacityBelowCommitted { .. })
+        ));
+        assert!(matches!(
+            validate(&settings, 0, stake),
+            Err(SettingsError::MinAgreementBytesExceedsMaxCapacity { .. })
+        ));
+        settings.min_agreement_bytes = 10;
+        assert!(matches!(
+            validate(&settings, 0, stake),
+            Err(SettingsError::InsufficientStakeForCapacity { .. })
+        ));
+    }
+}

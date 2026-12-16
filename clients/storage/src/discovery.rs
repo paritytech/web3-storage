@@ -591,3 +591,51 @@ impl DiscoveryClient {
             .collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provider(committed_bytes: u64) -> ProviderInfo {
+        ProviderInfo {
+            multiaddr: "/ip4/127.0.0.1/tcp/3333".to_string(),
+            public_key: vec![0; 32],
+            stake: 1_000,
+            committed_bytes,
+            max_capacity: 0,
+            min_agreement_bytes: 0,
+            available_capacity: None,
+            min_duration: 10,
+            max_duration: 100,
+            price_per_byte: 1,
+            accepting_primary: true,
+            replica_sync_price: None,
+            accepting_extensions: true,
+            agreements_total: 0,
+            agreements_extended: 0,
+            challenges_received_authorized: 0,
+            challenges_received_public: 0,
+            challenges_failed: 0,
+            lifetime_revenue: 0,
+            reputation: 100,
+        }
+    }
+
+    /// The pallet rejects `deregister_provider` while the provider has
+    /// committed bytes. The check reports that without a transaction, with
+    /// the byte count the operator has to wait for.
+    #[test]
+    fn deregister_check_rejects_committed_bytes() {
+        assert!(provider(0).check_deregister("5abc").is_ok());
+
+        let err = provider(1).check_deregister("5abc").unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ProviderInfoError::HasActiveAgreements { account, committed_bytes: 1 }
+                    if account == "5abc"
+            ),
+            "{err}"
+        );
+    }
+}
