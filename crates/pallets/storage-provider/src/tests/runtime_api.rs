@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use codec::Encode;
 use sp_core::H256;
 use storage_primitives::{ChunkLocation, Commitment, ReplicaTerms};
 
@@ -61,7 +60,7 @@ fn query_bucket_info_returns_data() {
 
         // Primary providers should include provider 2
         assert!(!response.primary_providers.is_empty());
-        assert!(response.primary_providers.contains(&2u64.encode()));
+        assert!(response.primary_providers.contains(&2u64));
     });
 }
 
@@ -83,8 +82,8 @@ fn query_agreement_info_returns_data() {
         assert!(response.is_some());
         let response = response.unwrap();
         assert_eq!(response.max_bytes, 50);
-        assert_eq!(response.owner, 1u64.encode());
-        assert_eq!(response.provider, 2u64.encode());
+        assert_eq!(response.owner, 1u64);
+        assert_eq!(response.provider, 2u64);
         assert!(!response.extensions_blocked);
         assert!(matches!(response.role, ProviderRole::Primary));
     });
@@ -109,8 +108,8 @@ fn query_bucket_agreements_returns_data() {
         let agreements = StorageProvider::query_bucket_agreements(bucket_id);
         assert_eq!(agreements.len(), 2);
         assert!(agreements.iter().all(|a| a.bucket_id == bucket_id));
-        assert!(agreements.iter().any(|a| a.provider == 2u64.encode()));
-        assert!(agreements.iter().any(|a| a.provider == 4u64.encode()));
+        assert!(agreements.iter().any(|a| a.provider == 2u64));
+        assert!(agreements.iter().any(|a| a.provider == 4u64));
     });
 }
 
@@ -131,7 +130,7 @@ fn query_provider_agreements_returns_data() {
 
         let agreements = StorageProvider::query_provider_agreements(&2);
         assert_eq!(agreements.len(), 2);
-        assert!(agreements.iter().all(|a| a.provider == 2u64.encode()));
+        assert!(agreements.iter().all(|a| a.provider == 2u64));
         assert!(agreements.iter().any(|a| a.bucket_id == bucket_a));
         assert!(agreements.iter().any(|a| a.bucket_id == bucket_b));
     });
@@ -340,14 +339,14 @@ fn query_challenges_at_returns_data() {
 
         let c0 = find(0);
         assert_eq!(c0.bucket_id, bucket_id);
-        assert_eq!(c0.provider, 2u64.encode());
-        assert_eq!(c0.challenger, 3u64.encode());
+        assert_eq!(c0.provider, 2u64);
+        assert_eq!(c0.challenger, 3u64);
         assert_eq!(c0.deadline, 101);
         assert_eq!(c0.deposit, 100);
 
         let c1 = find(1);
-        assert_eq!(c1.provider, 4u64.encode());
-        assert_eq!(c1.challenger, 5u64.encode());
+        assert_eq!(c1.provider, 4u64);
+        assert_eq!(c1.challenger, 5u64);
         assert_eq!(c1.deadline, 101);
 
         // Resolve sibling index 0: its challenger cancels it.
@@ -364,7 +363,7 @@ fn query_challenges_at_returns_data() {
         let remaining = StorageProvider::query_challenges_at(101);
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].index, 1);
-        assert_eq!(remaining[0].provider, 4u64.encode());
+        assert_eq!(remaining[0].provider, 4u64);
     });
 }
 
@@ -422,8 +421,8 @@ fn query_bucket_challenges_returns_data() {
         let challenges = StorageProvider::query_bucket_challenges(bucket_id);
         assert_eq!(challenges.len(), 2);
         assert!(challenges.iter().all(|c| c.bucket_id == bucket_id));
-        assert!(challenges.iter().any(|c| c.provider == 2u64.encode()));
-        assert!(challenges.iter().any(|c| c.provider == 4u64.encode()));
+        assert!(challenges.iter().any(|c| c.provider == 2u64));
+        assert!(challenges.iter().any(|c| c.provider == 4u64));
     });
 }
 
@@ -445,8 +444,8 @@ fn query_provider_challenges_returns_data() {
         let challenges = StorageProvider::query_provider_challenges(&2);
         assert_eq!(challenges.len(), 1);
         assert_eq!(challenges[0].bucket_id, bucket_id);
-        assert_eq!(challenges[0].provider, 2u64.encode());
-        assert_eq!(challenges[0].challenger, 3u64.encode());
+        assert_eq!(challenges[0].provider, 2u64);
+        assert_eq!(challenges[0].challenger, 3u64);
     });
 }
 
@@ -486,8 +485,8 @@ fn query_challenger_challenges_returns_data() {
         let challenges = StorageProvider::query_challenger_challenges(&5);
         assert_eq!(challenges.len(), 1);
         assert_eq!(challenges[0].bucket_id, bucket_id);
-        assert_eq!(challenges[0].provider, 4u64.encode());
-        assert_eq!(challenges[0].challenger, 5u64.encode());
+        assert_eq!(challenges[0].provider, 4u64);
+        assert_eq!(challenges[0].challenger, 5u64);
     });
 }
 
@@ -556,7 +555,7 @@ fn query_provider_info_reports_lifetime_revenue() {
                 .unwrap()
                 .stats
                 .lifetime_revenue,
-            revenue as u128,
+            revenue,
         );
     });
 }
@@ -586,7 +585,7 @@ fn query_providers_reports_lifetime_revenue() {
         assert_eq!(listed.len(), 1);
         assert_eq!(
             listed[0].1.stats.lifetime_revenue,
-            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue as u128,
+            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue,
         );
     });
 }

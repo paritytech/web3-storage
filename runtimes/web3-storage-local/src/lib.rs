@@ -172,7 +172,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 4_021,
+    spec_version: 4_022,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -786,15 +786,15 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
     // pallet's anchor-denominated `BlockNumberFor` — the same concrete type as
     // the runtime's `BlockNumber`, per the pallet's `Config` pin.
     impl pallet_storage_provider::runtime_api::StorageProviderApi<Block, AccountId, pallet_storage_provider::BlockNumberFor<Runtime>, Balance> for Runtime {
-        fn provider_info(provider: AccountId) -> Option<pallet_storage_provider::runtime_api::ProviderInfoResponse> {
+        fn provider_info(provider: AccountId) -> Option<pallet_storage_provider::runtime_api::ProviderInfoResponse<Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_provider_info(&provider)
         }
 
-        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse)> {
+        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse<Balance, pallet_storage_provider::BlockNumberFor<Runtime>>)> {
             StorageProvider::query_providers(offset, limit)
         }
 
-        fn bucket_info(bucket_id: storage_primitives::BucketId) -> Option<pallet_storage_provider::runtime_api::BucketResponse> {
+        fn bucket_info(bucket_id: storage_primitives::BucketId) -> Option<pallet_storage_provider::runtime_api::BucketResponse<AccountId, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_bucket_info(bucket_id)
         }
 
@@ -806,31 +806,31 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_bucket_providers(bucket_id)
         }
 
-        fn agreement_info(bucket_id: storage_primitives::BucketId, provider: AccountId) -> Option<pallet_storage_provider::runtime_api::AgreementResponse> {
+        fn agreement_info(bucket_id: storage_primitives::BucketId, provider: AccountId) -> Option<pallet_storage_provider::runtime_api::AgreementResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_agreement_info(bucket_id, &provider)
         }
 
-        fn bucket_agreements(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
+        fn bucket_agreements(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_bucket_agreements(bucket_id)
         }
 
-        fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
+        fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_provider_agreements(&provider)
         }
 
-        fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_challenges_at(block)
         }
 
-        fn bucket_challenges(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn bucket_challenges(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_bucket_challenges(bucket_id)
         }
 
-        fn provider_challenges(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn provider_challenges(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_provider_challenges(&provider)
         }
 
-        fn challenger_challenges(challenger: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn challenger_challenges(challenger: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_challenger_challenges(&challenger)
         }
 

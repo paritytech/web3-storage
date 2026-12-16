@@ -16,26 +16,26 @@ use storage_primitives::{BucketId, ChunkLocation, Commitment, Role, Visibility};
 /// Provider information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct ProviderInfoResponse {
+pub struct ProviderInfoResponse<Balance, BlockNumber> {
     /// Network address clients connect to.
     pub multiaddr: Vec<u8>,
     /// Raw public key the provider signs with.
     pub public_key: Vec<u8>,
     /// Stake currently locked.
-    pub stake: u128,
+    pub stake: Balance,
     /// Bytes committed across live agreements.
     pub committed_bytes: u64,
     /// Shortest agreement accepted, in anchor blocks.
-    pub min_duration: u32,
+    pub min_duration: BlockNumber,
     /// Longest agreement accepted, in anchor blocks.
-    pub max_duration: u32,
+    pub max_duration: BlockNumber,
     /// Price per byte per anchor block.
-    pub price_per_byte: u128,
+    pub price_per_byte: Balance,
     /// Whether new primary agreements are accepted.
     pub accepting_primary: bool,
     /// Payment per confirmed replica sync; `None` means no replica
     /// agreements.
-    pub replica_sync_price: Option<u128>,
+    pub replica_sync_price: Option<Balance>,
     /// Whether agreement extensions are accepted.
     pub accepting_extensions: bool,
     /// Maximum storage capacity in bytes (0 = unlimited).
@@ -46,7 +46,7 @@ pub struct ProviderInfoResponse {
     /// Available capacity in bytes (None if unlimited).
     pub available_capacity: Option<u64>,
     /// Historical, quality-signal statistics for this provider.
-    pub stats: ProviderStatsInfo,
+    pub stats: ProviderStatsInfo<Balance, BlockNumber>,
 }
 
 /// Historical, quality-signal statistics for a provider, returned as a
@@ -54,9 +54,9 @@ pub struct ProviderInfoResponse {
 /// from settings and connection info.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct ProviderStatsInfo {
+pub struct ProviderStatsInfo<Balance, BlockNumber> {
     /// Anchor block of registration.
-    pub registered_at: u32,
+    pub registered_at: BlockNumber,
     /// Agreements ever opened.
     pub agreements_total: u32,
     /// Agreements extended at least once.
@@ -76,7 +76,7 @@ pub struct ProviderStatsInfo {
     pub challenges_failed: u32,
     /// Total payment ever received for storage service. Never resets, not
     /// even on a slash.
-    pub lifetime_revenue: u128,
+    pub lifetime_revenue: Balance,
     /// Reputation 0-100, from [`ProviderStats::reputation`]. Carried here so
     /// clients never re-implement the formula.
     ///
@@ -87,9 +87,9 @@ pub struct ProviderStatsInfo {
 /// Bucket member information.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct BucketMemberResponse {
-    /// SCALE-encoded account id.
-    pub account: Vec<u8>,
+pub struct BucketMemberResponse<AccountId> {
+    /// Member account.
+    pub account: AccountId,
     /// Role held in the bucket.
     pub role: Role,
 }
@@ -97,19 +97,19 @@ pub struct BucketMemberResponse {
 /// Bucket information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct BucketResponse {
+pub struct BucketResponse<AccountId, BlockNumber> {
     /// The bucket.
     pub bucket_id: BucketId,
     /// Members and their roles.
-    pub members: Vec<BucketMemberResponse>,
+    pub members: Vec<BucketMemberResponse<AccountId>>,
     /// Set once the bucket is frozen: the sequence it is append-only from.
     pub frozen_start_seq: Option<u64>,
     /// Primary-provider signatures a checkpoint needs.
     pub min_providers: u32,
-    /// SCALE-encoded account ids of the primary providers.
-    pub primary_providers: Vec<Vec<u8>>,
+    /// Primary providers.
+    pub primary_providers: Vec<AccountId>,
     /// Current canonical checkpoint, if any.
-    pub snapshot: Option<BucketSnapshot<u32>>,
+    pub snapshot: Option<BucketSnapshot<BlockNumber>>,
     /// Checkpoints made so far.
     pub total_snapshots: u32,
     /// Who may read the bucket.
@@ -119,57 +119,57 @@ pub struct BucketResponse {
 /// Storage agreement information.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct AgreementResponse {
+pub struct AgreementResponse<AccountId, Balance, BlockNumber> {
     /// The bucket.
     pub bucket_id: BucketId,
-    /// SCALE-encoded owner account id.
-    pub owner: Vec<u8>,
-    /// SCALE-encoded provider account id.
-    pub provider: Vec<u8>,
+    /// Agreement owner.
+    pub owner: AccountId,
+    /// Provider holding the agreement.
+    pub provider: AccountId,
     /// Quota in bytes.
     pub max_bytes: u64,
     /// Escrow still held for this agreement.
-    pub payment_locked: u128,
+    pub payment_locked: Balance,
     /// Price locked at creation or last extension.
-    pub price_per_byte: u128,
+    pub price_per_byte: Balance,
     /// Anchor block the agreement expires at.
-    pub expires_at: u32,
+    pub expires_at: BlockNumber,
     /// Whether the provider refuses extensions.
     pub extensions_blocked: bool,
     /// Primary or replica, with the replica's sync state.
-    pub role: ProviderRole<u128, u32>,
+    pub role: ProviderRole<Balance, BlockNumber>,
     /// Anchor block the agreement started at.
-    pub started_at: u32,
+    pub started_at: BlockNumber,
 }
 
 /// Challenge information.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct ChallengeResponse {
+pub struct ChallengeResponse<AccountId, Balance, BlockNumber> {
     /// Bucket holding the challenged data.
     pub bucket_id: BucketId,
-    /// SCALE-encoded account id of the challenged provider.
-    pub provider: Vec<u8>,
-    /// SCALE-encoded account id of the challenger.
-    pub challenger: Vec<u8>,
+    /// The challenged provider.
+    pub provider: AccountId,
+    /// The challenger.
+    pub challenger: AccountId,
     /// Commitment the provider must prove against; its `leaf_count` binds the
     /// proof to `target.leaf_index`.
     pub commitment: Commitment,
     /// Challenged leaf and chunk.
     pub target: ChunkLocation,
     /// Anchor block the response is due by.
-    pub deadline: u32,
+    pub deadline: BlockNumber,
     /// Stable per-deadline index, forming `ChallengeId { deadline, index }`.
     pub index: u16,
     /// Deposit the challenger locked.
-    pub deposit: u128,
+    pub deposit: Balance,
     /// Challenger tier snapshotted at creation (member/agreement owner).
     pub authorized: bool,
 }
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(4)]
+    #[api_version(5)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -177,13 +177,13 @@ sp_api::decl_runtime_apis! {
         Balance: Encode + Decode,
     {
         /// Get provider information.
-        fn provider_info(provider: AccountId) -> Option<ProviderInfoResponse>;
+        fn provider_info(provider: AccountId) -> Option<ProviderInfoResponse<Balance, BlockNumber>>;
 
         /// Get all registered providers (paginated).
-        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, ProviderInfoResponse)>;
+        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, ProviderInfoResponse<Balance, BlockNumber>)>;
 
         /// Get bucket information.
-        fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse>;
+        fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse<AccountId, BlockNumber>>;
 
         /// Get all bucket IDs (paginated).
         fn bucket_ids(offset: u32, limit: u32) -> Vec<BucketId>;
@@ -192,27 +192,27 @@ sp_api::decl_runtime_apis! {
         fn bucket_providers(bucket_id: BucketId) -> Vec<AccountId>;
 
         /// Get agreement information.
-        fn agreement_info(bucket_id: BucketId, provider: AccountId) -> Option<AgreementResponse>;
+        fn agreement_info(bucket_id: BucketId, provider: AccountId) -> Option<AgreementResponse<AccountId, Balance, BlockNumber>>;
 
         /// Get all agreements for a bucket.
-        fn bucket_agreements(bucket_id: BucketId) -> Vec<AgreementResponse>;
+        fn bucket_agreements(bucket_id: BucketId) -> Vec<AgreementResponse<AccountId, Balance, BlockNumber>>;
 
         /// Get all agreements for a provider.
-        fn provider_agreements(provider: AccountId) -> Vec<AgreementResponse>;
+        fn provider_agreements(provider: AccountId) -> Vec<AgreementResponse<AccountId, Balance, BlockNumber>>;
 
         /// Get challenges expiring at a specific deadline. `block` is an anchor
         /// block (see `current_anchor_block`), not a parachain height.
-        fn challenges_at(block: BlockNumber) -> Vec<ChallengeResponse>;
+        fn challenges_at(block: BlockNumber) -> Vec<ChallengeResponse<AccountId, Balance, BlockNumber>>;
 
         /// Get all challenges for a specific bucket.
-        fn bucket_challenges(bucket_id: BucketId) -> Vec<ChallengeResponse>;
+        fn bucket_challenges(bucket_id: BucketId) -> Vec<ChallengeResponse<AccountId, Balance, BlockNumber>>;
 
         /// Challenges targeting a provider that it can still answer; expired
         /// ones are omitted.
-        fn provider_challenges(provider: AccountId) -> Vec<ChallengeResponse>;
+        fn provider_challenges(provider: AccountId) -> Vec<ChallengeResponse<AccountId, Balance, BlockNumber>>;
 
         /// Get all challenges created by a specific challenger.
-        fn challenger_challenges(challenger: AccountId) -> Vec<ChallengeResponse>;
+        fn challenger_challenges(challenger: AccountId) -> Vec<ChallengeResponse<AccountId, Balance, BlockNumber>>;
 
         /// The anchor block every on-chain duration (timeouts, expiries,
         /// `valid_until`, nonce age) is measured against. Off-chain actors read
