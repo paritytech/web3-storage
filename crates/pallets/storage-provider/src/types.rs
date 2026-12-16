@@ -176,9 +176,9 @@ pub struct ProviderStats<T: Config> {
     /// unauthorized challengers.
     pub challenges_failed: u32,
     /// Total payment this provider received for storage service: agreement
-    /// settlements, the elapsed-period payment that `extend_agreement`
-    /// settles, and replica sync payments. The pallet never decreases or
-    /// resets this value.
+    /// settlements, the elapsed-period payments of `extend_agreement` and
+    /// `top_up_agreement`, and replica sync payments. The pallet never
+    /// decreases or resets this value.
     pub lifetime_revenue: BalanceOf<T>,
 }
 
@@ -422,8 +422,8 @@ pub struct StorageAgreement<T: Config> {
     pub extensions_blocked: bool,
     /// Provider role for this bucket.
     pub role: ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
-    /// Block at which the current payment period started: agreement creation
-    /// or the last extension.
+    /// Block at which the current payment period started: agreement creation,
+    /// or the last extension or top-up.
     pub started_at: BlockNumberFor<T>,
     /// The account that opened the agreement and paid `deposit`. Fixed at
     /// creation: a transfer moves `owner`, not the deposit, so `new_owner`

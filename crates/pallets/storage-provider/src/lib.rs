@@ -1654,12 +1654,15 @@ pub mod pallet {
         /// Top up quota for an existing agreement (owner only).
         ///
         /// Increases max_bytes, does not change duration.
+        /// First pays the provider for the elapsed period, as
+        /// `extend_agreement` does; the owner can no longer burn that payment.
         /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
         ///
         /// Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the
         /// provider's capacity or stake does not cover the added bytes, and
         /// with `ArithmeticOverflow` if its `committed_bytes` would overflow.
         #[pallet::call_index(28)]
+        // TODO: needs re-benchmarking
         #[pallet::weight(T::WeightInfo::top_up_agreement())]
         pub fn top_up_agreement(
             origin: OriginFor<T>,
@@ -1690,6 +1693,18 @@ pub mod pallet {
                         } else {
                             return Err(Error::<T>::AgreementExpired.into());
                         };
+
+                        // The top-up payment covers only the blocks from now
+                        // to `expires_at`. `elapsed_payment` pays a share of
+                        // the whole escrow by elapsed blocks, so without this
+                        // settlement a later call would pay part of the
+                        // top-up for blocks before it.
+                        let elapsed_payment =
+                            Self::settle_elapsed_period(&provider, agreement, anchor_block)?;
+                        provider_info.stats.lifetime_revenue = provider_info
+                            .stats
+                            .lifetime_revenue
+                            .saturating_add(elapsed_payment);
 
                         Self::add_committed_bytes(provider_info, additional_bytes)?;
 
@@ -1881,11 +1896,8 @@ pub mod pallet {
                         Error::<T>::DurationTooLong
                     );
 
-                    let elapsed_payment = Self::elapsed_payment(agreement, anchor_block)?;
-
-                    // Pay the provider for the elapsed period straight out of
-                    // escrow — one atomic move, never briefly spendable.
-                    Self::settle_payment(&agreement.owner, &provider, elapsed_payment)?;
+                    let elapsed_payment =
+                        Self::settle_elapsed_period(&provider, agreement, anchor_block)?;
 
                     // Calculate new payment for extension at current rate
                     let extension_payment = Self::calculate_payment(
@@ -1905,7 +1917,6 @@ pub mod pallet {
 
                     // Update agreement
                     agreement.expires_at = new_expires_at;
-                    agreement.started_at = anchor_block;
                     agreement.price_per_byte = provider_info.settings.price_per_byte;
 
                     // For replicas, also update sync_price and handle sync_balance
@@ -1921,12 +1932,8 @@ pub mod pallet {
                         // Note: Caller should top up sync_balance separately if needed
                     }
 
-                    // Subtract the settled amount from `payment_locked` and
-                    // add the extension payment.
-                    agreement.payment_locked = agreement
-                        .payment_locked
-                        .saturating_sub(elapsed_payment)
-                        .saturating_add(extension_payment);
+                    agreement.payment_locked =
+                        agreement.payment_locked.saturating_add(extension_payment);
 
                     // Update provider stats
                     Providers::<T>::mutate(&provider, |maybe_provider| {

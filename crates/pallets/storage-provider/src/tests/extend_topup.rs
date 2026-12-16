@@ -399,6 +399,120 @@ fn top_up_agreement_works() {
 }
 
 #[test]
+fn extension_after_top_up_pays_each_block_once() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        let provider_free_before = Balances::free_balance(2);
+
+        // The top-up pays the provider for 60 blocks at 10 bytes. Its own
+        // payment covers 5 bytes over the remaining 40 blocks.
+        run_to_block(before.started_at + 60);
+        assert_ok!(StorageProvider::top_up_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            5,
+            10_000
+        ));
+        System::assert_last_event(
+            Event::<Test>::AgreementToppedUp {
+                bucket_id,
+                provider: 2,
+                amount: 5 * 40,
+                new_max_bytes: 15,
+            }
+            .into(),
+        );
+        let after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(after.started_at, before.started_at + 60);
+        assert_eq!(after.expires_at, before.expires_at);
+        assert_eq!(after.payment_locked, 15 * 40);
+        assert_eq!(Balances::free_balance(2), provider_free_before + 10 * 60);
+        assert_eq!(
+            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue,
+            10 * 60
+        );
+
+        // The extension pays 30 blocks at 15 bytes. Without the settlement
+        // at the top-up it would pay 90/100 of 1200, which is 1080.
+        run_to_block(before.started_at + 90);
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            0,
+            0
+        ));
+        assert_eq!(
+            Balances::free_balance(2),
+            provider_free_before + 10 * 60 + 15 * 30
+        );
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(agreement.payment_locked, 15 * 10);
+        assert_eq!(
+            held(HoldReason::AgreementPayment, 1),
+            agreement.payment_locked
+        );
+        assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
+#[test]
+fn top_up_rounds_the_elapsed_payment_down() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        let started_at = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .started_at;
+        assert_ok!(StorageProvider::update_provider_settings(
+            RuntimeOrigin::signed(2),
+            ProviderSettings {
+                price_per_byte: 2,
+                accepting_primary: true,
+                ..Default::default()
+            }
+        ));
+
+        // 90 blocks paid at price 1 plus 7 blocks paid at price 2.
+        run_to_block(started_at + 10);
+        assert_ok!(StorageProvider::extend_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            7,
+            10_000
+        ));
+        let locked = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .payment_locked;
+        assert_eq!(locked, 900 + 140);
+
+        // 20 of the 97 blocks elapsed: 1040 * 20 / 97 = 214.4. The top-up
+        // pays 3 bytes over the remaining 77 blocks at price 2.
+        run_to_block(started_at + 30);
+        let provider_free_before = Balances::free_balance(2);
+        assert_ok!(StorageProvider::top_up_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            3,
+            10_000
+        ));
+        assert_eq!(Balances::free_balance(2), provider_free_before + 214);
+        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(agreement.payment_locked, locked - 214 + 2 * 3 * 77);
+        assert_eq!(
+            held(HoldReason::AgreementPayment, 1),
+            agreement.payment_locked
+        );
+        assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
+#[test]
 fn top_up_agreement_fails_expired() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
@@ -441,8 +555,10 @@ fn top_up_agreement_fails_payment_exceeds_max() {
         );
         let bucket_id = setup_agreement(2, 1, 50, 100);
 
-        // additional payment = price_per_byte(1) * additional_bytes(20) * remaining
-        // remaining ~ 100, so payment ~ 2000
+        // 40 blocks elapsed, so the rejected call must roll back the payment
+        // for the elapsed period.
+        // additional payment = price_per_byte(1) * additional_bytes(20) * remaining(60) = 1200
+        run_to_block(40);
         assert_noop!(
             StorageProvider::top_up_agreement(
                 RuntimeOrigin::signed(1),
