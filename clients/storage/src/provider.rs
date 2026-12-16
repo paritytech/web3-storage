@@ -305,7 +305,7 @@ impl ProviderClient {
                 .call(
                     api::runtime_apis()
                         .storage_provider_api()
-                        .provider_agreements(provider.clone(), start_after, AGREEMENTS_PAGE),
+                        .provider_agreements(provider, start_after, AGREEMENTS_PAGE),
                 )
                 .await
                 .map_err(|e| {
