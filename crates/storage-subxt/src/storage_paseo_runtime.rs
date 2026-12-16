@@ -1577,63 +1577,60 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Get all challenges for a specific bucket."]
-                pub fn bucket_challenges(
-                    &self,
-                    bucket_id: bucket_challenges::BucketId,
-                ) -> ::subxt::runtime_apis::StaticPayload<
-                    (bucket_challenges::BucketId,),
-                    bucket_challenges::output::Output,
-                > {
-                    ::subxt::runtime_apis::StaticPayload::new_static(
-                        "StorageProviderApi",
-                        "bucket_challenges",
-                        (bucket_id,),
-                        [
-                            146u8, 43u8, 118u8, 165u8, 62u8, 233u8, 63u8, 138u8, 131u8, 113u8,
-                            74u8, 172u8, 201u8, 154u8, 52u8, 55u8, 81u8, 98u8, 246u8, 206u8, 179u8,
-                            68u8, 170u8, 164u8, 19u8, 254u8, 226u8, 43u8, 250u8, 151u8, 172u8,
-                            225u8,
-                        ],
-                    )
-                }
-                #[doc = " Challenges targeting a provider that it can still answer; expired"]
-                #[doc = " ones are omitted."]
+                #[doc = " The open and expired challenges against a provider, at most"]
+                #[doc = " `limit` (clamped to [`MAX_CHALLENGES_PAGE`]), in `ProviderChallenges`"]
+                #[doc = " key order, starting after `start_after`. A page shorter than the"]
+                #[doc = " clamped limit is the last page; continue with the last returned"]
+                #[doc = " `ChallengeId { deadline, index }`. A response is due by `deadline`;"]
+                #[doc = " an expired one waits for `resolve_expired_challenge`."]
                 pub fn provider_challenges(
                     &self,
                     provider: provider_challenges::Provider,
+                    start_after: provider_challenges::StartAfter,
+                    limit: provider_challenges::Limit,
                 ) -> ::subxt::runtime_apis::StaticPayload<
-                    (provider_challenges::Provider,),
+                    (
+                        provider_challenges::Provider,
+                        provider_challenges::StartAfter,
+                        provider_challenges::Limit,
+                    ),
                     provider_challenges::output::Output,
                 > {
                     ::subxt::runtime_apis::StaticPayload::new_static(
                         "StorageProviderApi",
                         "provider_challenges",
-                        (provider,),
+                        (provider, start_after, limit),
                         [
-                            89u8, 29u8, 166u8, 61u8, 232u8, 184u8, 220u8, 223u8, 131u8, 152u8,
-                            106u8, 197u8, 9u8, 16u8, 218u8, 193u8, 218u8, 189u8, 74u8, 224u8,
-                            162u8, 187u8, 190u8, 221u8, 21u8, 28u8, 243u8, 113u8, 155u8, 21u8,
-                            91u8, 159u8,
+                            36u8, 150u8, 226u8, 224u8, 13u8, 231u8, 146u8, 11u8, 174u8, 208u8,
+                            56u8, 47u8, 163u8, 109u8, 86u8, 52u8, 255u8, 85u8, 21u8, 227u8, 203u8,
+                            7u8, 90u8, 5u8, 115u8, 65u8, 112u8, 51u8, 112u8, 209u8, 39u8, 225u8,
                         ],
                     )
                 }
-                #[doc = " Get all challenges created by a specific challenger."]
+                #[doc = " The open and expired challenges a challenger opened, paged like"]
+                #[doc = " `provider_challenges`, in `ChallengerChallenges` key order."]
                 pub fn challenger_challenges(
                     &self,
                     challenger: challenger_challenges::Challenger,
+                    start_after: challenger_challenges::StartAfter,
+                    limit: challenger_challenges::Limit,
                 ) -> ::subxt::runtime_apis::StaticPayload<
-                    (challenger_challenges::Challenger,),
+                    (
+                        challenger_challenges::Challenger,
+                        challenger_challenges::StartAfter,
+                        challenger_challenges::Limit,
+                    ),
                     challenger_challenges::output::Output,
                 > {
                     ::subxt::runtime_apis::StaticPayload::new_static(
                         "StorageProviderApi",
                         "challenger_challenges",
-                        (challenger,),
+                        (challenger, start_after, limit),
                         [
-                            149u8, 8u8, 115u8, 28u8, 147u8, 142u8, 255u8, 66u8, 99u8, 6u8, 199u8,
-                            240u8, 6u8, 163u8, 5u8, 189u8, 30u8, 214u8, 122u8, 117u8, 116u8, 22u8,
-                            72u8, 161u8, 79u8, 125u8, 241u8, 17u8, 93u8, 160u8, 8u8, 83u8,
+                            42u8, 105u8, 209u8, 132u8, 215u8, 200u8, 129u8, 127u8, 222u8, 186u8,
+                            195u8, 110u8, 210u8, 95u8, 235u8, 70u8, 17u8, 196u8, 181u8, 233u8,
+                            188u8, 47u8, 3u8, 174u8, 156u8, 169u8, 137u8, 32u8, 126u8, 5u8, 127u8,
+                            24u8,
                         ],
                     )
                 }
@@ -1918,21 +1915,16 @@ pub mod api {
                     >;
                 }
             }
-            pub mod bucket_challenges {
-                use super::root_mod;
-                use super::runtime_types;
-                pub type BucketId = ::core::primitive::u64;
-                pub mod output {
-                    use super::runtime_types;
-                    pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse,
-                    >;
-                }
-            }
             pub mod provider_challenges {
                 use super::root_mod;
                 use super::runtime_types;
                 pub type Provider = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<
+                    runtime_types::pallet_storage_provider::types::ChallengeId<
+                        ::core::primitive::u32,
+                    >,
+                >;
+                pub type Limit = ::core::primitive::u32;
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
@@ -1944,6 +1936,12 @@ pub mod api {
                 use super::root_mod;
                 use super::runtime_types;
                 pub type Challenger = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<
+                    runtime_types::pallet_storage_provider::types::ChallengeId<
+                        ::core::primitive::u32,
+                    >,
+                >;
+                pub type Limit = ::core::primitive::u32;
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
@@ -4250,9 +4248,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                210u8, 187u8, 45u8, 159u8, 213u8, 98u8, 128u8, 20u8, 60u8, 86u8, 204u8, 51u8,
-                112u8, 155u8, 21u8, 221u8, 162u8, 84u8, 236u8, 51u8, 145u8, 165u8, 250u8, 242u8,
-                16u8, 218u8, 169u8, 143u8, 161u8, 5u8, 154u8, 32u8,
+                47u8, 127u8, 241u8, 81u8, 229u8, 232u8, 246u8, 219u8, 191u8, 0u8, 37u8, 232u8,
+                119u8, 213u8, 136u8, 120u8, 195u8, 211u8, 156u8, 136u8, 81u8, 98u8, 22u8, 195u8,
+                110u8, 100u8, 8u8, 88u8, 105u8, 74u8, 133u8, 74u8,
             ]
     }
     pub mod system {
@@ -19235,6 +19233,51 @@ pub mod api {
                         ],
                     )
                 }
+                #[doc = " Reverse index: provider → the challenges against it. One entry per"]
+                #[doc = " [`Challenges`] entry."]
+                pub fn provider_challenges(
+                    &self,
+                ) -> ::subxt::storage::StaticAddress<
+                    (
+                        provider_challenges::input::Param0,
+                        provider_challenges::input::Param1,
+                    ),
+                    provider_challenges::Output,
+                    ::subxt::utils::Maybe,
+                > {
+                    ::subxt::storage::StaticAddress::new_static(
+                        "StorageProvider",
+                        "ProviderChallenges",
+                        [
+                            224u8, 145u8, 201u8, 15u8, 81u8, 130u8, 24u8, 117u8, 24u8, 203u8,
+                            212u8, 44u8, 251u8, 216u8, 91u8, 168u8, 20u8, 26u8, 191u8, 181u8,
+                            186u8, 133u8, 110u8, 225u8, 58u8, 193u8, 224u8, 14u8, 69u8, 0u8, 102u8,
+                            85u8,
+                        ],
+                    )
+                }
+                #[doc = " Reverse index: challenger → the challenges it opened. One entry per"]
+                #[doc = " [`Challenges`] entry."]
+                pub fn challenger_challenges(
+                    &self,
+                ) -> ::subxt::storage::StaticAddress<
+                    (
+                        challenger_challenges::input::Param0,
+                        challenger_challenges::input::Param1,
+                    ),
+                    challenger_challenges::Output,
+                    ::subxt::utils::Maybe,
+                > {
+                    ::subxt::storage::StaticAddress::new_static(
+                        "StorageProvider",
+                        "ChallengerChallenges",
+                        [
+                            251u8, 117u8, 73u8, 224u8, 21u8, 61u8, 145u8, 186u8, 3u8, 112u8, 87u8,
+                            180u8, 63u8, 121u8, 115u8, 73u8, 62u8, 42u8, 48u8, 182u8, 104u8, 150u8,
+                            164u8, 203u8, 244u8, 141u8, 185u8, 18u8, 146u8, 109u8, 231u8, 237u8,
+                        ],
+                    )
+                }
                 #[doc = " Next stable challenge index to allocate for a given deadline block."]
                 #[doc = " Monotonically increasing per deadline and never decremented when a"]
                 #[doc = " challenge is resolved, so sibling ids stay valid. Removed by"]
@@ -19388,6 +19431,30 @@ pub mod api {
                     pub type Param1 = ::core::primitive::u16;
                 }
                 pub type Output = runtime_types::pallet_storage_provider::types::Challenge;
+            }
+            pub mod provider_challenges {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod input {
+                    use super::runtime_types;
+                    pub type Param0 = ::subxt::utils::AccountId32;
+                    pub type Param1 = runtime_types::pallet_storage_provider::types::ChallengeId<
+                        ::core::primitive::u32,
+                    >;
+                }
+                pub type Output = ();
+            }
+            pub mod challenger_challenges {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod input {
+                    use super::runtime_types;
+                    pub type Param0 = ::subxt::utils::AccountId32;
+                    pub type Param1 = runtime_types::pallet_storage_provider::types::ChallengeId<
+                        ::core::primitive::u32,
+                    >;
+                }
+                pub type Output = ();
             }
             pub mod next_challenge_index {
                 use super::root_mod;
@@ -21132,10 +21199,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            116u8, 166u8, 102u8, 147u8, 101u8, 7u8, 206u8, 214u8, 182u8, 48u8,
-                            13u8, 231u8, 127u8, 31u8, 239u8, 190u8, 57u8, 113u8, 220u8, 48u8,
-                            235u8, 146u8, 231u8, 159u8, 0u8, 226u8, 33u8, 141u8, 210u8, 200u8,
-                            66u8, 23u8,
+                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
+                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
+                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
                         ],
                     )
                 }
