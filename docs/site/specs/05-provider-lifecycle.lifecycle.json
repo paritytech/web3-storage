@@ -202,7 +202,7 @@
       "items": [
         "resolve_expired_challenge sends the whole held stake of a physical provider to OnSlash",
         "Virtual provider: each liable member loses the per_provider_stake the challenge snapshotted",
-        "A slash bumps version and sets last_stake_event; the agreements continue and their owners decide pay or burn at settlement",
+        "A slash sets last_stake_event; the agreements continue and their owners decide pay or burn at settlement",
         "With stake < MinProviderStake the provider gets no new agreement, extension or replacement until set_stake raises the stake"
       ]
     }
