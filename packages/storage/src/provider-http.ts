@@ -438,7 +438,6 @@ export async function commitDataRoots(
 }
 
 export interface BucketCommitment {
-  /** Id of the provider's agreement that `providerSignature` is under. */
   agreementId: number;
   mmrRoot: Uint8Array;
   startSeq: bigint;
