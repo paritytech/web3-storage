@@ -12,7 +12,7 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
 import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
@@ -458,10 +458,7 @@ export async function getBucketDetails(
     const bucket = await a.query.StorageProvider.Buckets.getValue(BigInt(bucketId))
     if (!bucket) continue
 
-    const members: OnChainBucketMember[] = bucket.members.map((m) => ({
-      account: m.account,
-      role: m.role.type as 'Admin' | 'Writer' | 'Reader',
-    }))
+    const members: OnChainBucketMember[] = await getBucketMembers(a, BigInt(bucketId))
 
     const snapshot: OnChainBucketSnapshot | null = bucket.snapshot
       ? {
