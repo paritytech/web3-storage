@@ -1541,7 +1541,8 @@ pub mod pallet {
 
             Self::ensure_claimable(&agreement)?;
 
-            // The owner did not settle in time, so the outcome is `Pay`.
+            // No `end_agreement` call settled the agreement within the
+            // settlement window, so the outcome is `Pay`.
             Self::finalize_agreement(bucket_id, &provider, agreement, EndAction::Pay, false)
         }
 
