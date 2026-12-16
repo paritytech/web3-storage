@@ -21,6 +21,7 @@ use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 
 /// Agreements per `provider_agreements` request: the runtime's page maximum.
+/// Keep equal to `MAX_PROVIDER_AGREEMENTS_PAGE` in the pallet.
 const AGREEMENTS_PAGE: u32 = 256;
 
 /// Client for storage providers.
@@ -312,11 +313,12 @@ impl ProviderClient {
                     ClientError::Chain(format!("provider_agreements runtime API failed: {e}"))
                 })?;
             let full = page.len() == AGREEMENTS_PAGE as usize;
-            start_after = page.last().map(|a| a.bucket_id);
-            agreements.extend(page);
             if !full {
+                agreements.extend(page);
                 break;
             }
+            start_after = page.last().map(|a| a.bucket_id);
+            agreements.extend(page);
         }
 
         Ok(agreements

@@ -42,6 +42,7 @@ use subxt::error::{DispatchError, TransactionEventsError, TransactionFinalizedSu
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Agreements per `provider_agreements` request: the runtime's page maximum.
+/// Keep equal to `MAX_PROVIDER_AGREEMENTS_PAGE` in the pallet.
 const AGREEMENTS_PAGE: u32 = 256;
 
 /// Outcome of one submit-and-watch pass (see
@@ -477,11 +478,12 @@ impl ReplicaSyncChainClient for SubxtChainClient {
                 .await
                 .map_err(|e| ChainClientError::query("provider agreements", e))?;
             let full = page.len() == AGREEMENTS_PAGE as usize;
-            start_after = page.last().map(|a| a.bucket_id);
-            agreements.extend(page);
             if !full {
+                agreements.extend(page);
                 break;
             }
+            start_after = page.last().map(|a| a.bucket_id);
+            agreements.extend(page);
         }
 
         Ok(replica_agreements_for_local_buckets(
