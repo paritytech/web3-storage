@@ -47,9 +47,9 @@ fn agreement_to_response<T: Config>(
     }
 }
 
-fn provider_to_response<T: Config>(
-    info: ProviderInfo<T>,
-) -> ProviderInfoResponse<BalanceOf<T>, BlockNumberFor<T>> {
+type ProviderResponse<T> = ProviderInfoResponse<BalanceOf<T>, BlockNumberFor<T>>;
+
+fn provider_to_response<T: Config>(info: ProviderInfo<T>) -> ProviderResponse<T> {
     let max_capacity = info.settings.max_capacity;
     let available_capacity = if max_capacity > 0 {
         Some(max_capacity.saturating_sub(info.committed_bytes))
@@ -94,20 +94,12 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Query provider information.
-    pub fn query_provider_info(
-        provider: &T::AccountId,
-    ) -> Option<ProviderInfoResponse<BalanceOf<T>, BlockNumberFor<T>>> {
+    pub fn query_provider_info(provider: &T::AccountId) -> Option<ProviderResponse<T>> {
         Providers::<T>::get(provider).map(provider_to_response::<T>)
     }
 
     /// Query all providers (paginated).
-    pub fn query_providers(
-        offset: u32,
-        limit: u32,
-    ) -> Vec<(
-        T::AccountId,
-        ProviderInfoResponse<BalanceOf<T>, BlockNumberFor<T>>,
-    )> {
+    pub fn query_providers(offset: u32, limit: u32) -> Vec<(T::AccountId, ProviderResponse<T>)> {
         Providers::<T>::iter()
             .skip(offset as usize)
             .take(limit as usize)

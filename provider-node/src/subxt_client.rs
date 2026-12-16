@@ -505,7 +505,7 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         &self,
         bucket_id: BucketId,
     ) -> Result<Vec<String>, ChainClientError> {
-        let provider_account = self.signer.public_key().0.to_vec();
+        let provider_account = subxt::utils::AccountId32(self.signer.public_key().0);
 
         let payload = storage_subxt::api::runtime_apis()
             .storage_provider_api()
@@ -525,8 +525,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
             .filter(|agreement| matches!(agreement.role, ProviderRole::Replica { .. }))
             .map(|agreement| agreement.provider)
             .filter(|provider| provider != &provider_account)
-            .filter_map(|provider| <[u8; 32]>::try_from(provider).ok())
-            .map(subxt::utils::AccountId32)
             .collect();
 
         self.endpoints_for_accounts(accounts).await

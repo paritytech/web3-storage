@@ -525,15 +525,12 @@ impl AdminClient {
 
         Ok(agreements
             .into_iter()
-            .filter_map(|a| {
-                let provider = convert::account_from_runtime_api(&a.provider, "provider")?;
-                Some(AgreementInfo {
-                    provider: convert::account_hex(&provider),
-                    max_bytes: a.max_bytes,
-                    payment_locked: a.payment_locked,
-                    expires_at: a.expires_at,
-                    is_primary: matches!(a.role, ProviderRole::Primary),
-                })
+            .map(|a| AgreementInfo {
+                provider: convert::account_hex(&a.provider),
+                max_bytes: a.max_bytes,
+                payment_locked: a.payment_locked,
+                expires_at: a.expires_at,
+                is_primary: matches!(a.role, ProviderRole::Primary),
             })
             .collect())
     }

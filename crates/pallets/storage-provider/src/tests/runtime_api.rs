@@ -456,7 +456,7 @@ fn query_provider_challenges_returns_data() {
 fn query_provider_challenges_omits_expired() {
     new_test_ext().execute_with(|| {
         setup_two_challenges();
-        let deadline = u64::from(StorageProvider::query_provider_challenges(&2)[0].deadline);
+        let deadline = StorageProvider::query_provider_challenges(&2)[0].deadline;
 
         System::set_block_number(deadline);
         assert_eq!(StorageProvider::query_provider_challenges(&2).len(), 1);

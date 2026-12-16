@@ -131,8 +131,8 @@ pub struct ProviderInfo {
     pub reputation: u8,
 }
 
-impl From<rt_api::ProviderInfoResponse> for ProviderInfo {
-    fn from(p: rt_api::ProviderInfoResponse) -> Self {
+impl From<rt_api::ProviderInfoResponse<u128, u32>> for ProviderInfo {
+    fn from(p: rt_api::ProviderInfoResponse<u128, u32>) -> Self {
         Self {
             multiaddr: String::from_utf8_lossy(&p.multiaddr).into_owned(),
             public_key: p.public_key,

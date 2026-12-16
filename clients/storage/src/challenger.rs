@@ -299,21 +299,18 @@ impl ChallengerClient {
 
         Ok(challenges
             .into_iter()
-            .filter_map(|c| {
-                let provider = convert::account_from_runtime_api(&c.provider, "provider")?;
-                Some(ChallengeInfo {
-                    // The stable index is carried by the response, never
-                    // derived from result position.
-                    challenge_id: ChallengeId {
-                        deadline: c.deadline,
-                        index: c.index,
-                    },
-                    bucket_id: c.bucket_id,
-                    provider: convert::account_hex(&provider),
+            .map(|c| ChallengeInfo {
+                // The stable index is carried by the response, never
+                // derived from result position.
+                challenge_id: ChallengeId {
                     deadline: c.deadline,
-                    deposit: c.deposit,
-                    status: challenge_status(c.deadline, anchor),
-                })
+                    index: c.index,
+                },
+                bucket_id: c.bucket_id,
+                provider: convert::account_hex(&c.provider),
+                deadline: c.deadline,
+                deposit: c.deposit,
+                status: challenge_status(c.deadline, anchor),
             })
             .collect())
     }
@@ -517,10 +514,7 @@ impl ChallengerClient {
         let mut providers = Vec::with_capacity(agreements.len());
 
         for agreement in agreements {
-            let Some(account) = convert::account_from_runtime_api(&agreement.provider, "provider")
-            else {
-                continue;
-            };
+            let account = agreement.provider;
             let info = at
                 .runtime_apis()
                 .call(
@@ -724,9 +718,9 @@ struct ChallengeCandidate {
 
 /// Keep the providers with reputation below `max_reputation`, worst first.
 fn low_reputation_first<K>(
-    providers: Vec<(K, ProviderInfoResponse)>,
+    providers: Vec<(K, ProviderInfoResponse<u128, u32>)>,
     max_reputation: u8,
-) -> Vec<(K, ProviderInfoResponse)> {
+) -> Vec<(K, ProviderInfoResponse<u128, u32>)> {
     let mut low: Vec<_> = providers
         .into_iter()
         .filter(|(_, info)| info.stats.reputation < max_reputation)
@@ -748,7 +742,7 @@ mod tests {
         assert_eq!(challenge_status(101, 102), ChallengeStatus::Expired);
     }
 
-    fn provider(byte: u8, reputation: u8) -> (SubxtAccountId32, ProviderInfoResponse) {
+    fn provider(byte: u8, reputation: u8) -> (SubxtAccountId32, ProviderInfoResponse<u128, u32>) {
         (
             SubxtAccountId32([byte; 32]),
             ProviderInfoResponse {
@@ -782,7 +776,7 @@ mod tests {
         )
     }
 
-    fn accounts(providers: &[(SubxtAccountId32, ProviderInfoResponse)]) -> Vec<u8> {
+    fn accounts(providers: &[(SubxtAccountId32, ProviderInfoResponse<u128, u32>)]) -> Vec<u8> {
         providers.iter().map(|(account, _)| account.0[0]).collect()
     }
 

@@ -306,15 +306,12 @@ impl ProviderClient {
 
         Ok(agreements
             .into_iter()
-            .filter_map(|a| {
-                let owner = convert::account_from_runtime_api(&a.owner, "owner")?;
-                Some(ActiveAgreement {
-                    bucket_id: a.bucket_id,
-                    owner: convert::account_hex(&owner),
-                    max_bytes: a.max_bytes,
-                    expires_at: a.expires_at,
-                    is_primary: matches!(a.role, ProviderRole::Primary),
-                })
+            .map(|a| ActiveAgreement {
+                bucket_id: a.bucket_id,
+                owner: convert::account_hex(&a.owner),
+                max_bytes: a.max_bytes,
+                expires_at: a.expires_at,
+                is_primary: matches!(a.role, ProviderRole::Primary),
             })
             .collect())
     }

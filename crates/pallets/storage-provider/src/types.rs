@@ -205,7 +205,9 @@ impl<T: Config> ProviderStats<T> {
     }
 }
 
-impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInfo<BalanceOf<T>, BlockNumberFor<T>> {
+impl<T: Config> From<&ProviderStats<T>>
+    for crate::runtime_api::ProviderStatsInfo<BalanceOf<T>, BlockNumberFor<T>>
+{
     fn from(stats: &ProviderStats<T>) -> Self {
         Self {
             registered_at: stats.registered_at,
