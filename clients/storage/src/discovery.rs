@@ -153,8 +153,9 @@ pub enum ProviderInfoError {
         committed_bytes: u64,
     },
 
-    /// The registration input or the merged settings fail a check the
-    /// chain would also reject them for.
+    /// The new settings fail [`ProviderSettings::validate`].
+    ///
+    /// [`ProviderSettings::validate`]: crate::ProviderSettings::validate
     #[error("invalid input: {0}")]
     Settings(#[from] crate::SettingsError),
 

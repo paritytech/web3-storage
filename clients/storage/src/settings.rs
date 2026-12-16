@@ -4,8 +4,8 @@
 
 use crate::ProviderSettings;
 
-/// Why a provider registration or a [`ProviderSettings`] value is rejected.
-/// The settings variants are the `StorageProvider` pallet errors of the same
+/// Why [`ProviderSettings::validate`] rejects a provider's settings. The
+/// settings variants are the `StorageProvider` pallet errors of the same
 /// name.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
@@ -75,12 +75,12 @@ impl ProviderSettings {
     /// pallet's order, so the first error reported is the one the chain
     /// would report.
     ///
-    /// Before those, it rejects an empty `multiaddr` and a zero `stake`.
+    /// Before those, it rejects an empty `multiaddr` and a zero `stake`,
+    /// which the pallet's `validate_settings` does not check.
     ///
-    /// `multiaddr`, `committed_bytes` and `stake` are the provider's values:
-    /// the registration input for a new provider, the on-chain record for a
-    /// registered one. `min_stake_per_byte` is the chain's `MinStakePerByte`
-    /// parameter.
+    /// `multiaddr`, `committed_bytes` and `stake` are the values of the
+    /// provider's on-chain record. `min_stake_per_byte` is the chain's
+    /// `MinStakePerByte` parameter.
     pub fn validate(
         &self,
         multiaddr: &str,

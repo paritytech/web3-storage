@@ -71,7 +71,13 @@ The file is JSON with the field names `subkey generate --output-type json` uses,
 }
 ```
 
-Every action validates the input and the provider's current on-chain state before it submits, so a rejected transaction and its fee are avoided: for example, `register` on an already registered account and `update-settings` with a `max_capacity` the stake cannot back fail without submitting.
+`register`, `update-settings` and `deregister` read the provider's on-chain record first. In these cases they fail without submitting, so the operator pays no fee:
+
+- `register`: the account is already registered.
+- `update-settings`: the account is not registered, or the new settings fail a check, for example a `max_capacity` the stake cannot back.
+- `deregister`: the account is not registered, or the provider has committed bytes.
+
+The chain checks everything else, for example the minimum stake of `register`.
 
 ## `stress-test upload`
 

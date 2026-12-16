@@ -56,9 +56,9 @@ impl ProviderManager {
 
     /// Register the signing account as a provider.
     ///
-    /// Rejects an empty multiaddr, a zero stake, and an account that is
-    /// already registered. The chain still enforces its minimum stake, its
-    /// multiaddr length limit and the public key length.
+    /// Rejects an account that is already registered. The chain enforces
+    /// its minimum stake, its multiaddr length limit and the public key
+    /// length.
     pub async fn register(
         &self,
         multiaddr: String,
