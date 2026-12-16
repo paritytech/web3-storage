@@ -358,9 +358,7 @@ pub enum ProviderRole<Balance, BlockNumber> {
     /// its agreement.
     Primary,
     /// Syncs data from other providers. Anyone can add a replica. Replicas
-    /// do not count toward `min_providers`. No call ends a replica agreement
-    /// before `expires_at`. The pallet pays `sync_price` from `sync_balance`
-    /// for each confirmed sync.
+    /// do not count toward `min_providers`.
     Replica {
         /// Balance for per-sync payments, reduced on each confirmed sync.
         sync_balance: Balance,
