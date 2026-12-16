@@ -175,6 +175,10 @@ pub const MAX_PROVIDERS_PAGE: u32 = 256;
 /// `limit` cannot ask for an unbounded page.
 pub const MAX_BUCKET_IDS_PAGE: u32 = 256;
 
+/// Upper bound on the agreements in one `provider_agreements` page, so a
+/// caller-supplied `limit` cannot ask for an unbounded page.
+pub const MAX_PROVIDER_AGREEMENTS_PAGE: u32 = 256;
+
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
     #[api_version(6)]
@@ -219,8 +223,15 @@ sp_api::decl_runtime_apis! {
         /// Get all agreements for a bucket.
         fn bucket_agreements(bucket_id: BucketId) -> Vec<AgreementResponse>;
 
-        /// Get all agreements for a provider.
-        fn provider_agreements(provider: AccountId) -> Vec<AgreementResponse>;
+        /// Get one page of a provider's agreements, in storage key order.
+        ///
+        /// The page starts after the agreement for bucket `start_after`, or
+        /// at the first agreement when it is `None`. `limit` is clamped to
+        /// [`MAX_PROVIDER_AGREEMENTS_PAGE`]. A page shorter than `limit` is
+        /// the last one; otherwise pass the `bucket_id` of the last agreement
+        /// of the page as `start_after` to get the next page. A removed
+        /// `start_after` agreement still continues correctly.
+        fn provider_agreements(provider: AccountId, start_after: Option<BucketId>, limit: u32) -> Vec<AgreementResponse>;
 
         /// Get challenges expiring at a specific deadline. `block` is an anchor
         /// block (see `current_anchor_block`), not a parachain height.

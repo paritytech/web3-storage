@@ -231,16 +231,46 @@ impl<T: Config> Pallet<T> {
         keys.take(limit).collect()
     }
 
-    /// Query all agreements for a provider.
+    /// Query one page of a provider's agreements, in `StorageAgreements` key
+    /// order.
+    ///
+    /// The page starts after the agreement for bucket `start_after`, or at
+    /// the first agreement when it is `None`. That agreement need not exist
+    /// still. `limit` is clamped to
+    /// [`crate::runtime_api::MAX_PROVIDER_AGREEMENTS_PAGE`].
     pub fn query_provider_agreements(
         provider: &T::AccountId,
+        start_after: Option<BucketId>,
+        limit: u32,
     ) -> Vec<crate::runtime_api::AgreementResponse> {
-        StorageAgreements::<T>::iter()
-            .filter(|(_, p, _)| p == provider)
-            .map(|(bucket_id, _, agreement)| {
+        let limit = limit.min(crate::runtime_api::MAX_PROVIDER_AGREEMENTS_PAGE) as usize;
+        Self::provider_agreements_from(provider, start_after)
+            .take(limit)
+            .map(|(bucket_id, agreement)| {
                 agreement_to_response::<T>(bucket_id, provider, agreement)
             })
             .collect()
+    }
+
+    /// A provider's agreements, in `StorageAgreements` key order, starting
+    /// after the agreement for `(start_after, provider)`.
+    ///
+    /// Scans every agreement after the cursor and keeps this provider's.
+    /// Replace the scan here when a reverse index of a provider's buckets
+    /// exists.
+    fn provider_agreements_from(
+        provider: &T::AccountId,
+        start_after: Option<BucketId>,
+    ) -> impl Iterator<Item = (BucketId, StorageAgreement<T>)> + '_ {
+        let agreements = match start_after {
+            Some(bucket_id) => StorageAgreements::<T>::iter_from(
+                StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
+            ),
+            None => StorageAgreements::<T>::iter(),
+        };
+        agreements
+            .filter(move |(_, p, _)| p == provider)
+            .map(|(bucket_id, _, agreement)| (bucket_id, agreement))
     }
 
     /// Query challenges expiring at a specific deadline. `block` is an anchor
