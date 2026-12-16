@@ -763,9 +763,9 @@ pub struct StorageAgreement<T: Config> {
     /// Provider role for this bucket.
     pub role: ProviderRole<T>,
     /// Start of the current payment stretch: the agreement's creation, its
-    /// last `extend_agreement`, or the activation of its replacement. Each of
-    /// the last two pays the elapsed period pro rata from this block, then
-    /// sets this field to `now`.
+    /// last `extend_agreement` or `top_up_agreement`, or the activation of its
+    /// replacement. Each of the last three pays the elapsed period pro rata
+    /// from this block, then sets this field to `now`.
     pub started_at: BlockNumberFor<T>,
     /// The account that opened the agreement and paid `deposit`. Fixed at
     /// creation; `transfer_agreement_ownership` does not change it.
@@ -2258,6 +2258,10 @@ impl<T: Config> Pallet<T> {
 
     /// Top up quota for an existing agreement (owner only).
     /// Increases max_bytes, does not change duration.
+    /// First settles the elapsed period as `extend_agreement` step 1 does; the
+    /// owner can no longer burn that share. The top-up pays only for the
+    /// remaining blocks, so without this step a later step 1 would pay part of
+    /// it for blocks before the top-up.
     /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
     /// Fails with `ProviderVersionMismatch` if `expected_version != provider.version`
     /// (see "Term Pinning") — the pin replaces a `max_payment` bound here too.
