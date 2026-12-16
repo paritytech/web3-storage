@@ -41,7 +41,7 @@
   "messages": [
     { "id": "bucket-info", "from": "client", "to": "chain", "y": 190, "label": "bucket_info(bucket_id)", "variant": "default" },
     { "id": "bucket-state", "from": "chain", "to": "client", "y": 226, "label": "snapshot, visibility", "variant": "return" },
-    { "id": "agreements", "from": "client", "to": "chain", "y": 262, "label": "bucket_agreements(bucket_id)", "variant": "default", "note": "primary and replica agreements" },
+    { "id": "agreements", "from": "client", "to": "chain", "y": 262, "label": "bucket_agreements(bucket_id, start_after, limit)", "variant": "default", "note": "primary and replica agreements" },
     { "id": "provider-info", "from": "client", "to": "chain", "y": 298, "label": "provider_info(provider)", "variant": "default", "note": "virtual provider: lists its member accounts; the client uses a member's endpoint" },
     { "id": "endpoint", "from": "chain", "to": "client", "y": 334, "label": "multiaddr, public_key", "variant": "return" },
     { "id": "mmr-proof", "from": "client", "to": "primary", "y": 395, "label": "GET /mmr_proof?bucket_id&mmr_root&leaf_index", "variant": "emphasis", "note": "mmr_root of the snapshot or of a signed commitment; private bucket: Reader role" },
