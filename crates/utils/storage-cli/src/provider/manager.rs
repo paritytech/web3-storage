@@ -43,6 +43,17 @@ impl ProviderManager {
         &self.display_account
     }
 
+    /// The signing account's provider record. Rejects an unregistered
+    /// account.
+    async fn registered_provider(&self) -> Result<ProviderInfo, ProviderInfoError> {
+        self.client
+            .get_provider_info(&self.account)
+            .await?
+            .ok_or_else(|| ProviderInfoError::NotRegistered {
+                account: self.display_account.clone(),
+            })
+    }
+
     /// Register the signing account as a provider.
     ///
     /// Rejects an empty multiaddr, a zero stake, and an account that is
@@ -78,10 +89,7 @@ impl ProviderManager {
         &self,
         update: impl FnOnce(&ProviderSettings) -> ProviderSettings,
     ) -> Result<SettingsUpdateOutcome, ProviderInfoError> {
-        let provider = ProviderInfo::active_provider(
-            &self.display_account,
-            self.client.get_provider_info(&self.account).await?,
-        )?;
+        let provider = self.registered_provider().await?;
         let min_stake_per_byte = self.client.min_stake_per_byte().await?;
         let settings = update(&provider.settings());
         settings.validate(
@@ -110,10 +118,7 @@ impl ProviderManager {
     /// Rejects an unregistered account and a provider with committed bytes.
     /// The pallet also rejects a provider with pending challenges.
     pub async fn deregister(&self) -> Result<H256, ProviderInfoError> {
-        let provider = ProviderInfo::active_provider(
-            &self.display_account,
-            self.client.get_provider_info(&self.account).await?,
-        )?;
+        let provider = self.registered_provider().await?;
         provider.check_deregister(&self.display_account)?;
         let tx = self.client.deregister().await?;
         Ok(tx.block_hash)

@@ -180,16 +180,6 @@ impl ProviderInfo {
         }
     }
 
-    /// The record of a registered provider.
-    pub fn active_provider(
-        account: &str,
-        provider: Option<ProviderInfo>,
-    ) -> Result<ProviderInfo, ProviderInfoError> {
-        provider.ok_or_else(|| ProviderInfoError::NotRegistered {
-            account: account.to_string(),
-        })
-    }
-
     /// A provider can deregister only with no committed bytes.
     pub fn check_deregister(&self, account: &str) -> Result<(), ProviderInfoError> {
         if self.committed_bytes > 0 {
