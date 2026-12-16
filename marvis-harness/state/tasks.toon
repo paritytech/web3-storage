@@ -1,0 +1,127 @@
+objective: Move bucket members from inline Bucket.members into the BucketMembers double map per design v2.9 (issue 299)
+version: 1
+tasks[12]:
+  - id: t1
+    goal: Store members in BucketMembers with member_count and admin_count on Bucket, and make every membership check a point read
+    dependsOn[0]:
+    acceptanceCriteria[7]:
+      - Bucket has no members field and has member_count and admin_count; Member has no account field
+      - BucketMembers StorageDoubleMap keyed by BucketId then AccountId with Blake2_128Concat holds Member values
+      - ensure_admin, ensure_writer_or_admin and is_member read one BucketMembers entry and never iterate; locate_member is removed
+      - set_member and remove_member keep member_count and admin_count correct for add, role change to and from Admin, and removal, with tests for each case
+      - Adding a member at member_count == MaxMembers fails with TooManyMembers (renamed from MaxMembersReached) and a test covers it
+      - Last-admin and cannot-demote-other-admin rules use admin_count and existing tests for them still pass
+      - member_footprint and bucket_footprint match the new layouts and cargo test -p pallet-storage-provider passes
+    inputs[5]:
+      - crates/pallets/storage-provider/src/types.rs
+      - crates/pallets/storage-provider/src/lib.rs
+      - crates/pallets/storage-provider/src/impls/members.rs
+      - crates/pallets/storage-provider/src/impls/buckets.rs
+      - crates/pallets/storage-provider/src/impls/deposits.rs
+    status: done
+    attempts: 0
+  - id: t2
+    goal: Let delete_bucket run only when the caller is the bucket's only member, with a constant weight
+    dependsOn[1]: t1
+    acceptanceCriteria[5]:
+      - delete_bucket with member_count greater than 1 fails with BucketHasMembers and a test covers it
+      - delete_bucket by the only member removes its BucketMembers and MemberBuckets entries, releases its member deposit to the depositor and the bucket deposit to the creator
+      - The pending-challenge and BucketNotEmpty checks still apply
+      - WeightInfo delete_bucket takes no member parameter in the pallet, both runtimes and the precompile
+      - Rustdoc of delete_bucket states the new rule and how to get past BucketHasMembers
+    status: done
+  - id: t3
+    goal: Expose member counts in bucket_info and add the paged bucket_members runtime API
+    dependsOn[1]: t1
+    acceptanceCriteria[5]:
+      - BucketResponse has member_count and admin_count and no member list
+      - bucket_members returns at most limit pairs in BucketMembers key order starting after start_after
+      - Tests page through a bucket with more members than one page and get every member exactly once
+      - StorageProviderApi api_version is 3 and both runtimes implement bucket_members
+      - The limit clamp follows the convention of the existing paged queries
+    status: done
+  - id: t4
+    goal: Update try_state to check BucketMembers deposits, counters and the MemberBuckets reverse index
+    dependsOn[2]: t1, t2
+    acceptanceCriteria[3]:
+      - try_state sums member deposits from BucketMembers and checks member_count and admin_count against the entries, with admin_count at least 1
+      - Forward and reverse index checks between BucketMembers and MemberBuckets pass on valid state
+      - Tests that corrupt a counter or remove a BucketMembers entry make try_state fail
+    status: done
+  - id: t5
+    goal: Migrate storage version 1 buckets to version 2 without losing a member or a deposit ticket, and run it on paseo
+    dependsOn[1]: t1
+    acceptanceCriteria[6]:
+      - MigrateV1ToV2 is a VersionedMigration from 1 to 2 and STORAGE_VERSION is 2
+      - A test writes version 1 buckets with several members and roles, runs the migration, and finds every member, role, depositor and ticket in BucketMembers with correct counters
+      - pre_upgrade and post_upgrade check member totals and deposits under try-runtime
+      - Existing migration_v1 tests pass with the version bump
+      - The paseo runtime migrations tuple includes MigrateV1ToV2 after MigrateV0ToV1
+      - The migration backfills AgreementOwners from StorageAgreements, with a test
+    status: done
+    notes: AgreementOwners backfill criterion added after done; carried by t12
+  - id: t6
+    goal: Update benchmarks, placeholder weights and runtime configuration for the new layout
+    dependsOn[2]: t2, t3
+    acceptanceCriteria[5]:
+      - Benchmarks for set_bucket_member, remove_bucket_member and delete_bucket compile and pass in the benchmark test suite
+      - Changed weight functions carry a TODO needs re-benchmarking marker in pallet and runtime weight files
+      - MaxMembers is 1000 in both runtimes
+      - Paseo and local spec_version are bumped
+      - cargo clippy --all-targets --all-features --workspace -D warnings and the format skill pass
+    status: ready
+  - id: t7
+    goal: Regenerate subxt and PAPI bindings from the new runtime in their own commit
+    dependsOn[3]: t3, t5, t6
+    acceptanceCriteria[3]:
+      - crates/storage-subxt metadata and generated code contain BucketMembers and bucket_members
+      - packages/papi descriptors contain BucketMembers and bucket_members
+      - The bindings change is a separate commit with no hand edits
+    status: done
+    notes: t6 ignored by user request; bindings built from paseo runtime without t6 (spec_version, MaxMembers, weights). Regenerate if t6 changes the interface. Not committed: user must request the commit.
+  - id: t8
+    goal: Switch the provider-node auth cache and the Rust storage client to read members through bucket_members
+    dependsOn[1]: t7
+    acceptanceCriteria[4]:
+      - provider-node membership resolver pages bucket_members and keeps reading visibility from Buckets
+      - clients/storage get_bucket_info returns members from bucket_members
+      - provider-node, providers http auth and clients/storage tests pass
+      - A private bucket with a Reader added after creation authorizes that Reader on the provider HTTP API in a live run
+    status: done
+  - id: t9
+    goal: Switch the TS SDK, provider UI, explorer and PAPI examples to read members through bucket_members
+    dependsOn[1]: t7
+    acceptanceCriteria[4]:
+      - packages/storage getBucketInfos fills members from a paged bucket_members helper and its unit tests pass
+      - Provider UI and explorer bucket pages list members from bucket_members with no visual regression
+      - examples/papi support and e2e scripts that delete buckets remove other members first
+      - pnpm typecheck and lint pass for the touched packages
+    status: done
+  - id: t10
+    goal: Draft the follow-up issue for the MemberBuckets reshape and list design deviations for the user
+    dependsOn[0]:
+    acceptanceCriteria[2]:
+      - A draft issue in the project issue format covers MemberBuckets as a double map plus the member_buckets runtime API, with current off-chain readers listed
+      - The handoff lists the kept pending-challenge check on delete_bucket, the missing OwnsPrimaryAgreement check, and the stale 299 TODO in is_authorized for the user to decide
+    status: ready
+    attempts: 0
+  - id: t11
+    goal: Verify the change end to end on the dev chain with a fresh provider
+    dependsOn[2]: t8, t9
+    acceptanceCriteria[3]:
+      - The bucket membership ACL, drive lifecycle and edge-case PAPI e2e scripts pass on just start-e2e-chain with a fresh provider DB
+      - drive-ui and s3-ui show members and add or remove members correctly in the browser
+      - Chain and provider processes started for the run are stopped afterwards
+    status: done
+  - id: t12
+    goal: Replace the agreement-owner scan in the challenger-tier check with an owner reverse index read by one point lookup
+    dependsOn[1]:
+      - t1
+    acceptanceCriteria[6]:
+      - AgreementOwners storage double map (BucketId, owner) holds the count of that owner's agreements on the bucket; is_authorized reads it and never iterates StorageAgreements
+      - The count is kept correct on agreement creation, removal and transfer_agreement_ownership, with a test for each, and the entry is removed at zero
+      - Replica-agreement owners keep the authorized tier and existing visibility and challenge tests pass unchanged
+      - try_state checks the index equals the owner counts derived from StorageAgreements
+      - The TODO citing #299 in is_authorized is removed
+      - The v1 to v2 migration backfills the index from StorageAgreements (carried by t5)
+    status: done
