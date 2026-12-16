@@ -2119,9 +2119,6 @@ pub mod pallet {
                 agreement.agreement_id == agreement_id,
                 Error::<T>::AgreementNotFound
             );
-            // An expired agreement that is not settled yet still has a row
-            // in `StorageAgreements`. A challenge can only open while the
-            // agreement is live, not in the settlement window.
             ensure!(
                 Self::current_anchor_block() < agreement.expires_at,
                 Error::<T>::AgreementExpired
