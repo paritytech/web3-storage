@@ -91,9 +91,10 @@ fn query_provider_buckets_pages_return_each_bucket_once_in_agreement_order() {
         for client in 1..=7 {
             setup_agreement(2, client, 10, 100);
         }
-        let expected: Vec<u64> = StorageProvider::query_provider_agreements(&2, None, 100)
-            .iter()
-            .map(|a| a.bucket_id)
+        // The order before the index existed: `StorageAgreements` key order.
+        let expected: Vec<u64> = StorageAgreements::<Test>::iter()
+            .filter(|(_, provider, _)| *provider == 2)
+            .map(|(bucket_id, _, _)| bucket_id)
             .collect();
         assert_eq!(expected.len(), 7);
 

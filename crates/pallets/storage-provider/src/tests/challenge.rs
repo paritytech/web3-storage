@@ -3242,6 +3242,7 @@ mod challenge_tests {
                 Error::<Test>::AgreementHasPendingChallenge
             );
             StorageAgreements::<Test>::remove(0, 2);
+            ProviderBuckets::<Test>::remove(2, 0);
 
             assert_noop!(
                 StorageProvider::delete_bucket(RuntimeOrigin::signed(1), 0),
