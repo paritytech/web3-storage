@@ -18,7 +18,8 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use sp_core::H256;
 use std::num::NonZeroU64;
 use storage_primitives::{
-    hash_children, hash_leaf, merkle_root, verify_merkle_proof, BucketId, DEFAULT_CHUNK_SIZE,
+    hash_children, hash_leaf, merkle_root, verify_merkle_proof, AgreementId, BucketId,
+    DEFAULT_CHUNK_SIZE,
 };
 
 /// Client for storage users (end users who store/retrieve data).
@@ -988,6 +989,9 @@ where
 
 #[derive(serde::Deserialize)]
 pub struct CommitResponse {
+    /// Id of the provider's agreement that `provider_signature` is under.
+    /// `challenge_offchain` takes it with the signature.
+    pub agreement_id: AgreementId,
     #[serde(deserialize_with = "h256_from_hex")]
     pub mmr_root: H256,
     pub start_seq: u64,
@@ -1050,6 +1054,9 @@ struct NodeResponse {
 #[derive(serde::Deserialize)]
 pub struct CheckpointSignatureResponse {
     pub bucket_id: u64,
+    /// Id of the provider's agreement that `provider_signature` is under.
+    /// `challenge_offchain` takes it with the signature.
+    pub agreement_id: AgreementId,
     #[serde(deserialize_with = "h256_from_hex")]
     pub mmr_root: H256,
     pub start_seq: u64,
@@ -1067,6 +1074,9 @@ pub struct HealthResponse {
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct CommitmentResponse {
     pub bucket_id: BucketId,
+    /// Id of the provider's agreement that `provider_signature` is under.
+    /// `challenge_offchain` takes it with the signature.
+    pub agreement_id: AgreementId,
     #[serde(deserialize_with = "h256_from_hex")]
     pub mmr_root: H256,
     pub start_seq: u64,
@@ -1095,6 +1105,7 @@ impl CommitmentResponse {
     ) -> Self {
         Self {
             bucket_id,
+            agreement_id: AgreementId::default(),
             mmr_root,
             start_seq,
             leaf_count,
@@ -1422,7 +1433,7 @@ mod tests {
 
     fn commitment_json(mmr_root: &str, signature: &str) -> String {
         format!(
-            r#"{{"bucket_id":1,"mmr_root":"{mmr_root}","start_seq":5,"leaf_count":10,"provider_signature":"{signature}"}}"#
+            r#"{{"bucket_id":1,"agreement_id":7,"mmr_root":"{mmr_root}","start_seq":5,"leaf_count":10,"provider_signature":"{signature}"}}"#
         )
     }
 
@@ -1437,6 +1448,7 @@ mod tests {
         let root_hex = array_bytes::bytes2hex("0x", [7u8; 32]);
         let resp: CommitmentResponse =
             serde_json::from_str(&commitment_json(&root_hex, &sr25519_signature_hex())).unwrap();
+        assert_eq!(resp.agreement_id, AgreementId(7));
         assert_eq!(resp.mmr_root, H256::from([7u8; 32]));
         assert_eq!(
             resp.provider_signature,

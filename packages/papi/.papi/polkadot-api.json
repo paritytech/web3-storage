@@ -5,8 +5,8 @@
     "parachain": {
       "wsUrl": "ws://127.0.0.1:2222",
       "metadata": ".papi/metadata/parachain.scale",
-      "genesis": "0x74a8077917682572e3e178d20a2b4ad168818929c90ddff860fb6bb60a891443",
-      "codeHash": "0x6d6132cdadd5e4e753cc5f60d9d38ae84c307f93c899e7edad9215933922fe32"
+      "genesis": "0x97203fe74a77cfb8611d095fa4b7c9c70e4682164e2314063a86c13ef97e7423",
+      "codeHash": "0x1ff15ad859dd889918dc977c92f383dfcaac70d16e2c9d66866ab28390868953"
     }
   }
 }

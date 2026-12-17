@@ -11,7 +11,7 @@ use futures::StreamExt;
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::str::FromStr;
-use storage_primitives::{ChunkLocation, Commitment};
+use storage_primitives::{AgreementId, ChunkLocation, Commitment};
 use subxt::{OnlineClient, PolkadotConfig};
 
 /// Substrate client for chain interactions.
@@ -265,6 +265,7 @@ pub mod extrinsics {
     pub fn challenge_offchain(
         bucket_id: u64,
         provider: AccountId32,
+        agreement_id: AgreementId,
         commitment: Commitment,
         target: ChunkLocation,
         provider_signature: &sp_runtime::MultiSignature,
@@ -272,6 +273,7 @@ pub mod extrinsics {
         api::tx().storage_provider().challenge_offchain(
             bucket_id,
             convert::to_subxt_account(&provider),
+            agreement_id.into(),
             convert::commitment(&commitment),
             convert::chunk_location(&target),
             convert::multisig(provider_signature),
@@ -519,6 +521,44 @@ where
                 .map_err(|e| ClientError::Chain(format!("Failed to decode bucket: {e}")))
         })
         .transpose()
+}
+
+/// Largest page the `bucket_members` runtime API returns.
+const BUCKET_MEMBERS_PAGE_LIMIT: u32 = 256;
+
+/// Members of `bucket_id` and their roles, read through the `bucket_members`
+/// runtime API at `at`, page by page.
+pub async fn fetch_bucket_members<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+) -> Result<Vec<(AccountId32, storage_primitives::Role)>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let mut members = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = at
+            .runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .bucket_members(bucket_id, start_after.take(), BUCKET_MEMBERS_PAGE_LIMIT),
+            )
+            .await
+            .map_err(|e| ClientError::Chain(format!("bucket_members runtime API failed: {e}")))?;
+        let full = page.len() >= BUCKET_MEMBERS_PAGE_LIMIT as usize;
+        start_after = page.last().map(|(account, _)| *account);
+        members.extend(page.into_iter().map(|(account, role)| {
+            (
+                AccountId32::new(account.0),
+                storage_primitives::Role::from(role),
+            )
+        }));
+        if !full {
+            return Ok(members);
+        }
+    }
 }
 
 /// Ids of the buckets `account` is a member of, owned or shared, read from

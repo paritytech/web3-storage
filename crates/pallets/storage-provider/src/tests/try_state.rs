@@ -97,6 +97,65 @@ fn try_state_detects_member_index_gap() {
     });
 }
 
+/// `member_count` and `admin_count` equal the `BucketMembers` entries; a
+/// drifted counter, a zero admin count and a missing entry are all caught.
+#[test]
+fn try_state_detects_member_counter_corruption() {
+    new_test_ext().execute_with(|| {
+        let bucket = create_bucket(1, 1);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket,
+            3,
+            Role::Reader
+        ));
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().member_count += 1);
+        assert!(StorageProvider::do_try_state().is_err());
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().member_count -= 1);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().admin_count += 1);
+        assert!(StorageProvider::do_try_state().is_err());
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().admin_count -= 1);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::mutate(bucket, |b| b.as_mut().unwrap().admin_count = 0);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
+/// A `BucketMembers` entry removed behind the pallet's back is caught.
+#[test]
+fn try_state_detects_removed_member_entry() {
+    new_test_ext().execute_with(|| {
+        let bucket = create_bucket(1, 1);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket,
+            3,
+            Role::Reader
+        ));
+        assert_ok!(StorageProvider::do_try_state());
+
+        BucketMembers::<Test>::remove(bucket, 3);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
+/// A `BucketMembers` entry of a bucket that does not exist is caught.
+#[test]
+fn try_state_detects_member_entry_without_bucket() {
+    new_test_ext().execute_with(|| {
+        let bucket = create_bucket(1, 1);
+        assert_ok!(StorageProvider::do_try_state());
+
+        Buckets::<Test>::remove(bucket);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
 /// Storage-deposit holds equal the recorded tickets; a hold released behind
 /// the pallet's back is caught.
 #[test]
@@ -140,16 +199,12 @@ fn try_state_detects_a_storage_deposit_hold_without_a_record() {
     });
 }
 
-/// A reverse-index entry left at zero is caught.
+/// An empty reverse-index entry is caught.
 #[test]
 fn try_state_detects_leftover_empty_entries() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
         assert_ok!(StorageProvider::do_try_state());
-
-        PendingChallengesByBucket::<Test>::insert(0, 2, 0);
-        assert!(StorageProvider::do_try_state().is_err());
-        PendingChallengesByBucket::<Test>::remove(0, 2);
 
         MemberBuckets::<Test>::insert(5, frame_support::BoundedVec::default());
         assert!(StorageProvider::do_try_state().is_err());
@@ -174,6 +229,31 @@ fn try_state_detects_agreement_nonce_of_missing_account() {
 
         // An entry for an account that does not exist is caught.
         AgreementNonces::<Test>::insert(1, 1);
+        assert!(StorageProvider::do_try_state().is_err());
+    });
+}
+
+/// Two agreements of a bucket with the same id, or an id the bucket's
+/// counter has not reached, are caught.
+#[test]
+fn try_state_detects_invalid_agreement_ids() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        register_provider(3, 200);
+        let bucket = setup_agreement(2, 1, 50, 100);
+        setup_added_primary(3, 1, bucket, 50, 100);
+        assert_ok!(StorageProvider::do_try_state());
+
+        let duplicate = agreement_id_of(2, bucket);
+        StorageAgreements::<Test>::mutate(bucket, 3, |agreement| {
+            agreement.as_mut().unwrap().agreement_id = duplicate;
+        });
+        assert!(StorageProvider::do_try_state().is_err());
+
+        let next = Buckets::<Test>::get(bucket).unwrap().next_agreement_id;
+        StorageAgreements::<Test>::mutate(bucket, 3, |agreement| {
+            agreement.as_mut().unwrap().agreement_id = next;
+        });
         assert!(StorageProvider::do_try_state().is_err());
     });
 }

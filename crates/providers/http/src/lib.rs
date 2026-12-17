@@ -12,6 +12,7 @@ mod auth;
 pub mod error;
 pub mod metrics;
 pub mod negotiate;
+pub mod server;
 pub mod types;
 
 pub use api::create_router;
@@ -25,8 +26,14 @@ use codec::Encode;
 use provider_storage::StorageBackend;
 use provider_types::{KeyScheme, ProviderKeypair, ProviderSigner, SigningRefused};
 use sp_core::crypto::Ss58Codec;
-use sp_core::{sr25519, Pair};
+use sp_core::{sr25519, Pair, H256};
 use std::sync::Arc;
+use storage_primitives::{AgreementId, BucketId, Commitment, CommitmentPayload};
+use tokio::sync::Semaphore;
+
+/// Storage calls allowed on the blocking pool at once: half of tokio's default
+/// blocking-thread limit, so requests cannot take every blocking thread.
+const MAX_BLOCKING_STORAGE_CALLS: usize = 256;
 
 /// Everything a servable [`ProviderState`] requires.
 pub struct ProviderDeps {
@@ -36,6 +43,9 @@ pub struct ProviderDeps {
     pub auth: Arc<provider_auth::Authenticator>,
     /// Release version and commit of the node binary, reported by `GET /health` and `GET /info`.
     pub version: &'static str,
+    /// Genesis hash of the chain the node serves. The node signs it into
+    /// every commitment.
+    pub genesis_hash: H256,
 }
 
 /// Limits on one `/read` response, which the provider builds in memory.
@@ -87,6 +97,8 @@ impl Default for ReadLimits {
 /// Provider node state shared across handlers.
 pub struct ProviderState {
     storage: Arc<dyn StorageBackend>,
+    /// Permits for [`Self::blocking_storage`].
+    blocking_permits: Arc<Semaphore>,
     provider_id: String,
     signer: Option<Arc<ProviderSigner>>,
     /// Verifies signed requests and enforces bucket roles.
@@ -98,6 +110,8 @@ pub struct ProviderState {
     version: &'static str,
     /// Prometheus metrics; `None` disables recording.
     metrics: Option<HttpMetrics>,
+    /// Genesis hash of the chain the node serves.
+    genesis_hash: H256,
 }
 
 impl ProviderState {
@@ -112,10 +126,12 @@ impl ProviderState {
             storage,
             auth,
             version,
+            genesis_hash,
         } = deps;
         let chain_state = Arc::new(ChainState::default());
         Self {
             storage,
+            blocking_permits: Arc::new(Semaphore::new(MAX_BLOCKING_STORAGE_CALLS)),
             provider_id,
             signer: keypair
                 .map(|keypair| Arc::new(ProviderSigner::new(keypair, Arc::clone(&chain_state)))),
@@ -124,6 +140,7 @@ impl ProviderState {
             chain_state,
             version,
             metrics: None,
+            genesis_hash,
         }
     }
 
@@ -188,6 +205,11 @@ impl ProviderState {
         &self.chain_state
     }
 
+    /// Genesis hash of the chain the node serves.
+    pub fn genesis_hash(&self) -> H256 {
+        self.genesis_hash
+    }
+
     /// Set the limits on one `/read` response. A limit of 0 counts as 1.
     pub fn with_read_limits(mut self, limits: ReadLimits) -> Self {
         self.read_limits = ReadLimits {
@@ -216,20 +238,42 @@ impl ProviderState {
         Ok(array_bytes::bytes2hex("0x", signer.sign(message)?.encode()))
     }
 
+    /// Sign `commitment` for `bucket_id` under this node's agreement
+    /// `agreement_id`, in the wire format of [`Self::sign`]. The pallet
+    /// verifies the same [`CommitmentPayload`] in `checkpoint` and
+    /// `challenge_offchain`.
+    pub fn sign_commitment(
+        &self,
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+        commitment: Commitment,
+    ) -> Result<String, Error> {
+        let payload =
+            CommitmentPayload::new(self.genesis_hash, bucket_id, agreement_id, commitment);
+        self.sign(&payload.encode())
+    }
+
     /// Run `work` against the storage backend on the blocking thread pool.
     /// Storage calls do RocksDB I/O, walk content trees and wait for other
-    /// writers; none of that may stall an async worker thread.
+    /// writers; none of that may stall an async worker thread. Fails with
+    /// [`Error::StorageBusy`] while [`MAX_BLOCKING_STORAGE_CALLS`] calls run.
     pub async fn blocking_storage<T: Send + 'static>(
         &self,
         work: impl FnOnce(&dyn StorageBackend) -> T + Send + 'static,
     ) -> Result<T, Error> {
+        let permit = Arc::clone(&self.blocking_permits)
+            .try_acquire_owned()
+            .map_err(|_| Error::StorageBusy)?;
         let storage = Arc::clone(&self.storage);
-        tokio::task::spawn_blocking(move || work(&*storage))
-            .await
-            .map_err(|join_error| {
-                tracing::error!(error = %join_error, "storage task failed");
-                Error::StorageTaskFailed(join_error.to_string())
-            })
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work(&*storage)
+        })
+        .await
+        .map_err(|join_error| {
+            tracing::error!(error = %join_error, "storage task failed");
+            Error::StorageTaskFailed(join_error.to_string())
+        })
     }
 }
 
@@ -250,6 +294,7 @@ mod tests {
                 provider_auth::StaticMembershipResolver::private(vec![]),
             )),
             version: "test",
+            genesis_hash: Default::default(),
         };
         (deps, dir)
     }
@@ -304,6 +349,67 @@ mod tests {
             result,
             Err(crate::error::Error::StorageTaskFailed(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn blocking_storage_fails_fast_when_every_permit_is_taken() {
+        let (deps, _dir) = test_deps();
+        let state = ProviderState::with_provider_id(deps, "provider".to_string());
+        let _taken = state
+            .blocking_permits
+            .acquire_many(MAX_BLOCKING_STORAGE_CALLS as u32)
+            .await
+            .unwrap();
+
+        let result = state.blocking_storage(|_| ()).await;
+
+        assert!(matches!(result, Err(crate::error::Error::StorageBusy)));
+    }
+
+    /// A client that disconnects drops the caller, but the storage call keeps
+    /// its blocking thread until it returns. The permit must stay with the
+    /// call, or disconnecting clients could start more calls than the limit.
+    #[tokio::test]
+    async fn a_storage_call_keeps_its_permit_after_the_caller_is_dropped() {
+        let (deps, _dir) = test_deps();
+        let state = Arc::new(ProviderState::with_provider_id(
+            deps,
+            "provider".to_string(),
+        ));
+        let (start_sender, start_receiver) = tokio::sync::oneshot::channel();
+        let (finish_sender, finish_receiver) = std::sync::mpsc::channel::<()>();
+        let caller = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move {
+                state
+                    .blocking_storage(move |_| {
+                        start_sender.send(()).unwrap();
+                        finish_receiver.recv().unwrap();
+                    })
+                    .await
+            }
+        });
+        start_receiver.await.unwrap();
+
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert_eq!(
+            state.blocking_permits.available_permits(),
+            MAX_BLOCKING_STORAGE_CALLS - 1
+        );
+
+        finish_sender.send(()).unwrap();
+        let every_permit = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            state
+                .blocking_permits
+                .acquire_many(MAX_BLOCKING_STORAGE_CALLS as u32),
+        )
+        .await;
+        assert!(
+            every_permit.is_ok(),
+            "the finished call did not return its permit"
+        );
     }
 
     /// The getters return what the constructor stored.

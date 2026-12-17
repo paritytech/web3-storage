@@ -26,7 +26,6 @@ fn is_membership_event(event: &RawEvent<'_, PolkadotConfig>) -> bool {
         || event.is::<pallet_events::MemberRemoved>()
         || event.is::<pallet_events::BucketDeleted>()
         || event.is::<pallet_events::BucketVisibilityChanged>()
-        || event.is::<pallet_events::SlashedProviderRemoved>()
         || event.is::<pallet_events::StorageAgreementEstablished>()
         || event.is::<pallet_events::AgreementToppedUp>()
         || event.is::<pallet_events::AgreementEnded>()
@@ -160,12 +159,7 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
             Some(BlockEvent::BucketMembershipChanged { bucket_id }),
             None,
         ),
-        StorageProviderEvent::SlashedProviderRemoved {
-            bucket_id,
-            provider,
-            ..
-        }
-        | StorageProviderEvent::StorageAgreementEstablished {
+        StorageProviderEvent::StorageAgreementEstablished {
             bucket_id,
             provider,
             ..
@@ -228,7 +222,7 @@ mod tests {
     use storage_subxt::api::runtime_types::pallet_storage_provider::types::ChallengeId;
     use storage_subxt::api::runtime_types::storage_primitives::{
         agreement_term::{AgreementTerms, BucketTarget},
-        Commitment,
+        AgreementId, Commitment,
     };
 
     fn block_events(event: StorageProviderEvent) -> Vec<BlockEvent> {
@@ -249,6 +243,8 @@ mod tests {
     fn replica_agreement_established_maps_bucket_and_account() {
         let ev = StorageProviderEvent::ReplicaAgreementEstablished {
             bucket_id: 11,
+            agreement_id: AgreementId(0),
+            payment_locked: 0,
             provider: subxt::utils::AccountId32([4u8; 32]),
             owner: subxt::utils::AccountId32([2u8; 32]),
             terms: AgreementTerms {
@@ -417,13 +413,10 @@ mod tests {
     fn provider_and_agreement_events_map_bucket_id() {
         let provider = || subxt::utils::AccountId32([3u8; 32]);
         let events = [
-            StorageProviderEvent::SlashedProviderRemoved {
-                bucket_id: 13,
-                provider: provider(),
-                payment_returned_to_owner: 0,
-            },
             StorageProviderEvent::StorageAgreementEstablished {
                 bucket_id: 14,
+                agreement_id: AgreementId(0),
+                payment_locked: 0,
                 provider: provider(),
                 owner: subxt::utils::AccountId32([2u8; 32]),
                 terms: AgreementTerms {
@@ -458,7 +451,7 @@ mod tests {
             },
         ];
 
-        for (event, bucket_id) in events.into_iter().zip(13u64..) {
+        for (event, bucket_id) in events.into_iter().zip(14u64..) {
             // Every event here but `AgreementExtended` (bucket 17) changes the
             // provider's `committed_bytes`.
             let expected = if bucket_id == 17 {
