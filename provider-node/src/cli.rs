@@ -4,7 +4,6 @@
 
 use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
-use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
 use provider_storage::StorageBackendSpec;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -173,8 +172,8 @@ pub struct RpcParams {
     /// Most client connections the HTTP server serves at once. Further
     /// clients wait until a connection closes. Each connection takes one file
     /// descriptor: the node needs this count plus 640 descriptors for the
-    /// store and its other connections, and warns at start-up when the limit
-    /// on open file descriptors is lower.
+    /// RocksDB store and its other connections, and warns at start-up when
+    /// the limit on open file descriptors is lower.
     #[arg(
         long,
         value_name = "COUNT",
@@ -543,10 +542,13 @@ pub struct ReplicaSyncParams {
 /// endpoint and the standard streams.
 const FD_RESERVE: u64 = 128;
 
-/// File descriptors the node needs with `max_connections` HTTP connections
-/// (`--http-max-connections`).
-pub(crate) fn needed_fds(max_connections: u32) -> u64 {
-    u64::from(max_connections) + MAX_OPEN_FILES as u64 + FD_RESERVE
+impl Cli {
+    /// File descriptors the node needs: the HTTP connections
+    /// (`--http-max-connections`), the files of the selected storage backend
+    /// and [`FD_RESERVE`].
+    pub(crate) fn needed_fds(&self) -> u64 {
+        u64::from(self.rpc.http_max_connections) + self.storage.spec().max_open_files() + FD_RESERVE
+    }
 }
 
 #[cfg(test)]
@@ -554,11 +556,25 @@ mod tests {
     use super::*;
 
     /// The help of `--http-max-connections` states "this count plus 640
-    /// descriptors". Update that text when this test fails.
+    /// descriptors for the RocksDB store". Update that text when this test
+    /// fails.
     #[test]
-    fn needed_fds_is_the_connection_count_plus_640() {
-        assert_eq!(needed_fds(0), 640);
-        assert_eq!(needed_fds(512), 1152);
+    fn needed_fds_is_the_connection_count_plus_640_with_rocksdb() {
+        let needed_fds = |args: &[&str]| {
+            let args = [&["storage-provider-node"], args].concat();
+            Cli::try_parse_from(args).unwrap().needed_fds()
+        };
+        assert_eq!(needed_fds(&[]), 512 + 640);
+        assert_eq!(needed_fds(&["--http-max-connections", "1"]), 1 + 640);
+        assert_eq!(
+            needed_fds(&[
+                "--storage-backend",
+                "rocksdb",
+                "--http-max-connections",
+                "2000"
+            ]),
+            2000 + 640
+        );
     }
 
     /// With no connection slot the server would accept no client.

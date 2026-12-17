@@ -31,10 +31,9 @@ use tokio::sync::{broadcast, watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Raise the soft limit on open file descriptors (`RLIMIT_NOFILE`) to the
-/// hard limit, and warn when the result is below what `max_connections` HTTP
-/// connections and the store need.
-fn raise_fd_limit(max_connections: u32) {
-    let needed = crate::cli::needed_fds(max_connections);
+/// hard limit, and warn when the result is below `needed`
+/// ([`Cli::needed_fds`]).
+fn raise_fd_limit(needed: u64) {
     let limit = match fdlimit::raise_fd_limit() {
         Ok(fdlimit::Outcome::LimitRaised { to, .. }) => to,
         Ok(fdlimit::Outcome::Unsupported) => return,
@@ -67,7 +66,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
-    raise_fd_limit(cli.rpc.http_max_connections);
+    raise_fd_limit(cli.needed_fds());
 
     // One chain connection for the whole node, published through a watch
     // channel. The chain-state coordinator owns the sender and rebuilds the

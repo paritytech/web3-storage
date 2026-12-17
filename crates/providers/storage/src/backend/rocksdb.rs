@@ -60,7 +60,7 @@ const BUCKET_LOCK_TIMEOUT_MS: i64 = 30_000;
 /// a large store could use all of the process's file descriptors. A store
 /// with more table files than this reopens them when it reads them. The
 /// value is the `kvdb-rocksdb` default, which Polkadot SDK nodes use.
-pub const MAX_OPEN_FILES: i32 = 512;
+pub(crate) const MAX_OPEN_FILES: i32 = 512;
 
 /// Disk-based storage backend using RocksDB.
 ///
