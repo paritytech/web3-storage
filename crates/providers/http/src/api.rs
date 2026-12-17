@@ -194,13 +194,15 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies
     if !trusted_proxies.contains(peer) {
         return peer;
     }
-    let entries: Vec<&str> = headers
+    // Lossy: a client can write bytes that are not UTF-8 into its part of
+    // the header. The entries that the proxies appended must stay readable.
+    let values: Vec<_> = headers
         .get_all("x-forwarded-for")
         .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
+        .map(|value| String::from_utf8_lossy(value.as_bytes()))
         .collect();
-    for entry in entries.into_iter().rev() {
+    let entries = values.iter().flat_map(|value| value.split(','));
+    for entry in entries.rev() {
         let Some(ip) = forwarded_ip(entry) else {
             return peer;
         };
@@ -903,6 +905,23 @@ mod tests {
         assert_eq!(forwarded("unknown"), proxy);
         assert_eq!(forwarded("[2001:db8::1"), proxy);
         assert_eq!(forwarded("[]"), proxy);
+    }
+
+    /// A client writes bytes that are not UTF-8 into `X-Forwarded-For` and
+    /// the proxy appends the client's address. The client must not get the
+    /// proxy's rate-limit bucket.
+    #[test]
+    fn client_ip_reads_the_proxy_entry_after_non_utf8_bytes() {
+        let proxy: IpAddr = "10.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_bytes(b"\xff, 1.1.1.1").unwrap(),
+        );
+        assert_eq!(
+            client_ip(proxy, &headers, &TrustedProxies::new(&[proxy])),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        );
     }
 
     #[test]
