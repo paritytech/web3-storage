@@ -35,18 +35,23 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 /// endpoint and the standard streams.
 const FD_RESERVE: u64 = 128;
 
+/// File descriptors the node needs with `max_connections` HTTP connections.
+fn needed_fds(max_connections: u32) -> u64 {
+    u64::from(max_connections) + MAX_OPEN_FILES as u64 + FD_RESERVE
+}
+
 /// Raise the soft limit on open file descriptors (`RLIMIT_NOFILE`) to the
 /// hard limit, and warn when the result is below what `max_connections` HTTP
 /// connections and the store need.
 fn raise_fd_limit(max_connections: u32) {
-    let needed = u64::from(max_connections) + MAX_OPEN_FILES as u64 + FD_RESERVE;
+    let needed = needed_fds(max_connections);
     let limit = match fdlimit::raise_fd_limit() {
         Ok(fdlimit::Outcome::LimitRaised { to, .. }) => to,
         Ok(fdlimit::Outcome::Unsupported) => return,
         Err(fdlimit::Error::FailedToSetLimit { from, .. }) => from,
         Err(error) => {
             tracing::warn!(
-                "cannot read the open file descriptor limit: {error}; the node needs {needed}"
+                "cannot raise or read the open file descriptor limit: {error}; the node needs {needed}"
             );
             return;
         }
@@ -54,7 +59,8 @@ fn raise_fd_limit(max_connections: u32) {
     if limit < needed {
         tracing::warn!(
             "the limit on open file descriptors is {limit}; the node needs {needed}. \
-             Raise the hard limit (`ulimit -Hn`, or `LimitNOFILE=` in the systemd unit)."
+             Raise the hard limit (`LimitNOFILE=` in the systemd unit, or \
+             `/etc/security/limits.conf`) or lower `--http-max-connections`."
         );
     }
 }
@@ -392,4 +398,17 @@ fn start_challenge_responder(
     let handle = responder.start(events_rx, None);
     tracing::info!("Challenge responder started for {}", state.provider_id());
     Some(handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The help of `--http-max-connections` states "this count plus 640
+    /// descriptors". Update that text when this test fails.
+    #[test]
+    fn needed_fds_is_the_connection_count_plus_640() {
+        assert_eq!(needed_fds(0), 640);
+        assert_eq!(needed_fds(512), 1152);
+    }
 }
