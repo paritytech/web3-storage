@@ -54,6 +54,12 @@ pub enum ClientError {
     )]
     CommitAttemptsExhausted,
 
+    /// The chain gives no guarantee for a commitment: the provider's
+    /// agreement it is under has expired or does not exist, or the
+    /// commitment does not contain the bucket's on-chain snapshot.
+    #[error("Void commitment: {0}")]
+    VoidCommitment(String),
+
     /// A chain RPC call, storage read or transaction failed.
     #[error("Chain error: {0}")]
     Chain(String),

@@ -301,4 +301,35 @@ async fn test_provider_agreement_is_read_from_chain() {
         .await
         .unwrap()
         .is_none());
+
+    // `check_commit` accepts a commitment under Alice's agreement that
+    // contains the snapshot, and rejects one that names Bob as the provider.
+    let commit = storage_client::CommitResponse {
+        agreement_id: agreement.agreement_id,
+        mmr_root: sp_core::H256::zero(),
+        start_seq: 0,
+        leaf_count: u64::MAX,
+        leaf_indices: Vec::new(),
+        provider_signature: sp_runtime::MultiSignature::Sr25519([0u8; 64].into()),
+    };
+    chain
+        .check_commit(
+            setup.bucket_id,
+            &client_test_support::dev_account("alice"),
+            &commit,
+        )
+        .await
+        .expect("Alice's agreement has not expired");
+    let err = chain
+        .check_commit(
+            setup.bucket_id,
+            &client_test_support::dev_account("bob"),
+            &commit,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, storage_client::ClientError::VoidCommitment(_)),
+        "got {err:?}"
+    );
 }

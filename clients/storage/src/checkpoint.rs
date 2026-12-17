@@ -32,7 +32,9 @@ use crate::checkpoint_persistence::{
     CheckpointPersistence, PersistedCheckpointState, PersistenceConfig, StateBuilder,
 };
 use crate::convert;
-use crate::substrate::{extrinsics, fetch_agreement_id, fetch_bucket, SubstrateClient};
+use crate::substrate::{
+    extrinsics, fetch_agreement_id, fetch_bucket, fetch_snapshot, SubstrateClient,
+};
 use crate::{ClientError, CommitmentResponse};
 use sp_core::H256;
 use sp_runtime::AccountId32;
@@ -875,7 +877,7 @@ impl CheckpointManager {
             .at_current_block()
             .await
             .map_err(|e| ClientError::Chain(format!("Failed to read chain state: {e}")))?;
-        let snapshot = Self::snapshot(&at, bucket_id).await?;
+        let snapshot = fetch_snapshot(&at, bucket_id).await?;
 
         // Query all providers in parallel. `GET /commitment` names the
         // provider's agreement on the bucket; a provider without one has no
@@ -969,23 +971,6 @@ impl CheckpointManager {
             unreachable_providers: unreachable,
             snapshot,
         })
-    }
-
-    /// The bucket's on-chain snapshot, if any.
-    async fn snapshot<C>(
-        at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
-        bucket_id: BucketId,
-    ) -> Result<Option<Commitment>, ClientError>
-    where
-        C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
-    {
-        let Some(bucket) = fetch_bucket(at, bucket_id).await? else {
-            return Ok(None);
-        };
-
-        Ok(bucket
-            .snapshot
-            .map(|s| convert::to_sp_commitment(&s.commitment)))
     }
 
     /// Whether a provider response may take part in a checkpoint: `false`

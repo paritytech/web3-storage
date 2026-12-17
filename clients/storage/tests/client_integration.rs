@@ -7,10 +7,11 @@
 //! here — see the end-to-end demo in `justfile` for those.
 
 use client_test_support::{
-    dev_account, make_client, start_test_provider, start_test_provider_without_agreement,
+    dev_account, make_client, start_test_provider, start_test_provider_without_agreement, CHAIN_WS,
 };
 use sp_core::H256;
 use std::num::NonZeroU64;
+use storage_client::substrate::SubstrateClient;
 use storage_client::{
     ChunkingStrategy, ClientError, ClientVerifier, CommitLeaf, EncryptionKey, Node,
     ProviderAgreement, ENCRYPTION_OVERHEAD,
@@ -323,6 +324,8 @@ async fn test_commit_rejects_a_signature_over_another_payload() {
             agreement_id: Default::default(),
             genesis_hash,
             provider_public_key: public_key.to_vec(),
+            provider: account.clone(),
+            chain: None,
         }
     };
     // One bucket per case: the provider appends the leaf in each of them.
@@ -353,6 +356,50 @@ async fn test_commit_rejects_a_signature_over_another_payload() {
             "bucket {bucket_id}: got {error:?}"
         );
     }
+}
+
+/// `commit` runs the chain checks with the agreement's chain client: the
+/// commitment is void when the chain has no agreement of the provider on the
+/// bucket. Skipped when the chain is not reachable.
+#[tokio::test]
+async fn test_commit_fails_for_a_void_commitment() {
+    let Ok(chain) = SubstrateClient::connect(CHAIN_WS).await else {
+        eprintln!("Chain not reachable — skipping test_commit_fails_for_a_void_commitment");
+        return;
+    };
+    let url = start_test_provider().await;
+    let alice = dev_account("alice");
+    let public_key: &[u8] = alice.as_ref();
+    let client = make_client(url).with_agreement(
+        1,
+        ProviderAgreement {
+            agreement_id: Default::default(),
+            genesis_hash: Default::default(),
+            provider_public_key: public_key.to_vec(),
+            // Bob is not a provider on the chain.
+            provider: dev_account("bob"),
+            chain: Some(chain),
+        },
+    );
+    let data = b"void commitment";
+    let root = client
+        .upload(1, data, ChunkingStrategy::default())
+        .await
+        .unwrap();
+    let error = client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .err();
+    assert!(
+        matches!(error, Some(ClientError::VoidCommitment(_))),
+        "got {error:?}"
+    );
 }
 
 // ============================================================================

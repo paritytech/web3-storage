@@ -215,6 +215,12 @@ export interface ProviderAgreement {
   genesisHash: Uint8Array;
   /** The provider's registered `public_key`. */
   providerPublicKey: Uint8Array;
+  /**
+   * The chain checks of a commit under this agreement. Each commit runs it
+   * and throws when it throws. `getProviderAgreement` sets it to
+   * `checkCommit` of the pallet wrappers.
+   */
+  checkCommit(commit: ProviderCommit): Promise<void>;
 }
 
 /**
@@ -344,7 +350,8 @@ function soleProviderSignature(res: { provider_signatures?: { signer: string; si
 
 /**
  * PUT a chunk to the provider and commit it as one MMR leaf under
- * `agreement`. Returns the chunk hash, original bytes, and the commit result.
+ * `agreement`, like {@link commitDataRoots}. Returns the chunk hash, original
+ * bytes, and the commit result.
  *
  * `signer` authenticates the `PUT /node` and `POST /commit` requests; it must
  * hold a Writer/Admin role on `bucketId` (the provider always enforces this).
@@ -564,7 +571,7 @@ const COMMIT_ATTEMPTS = 3;
  * throws if it does not verify. The client does not retry the request on a
  * lost response. When the provider answers `unknown_base`, the client reads
  * the base again and repeats the request. It throws when that occurs in
- * every attempt.
+ * every attempt. The commit then runs `agreement.checkCommit`.
  */
 async function commitLeaves(
   providerUrl: string,
@@ -576,7 +583,10 @@ async function commitLeaves(
 ): Promise<CommitResponse> {
   for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt++) {
     const committed = await commitOnProviderBase(providerUrl, bucketId, leaves, signer, agreement, opts);
-    if (committed) return committed;
+    if (committed) {
+      await agreement.checkCommit(committed);
+      return committed;
+    }
   }
   throw new Error(
     `No commit for bucket ${bucketId}: in every attempt the provider's commitment changed or its MMR peaks did not match it`,
@@ -670,7 +680,8 @@ async function getMmrPeaks(
  * Append `leaves` to the bucket's MMR, in order, under `agreement`. Each data
  * root must already be stored. The client computes the resulting commitment
  * and verifies the provider's signature over it; a signature that does not
- * verify throws.
+ * verify throws. It then runs the chain checks of the commit
+ * (`agreement.checkCommit`) and throws when the commitment is void.
  *
  * `signer` must hold a Writer or Admin role on `bucketId`.
  */

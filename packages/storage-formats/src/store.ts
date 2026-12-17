@@ -26,7 +26,7 @@ export interface BucketBlobStore extends BlobStore {
  * the root lookup of a private bucket (`GET /commitment`, `GET /mmr_proof`).
  * `agreement` is the provider's agreement on the bucket (`getProviderAgreement`):
  * commits and the root lookup name its id, and a commit checks the provider's
- * signature with its key.
+ * signature with its key and runs `agreement.checkCommit`.
  *
  * A read of unknown length requests up to `length + 1` bytes, so that the tree
  * can reject a longer blob. The tree checks the MMR proof of the last leaf

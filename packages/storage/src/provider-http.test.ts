@@ -35,6 +35,7 @@ import {
   uploadBlob,
   uploadChunk,
   verifyProviderSignature,
+  type ProviderCommit,
 } from "./provider-http.js";
 import { makeSigner, seedToKeypair, type ChainSigner } from "./signers.js";
 
@@ -223,6 +224,24 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
     ).rejects.toThrow(/does not verify/);
   });
 
+  it("throws after the provider committed when the agreement's chain check throws", async () => {
+    const provider = new FakeProvider();
+    const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
+    const checked: ProviderCommit[] = [];
+    const agreement = {
+      ...provider.agreement,
+      async checkCommit(commit: ProviderCommit) {
+        checked.push(commit);
+        throw new Error("void commitment");
+      },
+    };
+    await expect(
+      commitDataRoots(PROVIDER, BUCKET, [r], signer, agreement, { fetch: provider.fetch }),
+    ).rejects.toThrow(/void commitment/);
+    expect(checked).toMatchObject([{ agreement_id: 0, start_seq: 0, leaf_count: 1 }]);
+    expect(provider.committed(BUCKET)).toEqual([r.dataRoot]);
+  });
+
   it("throws when the committed size is not the stored size", async () => {
     const provider = new FakeProvider();
     const r = await uploadBlob(PROVIDER, BUCKET, blob(3), signer, { fetch: provider.fetch });
@@ -342,7 +361,12 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
 
 describe("commitmentPayload / verifyProviderSignature", () => {
   // The vector of `commitment_payload_encoding_is_byte_identical` in crates/primitives/storage.
-  const agreement = { agreementId: 7, genesisHash: new Uint8Array(32).fill(0xaa), providerPublicKey: new Uint8Array(32) };
+  const agreement = {
+    agreementId: 7,
+    genesisHash: new Uint8Array(32).fill(0xaa),
+    providerPublicKey: new Uint8Array(32),
+    checkCommit: async () => {},
+  };
   const payload = commitmentPayload(agreement, 1n, { mmrRoot: new Uint8Array(32), startSeq: 10n, leafCount: 5n });
 
   it("encodes the SCALE CommitmentPayload", () => {

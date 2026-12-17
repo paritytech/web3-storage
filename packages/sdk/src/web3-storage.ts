@@ -193,7 +193,8 @@ export class Web3Storage {
    * reads of a private bucket need Reader. Writes through every tree and
    * object view of one bucket from this instance run one at a time. Rejects
    * if the bucket is not on chain, has no primary provider, or the provider
-   * has no agreement on it.
+   * has no agreement on it. A write rejects when its commitment is void
+   * (`checkCommit`).
    */
   async drive(bucketId: bigint, opts: { signal?: AbortSignal } = {}): Promise<FsTree> {
     const provider = await this.providers.getProvider(bucketId);

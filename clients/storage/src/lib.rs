@@ -27,7 +27,8 @@
 //! let data = b"Hello, decentralized world!";
 //! let data_root = client.upload(1, data, ChunkingStrategy::default()).await?;
 //!
-//! // Append the upload to the bucket's MMR; the provider signs the result
+//! // Append the upload to the bucket's MMR. The provider signs the result,
+//! // and the client checks it against the chain.
 //! let leaf = CommitLeaf { data_root, data_size: data.len() as u64 };
 //! let commitment = client.commit(1, &[leaf]).await?;
 //!

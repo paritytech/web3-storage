@@ -141,8 +141,9 @@ export function decodeMultiSignature(sigHex: string) {
 /**
  * `provider`'s agreement on `bucketId`, as the commit and commitment helpers
  * of the provider HTTP API take it: the agreement id, the chain's genesis
- * hash and the provider's registered public key. Throws when the provider
- * has no agreement on the bucket or is not registered.
+ * hash, the provider's registered public key, and {@link checkCommit} at
+ * `readOpts` for each commit. Throws when the provider has no agreement on
+ * the bucket or is not registered.
  */
 export async function getProviderAgreement(
   api: ParachainApi,
@@ -161,7 +162,47 @@ export async function getProviderAgreement(
     agreementId: agreement.agreement_id,
     genesisHash: hexToBytes(genesisHash),
     providerPublicKey: registration.public_key,
+    checkCommit: (commit) => checkCommit(api, bucketId, provider, commit, readOpts),
   };
+}
+
+/**
+ * The chain checks of a commit, at the best block by default. `provider`'s
+ * agreement on the bucket must have the commit's agreement id and must not
+ * have expired, and the commitment must have the `start_seq` of the bucket's
+ * on-chain snapshot and at least its `leaf_count`. Throws otherwise: the
+ * chain gives no guarantee for such a commitment.
+ */
+export async function checkCommit(
+  api: ParachainApi,
+  bucketId: bigint,
+  provider: string,
+  commit: ProviderCommit,
+  readOpts: { at: "best" | "finalized" } = READ_OPTS,
+): Promise<void> {
+  const [agreement, now, bucket] = await Promise.all([
+    api.query.StorageProvider.StorageAgreements.getValue(bucketId, provider, readOpts),
+    api.apis.StorageProviderApi.current_anchor_block(readOpts),
+    api.query.StorageProvider.Buckets.getValue(bucketId, readOpts),
+  ]);
+  const id = commit.agreement_id;
+  const voidCommitment = (reason: string) => new Error(`Void commitment for bucket ${bucketId}: ${reason}`);
+  if (agreement?.agreement_id !== id) {
+    throw voidCommitment(`the provider has no agreement ${id} on the bucket`);
+  }
+  if (now >= agreement.expires_at) {
+    throw voidCommitment(
+      `agreement ${id} expired at anchor block ${agreement.expires_at}, the current anchor block is ${now}`,
+    );
+  }
+  // A bucket without a snapshot has the empty MMR at `start_seq` 0.
+  const snapshot = bucket?.snapshot?.commitment ?? { start_seq: 0n, leaf_count: 0n };
+  if (BigInt(commit.start_seq) !== snapshot.start_seq || BigInt(commit.leaf_count) < snapshot.leaf_count) {
+    throw voidCommitment(
+      `the commitment (start_seq ${commit.start_seq}, leaf_count ${commit.leaf_count}) does not contain ` +
+        `the on-chain snapshot (start_seq ${snapshot.start_seq}, leaf_count ${snapshot.leaf_count})`,
+    );
+  }
 }
 
 /**

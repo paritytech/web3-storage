@@ -103,11 +103,12 @@ export class FakeProvider {
   keypair: Keypair = seedToKeypair("//Bob");
   /** The account the provider reports in `GET /info`. */
   readonly account = toSs58(this.keypair.publicKey);
-  /** This provider's agreement, the same on every bucket. */
+  /** This provider's agreement, the same on every bucket. It has no chain: its `checkCommit` accepts every commit. */
   readonly agreement: ProviderAgreement = {
     agreementId: 0,
     genesisHash: new Uint8Array(32),
     providerPublicKey: this.keypair.publicKey,
+    checkCommit: async () => {},
   };
 
   /** End this provider's agreement on a bucket: from then on every request to it answers 403 `no_agreement`. */

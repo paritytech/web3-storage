@@ -11,12 +11,13 @@
 
 use crate::base::{BaseClient, ChunkingStrategy, ClientConfig, ClientError, ClientResult};
 use crate::encryption::{Cipher, EncryptionKey, XChaCha20Poly1305Cipher};
-use crate::substrate::parse_h256;
+use crate::substrate::{parse_h256, SubstrateClient};
 use crate::verification::{ClientVerifier, ProviderReadAccess};
 use crate::Signer;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use codec::Encode;
 use sp_core::H256;
+use sp_runtime::AccountId32;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use storage_primitives::mmr::{append, bag_peaks, CommitLeaf, LEAF_VERSION};
@@ -30,9 +31,10 @@ use storage_primitives::{
 /// between the read and the commit costs one attempt.
 const COMMIT_ATTEMPTS: u32 = 3;
 
-/// What a client reads from the chain to commit to its provider on one bucket
-/// and to verify the provider's signatures.
-#[derive(Debug, Clone)]
+/// What a client reads from the chain to commit to its provider on one bucket,
+/// to verify the provider's signatures and to check each commit against the
+/// chain. [`SubstrateClient::provider_agreement`] returns it.
+#[derive(Clone)]
 pub struct ProviderAgreement {
     /// `agreement_id` of the provider's primary agreement on the bucket
     /// (`StorageAgreements`).
@@ -42,6 +44,13 @@ pub struct ProviderAgreement {
     pub genesis_hash: H256,
     /// The provider's registered `public_key` (`Providers`).
     pub provider_public_key: Vec<u8>,
+    /// The provider's account.
+    pub provider: AccountId32,
+    /// The chain that [`StorageUserClient::commit`] checks each commit
+    /// against ([`SubstrateClient::check_commit`]). With `None`, the client
+    /// does not run these checks: use it only for a provider without a
+    /// chain, such as a test provider.
+    pub chain: Option<SubstrateClient>,
 }
 
 /// Client for storage users (end users who store/retrieve data).
@@ -580,7 +589,12 @@ impl StorageUserClient {
     /// first, and fails with [`ClientError::CommitAttemptsExhausted`] when
     /// that occurs in every attempt.
     ///
-    /// Needs the bucket's agreement ([`Self::with_agreement`]).
+    /// Needs the bucket's agreement ([`Self::with_agreement`]). The client
+    /// then runs the chain checks of the commit with the agreement's chain
+    /// ([`SubstrateClient::check_commit`]) and fails with
+    /// [`ClientError::VoidCommitment`] when the commitment is void. These
+    /// checks run after the provider appended the leaves: when they fail,
+    /// another commit of the same leaves appends them again.
     ///
     /// # Example
     /// ```no_run
@@ -601,6 +615,12 @@ impl StorageUserClient {
     ) -> ClientResult<CommitResponse> {
         for _ in 0..COMMIT_ATTEMPTS {
             if let Some(committed) = self.commit_on_provider_base(bucket_id, leaves).await? {
+                let agreement = self.agreement(bucket_id)?;
+                if let Some(chain) = &agreement.chain {
+                    chain
+                        .check_commit(bucket_id, &agreement.provider, &committed)
+                        .await?;
+                }
                 return Ok(committed);
             }
         }
@@ -1498,6 +1518,8 @@ mod tests {
                     agreement_id: AgreementId(7),
                     genesis_hash: H256::zero(),
                     provider_public_key: vec![0; 32],
+                    provider: AccountId32::new([0; 32]),
+                    chain: None,
                 },
             )
     }

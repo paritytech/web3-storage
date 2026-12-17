@@ -388,6 +388,8 @@ pub fn make_client(provider_url: String) -> StorageUserClient {
                 agreement_id: Default::default(),
                 genesis_hash: Default::default(),
                 provider_public_key: subxt_signer::sr25519::dev::alice().public_key().0.to_vec(),
+                provider: dev_account("alice"),
+                chain: None,
             },
         )
     })
