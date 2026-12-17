@@ -584,7 +584,7 @@ async fn test_full_upload_commit_read_flow() {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Signing security: commit/commitment endpoints must never emit a placeholder
-// 64-zero-byte "signature" when the provider has no keypair configured.
+// 64-zero-byte "signature" when the provider's signer returns an error.
 // They must refuse with 503 Service Unavailable instead.
 // ─────────────────────────────────────────────────────────────────────────────
 
