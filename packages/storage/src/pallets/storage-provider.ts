@@ -18,6 +18,7 @@ export { signedTermsBucketId };
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
   getProviderNodeInfo,
+  type ProviderAgreement,
   type ProviderCommit,
 } from "../provider-http.js";
 import type { ChainSigner } from "../signers.js";
@@ -156,6 +157,32 @@ export function decodeMultiSignature(sigHex: string) {
     );
   }
   return Enum(variant.name as never, asHex(inner));
+}
+
+/**
+ * `provider`'s agreement on `bucketId`, as the commit and commitment helpers
+ * of the provider HTTP API take it: the agreement id, the chain's genesis
+ * hash and the provider's registered public key. Throws when the provider
+ * has no agreement on the bucket or is not registered.
+ */
+export async function getProviderAgreement(
+  api: ParachainApi,
+  bucketId: bigint,
+  provider: string,
+  readOpts: { at: "best" | "finalized" } = READ_OPTS,
+): Promise<ProviderAgreement> {
+  const [agreement, registration, genesisHash] = await Promise.all([
+    api.query.StorageProvider.StorageAgreements.getValue(bucketId, provider, readOpts),
+    api.query.StorageProvider.Providers.getValue(provider, readOpts),
+    api.query.System.BlockHash.getValue(0, readOpts),
+  ]);
+  if (!agreement) throw new Error(`Provider ${provider} has no agreement on bucket ${bucketId}`);
+  if (!registration) throw new Error(`Provider ${provider} is not registered`);
+  return {
+    agreementId: agreement.agreement_id,
+    genesisHash: hexToBytes(genesisHash),
+    providerPublicKey: registration.public_key,
+  };
 }
 
 /**
@@ -455,9 +482,9 @@ export async function challengeOffchain(
     /** The provider's agreement that `providerSignature` is under. */
     agreementId: number;
     mmrRoot: string;
-    startSeq: number | string;
-    leafCount: number | string;
-    leafIndex: number | string;
+    startSeq: bigint | number | string;
+    leafCount: bigint | number | string;
+    leafIndex: bigint | number | string;
     providerSignature: string;
     chunkIndex?: bigint;
   },

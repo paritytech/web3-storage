@@ -18,10 +18,10 @@ import {
   cancelChallenge,
   challengeCheckpoint,
   challengeOffchain,
+  commitmentPayload,
   decodeMultiSignature,
   ensureProviderRegistered,
   fetchCheckpointSignature,
-  hexToBytes,
   makeSigner,
   setBucketVisibility,
   submitClientCheckpoint,
@@ -48,7 +48,7 @@ async function main() {
   // Create a bucket + agreement + upload data for checkpoint tests.
   const maxBytes = 1_048_576n;
   const duration = 200;
-  const { bucketId } = await negotiateAndEstablish(
+  const { bucketId, agreement } = await negotiateAndEstablish(
     api,
     PROVIDER_URL,
     client,
@@ -58,7 +58,7 @@ async function main() {
   );
 
   const payload = `checkpoint-test @ ${Date.now()}`;
-  const upload = await uploadChunk(PROVIDER_URL, bucketId, payload, client);
+  const upload = await uploadChunk(PROVIDER_URL, bucketId, payload, client, agreement);
   const uploadInfo = {
     leafIndex: upload.commit.leaf_indices[0],
     mmrRoot: upload.commit.mmr_root,
@@ -92,7 +92,7 @@ async function main() {
   tests.push({
     name: "5.2 Client checkpoint",
     fn: async () => {
-      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, client);
+      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, agreement.agreementId, client);
       assert.ok(ck.mmr_root, "Checkpoint should have mmr_root");
       const result = await submitClientCheckpoint(api, client, bucketId, [{ provider, commit: ck }]);
       const events = api.event.StorageProvider.BucketCheckpointed.filter(result.events as never);
@@ -209,29 +209,17 @@ async function main() {
       // cannot race the node's response. Leaf 999 is past the end of the
       // snapshot. The node logs one error for this challenge.
       const commitment = {
-        mmr_root: new Uint8Array(32).fill(0xab),
-        start_seq: BigInt(uploadInfo.startSeq),
-        leaf_count: 1000n,
+        mmrRoot: new Uint8Array(32).fill(0xab),
+        startSeq: BigInt(uploadInfo.startSeq),
+        leafCount: 1000n,
       };
-      // SCALE `CommitmentPayload { version: 2, genesis_hash, bucket_id,
-      // agreement_id, commitment }`.
-      const genesisHash = hexToBytes((await papi.getChainSpecData()).genesisHash);
-      const payload = new Uint8Array(1 + 32 + 8 + 4 + 32 + 8 + 8);
-      const view = new DataView(payload.buffer);
-      payload[0] = 2;
-      payload.set(genesisHash, 1);
-      view.setBigUint64(33, bucketId, true);
-      view.setUint32(41, uploadInfo.agreementId, true);
-      payload.set(commitment.mmr_root, 45);
-      view.setBigUint64(77, commitment.start_seq, true);
-      view.setBigUint64(85, commitment.leaf_count, true);
-      const signature = provider.keypair!.sign(payload);
+      const signature = provider.keypair!.sign(commitmentPayload(agreement, bucketId, commitment));
 
       const challengeId = await challengeOffchain(api, client, provider, bucketId, {
-        agreementId: uploadInfo.agreementId,
-        mmrRoot: toHex(commitment.mmr_root),
-        startSeq: commitment.start_seq.toString(),
-        leafCount: commitment.leaf_count.toString(),
+        agreementId: agreement.agreementId,
+        mmrRoot: toHex(commitment.mmrRoot),
+        startSeq: commitment.startSeq,
+        leafCount: commitment.leafCount,
         leafIndex: 999,
         // SCALE `MultiSignature::Sr25519`: variant byte 1, then the signature.
         providerSignature: toHex(new Uint8Array([1, ...signature])),

@@ -10,6 +10,7 @@ export {
   getSs58Prefix,
   isSameAddress,
   parseMultiaddrToUrl,
+  resolvePrimaryProvider,
   resolveProviderEndpoint,
   setSs58Prefix,
   toSs58,

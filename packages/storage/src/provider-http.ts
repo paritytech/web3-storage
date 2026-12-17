@@ -6,7 +6,9 @@
  * consumers can typecheck and use these directly.
  */
 
+import { ecdsa, ed25519, sr25519 } from "@polkadot-labs/hdkd-helpers";
 import {
+  bagPeaks,
   base64ToBytes,
   bytesEq,
   bytesToBase64,
@@ -19,13 +21,17 @@ import {
   hashLeaf,
   hexToBytes,
   HttpError,
+  httpErrorFromBody,
   httpFetch,
+  LEAF_VERSION,
   merkleRoot,
   merkleTree,
+  mmrAppend,
   nodeHash,
   parseNode,
   signProviderRequest,
   splitChunks,
+  u64le,
   verifyChunkProof,
   type MmrProof,
   type ProviderRequestSigner,
@@ -95,7 +101,11 @@ export async function providerFetch(
     },
     { retries: opts.retries ?? 1, fetchImpl: opts.fetch },
   );
-  if (!resp.ok) throw new HttpError(resp.status, `${path}: ${resp.status} ${await resp.text()}`);
+  if (!resp.ok) {
+    const body = await resp.text();
+    const { code, details } = httpErrorFromBody(resp.status, body, path);
+    throw new HttpError(resp.status, `${path}: ${resp.status} ${body}`, code, details);
+  }
   return resp.json();
 }
 
@@ -132,8 +142,11 @@ export interface ProviderNodeInfo {
  * `503 ChainStateNotReady` until ready, so callers that register-then-negotiate
  * should gate on this (see `ensureProviderRegistered`).
  */
-export async function getProviderNodeInfo(providerUrl: string): Promise<ProviderNodeInfo> {
-  return providerFetch(providerUrl, "/info");
+export async function getProviderNodeInfo(
+  providerUrl: string,
+  opts: ProviderHttpOpts = {},
+): Promise<ProviderNodeInfo> {
+  return providerFetch(providerUrl, "/info", opts);
 }
 
 export interface PutChunkResult {
@@ -165,13 +178,8 @@ export async function putChunk(
     );
   }
   const cid = hashLeaf(bytes);
-  const hash = toHex(cid);
-  await providerFetch(providerUrl, "/node", {
-    method: "PUT",
-    body: { bucket_id: Number(bucketId), hash, data: bytesToBase64(bytes) },
-    sign: { signer: signer.signer, bucketId },
-  });
-  return { hash, cid, size: BigInt(bytes.length), data: bytes };
+  await putNode(providerUrl, bucketId, cid, { data: bytes }, signer, { retries: 1 });
+  return { hash: toHex(cid), cid, size: BigInt(bytes.length), data: bytes };
 }
 
 /**
@@ -189,18 +197,27 @@ export async function putInternalNode(
   signer: ChainSigner,
 ): Promise<{ hash: string; cid: Uint8Array }> {
   const cid = hashChildren(left, right);
-  const hash = toHex(cid);
-  await providerFetch(providerUrl, "/node", {
-    method: "PUT",
-    body: { bucket_id: Number(bucketId), hash, children: [toHex(left), toHex(right)] },
-    sign: { signer: signer.signer, bucketId },
-  });
-  return { hash, cid };
+  await putNode(providerUrl, bucketId, cid, { children: [left, right] }, signer, { retries: 1 });
+  return { hash: toHex(cid), cid };
 }
 
 /**
- * A commitment and the provider's signature over it, as the provider node
- * returns it from `/commit` and `/checkpoint-signature`.
+ * The provider's agreement on a bucket: the values the commitment endpoints
+ * and the check of the provider's signature need. `getProviderAgreement`
+ * reads it from chain.
+ */
+export interface ProviderAgreement {
+  /** `StorageAgreements(bucket, provider).agreement_id`. */
+  agreementId: number;
+  /** Genesis hash of the chain, 32 bytes. */
+  genesisHash: Uint8Array;
+  /** The provider's registered `public_key`. */
+  providerPublicKey: Uint8Array;
+}
+
+/**
+ * A commitment and the provider's signature over it: the result of a commit
+ * ({@link uploadChunk}) or of `GET /checkpoint-signature`.
  */
 export type ProviderCommit = {
   /**
@@ -214,15 +231,77 @@ export type ProviderCommit = {
   provider_signature: string;
 };
 
-/** The `POST /commit` response body. */
+/** A commit's result: the commitment the client computed and the provider's signature over it. */
 export type CommitResponse = ProviderCommit & {
   /** MMR leaf index of each committed data root, in request order. */
   leaf_indices: number[];
 };
 
+/** `CommitmentPayload::CURRENT_VERSION` of `storage_primitives`. */
+const COMMITMENT_PAYLOAD_VERSION = 2;
+
 /**
- * PUT a chunk to the provider and request an MMR commitment. Returns the
- * chunk hash, original bytes, and the /commit response.
+ * The bytes a provider signs for `commitment`: SCALE `CommitmentPayload {
+ * version, genesis_hash, bucket_id, agreement_id, commitment }` of
+ * `storage_primitives`.
+ */
+export function commitmentPayload(
+  agreement: ProviderAgreement,
+  bucketId: bigint | number,
+  commitment: MmrProofCommitment,
+): Uint8Array {
+  const agreementId = new Uint8Array(4);
+  new DataView(agreementId.buffer).setUint32(0, agreement.agreementId, true);
+  return concatBytes(
+    Uint8Array.of(COMMITMENT_PAYLOAD_VERSION),
+    agreement.genesisHash,
+    u64le(BigInt(bucketId)),
+    agreementId,
+    commitment.mmrRoot,
+    u64le(commitment.startSeq),
+    u64le(commitment.leafCount),
+  );
+}
+
+/** Signature schemes by `MultiSignature` variant byte. */
+const SIGNATURE_SCHEMES = [ed25519, sr25519, ecdsa];
+const ETH_SIGNATURE_VARIANT = 3;
+
+/**
+ * Whether `signatureHex` (0x-hex of a SCALE `MultiSignature`) is a signature
+ * over `message` by the provider's registered `publicKey`. `false` for a
+ * signature or key of the wrong length. Throws for an `Eth` signature.
+ */
+export function verifyProviderSignature(publicKey: Uint8Array, signatureHex: string, message: Uint8Array): boolean {
+  const signature = hexToBytes(signatureHex);
+  if (signature[0] === ETH_SIGNATURE_VARIANT) {
+    throw new Error("this client cannot verify an Eth-scheme provider signature");
+  }
+  const scheme = SIGNATURE_SCHEMES[signature[0]];
+  if (!scheme) return false;
+  try {
+    return scheme.verify(signature.subarray(1), message, publicKey);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The signature of a `provider_signatures` list. A physical provider returns
+ * one entry. Throws for a list of another length: this client does not
+ * support virtual providers.
+ */
+function soleProviderSignature(res: { provider_signatures?: { signer: string; signature: string }[] }): string {
+  const signatures = res.provider_signatures;
+  if (!Array.isArray(signatures) || signatures.length !== 1) {
+    throw new Error("Provider response does not have exactly one entry in `provider_signatures`");
+  }
+  return signatures[0].signature;
+}
+
+/**
+ * PUT a chunk to the provider and commit it as one MMR leaf under
+ * `agreement`. Returns the chunk hash, original bytes, and the commit result.
  *
  * `signer` authenticates the `PUT /node` and `POST /commit` requests; it must
  * hold a Writer/Admin role on `bucketId` (the provider always enforces this).
@@ -234,13 +313,10 @@ export async function uploadChunk(
   bucketId: bigint | number,
   data: Uint8Array | string,
   signer: ChainSigner,
+  agreement: ProviderAgreement,
 ): Promise<{ hash: string; data: Uint8Array; commit: CommitResponse }> {
   const { hash, data: bytes } = await putChunk(providerUrl, bucketId, data, signer);
-  const commit = await providerFetch(providerUrl, "/commit", {
-    method: "POST",
-    body: { bucket_id: Number(bucketId), data_roots: [hash] },
-    sign: { signer: signer.signer, bucketId },
-  });
+  const commit = await commitLeaves(providerUrl, bucketId, [{ dataRoot: hash, size: bytes.length }], signer, agreement);
   return { hash, data: bytes, commit };
 }
 
@@ -282,6 +358,9 @@ export async function downloadChunk(
 }
 
 /**
+ * `GET /checkpoint-signature`: the provider's current commitment for the
+ * bucket under its agreement `agreementId`, with its signature.
+ *
  * `signer` authenticates the request — `GET /checkpoint-signature` is
  * Reader-gated on private buckets (anonymous works only while the bucket is
  * public), so pass the member fetching the signature.
@@ -289,12 +368,20 @@ export async function downloadChunk(
 export async function fetchCheckpointSignature(
   providerUrl: string,
   bucketId: bigint | number,
+  agreementId: number,
   signer?: ChainSigner,
-): Promise<any> {
-  return providerFetch(providerUrl, "/checkpoint-signature", {
-    params: { bucket_id: bucketId },
+): Promise<ProviderCommit> {
+  const res = await providerFetch(providerUrl, "/checkpoint-signature", {
+    params: { bucket_id: bucketId, agreement_id: agreementId },
     sign: signer ? { signer: signer.signer, bucketId } : undefined,
   });
+  return {
+    agreement_id: res.agreement_id,
+    mmr_root: res.mmr_root,
+    start_seq: res.start_seq,
+    leaf_count: res.leaf_count,
+    provider_signature: soleProviderSignature(res),
+  };
 }
 
 // ── Blobs: upload, commit, read ─────────────────────────────────────────────
@@ -309,6 +396,11 @@ const BLOB_CONCURRENCY = 4;
 /** Attempts for idempotent requests (`PUT /node` and reads). */
 const IDEMPOTENT_RETRIES = 3;
 
+/**
+ * `PUT /node`: store `node`. The request has no hash: the provider computes
+ * it and returns it. Throws {@link CidMismatchError} when that hash is not
+ * `hash`, the one the client computed.
+ */
 async function putNode(
   providerUrl: string,
   bucketId: bigint | number,
@@ -317,11 +409,10 @@ async function putNode(
   signer: ChainSigner,
   opts: ProviderHttpOpts,
 ): Promise<void> {
-  await providerFetch(providerUrl, "/node", {
+  const res = await providerFetch(providerUrl, "/node", {
     method: "PUT",
     body: {
       bucket_id: Number(bucketId),
-      hash: toHex(hash),
       ...("data" in node
         ? { data: bytesToBase64(node.data) }
         : { children: node.children.map((c) => toHex(c)) }),
@@ -331,6 +422,10 @@ async function putNode(
     fetch: opts.fetch,
     signal: opts.signal,
   });
+  const expected = toHex(hash);
+  if (typeof res.hash !== "string" || res.hash.toLowerCase() !== expected) {
+    throw new CidMismatchError(expected, String(res.hash));
+  }
 }
 
 export interface UploadBlobResult {
@@ -344,7 +439,7 @@ export interface UploadBlobResult {
 /**
  * Store a blob of any size with `PUT /node`: every chunk, then the internal
  * nodes of its Merkle tree, bottom-up. Does not commit; pass the
- * returned `dataRoot` to {@link commitDataRoots}.
+ * returned `dataRoot` and `size` to {@link commitDataRoots}.
  *
  * `signer` must hold a Writer or Admin role on `bucketId`. Throws for empty
  * `bytes` before any request: empty data has no chunk tree.
@@ -406,33 +501,151 @@ export interface CommitResult {
   providerSignature: string;
 }
 
+/** A blob to commit: its data root and its length in bytes. */
+export interface CommitLeaf {
+  dataRoot: string | Uint8Array;
+  size: bigint | number;
+}
+
+/** Commit attempts when another writer commits between the read of the base and the request. */
+const COMMIT_ATTEMPTS = 3;
+
 /**
- * `POST /commit`: append `dataRoots` to the bucket's MMR as new leaves, in
- * order. Each root must already be stored. Not retried: a retry after a lost
- * response would append the leaves twice.
+ * Append `leaves` to the bucket's MMR, in order, with `POST /commit`. Each
+ * data root must already be stored.
+ *
+ * The client reads the provider's commitment and its MMR peaks, checks the
+ * peaks against the commitment, appends the leaves and computes the
+ * resulting commitment. The provider returns only a signature; the client
+ * verifies it over its own commitment with `agreement.providerPublicKey` and
+ * throws if it does not verify. The client does not retry the request on a
+ * lost response. When the provider answers `unknown_base`, the client reads
+ * the base again and repeats the request. It throws when that occurs in
+ * every attempt.
+ */
+async function commitLeaves(
+  providerUrl: string,
+  bucketId: bigint | number,
+  leaves: CommitLeaf[],
+  signer: ChainSigner,
+  agreement: ProviderAgreement,
+  opts: Omit<ProviderHttpOpts, "retries"> = {},
+): Promise<CommitResponse> {
+  for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt++) {
+    const committed = await commitOnProviderBase(providerUrl, bucketId, leaves, signer, agreement, opts);
+    if (committed) return committed;
+  }
+  throw new Error(
+    `No commit for bucket ${bucketId}: in every attempt the provider's commitment changed or its MMR peaks did not match it`,
+  );
+}
+
+/**
+ * One commit attempt with the provider's current commitment as `base`; the
+ * provider accepts no other base. `null` when the provider's commitment
+ * changed after the client read it.
+ */
+async function commitOnProviderBase(
+  providerUrl: string,
+  bucketId: bigint | number,
+  leaves: CommitLeaf[],
+  signer: ChainSigner,
+  agreement: ProviderAgreement,
+  opts: Omit<ProviderHttpOpts, "retries">,
+): Promise<CommitResponse | null> {
+  const read = { fetch: opts.fetch, signal: opts.signal, signer };
+  const current = await getCommitment(providerUrl, bucketId, agreement.agreementId, read);
+  const base = current ?? { mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n };
+  let peaks = current ? await getMmrPeaks(providerUrl, bucketId, read) : [];
+  const peakCount = [...base.leafCount.toString(2)].filter((bit) => bit === "1").length;
+  // The provider committed between the two reads.
+  if (peaks.length !== peakCount || !bytesEq(bagPeaks(peaks), base.mmrRoot)) return null;
+
+  let leafCount = base.leafCount;
+  for (const leaf of leaves) {
+    const dataRoot = typeof leaf.dataRoot === "string" ? hexToBytes(leaf.dataRoot) : leaf.dataRoot;
+    peaks = mmrAppend(peaks, leafCount, { leafVersion: LEAF_VERSION, dataRoot, dataSize: BigInt(leaf.size) });
+    leafCount += 1n;
+  }
+  const commitment = { mmrRoot: bagPeaks(peaks), startSeq: base.startSeq, leafCount };
+
+  let res: any;
+  try {
+    res = await providerFetch(providerUrl, "/commit", {
+      method: "POST",
+      body: {
+        bucket_id: Number(bucketId),
+        agreement_id: agreement.agreementId,
+        leaf_version: LEAF_VERSION,
+        base: {
+          mmr_root: toHex(base.mmrRoot),
+          start_seq: Number(base.startSeq),
+          leaf_count: Number(base.leafCount),
+        },
+        data_roots: leaves.map((leaf) => asHex(leaf.dataRoot)),
+      },
+      sign: { signer: signer.signer, bucketId },
+      fetch: opts.fetch,
+      signal: opts.signal,
+    });
+  } catch (err) {
+    // Another writer committed after this client read the base.
+    if (err instanceof HttpError && err.code === "unknown_base") return null;
+    throw err;
+  }
+  const signature = soleProviderSignature(res);
+  if (!verifyProviderSignature(agreement.providerPublicKey, signature, commitmentPayload(agreement, bucketId, commitment))) {
+    throw new Error(`Provider signature over the commitment for bucket ${bucketId} does not verify`);
+  }
+  return {
+    agreement_id: agreement.agreementId,
+    mmr_root: toHex(commitment.mmrRoot),
+    start_seq: Number(commitment.startSeq),
+    leaf_count: Number(commitment.leafCount),
+    leaf_indices: leaves.map((_, i) => Number(base.leafCount) + i),
+    provider_signature: signature,
+  };
+}
+
+/** `GET /mmr_peaks`: the peaks, left to right, of the provider's MMR for the bucket. */
+async function getMmrPeaks(
+  providerUrl: string,
+  bucketId: bigint | number,
+  opts: ProviderHttpOpts & { signer?: ChainSigner },
+): Promise<Uint8Array[]> {
+  const res = await providerFetch(providerUrl, "/mmr_peaks", {
+    params: { bucket_id: bucketId },
+    sign: opts.signer ? { signer: opts.signer.signer, bucketId } : undefined,
+    retries: opts.retries ?? IDEMPOTENT_RETRIES,
+    fetch: opts.fetch,
+    signal: opts.signal,
+  });
+  return (res.peaks as string[]).map(hexToBytes);
+}
+
+/**
+ * Append `leaves` to the bucket's MMR, in order, under `agreement`. Each data
+ * root must already be stored. The client computes the resulting commitment
+ * and verifies the provider's signature over it; a signature that does not
+ * verify throws.
  *
  * `signer` must hold a Writer or Admin role on `bucketId`.
  */
 export async function commitDataRoots(
   providerUrl: string,
   bucketId: bigint | number,
-  dataRoots: (string | Uint8Array)[],
+  leaves: CommitLeaf[],
   signer: ChainSigner,
+  agreement: ProviderAgreement,
   opts: Omit<ProviderHttpOpts, "retries"> = {},
 ): Promise<CommitResult> {
-  const res = await providerFetch(providerUrl, "/commit", {
-    method: "POST",
-    body: { bucket_id: Number(bucketId), data_roots: dataRoots.map((r) => asHex(r)) },
-    sign: { signer: signer.signer, bucketId },
-    fetch: opts.fetch,
-    signal: opts.signal,
-  });
+  const res = await commitLeaves(providerUrl, bucketId, leaves, signer, agreement, opts);
   return {
     agreementId: res.agreement_id,
     mmrRoot: res.mmr_root,
     startSeq: BigInt(res.start_seq),
     leafCount: BigInt(res.leaf_count),
-    leafIndices: (res.leaf_indices as (number | string)[]).map((i) => BigInt(i)),
+    leafIndices: res.leaf_indices.map((i) => BigInt(i)),
     providerSignature: res.provider_signature,
   };
 }
@@ -446,7 +659,9 @@ export interface BucketCommitment {
 }
 
 /**
- * `GET /commitment`: the provider's current MMR commitment for the bucket.
+ * `GET /commitment`: the provider's current MMR commitment for the bucket
+ * under its agreement `agreementId`, with its signature. The provider answers
+ * only for its unexpired primary agreement.
  * Returns `null` when the provider has no data for the bucket yet (404).
  * Throws an `HttpError` with status 403 (`no_agreement`) when the provider
  * has no agreement on the bucket, so a bucket the provider dropped does not
@@ -458,12 +673,13 @@ export interface BucketCommitment {
 export async function getCommitment(
   providerUrl: string,
   bucketId: bigint | number,
+  agreementId: number,
   opts: ProviderHttpOpts & { signer?: ChainSigner } = {},
 ): Promise<BucketCommitment | null> {
   let res: any;
   try {
     res = await providerFetch(providerUrl, "/commitment", {
-      params: { bucket_id: bucketId },
+      params: { bucket_id: bucketId, agreement_id: agreementId },
       sign: opts.signer ? { signer: opts.signer.signer, bucketId } : undefined,
       retries: opts.retries ?? IDEMPOTENT_RETRIES,
       fetch: opts.fetch,
@@ -478,7 +694,7 @@ export async function getCommitment(
     mmrRoot: hexToBytes(res.mmr_root),
     startSeq: BigInt(res.start_seq),
     leafCount: BigInt(res.leaf_count),
-    providerSignature: res.provider_signature,
+    providerSignature: soleProviderSignature(res),
   };
 }
 

@@ -17,7 +17,8 @@
  * - 16.5: a primary agreement ended on a bucket that holds data. //Alice then
  *   refuses every request to it with `no_agreement`;
  * - 16.6: a primary agreement that reaches `expires_at` without being ended.
- *   //Alice refuses writes with `agreement_expired` and still serves reads.
+ *   //Alice refuses writes and `GET /commitment` with `agreement_expired` and
+ *   still serves reads.
  *
  * Each check follows the same steps. Read the bucket so the provider caches
  * its access. End the agreement. Wait until the provider has applied a later
@@ -36,18 +37,21 @@ import {
   endAgreement,
   ensureProviderRegistered,
   getCommitment,
+  getProviderAgreement,
   getProviderNodeInfo,
   HttpError,
   makeSigner,
   providerFetch,
   putChunk,
   READ_OPTS,
+  uploadChunk,
   removeMember,
   setMember,
   updateProviderMultiaddr,
   updateProviderSettings,
   waitForRelayBlock,
   type ChainSigner,
+  type ProviderAgreement,
 } from "@web3-storage/sdk";
 import { negotiateAndEstablish, negotiateSigned, runSuite, setupChain } from "./helpers.js";
 
@@ -83,16 +87,6 @@ async function write(who: ChainSigner, bucketId: bigint, text: string): Promise<
   }
 }
 
-/** `PUT /node` storing `text` in `bucketId`, then `POST /commit` of it, signed by `who`. */
-async function storeAndCommit(who: ChainSigner, bucketId: bigint, text: string): Promise<void> {
-  const { hash } = await putChunk(PROVIDER_URL, bucketId, text, who);
-  // A single chunk is its own data root.
-  await providerFetch(PROVIDER_URL, "/commit", {
-    method: "POST",
-    body: { bucket_id: Number(bucketId), data_roots: [hash] },
-    sign: { signer: who.signer, bucketId },
-  });
-}
 
 /** The reply is a 403 that names `code`. */
 function assertRefused(reply: Reply, code: string): void {
@@ -100,10 +94,27 @@ function assertRefused(reply: Reply, code: string): void {
   assert.ok(reply.error?.includes(code), `expected ${code}, got ${reply.error}`);
 }
 
-/** `GET /commitment` for `bucketId`, signed by `who` or unsigned; 404 when there is no local data. */
-async function readCommitment(bucketId: bigint, who?: ChainSigner): Promise<Reply> {
+/**
+ * `GET /mmr_peaks` for `bucketId`, signed by `who` or unsigned: a Reader-gated
+ * read that names no agreement. 404 when there is no local data.
+ */
+async function readPeaks(bucketId: bigint, who?: ChainSigner): Promise<Reply> {
   try {
-    const commitment = await getCommitment(PROVIDER_URL, bucketId, {
+    await providerFetch(PROVIDER_URL, "/mmr_peaks", {
+      params: { bucket_id: bucketId },
+      sign: who ? { signer: who.signer, bucketId } : undefined,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    return { status: 200 };
+  } catch (err) {
+    return failedReply(err);
+  }
+}
+
+/** `GET /commitment` for `bucketId` under `agreement`, signed by `who`. */
+async function readCommitment(bucketId: bigint, agreement: ProviderAgreement, who: ChainSigner): Promise<Reply> {
+  try {
+    const commitment = await getCommitment(PROVIDER_URL, bucketId, agreement.agreementId, {
       signer: who,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -230,7 +241,7 @@ async function main() {
       ));
 
       // Reading the bucket caches its access without creating local data.
-      const read = await readCommitment(primaryBucket, owner);
+      const read = await readPeaks(primaryBucket, owner);
       assert.strictEqual(read.status, 404, "the bucket has no local data yet");
 
       await endAgreement(api, owner, first, primaryBucket, "Pay", undefined, {
@@ -250,7 +261,7 @@ async function main() {
   tests.push({
     name: "16.2 Ended primary agreement: reads are refused too",
     fn: async () => {
-      assertRefused(await readCommitment(primaryBucket, owner), "no_agreement");
+      assertRefused(await readPeaks(primaryBucket, owner), "no_agreement");
 
       // The sentinel keeps its agreement and keeps accepting writes, so the
       // refusal above comes from the ended agreement and not from the node.
@@ -306,10 +317,15 @@ async function main() {
       // A private bucket needs a signature on a primary. A replica serves
       // everyone, so the unsigned read is not refused.
       await waitForReply(
-        () => readCommitment(replicaBucket),
+        () => readPeaks(replicaBucket),
         (reply) => reply.status !== 401,
         "the replica to serve the private bucket without a signature",
       );
+
+      // A replica does not sign commitments: `GET /commitment` under its
+      // agreement id is refused.
+      const replicaAgreement = await getProviderAgreement(api, replicaBucket, first.address);
+      assertRefused(await readCommitment(replicaBucket, replicaAgreement, owner), "not_primary");
     },
   });
 
@@ -326,7 +342,7 @@ async function main() {
       await waitForRelayBlock(papi, api, Number(agreement.expires_at));
 
       // Cached again just before the end, so the change has to arrive as an event.
-      assert.notStrictEqual((await readCommitment(replicaBucket)).status, 401);
+      assert.notStrictEqual((await readPeaks(replicaBucket)).status, 401);
 
       // A replica agreement can only end after expiry, by its owner.
       await endAgreement(api, owner, first, replicaBucket, "Pay", undefined, {
@@ -334,7 +350,7 @@ async function main() {
       });
       await providerHasCaughtUp();
 
-      const reply = await readCommitment(replicaBucket);
+      const reply = await readPeaks(replicaBucket);
       assert.strictEqual(
         reply.status,
         401,
@@ -342,7 +358,7 @@ async function main() {
       );
 
       // A member's signed read is refused as well.
-      assertRefused(await readCommitment(replicaBucket, owner), "no_agreement");
+      assertRefused(await readPeaks(replicaBucket, owner), "no_agreement");
     },
   });
 
@@ -351,16 +367,17 @@ async function main() {
   tests.push({
     name: "16.5 Ended primary agreement on a bucket with data: every request is refused",
     fn: async () => {
-      ({ bucketId: dataBucket } = await negotiateAndEstablish(
+      const established = await negotiateAndEstablish(
         api,
         PROVIDER_URL,
         owner,
         first,
         { maxBytes, duration: 100 },
         true,
-      ));
-      await storeAndCommit(owner, dataBucket, "kept after the agreement ended");
-      assert.strictEqual((await readCommitment(dataBucket, owner)).status, 200);
+      );
+      dataBucket = established.bucketId;
+      await uploadChunk(PROVIDER_URL, dataBucket, "kept after the agreement ended", owner, established.agreement);
+      assert.strictEqual((await readPeaks(dataBucket, owner)).status, 200);
 
       await endAgreement(api, owner, first, dataBucket, "Pay", undefined, {
         mode: "finalized",
@@ -368,22 +385,28 @@ async function main() {
       await providerHasCaughtUp();
 
       assertRefused(await write(owner, dataBucket, "after the agreement ended"), "no_agreement");
-      assertRefused(await readCommitment(dataBucket, owner), "no_agreement");
+      assertRefused(await readPeaks(dataBucket, owner), "no_agreement");
     },
   });
 
   tests.push({
     name: "16.6 Expired primary agreement on a bucket with data: writes are refused, reads work",
     fn: async () => {
-      ({ bucketId: expiringBucket } = await negotiateAndEstablish(
+      const established = await negotiateAndEstablish(
         api,
         PROVIDER_URL,
         owner,
         first,
         { maxBytes, duration: 30 },
         true,
-      ));
-      await storeAndCommit(owner, expiringBucket, "stored before expiry");
+      );
+      expiringBucket = established.bucketId;
+      await uploadChunk(PROVIDER_URL, expiringBucket, "stored before expiry", owner, established.agreement);
+      assert.strictEqual(
+        (await readCommitment(expiringBucket, established.agreement, owner)).status,
+        200,
+        "the provider signs its commitment before expiry",
+      );
       const agreement = (await api.query.StorageProvider.StorageAgreements.getValue(
         expiringBucket,
         first.address,
@@ -399,7 +422,12 @@ async function main() {
         "the upload to be refused after expiry",
       );
       assertRefused(await write(owner, expiringBucket, "after expiry"), "agreement_expired");
-      assert.strictEqual((await readCommitment(expiringBucket, owner)).status, 200);
+      assert.strictEqual((await readPeaks(expiringBucket, owner)).status, 200);
+      // The provider does not sign a commitment under an expired agreement.
+      assertRefused(
+        await readCommitment(expiringBucket, established.agreement, owner),
+        "agreement_expired",
+      );
     },
   });
 

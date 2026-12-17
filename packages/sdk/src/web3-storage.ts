@@ -14,6 +14,8 @@ import {
   connect,
   createBucketWithPrimary,
   getBucketInfos,
+  getProviderAgreement,
+  getProviderNodeInfo,
   listMemberBuckets,
   ProviderUrlResolver,
   removeMember,
@@ -24,6 +26,7 @@ import {
   type ChainSigner,
   type MemberRole,
   type ParachainApi,
+  type ProviderAgreement,
   type ProviderChoice,
   type SubmitOpts,
   type TxStatusListener,
@@ -73,6 +76,8 @@ export class Web3Storage {
   private papi?: PolkadotClient;
   /** One write queue per bucket, shared by every tree this instance opens. */
   private readonly writeQueues = new Map<bigint, WriteQueue>();
+  /** The provider's agreement per bucket, as {@link drive} resolved it. */
+  private readonly agreements = new Map<bigint, ProviderAgreement>();
 
   constructor(opts: Web3StorageOptions) {
     this.api = opts.api;
@@ -169,10 +174,14 @@ export class Web3Storage {
 
   invalidateProviderUrl(bucketId?: bigint): void {
     this.providers.invalidate(bucketId);
+    if (bucketId !== undefined) this.agreements.delete(bucketId);
+    else this.agreements.clear();
   }
 
   /** Wait until the bucket has a primary provider, then return its URL. */
   waitForProvider(bucketId: bigint, opts?: WaitOpts): Promise<string> {
+    // The resolver reads the provider again, so its agreement is read again too.
+    this.agreements.delete(bucketId);
     return this.providers.waitForProvider(bucketId, opts);
   }
 
@@ -183,14 +192,39 @@ export class Web3Storage {
    * signer set when it was opened: writes need one with Writer or Admin, and
    * reads of a private bucket need Reader. Writes through every tree and
    * object view of one bucket from this instance run one at a time. Rejects
-   * if the bucket is not on chain or has no primary provider.
+   * if the bucket is not on chain, has no primary provider, or the provider
+   * has no agreement on it.
    */
   async drive(bucketId: bigint, opts: { signal?: AbortSignal } = {}): Promise<FsTree> {
-    const providerUrl = await this.providers.get(bucketId);
-    return new FsTree(
-      providerBlobStore(providerUrl, bucketId, this.currentSigner, { fetch: this.fetchImpl, signal: opts.signal }),
-      { writes: this.writeQueue(bucketId) },
-    );
+    const provider = await this.providers.getProvider(bucketId);
+    const http = { fetch: this.fetchImpl, signal: opts.signal };
+    const agreement = await this.providerAgreement(bucketId, provider, http);
+    return new FsTree(providerBlobStore(provider.url, bucketId, this.currentSigner, agreement, http), {
+      writes: this.writeQueue(bucketId),
+    });
+  }
+
+  /**
+   * The agreement of `provider` on the bucket: the agreement id and the
+   * provider's public key, read from chain. The account is the one the chain
+   * resolved the endpoint from. With the `providerUrl` override there is no
+   * chain lookup, and the node names its account in `GET /info`. Cached per
+   * bucket.
+   */
+  private async providerAgreement(
+    bucketId: bigint,
+    provider: { url: string; account?: string },
+    http: { fetch?: typeof fetch; signal?: AbortSignal },
+  ): Promise<ProviderAgreement> {
+    const cached = this.agreements.get(bucketId);
+    if (cached) return cached;
+    const account = provider.account ?? (await getProviderNodeInfo(provider.url, http)).provider_id;
+    if (!account) throw new Error(`Provider ${provider.url} does not report its account in /info`);
+    // Best block: `waitForProvider` resolves the provider there, and a
+    // finalized read can lag the agreement it observed.
+    const agreement = await getProviderAgreement(this.api, bucketId, account, { at: "best" });
+    this.agreements.set(bucketId, agreement);
+    return agreement;
   }
 
   /** The bucket's S3-style objects, stored in its file-system tree. */

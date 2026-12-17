@@ -36,6 +36,7 @@ import {
   downloadChunk,
   endAgreement,
   ensureProviderRegistered,
+  getProviderAgreement,
   getProviderNodeInfo,
   makeSigner,
   READ_OPTS,
@@ -47,6 +48,7 @@ import {
   uploadChunk,
   waitForChallengeDefended,
   waitForRelayBlock,
+  type ChainSigner,
   type CommitResponse,
   type ParachainApi,
 } from "@web3-storage/sdk";
@@ -113,11 +115,17 @@ async function main() {
     return bucketId;
   }
 
+  /** `uploadChunk` to `provider`'s node at `url`, under its agreement on the bucket. */
+  async function uploadTo(url: string, provider: ChainSigner, bucketId: bigint, data: Uint8Array | string) {
+    const agreement = await getProviderAgreement(api, bucketId, provider.address);
+    return uploadChunk(url, bucketId, data, client, agreement);
+  }
+
   /** Uploads `payload` to both nodes. */
   async function uploadToBoth(bucketId: bigint, payload: string) {
     const [a, b] = await Promise.all([
-      uploadChunk(PROVIDER_URL, bucketId, payload, client),
-      uploadChunk(SECOND_PROVIDER_URL, bucketId, payload, client),
+      uploadTo(PROVIDER_URL, first, bucketId, payload),
+      uploadTo(SECOND_PROVIDER_URL, second, bucketId, payload),
     ]);
     return { first: a, second: b };
   }
@@ -207,7 +215,7 @@ async function main() {
       const stale = two.second.commit;
       // New data on //Alice only: //Charlie's signature now covers an older
       // commitment than //Alice's.
-      const fresh = (await uploadChunk(PROVIDER_URL, two.bucketId, `stale @ ${Date.now()}`, client))
+      const fresh = (await uploadTo(PROVIDER_URL, first, two.bucketId, `stale @ ${Date.now()}`))
         .commit;
       assert.throws(
         () =>
@@ -248,7 +256,7 @@ async function main() {
         { maxBytes, duration: 30 },
         true,
       );
-      const upload = await uploadChunk(PROVIDER_URL, bucketId, `switch @ ${Date.now()}`, client);
+      const upload = await uploadTo(PROVIDER_URL, first, bucketId, `switch @ ${Date.now()}`);
       await submitClientCheckpoint(api, client, bucketId, [
         { provider: first, commit: upload.commit },
       ], { label: "checkpoint (old primary)" });
@@ -281,7 +289,7 @@ async function main() {
     fn: async () => {
       assert.ok(moved !== undefined && old, "15.5 must pass first");
       const bytes = await downloadChunk(PROVIDER_URL, moved, old.hash);
-      const upload = await uploadChunk(SECOND_PROVIDER_URL, moved, bytes, client);
+      const upload = await uploadTo(SECOND_PROVIDER_URL, second, moved, bytes);
       for (const field of ["mmr_root", "start_seq", "leaf_count"] as const) {
         assert.strictEqual(
           String(upload.commit[field]),
@@ -320,12 +328,7 @@ async function main() {
       // the bucket forward, so upload new data to the new primary and
       // checkpoint with its signature only. 15.14 still challenges the moved
       // leaf from `next`.
-      const upload = await uploadChunk(
-        SECOND_PROVIDER_URL,
-        moved,
-        `after-switch @ ${Date.now()}`,
-        client
-      );
+      const upload = await uploadTo(SECOND_PROVIDER_URL, second, moved, `after-switch @ ${Date.now()}`);
       await submitClientCheckpoint(api, client, moved, [
         { provider: second, commit: upload.commit },
       ], { label: "checkpoint (new primary)" });
@@ -399,7 +402,7 @@ async function main() {
       // on the remaining primary moves the range forward. The tx is built
       // directly because the SDK rejects commits that differ.
       const fresh = (
-        await uploadChunk(SECOND_PROVIDER_URL, leaving.bucketId, `removed @ ${Date.now()}`, client)
+        await uploadTo(SECOND_PROVIDER_URL, second, leaving.bucketId, `removed @ ${Date.now()}`)
       ).commit;
       const tx = api.tx.StorageProvider.checkpoint({
         bucket_id: leaving.bucketId,
@@ -421,12 +424,7 @@ async function main() {
     name: "15.11 Checkpoint fails while fewer primaries remain than min_providers",
     fn: async () => {
       assert.ok(leaving, "15.9 must pass first");
-      const upload = await uploadChunk(
-        SECOND_PROVIDER_URL,
-        leaving.bucketId,
-        `after-leave @ ${Date.now()}`,
-        client
-      );
+      const upload = await uploadTo(SECOND_PROVIDER_URL, second, leaving.bucketId, `after-leave @ ${Date.now()}`);
       const tx = checkpointTx(api, leaving.bucketId, [{ provider: second, commit: upload.commit }]);
       await submitTxExpectFailure(tx, client.signer, "InsufficientSignatures", "15.11");
       afterLeave = upload;
