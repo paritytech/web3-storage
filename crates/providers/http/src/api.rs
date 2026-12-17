@@ -901,6 +901,8 @@ mod tests {
             "2001:db8::1".parse::<IpAddr>().unwrap()
         );
         assert_eq!(forwarded("unknown"), proxy);
+        assert_eq!(forwarded("[2001:db8::1"), proxy);
+        assert_eq!(forwarded("[]"), proxy);
     }
 
     #[test]
