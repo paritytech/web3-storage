@@ -299,9 +299,11 @@ async fn start_provider(resolver: StaticMembershipResolver) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
 
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
+    tokio::spawn(provider_http::server::serve(
+        listener,
+        app,
+        provider_http::server::ServeConfig::default(),
+    ));
 
     tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
     format!("http://{addr}")
