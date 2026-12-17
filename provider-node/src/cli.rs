@@ -4,6 +4,7 @@
 
 use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
+use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
 use provider_storage::StorageBackendSpec;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -538,9 +539,27 @@ pub struct ReplicaSyncParams {
     pub replica_max_concurrent: usize,
 }
 
+/// Descriptors for the chain connection, replica fetches, the metrics
+/// endpoint and the standard streams.
+const FD_RESERVE: u64 = 128;
+
+/// File descriptors the node needs with `max_connections` HTTP connections
+/// (`--http-max-connections`).
+pub(crate) fn needed_fds(max_connections: u32) -> u64 {
+    u64::from(max_connections) + MAX_OPEN_FILES as u64 + FD_RESERVE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The help of `--http-max-connections` states "this count plus 640
+    /// descriptors". Update that text when this test fails.
+    #[test]
+    fn needed_fds_is_the_connection_count_plus_640() {
+        assert_eq!(needed_fds(0), 640);
+        assert_eq!(needed_fds(512), 1152);
+    }
 
     /// With no connection slot the server would accept no client.
     #[test]
