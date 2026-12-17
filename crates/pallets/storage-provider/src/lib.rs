@@ -152,7 +152,7 @@ pub mod pallet {
         /// Treasury account to receive burned payments.
         // DRIFT-028: the design has the handlers `OnSlash` and `OnBurn` and the constant
         // `BurnPremium`; `EndAction::Burn` is a unit variant that burns the whole payment and
-        // takes the premium from the caller. Proposal: change the code.
+        // takes the premium from the caller. Proposal: change the code (#673, open).
         type Treasury: Get<Self::AccountId>;
 
         /// Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes).
@@ -349,6 +349,9 @@ pub mod pallet {
     >;
 
     /// Reverse index: account → bucket IDs they are a member of.
+    // DRIFT-031: the design makes `MemberBuckets` and `ProviderBuckets` double maps keyed by
+    // account and bucket; the code has `MemberBuckets` as a map to a bounded list and no
+    // `ProviderBuckets`. Proposal: change the code.
     #[pallet::storage]
     pub type MemberBuckets<T: Config> = StorageMap<
         _,
@@ -1492,8 +1495,8 @@ pub mod pallet {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
             EndAction::Burn { .. } => T::WeightInfo::end_agreement(1),
         })]
-        // DRIFT-041: the design has no early end in `end_agreement` and no `remove_slashed`;
-        // `RemovalReason` has only `Expired`. Proposal: remove from the code.
+        // DRIFT-041: the design has no early end in `end_agreement`; `RemovalReason` has only
+        // `Expired`. Proposal: remove from the code (#693, open).
         pub fn end_agreement(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1553,8 +1556,8 @@ pub mod pallet {
         /// bucket admin can call it when the provider does not.
         /// An open challenge against the provider does not block the claim;
         /// it keeps the provider's stake locked until it is resolved.
-        // DRIFT-019: the design makes this call permissionless with a `provider` argument and the
-        // event `AgreementExpiredClaimed`. Proposal: change the code.
+        // DRIFT-019: the design emits `AgreementExpiredClaimed`; the code emits `AgreementEnded`
+        // and, for a primary agreement, `PrimaryProviderRemoved`. Proposal: change the code.
         #[pallet::call_index(26)]
         #[pallet::weight(T::WeightInfo::claim_expired_agreement())]
         pub fn claim_expired_agreement(
@@ -1728,7 +1731,8 @@ pub mod pallet {
         /// This enables permissionless persistence for frozen buckets while protecting
         /// owners from unwanted price increases.
         // DRIFT-040: the design makes this call owner-only and re-snapshots the stake; the code
-        // has no stake snapshot (DRIFT-025). Proposal: change the code (#505).
+        // has no stake snapshot (DRIFT-025). Proposal: change the code (#505; #693, open, makes
+        // the call owner-only).
         #[pallet::call_index(27)]
         #[pallet::weight(T::WeightInfo::extend_agreement())]
         pub fn extend_agreement(
@@ -2110,8 +2114,8 @@ pub mod pallet {
         /// covers (`LeafInSnapshot`), use `challenge_checkpoint`, or
         /// `challenge_replica` for a replica. A leaf below the snapshot's
         /// `start_seq` was deleted (`ChallengedLeafDeleted`).
-        // DRIFT-036: the design adds `agreement_id`; the code accepts a signature from an ended
-        // agreement of the same provider. Proposal: change the code (#656, open).
+        // DRIFT-036: the design takes `provider_signatures`; the code takes one signature.
+        // Proposal: change the code with the virtual providers (DRIFT-024).
         #[pallet::call_index(42)]
         #[pallet::weight(T::WeightInfo::challenge_off_chain())]
         pub fn challenge_offchain(
@@ -2541,10 +2545,9 @@ pub mod pallet {
         /// roots, the first one that is newer counts. Rate-limited by
         /// `min_sync_interval`. Fails with `AgreementExpired` once the anchor
         /// block reaches the agreement's `expires_at`.
-        // DRIFT-030: the design signs `CommitmentPayload { version, genesis_hash, bucket_id,
-        // agreement_id, commitment }` and `ReplicaSyncPayload { version, genesis_hash, bucket_id,
-        // agreement_id, roots }`; each agreement has a per-bucket `AgreementId`. Proposal: change
-        // the code (#656, open).
+        // DRIFT-030: the design adds the arguments `provider`, `activate_replacement` and
+        // `signatures`; the code takes one signature. Proposal: change the code with the virtual
+        // providers (DRIFT-024).
         #[pallet::call_index(50)]
         #[pallet::weight(T::WeightInfo::confirm_replica_sync())]
         pub fn confirm_replica_sync(

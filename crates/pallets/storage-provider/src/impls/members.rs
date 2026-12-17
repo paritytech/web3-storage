@@ -70,7 +70,7 @@ impl<T: Config> Pallet<T> {
     /// storage deposit on `caller`.
     // DRIFT-044: the design rejects the demotion or removal of an admin that owns a primary
     // agreement on the bucket (`OwnsPrimaryAgreement`); `transfer_agreement_ownership` of a
-    // primary requires an admin (`NewOwnerNotAdmin`). Proposal: change the code.
+    // primary requires an admin (`NewOwnerNotAdmin`). Proposal: change the code (#693, open).
     pub fn set_member_internal(
         caller: &T::AccountId,
         bucket_id: BucketId,

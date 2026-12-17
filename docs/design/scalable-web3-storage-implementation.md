@@ -232,7 +232,7 @@ pub trait Config: frame_system::Config<RuntimeEvent: From<Event<Self>>> {
     // DRIFT-028: the code has one `Config::Treasury` account for slashes and
     // burns, no `OnSlash` / `OnBurn` / `BurnPremium`. `EndAction::Burn {
     // burn_percent }` burns a part and takes no premium. `ProviderStats` has
-    // no `amount_burned`. Proposal: change the code.
+    // no `amount_burned`. Proposal: change the code (#673, open).
     /// Receives slashed stake. The runtime decides the destination; on a
     /// Polkadot system parachain the convention is
     /// `pallet_accumulate_and_forward`, which forwards to the DAP on Asset Hub.
@@ -570,14 +570,10 @@ pub type Buckets<T: Config> = StorageMap<
     Bucket<T>,
 >;
 
-// DRIFT-031: the code stores members inline: `Bucket.members:
-// BoundedVec<Member, MaxMembers>` (`Member.account`), no `member_count` /
-// `admin_count`, `Buckets` is `#[pallet::unbounded]`. `MemberBuckets` is a
-// `StorageMap` to a `BoundedVec` bounded by `Config::MaxBucketsPerMember`;
-// `ProviderBuckets` does not exist. Any admin can delete a bucket that has
-// other members. The runtime API has no `bucket_members` / `member_buckets` /
-// `provider_buckets`, and `provider_agreements` scans all agreements. The
-// provider node reads `Buckets(bucket_id).members`. Proposal: change the code.
+// DRIFT-031: `MemberBuckets` is a `StorageMap` to a `BoundedVec` bounded by
+// `Config::MaxBucketsPerMember`; `ProviderBuckets` does not exist. The runtime
+// API has no `member_buckets` / `provider_buckets`, and `provider_agreements`
+// scans all agreements. Proposal: change the code.
 /// Bucket members: bucket → account → `Member`. Every membership check is a
 /// point read of `(bucket_id, account)`. The `bucket_members` runtime API
 /// lists a bucket's members by prefix iteration. No call iterates over them.
@@ -960,14 +956,10 @@ pub struct ChallengeId<BlockNumber> {
     pub index: u16,
 }
 
-// DRIFT-034: the code's `Challenge` has no `agreement_id` or
-// `virtual_liability`. The target is `ChunkLocation { leaf_index, chunk_index }`, not a sequence
-// number. Open challenges on a bucket are also counted in the map
-// `PendingChallengesByBucket`, which blocks `end_agreement`,
-// `claim_expired_agreement` and `delete_bucket`. A challenge on a deleted
-// bucket has no resolution branch. `NextChallengeIndex` is removed only in
-// `resolve_expired_challenge`, and unconditionally. Proposal: change the code
-// (#656, open, covers `agreement_id`).
+// DRIFT-034: the code's `Challenge` has no `virtual_liability`. The target is
+// `ChunkLocation { leaf_index, chunk_index }`, not a sequence number.
+// `NextChallengeIndex` is removed only in `resolve_expired_challenge`, and
+// unconditionally. Proposal: change the code.
 pub struct Challenge<T: Config> {
     /// Bucket containing the challenged data
     pub bucket_id: BucketId,
@@ -1423,16 +1415,10 @@ protocol can evolve without breaking existing signatures, and all include the
 chain's genesis hash in the preimage — "Chain binding" under
 `CommitmentPayload`):
 
-<!-- DRIFT-030: the code has no `AgreementId`, `Bucket.next_agreement_id` or
-`StorageAgreement.agreement_id`. `CommitmentPayload` is `{ version, bucket_id,
-commitment }` with `CURRENT_VERSION = 1`. `ReplicaSyncPayload` does not exist:
-`confirm_replica_sync` verifies one signature over `roots.encode()`, which
-names no bucket, agreement or chain, and takes no `provider` or
-`activate_replacement` argument. `StorageAgreementEstablished` /
-`ReplicaAgreementEstablished` lack `agreement_id` and `payment_locked`.
-`BucketId` is a `u64` alias. Proposal: change the code (#656, open, covers
-all but the `provider` / `activate_replacement` arguments and the `BucketId`
-newtype). -->
+<!-- DRIFT-030: `confirm_replica_sync` takes no `provider` or
+`activate_replacement` argument and one signature, not `signatures`.
+`BucketId` is a `u64` alias. Proposal: change the code; the arguments with the
+virtual providers (DRIFT-024). -->
 
 - `CommitmentPayload { version, genesis_hash, bucket_id, agreement_id, commitment }` —
   what providers sign for `/commit`, `/delete`, `checkpoint`,
@@ -2113,7 +2099,7 @@ impl<T: Config> Pallet<T> {
     // DRIFT-044: the code has no `OwnsPrimaryAgreement` or `NewOwnerNotAdmin`:
     // an admin that owns a primary agreement can demote or remove itself, and
     // `transfer_agreement_ownership` accepts a non-admin owner for a primary
-    // agreement. Proposal: change the code.
+    // agreement. Proposal: change the code (#693, open).
     /// Add or update a member's role (admin only).
     /// 
     /// Admins cannot demote other admins - they can only:
@@ -2417,7 +2403,8 @@ impl<T: Config> Pallet<T> {
     // DRIFT-040: in the code anyone can extend when the provider's price
     // and, for a replica, its sync price are not above the stored values;
     // the design re-snapshots the stake, the code has no stake snapshot
-    // (DRIFT-025). Proposal: change the code (#505).
+    // (DRIFT-025). Proposal: change the code (#505; #693, open, makes the
+    // call owner-only).
     /// Extend agreement duration (**owner only**).
     /// Only while the agreement is live — an expired one settles via
     /// `end_agreement` / `claim_expired_agreement`, never here.
@@ -2535,9 +2522,8 @@ impl<T: Config> Pallet<T> {
     ) -> DispatchResult;
 
     // DRIFT-041: the code lets an admin end a live primary agreement in
-    // `end_agreement` and has `remove_slashed` (`SlashedProviderRemoved`,
-    // `ProviderNotSlashed`); `RemovalReason` has `Slashed` and
-    // `AdminTerminated`. Proposal: remove from the code.
+    // `end_agreement`; `RemovalReason` has `AdminTerminated`. Proposal: remove
+    // from the code (#693, open).
     /// End agreement with pay/burn decision.
     /// 
     /// **After expiry:** Owner can call within T::SettlementTimeout (48h) to
@@ -2581,9 +2567,8 @@ impl<T: Config> Pallet<T> {
     ) -> DispatchResult;
 
     // DRIFT-019: the code has no `AgreementExpiredClaimed` event.
-    // `claim_expired_agreement` takes no `provider` argument, only the
-    // provider can call it, and it emits `AgreementEnded` and
-    // `PrimaryProviderRemoved`. Proposal: change the code.
+    // `claim_expired_agreement` emits `AgreementEnded` and, for a primary
+    // agreement, `PrimaryProviderRemoved`. Proposal: change the code.
     /// Settle an expired agreement with payment to the provider (anyone can
     /// call).
     /// Can only be called after agreement expired + T::SettlementTimeout
@@ -2934,9 +2919,8 @@ impl<T: Config> Pallet<T> {
     /// bit in the snapshot, first add its signature over the snapshot's
     /// `CommitmentPayload` with `extend_checkpoint`.
     /// A commitment with `leaf_count` above 2^48 does not decode (`LeafCount`).
-    // DRIFT-036: the code takes no `agreement_id` (a signature from an ended
-    // agreement of the same provider is accepted) and takes one signature.
-    // Proposal: change the code (#656, open, covers `agreement_id`).
+    // DRIFT-036: the code takes one signature, not `provider_signatures`.
+    // Proposal: change the code with the virtual providers (DRIFT-024).
     pub fn challenge_offchain(
         origin: OriginFor<T>,
         bucket_id: BucketId,
@@ -3501,7 +3485,8 @@ submits the commitment the providers return and does not compute or verify it.
 a replica node or a node with an expired agreement returns a signed
 `CommitmentPayload`. Signing endpoints return one signature string, not
 `provider_signatures`. `PUT /node` requires the hash in the request and checks
-the canonical tree at commit, not at upload. Proposal: change the code. -->
+the canonical tree at commit, not at upload. Proposal: change the code (#720,
+open, covers all but the forks). -->
 
 ```
 Commit

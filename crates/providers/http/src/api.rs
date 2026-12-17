@@ -379,7 +379,8 @@ async fn check_exists(
 // DRIFT-048: in the design the client names the `base` state, the `agreement_id` and the
 // `leaf_version`, computes the commitment itself and verifies the returned `provider_signatures`;
 // the provider rejects a `leaf_version` that `GET /info` does not list, returns only signatures
-// and checks the canonical tree at `PUT /node` ("Commit"). Proposal: change the code.
+// and checks the canonical tree at `PUT /node` ("Commit"). Proposal: change the code (#720,
+// open, covers all but the forks).
 async fn commit(
     State(state): State<Arc<ProviderState>>,
     headers: axum::http::HeaderMap,

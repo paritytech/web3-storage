@@ -252,9 +252,6 @@ pub struct Member<T: Config> {
 
 /// A bucket: its member counts, primary providers, visibility and checkpoint
 /// state. The members are in `BucketMembers`.
-// DRIFT-031: the design moves members to `BucketMembers(bucket, account)`, adds `member_count` and
-// `admin_count`, makes `MemberBuckets` and `ProviderBuckets` double maps, and lets only the last
-// member delete a bucket (`BucketHasMembers`). Proposal: change the code.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Bucket<T: Config> {
@@ -409,9 +406,9 @@ pub struct ReplicaSyncRecord<BlockNumber> {
 }
 
 /// Storage agreement between bucket and provider.
-// DRIFT-043: the design removes the stored `price_per_byte` and adds `agreement_id`, `stake`,
-// `pending_replacement` and `virtual_snapshot` (DRIFT-025, DRIFT-029, DRIFT-030; "Replacement
-// agreements"). Proposal: change the code.
+// DRIFT-043: the design removes the stored `price_per_byte` and adds `stake`,
+// `pending_replacement` and `virtual_snapshot` (DRIFT-025, DRIFT-029; "Replacement agreements").
+// Proposal: change the code.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct StorageAgreement<T: Config> {
@@ -467,10 +464,8 @@ impl<T: Config> StorageAgreement<T> {
 }
 
 /// Active challenge against a provider.
-// DRIFT-034: the design stores `agreement_id` and `virtual_liability` in the challenge and names
-// the leaf by `seq`, so settlement, extension and bucket deletion proceed while a challenge is
-// open; a challenge on a deleted bucket resolves as `ChallengeCancelled`.
-// Proposal: change the code (#656, open, covers `agreement_id`).
+// DRIFT-034: the design stores `virtual_liability` in the challenge and names the leaf by `seq`.
+// Proposal: change the code.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Challenge<T: Config> {
