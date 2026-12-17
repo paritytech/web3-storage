@@ -192,7 +192,8 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
     //   `Deleted` and `Superseded` to the next variant index;
     // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
-    // * 9 for `Deleted` losing its fields, so it encodes as one byte (#704).
+    // * 9 for the `agreement_id` argument of `challenge_offchain`, and for
+    //   `Deleted` losing its fields, so it encodes as one byte (#704).
     transaction_version: 9,
     system_version: 1,
 };
@@ -797,6 +798,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
         fn bucket_info(bucket_id: storage_primitives::BucketId) -> Option<pallet_storage_provider::runtime_api::BucketResponse> {
             StorageProvider::query_bucket_info(bucket_id)
+        }
+
+        fn bucket_members(
+            bucket_id: storage_primitives::BucketId,
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<(AccountId, storage_primitives::Role)> {
+            StorageProvider::query_bucket_members(bucket_id, start_after, limit)
         }
 
         fn bucket_ids(offset: u32, limit: u32) -> Vec<storage_primitives::BucketId> {

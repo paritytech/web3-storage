@@ -46,7 +46,7 @@ pub enum BlockEvent {
     /// bucket, so new canonical data may be available for replicas to sync.
     BucketCheckpointed { bucket_id: BucketId },
     /// `StorageProvider::BucketCreated` / `MemberSet` / `MemberRemoved` /
-    /// `BucketDeleted` / `BucketVisibilityChanged` / `SlashedProviderRemoved` /
+    /// `BucketDeleted` / `BucketVisibilityChanged` /
     /// `StorageAgreementEstablished` / `AgreementToppedUp` / `AgreementExtended` /
     /// `AgreementEnded` - the bucket's member set, visibility or agreements
     /// changed, so any cached access for it is stale.
@@ -61,7 +61,7 @@ pub enum BlockEvent {
     /// - stake changes (`ProviderStakeAdded`, `ChallengeSlashed`);
     /// - agreement events that change `committed_bytes`
     ///   (`StorageAgreementEstablished`, `ReplicaAgreementEstablished`,
-    ///   `AgreementToppedUp`, `AgreementEnded`, `SlashedProviderRemoved`).
+    ///   `AgreementToppedUp`, `AgreementEnded`).
     ///
     /// The chain-state coordinator reads the state of its own provider again
     /// and does not broadcast this event.

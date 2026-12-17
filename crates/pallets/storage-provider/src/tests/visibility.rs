@@ -166,6 +166,7 @@ fn private_bucket_gates_offchain_challenges() {
                 RuntimeOrigin::signed(3),
                 bucket_id,
                 2,
+                agreement_id_of(2, bucket_id),
                 commitment,
                 PAST_SNAPSHOT,
                 sig.clone()
@@ -178,6 +179,7 @@ fn private_bucket_gates_offchain_challenges() {
             RuntimeOrigin::signed(1),
             bucket_id,
             2,
+            agreement_id_of(2, bucket_id),
             commitment,
             PAST_SNAPSHOT,
             sig
@@ -193,6 +195,7 @@ pub(super) fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
         bucket_id,
         provider,
         crate::StorageAgreement::<Test> {
+            agreement_id: Default::default(),
             owner,
             max_bytes: 50,
             payment_locked: 0,
@@ -217,6 +220,7 @@ pub(super) fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
             started_at: System::block_number(),
         },
     );
+    StorageProvider::add_agreement_owner(bucket_id, &owner);
 }
 
 #[test]

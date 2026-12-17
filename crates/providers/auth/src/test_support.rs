@@ -72,6 +72,7 @@ impl MembershipResolver for AgreementResolver {
         Ok(BucketAccess {
             local_agreement: Some(LocalBucketAgreement {
                 role: AgreementRole::Primary,
+                agreement_id: Default::default(),
                 max_bytes: self.max_bytes,
                 expires_at: u32::MAX,
             }),
