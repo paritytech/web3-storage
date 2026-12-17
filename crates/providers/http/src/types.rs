@@ -191,6 +191,19 @@ pub struct CommitmentResponse {
     pub provider_signatures: Vec<ProviderSignature>,
 }
 
+/// Query for `GET /checkpoint-signature`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckpointSignatureQuery {
+    pub bucket_id: BucketId,
+    /// This provider's primary agreement on the bucket.
+    pub agreement_id: AgreementId,
+    /// `start_seq` of the bucket's on-chain snapshot. Given together with
+    /// `prev_leaf_count`, or not at all.
+    pub prev_start_seq: Option<u64>,
+    /// `leaf_count` of the bucket's on-chain snapshot.
+    pub prev_leaf_count: Option<u64>,
+}
+
 /// Response with checkpoint-compatible signature (signs with real leaf_count).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckpointSignatureResponse {
@@ -202,6 +215,12 @@ pub struct CheckpointSignatureResponse {
     pub start_seq: u64,
     pub leaf_count: u64,
     pub provider_signatures: Vec<ProviderSignature>,
+    /// Proof that the MMR of the request's `prev_*` snapshot is a prefix of
+    /// this commitment's MMR. Present when the snapshot has this `start_seq`
+    /// and `0 < prev_leaf_count < leaf_count`: the case in which `checkpoint`
+    /// needs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consistency_proof: Option<storage_primitives::MmrConsistencyProof>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

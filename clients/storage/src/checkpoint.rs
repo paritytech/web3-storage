@@ -35,14 +35,16 @@ use crate::convert;
 use crate::substrate::{
     extrinsics, fetch_agreement_id, fetch_bucket, fetch_snapshot, SubstrateClient,
 };
-use crate::{ClientError, CommitmentResponse};
+use crate::{CheckpointSignatureResponse, ClientError};
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use storage_primitives::{AgreementId, BucketId, Commitment};
+use storage_primitives::{
+    verify_consistency_proof, Advance, AgreementId, BucketId, Commitment, MmrConsistencyProof,
+};
 use storage_subxt::api;
 use tokio::sync::{mpsc, RwLock};
 
@@ -243,6 +245,10 @@ pub struct CommitmentCollection {
     pub unreachable_providers: Vec<AccountId32>,
     /// The bucket's on-chain snapshot when the responses were collected.
     pub snapshot: Option<Commitment>,
+    /// Proof that the snapshot's MMR is a prefix of the majority
+    /// commitment's MMR, from an agreeing provider, verified. Set only when
+    /// `checkpoint` needs it ([`Self::needs_consistency_proof`]).
+    pub consistency_proof: Option<MmrConsistencyProof>,
 }
 
 impl CommitmentCollection {
@@ -255,12 +261,30 @@ impl CommitmentCollection {
         }
     }
 
-    /// Whether the chain accepts the majority commitment as a new snapshot.
-    /// `false` when it covers no leaf beyond the current snapshot.
+    /// Whether the majority commitment appends to or deletes from the
+    /// current snapshot, so a checkpoint of it changes the bucket. `false`
+    /// when it repeats the snapshot or moves it backwards.
     pub fn advances_snapshot(&self) -> bool {
-        self.snapshot
-            .as_ref()
-            .is_none_or(|snapshot| self.commitment().moves_forward_from(snapshot))
+        let snapshot = self.snapshot.unwrap_or(Commitment::empty(0));
+        matches!(
+            self.commitment().advance_over(&snapshot),
+            Some(Advance::Append | Advance::Deletion)
+        )
+    }
+
+    /// Whether `checkpoint` needs a consistency proof for the majority
+    /// commitment: it appends to a snapshot with leaves.
+    pub fn needs_consistency_proof(&self) -> bool {
+        self.snapshot.is_some_and(|snapshot| {
+            snapshot.leaf_count > 0
+                && self.commitment().advance_over(&snapshot) == Some(Advance::Append)
+        })
+    }
+
+    /// Whether `checkpoint` needs a consistency proof and no agreeing
+    /// provider returned one that verifies.
+    pub fn missing_consistency_proof(&self) -> bool {
+        self.needs_consistency_proof() && self.consistency_proof.is_none()
     }
 }
 
@@ -459,7 +483,8 @@ impl CheckpointMetrics {
                 self.providers_queried += providers.len() as u64;
             }
             CheckpointResult::NoProviders | CheckpointResult::UpToDate => {}
-            CheckpointResult::TransactionFailed { .. } => {
+            CheckpointResult::TransactionFailed { .. }
+            | CheckpointResult::MissingConsistencyProof => {
                 self.transaction_failures += 1;
             }
         }
@@ -510,10 +535,13 @@ pub enum CheckpointResult {
     },
     /// No providers found for this bucket.
     NoProviders,
-    /// The providers' commitment covers no leaf beyond the on-chain snapshot,
-    /// so the chain would reject it with `SnapshotNotForward`. Nothing was
-    /// submitted.
+    /// The providers' commitment is the on-chain snapshot's or behind it, so
+    /// a checkpoint would not change the bucket. Nothing was submitted.
     UpToDate,
+    /// The commitment appends to a snapshot with leaves, and no agreeing
+    /// provider returned a consistency proof from the snapshot that
+    /// verifies. Nothing was submitted.
+    MissingConsistencyProof,
     /// Transaction submission failed.
     TransactionFailed {
         /// Error message.
@@ -879,10 +907,11 @@ impl CheckpointManager {
             .map_err(|e| ClientError::Chain(format!("Failed to read chain state: {e}")))?;
         let snapshot = fetch_snapshot(&at, bucket_id).await?;
 
-        // Query all providers in parallel. `GET /commitment` names the
-        // provider's agreement on the bucket; a provider without one has no
-        // commitment to sign.
+        // Query all providers in parallel. `GET /checkpoint-signature` names
+        // the provider's agreement on the bucket; a provider without one has
+        // no commitment to sign.
         let at_block = &at;
+        let snapshot_ref = snapshot.as_ref();
         let provider_commitment_futures: Vec<_> = providers
             .iter()
             .map(|p| async move {
@@ -894,7 +923,7 @@ impl CheckpointManager {
                             p.account_id
                         ))
                     })?;
-                self.query_provider_commitment(p, bucket_id, agreement_id)
+                self.query_provider_commitment(p, bucket_id, agreement_id, snapshot_ref)
                     .await
             })
             .collect();
@@ -903,8 +932,10 @@ impl CheckpointManager {
             futures::future::join_all(provider_commitment_futures).await;
 
         // Categorize results by MMR root, keeping only usable responses
-        let mut commitments_by_root: HashMap<H256, Vec<(AccountId32, CommitmentResponse)>> =
-            HashMap::new();
+        let mut commitments_by_root: HashMap<
+            H256,
+            Vec<(AccountId32, CheckpointSignatureResponse)>,
+        > = HashMap::new();
         let mut unreachable = Vec::new();
 
         for (provider, provider_commitment_result) in
@@ -916,7 +947,12 @@ impl CheckpointManager {
                 continue;
             };
 
-            if Self::commitment_within_floor(bucket_id, &account, &commitment, snapshot.as_ref()) {
+            if Self::commitment_within_floor(
+                bucket_id,
+                &account,
+                &commitment.commitment(),
+                snapshot.as_ref(),
+            ) {
                 commitments_by_root
                     .entry(commitment.mmr_root)
                     .or_default()
@@ -960,7 +996,7 @@ impl CheckpointManager {
             .map(|(_, valid)| (valid.start_seq, valid.leaf_count))
             .unwrap_or((0, 0));
 
-        Ok(CommitmentCollection {
+        let mut collection = CommitmentCollection {
             bucket_id,
             mmr_root: majority_root,
             start_seq,
@@ -970,6 +1006,45 @@ impl CheckpointManager {
             disagreeing_providers: disagreeing,
             unreachable_providers: unreachable,
             snapshot,
+            consistency_proof: None,
+        };
+        if let (true, Some(snapshot)) = (collection.needs_consistency_proof(), snapshot) {
+            collection.consistency_proof = Self::verified_consistency_proof(
+                agreeing.into_iter().map(|(_, response)| response),
+                &snapshot,
+                &collection.commitment(),
+            );
+        }
+        Ok(collection)
+    }
+
+    /// Whether a provider's non-success answer may change on a retry: a
+    /// server error, `408` or `429`. Any other client error repeats.
+    fn retryable(status: reqwest::StatusCode) -> bool {
+        !status.is_client_error()
+            || matches!(
+                status,
+                reqwest::StatusCode::REQUEST_TIMEOUT | reqwest::StatusCode::TOO_MANY_REQUESTS
+            )
+    }
+
+    /// Whether a provider's error body says it is behind the snapshot named
+    /// in `prev_*` (`prev_out_of_range`).
+    fn behind_snapshot(body: &serde_json::Value) -> bool {
+        body["error"] == "prev_out_of_range"
+    }
+
+    /// The first proof among `responses` that shows the MMR of `snapshot` is
+    /// a prefix of the MMR of `majority`.
+    fn verified_consistency_proof(
+        responses: impl IntoIterator<Item = CheckpointSignatureResponse>,
+        snapshot: &Commitment,
+        majority: &Commitment,
+    ) -> Option<MmrConsistencyProof> {
+        responses.into_iter().find_map(|response| {
+            response
+                .consistency_proof
+                .filter(|proof| verify_consistency_proof(proof, snapshot, majority))
         })
     }
 
@@ -984,16 +1059,11 @@ impl CheckpointManager {
     fn commitment_within_floor(
         bucket_id: BucketId,
         account: &AccountId32,
-        commitment: &CommitmentResponse,
+        reported: &Commitment,
         snapshot: Option<&Commitment>,
     ) -> bool {
         let Some(snapshot) = snapshot else {
             return true;
-        };
-        let reported = Commitment {
-            mmr_root: commitment.mmr_root,
-            start_seq: commitment.start_seq,
-            leaf_count: commitment.leaf_count,
         };
         let same_range =
             reported.start_seq == snapshot.start_seq && reported.leaf_count == snapshot.leaf_count;
@@ -1011,24 +1081,34 @@ impl CheckpointManager {
         false
     }
 
-    /// Query a single provider for their commitment with health tracking.
+    /// Query a single provider for its signed commitment with health
+    /// tracking. With `snapshot`, the response also contains the proof that
+    /// the snapshot's MMR is a prefix of the provider's, when the provider's
+    /// commitment appends to it.
     async fn query_provider_commitment(
         &self,
         provider: &ProviderInfo,
         bucket_id: BucketId,
         agreement_id: AgreementId,
-    ) -> Result<CommitmentResponse, ClientError> {
+        snapshot: Option<&Commitment>,
+    ) -> Result<CheckpointSignatureResponse, ClientError> {
         let mut retries = 0;
         let mut delay = self.config.retry_delay;
         let start = Instant::now();
 
         loop {
-            let url = format!(
-                "{}/commitment?bucket_id={bucket_id}&agreement_id={}",
+            let mut url = format!(
+                "{}/checkpoint-signature?bucket_id={bucket_id}&agreement_id={}",
                 provider.endpoint, agreement_id.0
             );
+            if let Some(snapshot) = snapshot {
+                url.push_str(&format!(
+                    "&prev_start_seq={}&prev_leaf_count={}",
+                    snapshot.start_seq, snapshot.leaf_count
+                ));
+            }
 
-            // `GET /commitment` is Reader-gated on private buckets; sign when
+            // `GET /checkpoint-signature` is Reader-gated on private buckets; sign when
             // a signer is configured (public buckets serve it anonymously, so
             // a signer-less manager still works there). Rebuilt per attempt so
             // the timestamp stays inside the provider's skew window.
@@ -1044,7 +1124,7 @@ impl CheckpointManager {
                     if response.status().is_success() {
                         let response_time_ms = start.elapsed().as_millis() as u64;
 
-                        match response.json::<CommitmentResponse>().await {
+                        match response.json::<CheckpointSignatureResponse>().await {
                             Ok(commitment) => {
                                 // Record success
                                 self.record_provider_success(
@@ -1062,10 +1142,30 @@ impl CheckpointManager {
                             }
                         }
                     } else {
+                        let status = response.status();
                         let error = ClientError::HttpStatus {
-                            request: "GET /commitment",
-                            status: response.status().as_u16(),
+                            request: "GET /checkpoint-signature",
+                            status: status.as_u16(),
                         };
+                        // A provider behind the snapshot takes no part in
+                        // this round, as for a response behind the floor, and
+                        // that is no health failure.
+                        if !Self::retryable(status) {
+                            let body: serde_json::Value = response.json().await.unwrap_or_default();
+                            if Self::behind_snapshot(&body) {
+                                tracing::warn!(
+                                    "Bucket {bucket_id}: provider {} is behind the on-chain snapshot",
+                                    provider.account_id
+                                );
+                            } else {
+                                self.record_provider_failure(
+                                    &provider.account_id,
+                                    error.to_string(),
+                                )
+                                .await;
+                            }
+                            return Err(error);
+                        }
                         if retries < self.config.max_retries {
                             retries += 1;
                             tokio::time::sleep(delay).await;
@@ -1097,7 +1197,7 @@ impl CheckpointManager {
                         continue;
                     }
                     let error = ClientError::ProviderUnavailable(format!(
-                        "{} did not answer GET /commitment within {:?}",
+                        "{} did not answer GET /checkpoint-signature within {:?}",
                         provider.endpoint, self.config.provider_timeout
                     ));
                     self.record_provider_failure(&provider.account_id, error.to_string())
@@ -1157,6 +1257,9 @@ impl CheckpointManager {
         if !collection.advances_snapshot() {
             return CheckpointResult::UpToDate;
         }
+        if collection.missing_consistency_proof() {
+            return CheckpointResult::MissingConsistencyProof;
+        }
 
         // Submit on-chain
         match self.submit_commitment_onchain(&collection).await {
@@ -1184,6 +1287,7 @@ impl CheckpointManager {
         let tx = extrinsics::checkpoint(
             collection.bucket_id,
             collection.commitment(),
+            collection.consistency_proof.as_ref(),
             &collection.signatures,
         );
 
@@ -1572,7 +1676,8 @@ impl CheckpointManager {
             CheckpointResult::NoProviders => {
                 status.consecutive_failures += 1;
             }
-            CheckpointResult::TransactionFailed { .. } => {
+            CheckpointResult::TransactionFailed { .. }
+            | CheckpointResult::MissingConsistencyProof => {
                 status.consecutive_failures += 1;
             }
         }
@@ -1727,6 +1832,7 @@ pub async fn submit_checkpoint_simple(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CommitmentResponse;
 
     // ========================================================================
     // CheckpointConfig Tests
@@ -1988,6 +2094,7 @@ mod tests {
             disagreeing_providers: vec![],
             unreachable_providers: vec![],
             snapshot: None,
+            consistency_proof: None,
         };
 
         let cloned = collection.clone();
@@ -2026,6 +2133,7 @@ mod tests {
             disagreeing_providers: vec![],
             unreachable_providers: vec![],
             snapshot,
+            consistency_proof: None,
         }
     }
 
@@ -2038,6 +2146,118 @@ mod tests {
         assert!(collection(8, 7, Some(snapshot(5, 10))).advances_snapshot());
         assert!(!collection(5, 10, Some(snapshot(5, 10))).advances_snapshot());
         assert!(!collection(5, 9, Some(snapshot(5, 10))).advances_snapshot());
+        // The snapshot's commitment again changes nothing.
+        let same = Commitment {
+            mmr_root: test_mmr_root(),
+            ..snapshot(5, 10)
+        };
+        assert!(!collection(5, 10, Some(same)).advances_snapshot());
+    }
+
+    /// The response of a provider with the commitment `commitment` and
+    /// `proof`.
+    fn signed_response(
+        commitment: Commitment,
+        proof: Option<MmrConsistencyProof>,
+    ) -> CheckpointSignatureResponse {
+        let base = CommitmentResponse::new(
+            1,
+            commitment.mmr_root,
+            commitment.start_seq,
+            commitment.leaf_count,
+            valid_signature(),
+        );
+        CheckpointSignatureResponse {
+            bucket_id: base.bucket_id,
+            agreement_id: base.agreement_id,
+            mmr_root: base.mmr_root,
+            start_seq: base.start_seq,
+            leaf_count: base.leaf_count,
+            provider_signatures: base.provider_signatures,
+            consistency_proof: proof,
+        }
+    }
+
+    #[test]
+    fn a_failed_query_is_retried_only_when_its_answer_may_change() {
+        use reqwest::StatusCode;
+        for status in [
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::REQUEST_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
+        ] {
+            assert!(CheckpointManager::retryable(status), "{status}");
+        }
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+        ] {
+            assert!(!CheckpointManager::retryable(status), "{status}");
+        }
+        assert!(CheckpointManager::behind_snapshot(
+            &serde_json::json!({ "error": "prev_out_of_range" })
+        ));
+        assert!(!CheckpointManager::behind_snapshot(
+            &serde_json::json!({ "error": "unknown_agreement" })
+        ));
+        assert!(!CheckpointManager::behind_snapshot(
+            &serde_json::Value::Null
+        ));
+    }
+
+    #[test]
+    fn verified_consistency_proof_takes_the_first_proof_that_verifies() {
+        let leaves: Vec<storage_primitives::MmrLeaf> = (0..6u64)
+            .map(|i| storage_primitives::MmrLeaf {
+                leaf_version: storage_primitives::LEAF_VERSION,
+                data_root: H256::from_low_u64_be(i + 1),
+                data_size: i + 1,
+            })
+            .collect();
+        let commitment_over = |count: usize| Commitment {
+            mmr_root: storage_primitives::mmr::root(&leaves[..count]).unwrap(),
+            start_seq: 0,
+            leaf_count: count as u64,
+        };
+        let proof = |prev: u64, count: usize| {
+            storage_primitives::mmr::consistency_proof(&leaves[..count], prev)
+                .unwrap()
+                .unwrap()
+        };
+        let (snapshot, majority) = (commitment_over(3), commitment_over(6));
+
+        // A proof from another snapshot size does not verify; the next does.
+        let responses = vec![
+            signed_response(majority, None),
+            signed_response(majority, Some(proof(2, 6))),
+            signed_response(majority, Some(proof(3, 6))),
+        ];
+        assert_eq!(
+            CheckpointManager::verified_consistency_proof(responses, &snapshot, &majority),
+            Some(proof(3, 6))
+        );
+
+        let unverified = vec![signed_response(majority, Some(proof(2, 6)))];
+        assert_eq!(
+            CheckpointManager::verified_consistency_proof(unverified, &snapshot, &majority),
+            None
+        );
+        let mut missing = collection(0, 6, Some(snapshot));
+        assert!(missing.missing_consistency_proof());
+        missing.consistency_proof = Some(proof(3, 6));
+        assert!(!missing.missing_consistency_proof());
+    }
+
+    #[test]
+    fn needs_consistency_proof_only_for_an_append_to_a_snapshot_with_leaves() {
+        assert!(collection(5, 11, Some(snapshot(5, 10))).needs_consistency_proof());
+        assert!(!collection(0, 11, None).needs_consistency_proof());
+        assert!(!collection(5, 11, Some(snapshot(5, 0))).needs_consistency_proof());
+        // A deletion and a repeated commitment take no proof.
+        assert!(!collection(8, 7, Some(snapshot(5, 10))).needs_consistency_proof());
+        assert!(!collection(5, 10, Some(snapshot(5, 10))).needs_consistency_proof());
     }
 
     #[test]
@@ -2049,13 +2269,13 @@ mod tests {
             CheckpointManager::commitment_within_floor(
                 1,
                 &account,
-                &response,
+                &response.commitment(),
                 Some(&snapshot(5, 10))
             ),
             "a well-formed response must be accepted"
         );
         assert!(
-            CheckpointManager::commitment_within_floor(1, &account, &response, None),
+            CheckpointManager::commitment_within_floor(1, &account, &response.commitment(), None),
             "without a snapshot there is nothing to be behind"
         );
         // The response itself is what consensus carries forward, so pin the
@@ -2076,7 +2296,7 @@ mod tests {
             !CheckpointManager::commitment_within_floor(
                 1,
                 &account,
-                &shrunk_end,
+                &shrunk_end.commitment(),
                 Some(&snapshot(5, 10))
             ),
             "a range end behind the on-chain snapshot must be refused"
@@ -2086,7 +2306,7 @@ mod tests {
         assert!(!CheckpointManager::commitment_within_floor(
             1,
             &account,
-            &rewound_start,
+            &rewound_start.commitment(),
             Some(&snapshot(5, 10))
         ));
     }
@@ -2104,7 +2324,7 @@ mod tests {
             CheckpointManager::commitment_within_floor(
                 1,
                 &account,
-                &post_delete,
+                &post_delete.commitment(),
                 Some(&snapshot(5, 10))
             ),
             "a post-delete range with an unchanged end must be accepted"

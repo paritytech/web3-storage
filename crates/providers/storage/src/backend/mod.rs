@@ -17,7 +17,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use storage_primitives::{BucketId, Commitment};
+use storage_primitives::{BucketId, Commitment, MmrConsistencyProof};
 
 /// A chunk's hash, its data and its Merkle proof (sibling hashes up to the
 /// data root).
@@ -471,6 +471,15 @@ pub trait StorageBackend: Send + Sync {
 
     /// Get MMR peaks.
     fn get_mmr_peaks(&self, bucket_id: BucketId) -> Result<(H256, Vec<H256>), Error>;
+
+    /// The bucket's commitment, read once with the proof that the MMR of its
+    /// first `prev_leaf_count` leaves is a prefix of its MMR. The proof is
+    /// `None` unless `0 < prev_leaf_count < leaf_count`.
+    fn commitment_with_consistency_proof(
+        &self,
+        bucket_id: BucketId,
+        prev_leaf_count: u64,
+    ) -> Result<(storage_primitives::Commitment, Option<MmrConsistencyProof>), Error>;
 }
 
 fn node_at<B: StorageBackend + ?Sized>(backend: &B, hash: &H256) -> Result<ChunkTreeNode, Error> {

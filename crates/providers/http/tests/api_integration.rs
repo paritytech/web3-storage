@@ -803,6 +803,84 @@ async fn checkpoint_signature_verifies_with_real_leaf_count() {
     ));
 }
 
+/// Upload `data` as one chunk of `bucket_id` and commit it. Returns the
+/// commitment the writer computed.
+async fn upload_and_commit_chunk(server: &TestServer, bucket_id: u64, data: &[u8]) -> Commitment {
+    let resp = server
+        .client
+        .request_bucket(Method::PUT, server.url("/node"), bucket_id)
+        .json(&json!({ "bucket_id": bucket_id, "data": BASE64.encode(data), "children": null }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let leaf = (storage_primitives::hash_leaf(data), data.len() as u64);
+    let (commitment, resp) = commit(server, bucket_id, &[leaf]).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    commitment
+}
+
+/// With the snapshot in `prev_*`, `/checkpoint-signature` returns the proof
+/// that the snapshot's MMR is a prefix of the provider's, only when the
+/// provider's commitment appends to it, and rejects a snapshot ahead of it.
+#[tokio::test]
+async fn checkpoint_signature_returns_the_consistency_proof_from_the_snapshot() {
+    let server = TestServer::new().await;
+    let bucket_id = 8;
+    let snapshot = upload_and_commit_chunk(&server, bucket_id, b"first").await;
+    upload_and_commit_chunk(&server, bucket_id, b"second").await;
+    let current = upload_and_commit_chunk(&server, bucket_id, b"third").await;
+
+    let get = |query: String| {
+        server
+            .client
+            .get(server.url(&format!(
+                "/checkpoint-signature?bucket_id={bucket_id}&agreement_id=0{query}"
+            )))
+            .send()
+    };
+    let proof_for = |start_seq: u64, leaf_count: u64| {
+        get(format!(
+            "&prev_start_seq={start_seq}&prev_leaf_count={leaf_count}"
+        ))
+    };
+
+    let resp = proof_for(0, 1).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["leaf_count"], 3);
+    let proof: storage_primitives::MmrConsistencyProof =
+        serde_json::from_value(body["consistency_proof"].clone()).unwrap();
+    assert!(storage_primitives::verify_consistency_proof(
+        &proof, &snapshot, &current
+    ));
+
+    // No proof without a snapshot, for a snapshot without leaves, or for the
+    // provider's own commitment.
+    for resp in [
+        get(String::new()).await,
+        proof_for(0, 0).await,
+        proof_for(0, 3).await,
+    ] {
+        let resp = resp.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        assert!(body.get("consistency_proof").is_none(), "{body}");
+    }
+
+    // A snapshot ahead of the provider: more leaves, or a later start.
+    for resp in [proof_for(0, 4).await, proof_for(1, 0).await] {
+        let resp = resp.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["error"], "prev_out_of_range");
+    }
+
+    // Half a snapshot.
+    let resp = get("&prev_start_seq=0".to_string()).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn commitment_signature_does_not_verify_under_a_different_key() {
     // Negative control: //Bob must not be able to take credit for //Alice's

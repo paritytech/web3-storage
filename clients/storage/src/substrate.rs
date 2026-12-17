@@ -287,9 +287,12 @@ pub mod extrinsics {
     }
 
     /// Create a checkpoint extrinsic payload to submit an on-chain snapshot.
+    /// `consistency_proof` is required for an append to a snapshot with
+    /// leaves and must be `None` otherwise.
     pub fn checkpoint(
         bucket_id: u64,
         commitment: Commitment,
+        consistency_proof: Option<&storage_primitives::MmrConsistencyProof>,
         signatures: &[(AccountId32, sp_runtime::MultiSignature)],
     ) -> impl Payload {
         let sigs = signatures
@@ -300,6 +303,7 @@ pub mod extrinsics {
         api::tx().storage_provider().checkpoint(
             bucket_id,
             convert::commitment(&commitment),
+            consistency_proof.map(convert::consistency_proof),
             convert::bounded(sigs),
         )
     }

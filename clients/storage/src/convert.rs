@@ -84,6 +84,16 @@ pub fn commitment(c: &storage_primitives::Commitment) -> rt::Commitment {
     }
 }
 
+/// [`storage_primitives::MmrConsistencyProof`] → generated twin.
+pub fn consistency_proof(
+    p: &storage_primitives::MmrConsistencyProof,
+) -> rt::mmr::MmrConsistencyProof {
+    rt::mmr::MmrConsistencyProof {
+        prev_peaks: bounded(p.prev_peaks.to_vec()),
+        items: bounded(p.items.to_vec()),
+    }
+}
+
 /// Generated twin → [`storage_primitives::Commitment`].
 pub fn to_sp_commitment(c: &rt::Commitment) -> storage_primitives::Commitment {
     storage_primitives::Commitment {
