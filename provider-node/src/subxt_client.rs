@@ -22,7 +22,7 @@ use crate::runtime_conversions::{
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
 use provider_types::ChainClientError;
-use sp_core::crypto::Ss58Codec;
+use sp_core::crypto::{SecretString, Ss58Codec};
 use sp_core::H256;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -90,7 +90,7 @@ impl SubxtChainClient {
     /// `provider_id`.
     pub fn new(
         chain_rx: ChainWatch,
-        seed: &str,
+        seed: &SecretString,
         provider_id: &str,
     ) -> Result<Self, SignerSetupError> {
         let signer = subxt_keypair(seed, provider_id)?;
@@ -451,8 +451,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         provider_account: &str,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
-        // Accepts both SS58 and 0x-prefixed hex, the two forms `--provider-id`
-        // is given in.
         let account = sp_core::crypto::AccountId32::from_str(provider_account)
             .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
 

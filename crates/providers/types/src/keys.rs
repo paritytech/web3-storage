@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use provider_negotiation::{AgreementTermsOf, SignedTerms};
-use sp_core::crypto::ByteArray;
+use sp_core::crypto::{ByteArray, ExposeSecret, SecretString, SecretStringError};
 use sp_core::{ecdsa, ed25519, sr25519, Pair};
 use sp_runtime::MultiSignature;
 
@@ -11,9 +11,6 @@ use sp_runtime::MultiSignature;
 /// emitting one that is dead on arrival.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SigningRefused {
-    /// No signing key is configured. Set `--keyfile`.
-    #[error("no signing key configured")]
-    NoKey,
     /// No registration is published on chain yet, so the pallet has no key
     /// to verify against. Clears once the registration lands.
     #[error("provider registration not published")]
@@ -52,15 +49,12 @@ pub enum ProviderKeypair {
 
 impl ProviderKeypair {
     /// Derive from a SURI (e.g. `//Alice` or a mnemonic) for the given scheme.
-    pub fn from_seed(seed: &str, scheme: KeyScheme) -> Result<Self, String> {
-        fn derive<P: Pair>(seed: &str) -> Result<P, String> {
-            P::from_string(seed, None).map_err(|e| format!("Failed to create keypair: {e:?}"))
-        }
+    pub fn from_seed(seed: &SecretString, scheme: KeyScheme) -> Result<Self, String> {
         Ok(match scheme {
-            KeyScheme::Sr25519 => Self::Sr25519(derive(seed)?),
-            KeyScheme::Ed25519 => Self::Ed25519(derive(seed)?),
-            KeyScheme::Ecdsa => Self::Ecdsa(derive(seed)?),
-            KeyScheme::Eth => Self::Eth(derive(seed)?),
+            KeyScheme::Sr25519 => Self::Sr25519(pair_from_seed(seed)?),
+            KeyScheme::Ed25519 => Self::Ed25519(pair_from_seed(seed)?),
+            KeyScheme::Ecdsa => Self::Ecdsa(pair_from_seed(seed)?),
+            KeyScheme::Eth => Self::Eth(pair_from_seed(seed)?),
         })
     }
 
@@ -95,6 +89,23 @@ impl ProviderKeypair {
         let signature = self.sign(&sp_crypto_hashing::blake2_256(&terms.signing_payload()));
         SignedTerms { terms, signature }
     }
+}
+
+/// Derive a key pair from a SURI (e.g. `//Alice` or a mnemonic).
+///
+/// The error does not contain the SURI, because the node prints the error.
+pub fn pair_from_seed<P: Pair>(seed: &SecretString) -> Result<P, String> {
+    P::from_string(seed.expose_secret(), None).map_err(|error| {
+        let reason = match error {
+            SecretStringError::InvalidFormat(_) => "invalid character or empty derivation path",
+            SecretStringError::InvalidPhrase => "invalid phrase",
+            SecretStringError::InvalidPassword => "invalid password",
+            SecretStringError::InvalidSeed => "invalid seed",
+            SecretStringError::InvalidSeedLength => "invalid seed length",
+            SecretStringError::InvalidPath => "invalid path",
+        };
+        format!("Failed to create keypair: {reason}")
+    })
 }
 
 #[cfg(test)]
@@ -144,7 +155,9 @@ mod tests {
             KeyScheme::Ecdsa,
             KeyScheme::Eth,
         ] {
-            let keypair = ProviderKeypair::from_seed("//Alice", scheme).unwrap();
+            let keypair =
+                ProviderKeypair::from_seed(&SecretString::new("//Alice".to_string()), scheme)
+                    .unwrap();
             let key = keypair.public_key_bytes();
             let signed = keypair.sign_terms(terms.clone());
             assert_eq!(
@@ -177,7 +190,9 @@ mod tests {
             (KeyScheme::Ecdsa, 33),
             (KeyScheme::Eth, 33),
         ] {
-            let keypair = ProviderKeypair::from_seed("//Alice", scheme).unwrap();
+            let keypair =
+                ProviderKeypair::from_seed(&SecretString::new("//Alice".to_string()), scheme)
+                    .unwrap();
             let key = keypair.public_key_bytes();
             assert_eq!(key.len(), key_len, "{scheme:?} key length");
 
@@ -198,6 +213,31 @@ mod tests {
                 sig.verify(&msg[..], &expected_signer(&key, &sig)),
                 "{scheme:?} signature failed verification"
             );
+        }
+    }
+
+    /// The node prints this error when it stops at startup. A key file with
+    /// a typo must not put the seed into the node log.
+    #[test]
+    fn from_seed_error_does_not_contain_the_seed() {
+        let phrase = "legal winner thank year wave sausage worth useful legal winner thank";
+        for (last_word, expected) in [
+            (
+                "yellow.",
+                "Failed to create keypair: invalid character or empty derivation path",
+            ),
+            ("yelow", "Failed to create keypair: invalid phrase"),
+        ] {
+            let seed = SecretString::new(format!("{phrase} {last_word}"));
+            for scheme in [
+                KeyScheme::Sr25519,
+                KeyScheme::Ed25519,
+                KeyScheme::Ecdsa,
+                KeyScheme::Eth,
+            ] {
+                let error = ProviderKeypair::from_seed(&seed, scheme).err().unwrap();
+                assert_eq!(error, expected, "{scheme:?}");
+            }
         }
     }
 }

@@ -113,7 +113,7 @@ export async function ensureProviderRegistered(
       provider_registration_info != null &&
       BigInt(provider_registration_info.settings.price_per_byte) === pricePerByte &&
       BigInt(provider_registration_info.settings.min_agreement_bytes) === 0n;
-    if (readiness.signing_configured && priceSynced) return;
+    if (priceSynced) return;
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   throw new Error(

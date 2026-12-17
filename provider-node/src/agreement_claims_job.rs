@@ -193,7 +193,7 @@ mod tests {
         let (_chain_tx, chain_rx) = tokio::sync::watch::channel(None);
         let chain_client = SubxtChainClient::new(
             chain_rx,
-            "//Alice",
+            &sp_core::crypto::SecretString::new("//Alice".to_string()),
             "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
         )
         .expect("//Alice signs as its own account");

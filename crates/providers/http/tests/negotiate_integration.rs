@@ -14,6 +14,7 @@ use provider_storage::temp_rocksdb;
 use provider_types::{PalletConstants, ProviderInfo, ProviderSettings, ProviderStats};
 use reqwest::Client;
 use serde_json::Value;
+use sp_core::crypto::SecretString;
 use sp_core::{sr25519, Pair};
 use sp_runtime::{AccountId32, MultiSignature};
 use std::net::{IpAddr, SocketAddr};
@@ -22,6 +23,10 @@ use storage_primitives::{BucketTarget, ReplicaTerms};
 use tokio::net::TcpListener;
 
 const PROVIDER_SEED: &str = "//Alice";
+
+fn provider_seed() -> SecretString {
+    SecretString::new(PROVIDER_SEED.to_string())
+}
 
 /// Test server for the negotiate endpoint.
 struct TestServer {
@@ -55,7 +60,8 @@ impl TestServer {
     /// proxies.
     async fn ready_trusting(info: ProviderInfo, trusted_proxies: Vec<IpAddr>) -> Self {
         let (deps, dir) = test_deps();
-        let state = ProviderState::with_seed(deps, PROVIDER_SEED).expect("//Alice is a valid SURI");
+        let state =
+            ProviderState::with_seed(deps, &provider_seed()).expect("//Alice is a valid SURI");
         // Simulate what the coordinator does once registration lands: publish
         // constants, then provider_info. Together these satisfy every
         // `/negotiate` prerequisite.
@@ -215,7 +221,7 @@ async fn negotiate_valid_until_is_anchor_block_plus_request_timeout() {
     // validity window is anchored to it (a parachain-height-based window
     // would be rejected on-chain as already expired).
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
@@ -239,7 +245,7 @@ async fn negotiate_503_when_anchor_block_unknown() {
     // yet): signing would emit terms whose `valid_until` is meaningless on
     // the pallet's clock, so the handler must refuse.
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     *state.chain_state().constants.write() = Some(PalletConstants {
         request_timeout: 200,
     });
@@ -257,7 +263,7 @@ async fn negotiate_503_when_request_timeout_unknown() {
     // The mirror case: clock known but the RequestTimeout constant not yet
     // fetched — an unbounded validity window must not be signed either.
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
@@ -339,31 +345,12 @@ async fn negotiate_422_replica_requires_bucket() {
 }
 
 #[tokio::test]
-async fn negotiate_503_when_no_signing_key() {
-    // No keypair configured → the handler refuses before doing any work.
-    let (deps, dir) = test_deps();
-    let server = TestServer::serve(
-        Arc::new(ProviderState::with_provider_id(
-            deps,
-            "0xtest_provider".to_string(),
-        )),
-        dir,
-    )
-    .await;
-
-    let resp = server.negotiate(&primary_request()).await;
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "signing_unavailable");
-}
-
-#[tokio::test]
 async fn negotiate_503_when_provider_info_unavailable() {
     // Keypair present and chain state ready, but no on-chain registration info
     // loaded (the reconciler never published it): the node cannot validate terms
     // it would be bound to, so it must refuse. `provider_info` defaults to `None`.
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
@@ -406,7 +393,7 @@ async fn negotiate_503_when_registered_key_differs_from_local() {
 #[tokio::test]
 async fn negotiate_transitions_to_info_unavailable_after_deregistration() {
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
