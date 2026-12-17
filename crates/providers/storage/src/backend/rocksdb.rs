@@ -208,6 +208,15 @@ impl DiskStorage {
 
     /// Options this engine opens its database with.
     fn db_options() -> Options {
+        // The tests run in parallel, one database each. With many test
+        // threads they need more descriptors than the default soft limit.
+        #[cfg(test)]
+        {
+            static RAISE_FD_LIMIT: std::sync::Once = std::sync::Once::new();
+            RAISE_FD_LIMIT.call_once(|| {
+                let _ = fdlimit::raise_fd_limit();
+            });
+        }
         let mut opts = Options::default();
         opts.create_if_missing(true);
         opts.create_missing_column_families(true);

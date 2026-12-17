@@ -22,4 +22,5 @@ test-helpers = ["dep:tempfile"]
 
 [dev-dependencies]
 array-bytes = { workspace = true }
+fdlimit = { workspace = true }
 tempfile = { workspace = true }
