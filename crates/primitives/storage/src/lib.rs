@@ -30,6 +30,28 @@ pub use mmr::{
 /// Using u64 ensures IDs never get reused even if buckets are deleted.
 pub type BucketId = u64;
 
+/// Agreement ID, unique within a bucket. The pair `(BucketId, AgreementId)`
+/// identifies an agreement on one chain. An id is never reused, so a
+/// commitment signed for an ended agreement cannot verify for a later one.
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Encode,
+    Decode,
+    DecodeWithMemTracking,
+    TypeInfo,
+    MaxEncodedLen,
+    Debug,
+    Default,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct AgreementId(pub u32);
+
 /// Chunk size of leaf version 1, 256 KiB (see `MmrLeaf::chunk_size`). Every
 /// chunk of a version 1 data root has this size, except the last, which can be
 /// shorter. The provider rejects a larger chunk on upload and replica sync.
@@ -211,32 +233,43 @@ pub struct ChunkLocation {
 
 /// Payload that providers sign to commit to bucket state.
 ///
-/// TODO(#316): this names a bucket but not the agreement it was signed under,
-/// so a commitment outlives the obligation it attests to. Adding `agreement_id`
-/// bounds validity to the agreement's lifetime, which is what #337 removed the
-/// wall-clock nonce in favour of.
+/// A signature over it verifies only on the chain with `genesis_hash` and
+/// only for the agreement `agreement_id`.
 #[derive(
     Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CommitmentPayload {
-    /// Protocol version for future compatibility
+    /// Version of this payload's layout, [`Self::CURRENT_VERSION`].
     pub version: u8,
+    /// Genesis hash of the chain the commitment is for. The signer uses its
+    /// chain's hash and the pallet uses its own.
+    pub genesis_hash: H256,
     /// Reference to on-chain bucket
     pub bucket_id: BucketId,
+    /// Agreement the commitment is made under.
+    pub agreement_id: AgreementId,
     /// MMR commitment being signed over (root + covered leaf range).
     pub commitment: Commitment,
 }
 
 impl CommitmentPayload {
-    /// Current protocol version `0x1`
-    pub const CURRENT_VERSION: u8 = 1;
+    /// Version of the payload's layout. It changes with every layout
+    /// change, so a signature over one layout does not verify for another.
+    pub const CURRENT_VERSION: u8 = 2;
 
     /// Create a new commitment payload
-    pub fn new(bucket_id: BucketId, commitment: Commitment) -> Self {
+    pub fn new(
+        genesis_hash: H256,
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+        commitment: Commitment,
+    ) -> Self {
         Self {
             version: Self::CURRENT_VERSION,
+            genesis_hash,
             bucket_id,
+            agreement_id,
             commitment,
         }
     }
@@ -249,6 +282,47 @@ impl CommitmentPayload {
     /// Check if a sequence number is within this commitment's range
     pub fn contains_seq(&self, seq: u64) -> bool {
         self.commitment.contains_seq(seq)
+    }
+}
+
+/// Payload that a replica signs for `confirm_replica_sync` to attest which
+/// roots it has. Chain and agreement binding as in [`CommitmentPayload`].
+#[derive(
+    Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ReplicaSyncPayload {
+    /// Version of this payload's layout, [`Self::CURRENT_VERSION`].
+    pub version: u8,
+    /// Genesis hash of the chain the confirmation is for.
+    pub genesis_hash: H256,
+    /// The bucket the replica agreement is for.
+    pub bucket_id: BucketId,
+    /// The replica agreement's id.
+    pub agreement_id: AgreementId,
+    /// `[current, pos0, pos1, pos2, pos3, pos4, pos5]`; `Some` for the roots
+    /// the replica has.
+    pub roots: [Option<H256>; 7],
+}
+
+impl ReplicaSyncPayload {
+    /// Version of the payload's layout, as for [`CommitmentPayload`].
+    pub const CURRENT_VERSION: u8 = 1;
+
+    /// Create a new replica sync payload
+    pub fn new(
+        genesis_hash: H256,
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+        roots: [Option<H256>; 7],
+    ) -> Self {
+        Self {
+            version: Self::CURRENT_VERSION,
+            genesis_hash,
+            bucket_id,
+            agreement_id,
+            roots,
+        }
     }
 }
 
@@ -319,7 +393,9 @@ mod tests {
     #[test]
     fn test_commitment_payload_range() {
         let payload = CommitmentPayload::new(
+            H256::zero(),
             1,
+            AgreementId(0),
             Commitment {
                 mmr_root: H256::zero(),
                 start_seq: 10,
@@ -335,13 +411,13 @@ mod tests {
     }
 
     /// Off-chain signers and the pallet must encode this payload identically
-    /// or no signature verifies, so pin the exact bytes. The leading `0x01` and
-    /// the length of 57 together record that this is the pre-`0x02` encoding
-    /// restored: dropping the nonce reverted both the layout and the version.
+    /// or no signature verifies, so pin the exact bytes.
     #[test]
     fn commitment_payload_encoding_is_byte_identical() {
         let payload = CommitmentPayload::new(
+            H256::repeat_byte(0xaa),
             1,
+            AgreementId(7),
             Commitment {
                 mmr_root: H256::zero(),
                 start_seq: 10,
@@ -349,16 +425,36 @@ mod tests {
             },
         );
 
-        let mut expected = alloc::vec![1u8]; // version
+        let mut expected = alloc::vec![2u8]; // version
+        expected.extend_from_slice(&[0xaa; 32]); // genesis_hash
         expected.extend_from_slice(&1u64.to_le_bytes()); // bucket_id
+        expected.extend_from_slice(&7u32.to_le_bytes()); // agreement_id
         expected.extend_from_slice(&[0u8; 32]); // mmr_root (H256::zero)
         expected.extend_from_slice(&10u64.to_le_bytes()); // start_seq
         expected.extend_from_slice(&5u64.to_le_bytes()); // leaf_count
 
         assert_eq!(payload.encode(), expected);
-        assert_eq!(expected.len(), 57);
-        assert_eq!(CommitmentPayload::CURRENT_VERSION, 1);
     }
+
+    /// Same reason as for `CommitmentPayload`: the replica and the pallet
+    /// must encode identical bytes.
+    #[test]
+    fn replica_sync_payload_encoding_is_byte_identical() {
+        let mut roots = [None; 7];
+        roots[0] = Some(H256::repeat_byte(0xbb));
+        let payload = ReplicaSyncPayload::new(H256::repeat_byte(0xaa), 1, AgreementId(7), roots);
+
+        let mut expected = alloc::vec![1u8]; // version
+        expected.extend_from_slice(&[0xaa; 32]); // genesis_hash
+        expected.extend_from_slice(&1u64.to_le_bytes()); // bucket_id
+        expected.extend_from_slice(&7u32.to_le_bytes()); // agreement_id
+        expected.push(1); // roots[0]: Some
+        expected.extend_from_slice(&[0xbb; 32]);
+        expected.extend_from_slice(&[0u8; 6]); // roots[1..]: None
+
+        assert_eq!(payload.encode(), expected);
+    }
+
     #[test]
     fn test_blake2_256() {
         let data = b"hello world";

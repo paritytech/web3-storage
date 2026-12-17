@@ -61,6 +61,7 @@ pub(super) fn challenge_offchain_past_snapshot(
         RuntimeOrigin::signed(challenger),
         bucket_id,
         provider,
+        agreement_id_of(provider, bucket_id),
         OFFCHAIN_COMMITMENT,
         ChunkLocation {
             leaf_index: 10,
@@ -242,6 +243,7 @@ fn challenge_offchain_fails_no_agreement() {
                 RuntimeOrigin::signed(3),
                 0,
                 2,
+                agreement_id_of(2, 0),
                 Commitment {
                     mmr_root: H256::repeat_byte(0xAB),
                     start_seq: 0,
@@ -1675,6 +1677,7 @@ mod challenge_tests {
             RuntimeOrigin::signed(3),
             0,
             2,
+            agreement_id_of(2, 0),
             commitment,
             ChunkLocation {
                 leaf_index,
@@ -2261,6 +2264,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 bucket_id,
                 2,
+                agreement_id_of(2, bucket_id),
                 Commitment {
                     mmr_root: root,
                     start_seq: 0,
@@ -2482,6 +2486,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     0,
                     2,
+                    agreement_id_of(2, 0),
                     commitment,
                     ChunkLocation {
                         leaf_index,
@@ -2521,6 +2526,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     0,
                     2,
+                    agreement_id_of(2, 0),
                     commitment,
                     ChunkLocation {
                         leaf_index,
@@ -2857,6 +2863,7 @@ mod challenge_tests {
             // unrelated to what's under test here.
             let last_root = H256::repeat_byte(0x42);
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -2946,6 +2953,7 @@ mod challenge_tests {
             ));
             // Replica agreement without a confirmed sync.
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -3142,6 +3150,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 0,
                 2,
+                agreement_id_of(2, 0),
                 Commitment {
                     mmr_root,
                     start_seq: 0,
@@ -3164,6 +3173,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     0,
                     2,
+                    agreement_id_of(2, 0),
                     Commitment {
                         mmr_root,
                         start_seq: 0,
@@ -3197,6 +3207,7 @@ mod challenge_tests {
             // Replica agreement expiring at block 50, with a confirmed sync so
             // the role carries a usable `last_sync` root.
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -3431,7 +3442,7 @@ mod challenge_tests {
                 start_seq: 2,
                 leaf_count: 0,
             };
-            let admin_signature = sign_commitment_by(1, 0, deletion);
+            let admin_signature = sign_commitment_under(1, 0, agreement_id_of(2, 0), deletion);
             let deleted = || ChallengeResponse::<Test>::Deleted {
                 new_mmr_root: deletion.mmr_root,
                 new_start_seq: deletion.start_seq,
@@ -3513,6 +3524,57 @@ mod challenge_tests {
                     mmr_proof,
                     chunk_proof,
                 },
+            ));
+            assert_eq!(pending_challenges(2), 0);
+        });
+    }
+
+    /// `Deleted` verifies the admin's signature under the agreement id stored
+    /// in the challenge, so it is still valid after the agreement ends.
+    #[test]
+    fn deleted_is_accepted_after_the_agreement_ends() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 0..1, so seq 1 is past its end.
+            setup_primary_with_snapshot(snap_root, 0, 1);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
+            let agreement_id = agreement_id_of(2, 0);
+
+            assert_ok!(StorageProvider::end_agreement(
+                RuntimeOrigin::signed(1),
+                0,
+                2,
+                EndAction::Pay
+            ));
+            assert!(StorageAgreements::<Test>::get(0, 2).is_none());
+
+            // Signatures verify against a registered key, so the admin
+            // (account 1) registers one.
+            register_provider(1, 200);
+            let deletion = Commitment {
+                mmr_root: H256::repeat_byte(0x77),
+                start_seq: 2,
+                leaf_count: 0,
+            };
+            let deleted = |agreement_id| ChallengeResponse::<Test>::Deleted {
+                new_mmr_root: deletion.mmr_root,
+                new_start_seq: deletion.start_seq,
+                admin: 1,
+                admin_signature: sign_commitment_under(1, 0, agreement_id, deletion),
+            };
+            // Signing stamps the admin's key into storage, so both responses
+            // are built before `assert_noop!`.
+            let under_other_id = deleted(storage_primitives::AgreementId(agreement_id.0 + 1));
+            let under_challenged_id = deleted(agreement_id);
+            assert_noop!(
+                StorageProvider::respond_to_challenge(RuntimeOrigin::signed(2), id, under_other_id),
+                Error::<Test>::InvalidDeletionClaim
+            );
+            assert_ok!(StorageProvider::respond_to_challenge(
+                RuntimeOrigin::signed(2),
+                id,
+                under_challenged_id
             ));
             assert_eq!(pending_challenges(2), 0);
         });
@@ -3920,6 +3982,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 bucket_id,
                 2,
+                agreement_id_of(2, bucket_id),
                 Commitment {
                     mmr_root: root,
                     start_seq: 0,
@@ -3971,6 +4034,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     bucket_id,
                     2,
+                    agreement_id_of(2, bucket_id),
                     Commitment {
                         mmr_root: root,
                         start_seq: 0,
@@ -3986,4 +4050,62 @@ mod challenge_tests {
             );
         });
     }
+}
+
+/// A commitment is void once its agreement ends. A provider that left and
+/// joined again cannot be challenged on a commitment it signed under the
+/// ended agreement.
+#[test]
+fn challenge_offchain_rejects_a_commitment_of_an_ended_agreement() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xAB),
+            start_seq: 0,
+            leaf_count: 10,
+        };
+        let ended_id = agreement_id_of(2, bucket_id);
+        let ended_signature = sign_commitment_by(2, bucket_id, commitment);
+
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            storage_primitives::EndAction::Pay
+        ));
+        setup_added_primary(2, 1, bucket_id, 50, 100);
+        let current_id = agreement_id_of(2, bucket_id);
+        assert_ne!(current_id, ended_id);
+
+        let challenge = |agreement_id, signature| {
+            StorageProvider::challenge_offchain(
+                RuntimeOrigin::signed(3),
+                bucket_id,
+                2,
+                agreement_id,
+                commitment,
+                ChunkLocation {
+                    leaf_index: 0,
+                    chunk_index: 0,
+                },
+                signature,
+            )
+        };
+        // Named by its own id, the ended agreement is not the current one.
+        assert_noop!(
+            challenge(ended_id, ended_signature.clone()),
+            Error::<Test>::AgreementNotFound
+        );
+        // Named by the current id, the signature does not match.
+        assert_noop!(
+            challenge(current_id, ended_signature),
+            Error::<Test>::InvalidSignature
+        );
+
+        let signature = sign_commitment_by(2, bucket_id, commitment);
+        assert_ok!(challenge(current_id, signature));
+        let (_, _, stored) = Challenges::<Test>::iter().next().unwrap();
+        assert_eq!(stored.agreement_id, current_id);
+    });
 }

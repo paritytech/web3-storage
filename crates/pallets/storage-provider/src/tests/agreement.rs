@@ -523,3 +523,113 @@ fn quote_redeemed_before_a_reap_expires_within_request_timeout() {
         );
     });
 }
+
+/// Agreement ids count up within a bucket, the events report them, and a
+/// later agreement never gets the id of an ended one.
+#[test]
+fn agreement_ids_are_unique_within_a_bucket() {
+    use storage_primitives::{agreement_term::ReplicaTerms, AgreementId};
+
+    new_test_ext().execute_with(|| {
+        run_to_block(1);
+        register_provider(2, 200);
+        register_provider(3, 200);
+        register_provider_with_settings(
+            4,
+            200,
+            ProviderSettings {
+                replica_sync_price: Some(10),
+                ..Default::default()
+            },
+        );
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        setup_added_primary(3, 1, bucket_id, 50, 100);
+        setup_replica_agreement(
+            4,
+            1,
+            bucket_id,
+            50,
+            100,
+            ReplicaTerms {
+                sync_balance: 100,
+                min_sync_interval: 10,
+                sync_price: 10,
+            },
+        );
+        assert_eq!(agreement_id_of(2, bucket_id), AgreementId(0));
+        assert_eq!(agreement_id_of(3, bucket_id), AgreementId(1));
+        assert_eq!(agreement_id_of(4, bucket_id), AgreementId(2));
+
+        // Provider 3 leaves and joins again: a new id, not 1.
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            3,
+            storage_primitives::EndAction::Pay
+        ));
+        setup_added_primary(3, 1, bucket_id, 50, 100);
+        assert_eq!(agreement_id_of(3, bucket_id), AgreementId(3));
+        assert_eq!(
+            Buckets::<Test>::get(bucket_id).unwrap().next_agreement_id,
+            AgreementId(4)
+        );
+
+        // Each bucket counts from 0.
+        let other = setup_agreement(2, 1, 50, 100);
+        assert_eq!(agreement_id_of(2, other), AgreementId(0));
+
+        let payment_locked = StorageAgreements::<Test>::get(bucket_id, 3)
+            .unwrap()
+            .payment_locked;
+        event_position(|e| {
+            matches!(
+                e,
+                Event::StorageAgreementEstablished {
+                    bucket_id: b,
+                    agreement_id: AgreementId(3),
+                    provider: 3,
+                    payment_locked: p,
+                    ..
+                } if *b == bucket_id && *p == payment_locked
+            )
+        });
+        event_position(|e| {
+            matches!(
+                e,
+                Event::ReplicaAgreementEstablished {
+                    bucket_id: b,
+                    agreement_id: AgreementId(2),
+                    provider: 4,
+                    ..
+                } if *b == bucket_id
+            )
+        });
+    });
+}
+
+/// The counter does not wrap: a bucket that used every id accepts no further
+/// agreement.
+#[test]
+fn agreement_id_counter_does_not_wrap() {
+    use storage_primitives::AgreementId;
+
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = create_bucket(1, 1);
+        Buckets::<Test>::mutate(bucket_id, |bucket| {
+            bucket.as_mut().unwrap().next_agreement_id = AgreementId(u32::MAX);
+        });
+
+        let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::Existing(bucket_id), 50, 100);
+        assert_noop!(
+            StorageProvider::add_primary_provider(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                2,
+                terms,
+                sig
+            ),
+            Error::<Test>::ArithmeticOverflow
+        );
+    });
+}

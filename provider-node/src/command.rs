@@ -136,6 +136,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         storage,
         auth,
         version: crate::VERSION,
+        genesis_hash,
     };
 
     // Resolve provider identity
@@ -332,6 +333,7 @@ async fn start_replica_sync_coordinator(
         state.provider_id().to_string(),
         Box::new(chain_client),
         state.signer().cloned().map(|signer| signer as _),
+        state.genesis_hash(),
     );
 
     match coordinator.start(events_rx, None).await {

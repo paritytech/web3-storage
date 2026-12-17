@@ -7,7 +7,8 @@
 //! chain. Every open challenge keeps its fields and gets the kind that
 //! accepts the responses version 1 accepted for it. Buckets stored with inline
 //! members move their members into `BucketMembers` without losing a member, a
-//! role, a depositor or a deposit ticket.
+//! role, a depositor or a deposit ticket. Every agreement gets an id that is
+//! unique within its bucket.
 
 use super::*;
 use crate::migrations::v2::{v1, MigrateV1ToV2};
@@ -18,7 +19,7 @@ use frame_support::{
     BoundedVec,
 };
 use sp_core::H256;
-use storage_primitives::{ChunkLocation, Commitment, Visibility};
+use storage_primitives::{AgreementId, ChunkLocation, Commitment, Visibility};
 
 type Migration = MigrateV1ToV2<Test>;
 
@@ -171,9 +172,32 @@ fn storage_version_becomes_2_and_a_second_run_changes_nothing() {
     });
 }
 
+/// Rewrites the agreements of a bucket in the version 1 layout, without ids.
+fn put_v1_agreements(bucket_id: u64) {
+    for (provider, agreement) in StorageAgreements::<Test>::iter_prefix(bucket_id) {
+        unhashed::put(
+            &StorageAgreements::<Test>::hashed_key_for(bucket_id, provider),
+            &v1::StorageAgreement::<Test> {
+                owner: agreement.owner,
+                max_bytes: agreement.max_bytes,
+                payment_locked: agreement.payment_locked,
+                price_per_byte: agreement.price_per_byte,
+                expires_at: agreement.expires_at,
+                extensions_blocked: agreement.extensions_blocked,
+                role: agreement.role,
+                started_at: agreement.started_at,
+                depositor: agreement.depositor,
+                deposit: agreement.deposit,
+            },
+        );
+    }
+}
+
 /// Rewrites a bucket created by the current pallet in the version 1 layout:
-/// members inline, no `BucketMembers` or `AgreementOwners` entries.
+/// members inline, agreements without ids, no `BucketMembers` or
+/// `AgreementOwners` entries.
 fn put_v1_bucket(bucket_id: u64) {
+    put_v1_agreements(bucket_id);
     let bucket = Buckets::<Test>::get(bucket_id).expect("bucket exists");
     let members = BucketMembers::<Test>::drain_prefix(bucket_id)
         .map(|(account, member)| v1::Member {
@@ -223,6 +247,7 @@ fn open_challenges_keep_their_fields_and_get_a_kind() {
                 bucket_id,
                 provider: 2,
                 challenger: 7,
+                agreement_id: agreement_id_of(2, bucket_id),
                 commitment: COMMITMENT,
                 kind: ChallengeKind::Offchain,
                 target: TARGET,
@@ -238,6 +263,16 @@ fn open_challenges_keep_their_fields_and_get_a_kind() {
         assert_eq!(
             Challenges::<Test>::get(150, 0).unwrap().kind,
             ChallengeKind::Replica
+        );
+        assert_eq!(
+            Challenges::<Test>::get(101, 1).unwrap().agreement_id,
+            agreement_id_of(5, bucket_id)
+        );
+        assert_ne!(agreement_id_of(2, bucket_id), agreement_id_of(5, bucket_id));
+        // Provider 6 has no agreement, so its challenge gets id 0.
+        assert_eq!(
+            Challenges::<Test>::get(150, 0).unwrap().agreement_id,
+            AgreementId(0)
         );
         assert_eq!(Challenges::<Test>::iter().count(), 3);
     });
@@ -416,6 +451,7 @@ fn backfills_the_agreement_owner_index() {
         let _ = AgreementOwners::<Test>::clear(u32::MAX, None);
         let _ = BucketMembers::<Test>::clear(u32::MAX, None);
         for (id, creator) in [(bucket_id, 1), (other, 5)] {
+            put_v1_agreements(id);
             let mut bucket = v1_bucket(creator, vec![v1_member(creator, Role::Admin, creator)]);
             bucket.primary_providers = BoundedVec::truncate_from(vec![2]);
             v1::Buckets::<Test>::insert(id, bucket);
@@ -427,6 +463,116 @@ fn backfills_the_agreement_owner_index() {
         assert_eq!(AgreementOwners::<Test>::get(bucket_id, 1), 2);
         assert_eq!(AgreementOwners::<Test>::get(other, 5), 1);
         assert_eq!(AgreementOwners::<Test>::iter().count(), 2);
+    });
+}
+
+/// Rewrites every provider in the version 1 layout, with its pending
+/// challenge count in the old `PendingChallenges` map.
+fn put_v1_providers() {
+    for (who, info) in Providers::<Test>::iter().collect::<Vec<_>>() {
+        v1::PendingChallenges::<Test>::insert(who, info.pending_challenges);
+        v1::Providers::<Test>::insert(
+            who,
+            v1::ProviderInfo {
+                multiaddr: info.multiaddr,
+                public_key: info.public_key,
+                stake: info.stake,
+                committed_bytes: info.committed_bytes,
+                settings: info.settings,
+                stats: info.stats,
+                deregister_at: None,
+                deposit: info.deposit,
+            },
+        );
+    }
+}
+
+#[test]
+fn every_agreement_gets_an_id_and_the_state_stays_valid() {
+    new_test_ext().execute_with(|| {
+        // The first bucket has primaries 2 and 3 and a checkpoint signed by
+        // 2, the second bucket has primary 2.
+        let (first, _) = setup_signed_checkpoint();
+        setup_added_primary(3, 1, first, 50, 100);
+        let second = setup_agreement(2, 1, 50, 100);
+
+        assert_ok!(StorageProvider::challenge_checkpoint(
+            RuntimeOrigin::signed(4),
+            first,
+            2,
+            ChunkLocation {
+                leaf_index: 0,
+                chunk_index: 0,
+            },
+        ));
+        let (deadline, index, before) = Challenges::<Test>::iter().next().unwrap();
+        let agreements_before: Vec<_> = StorageAgreements::<Test>::iter().collect();
+
+        put_v1_providers();
+        put_v1_bucket(first);
+        put_v1_bucket(second);
+        put_v1_challenge(
+            deadline,
+            index,
+            &v1::Challenge {
+                bucket_id: before.bucket_id,
+                provider: before.provider,
+                challenger: before.challenger,
+                commitment: before.commitment,
+                target: before.target,
+                deposit: before.deposit,
+                authorized: before.authorized,
+                created_at: before.created_at,
+            },
+        );
+        StorageVersion::new(1).put::<StorageProvider>();
+
+        #[cfg(feature = "try-runtime")]
+        let state = Migration::pre_upgrade().expect("pre_upgrade");
+        Migration::on_runtime_upgrade();
+        #[cfg(feature = "try-runtime")]
+        Migration::post_upgrade(state).expect("post_upgrade");
+
+        assert_eq!(StorageProvider::on_chain_storage_version(), 2);
+        // Ids are unique within a bucket and the counter is past all of them.
+        let mut first_ids: Vec<_> = StorageAgreements::<Test>::iter_prefix(first)
+            .map(|(_, agreement)| agreement.agreement_id)
+            .collect();
+        first_ids.sort();
+        assert_eq!(first_ids, vec![AgreementId(0), AgreementId(1)]);
+        assert_eq!(
+            Buckets::<Test>::get(first).unwrap().next_agreement_id,
+            AgreementId(2)
+        );
+        assert_eq!(agreement_id_of(2, second), AgreementId(0));
+        assert_eq!(
+            Buckets::<Test>::get(second).unwrap().next_agreement_id,
+            AgreementId(1)
+        );
+        // Every other field keeps its value.
+        for (bucket_id, provider, before) in agreements_before {
+            let after = StorageAgreements::<Test>::get(bucket_id, provider).unwrap();
+            assert_eq!(
+                StorageAgreement {
+                    agreement_id: before.agreement_id,
+                    ..after
+                },
+                before
+            );
+        }
+        // Version 1 did not record that `challenge_checkpoint` created the
+        // challenge, so the kind is not compared.
+        let after = Challenges::<Test>::get(deadline, index).unwrap();
+        assert_eq!(after.agreement_id, agreement_id_of(2, first));
+        assert_eq!(
+            Challenge {
+                agreement_id: before.agreement_id,
+                kind: before.kind,
+                ..after
+            },
+            before
+        );
+        assert_ok!(StorageProvider::do_try_state());
     });
 }
 
