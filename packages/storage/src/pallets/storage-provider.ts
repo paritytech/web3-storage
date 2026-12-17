@@ -15,12 +15,16 @@ import { signedTermsBucketId } from "@web3-storage/papi";
 
 export { signedTermsBucketId };
 
-import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
+import { verifyConsistencyProof } from "@web3-storage/core";
+import { asHex, hexToBytes, parseMultiaddrToUrl, sameAddress, type ParachainApi } from "../address.js";
 import {
+  decodeConsistencyProof,
+  fetchCheckpointSignature,
   getProviderNodeInfo,
   parseMultiSignature,
   type ProviderAgreement,
   type ProviderCommit,
+  type ProviderConsistencyProof,
 } from "../provider-http.js";
 import type { ChainSigner } from "../signers.js";
 import { READ_OPTS, requireOneEvent, submitTx, submitTxFinalized, type SubmitOpts } from "../tx.js";
@@ -440,7 +444,12 @@ export type CheckpointSigner = {
  * the provider. Also throws when a provider is listed twice: the chain counts a
  * repeated signer once, so the duplicate adds fee and no signature.
  */
-export function checkpointTx(api: ParachainApi, bucketId: bigint, signers: CheckpointSigner[]) {
+export function checkpointTx(
+  api: ParachainApi,
+  bucketId: bigint,
+  signers: CheckpointSigner[],
+  consistencyProof?: ProviderConsistencyProof,
+) {
   if (signers.length === 0) throw new Error("checkpointTx: at least one signer is required");
   const commitment = commitmentOf(signers[0].commit);
   signers.forEach(({ provider, commit }, i) => {
@@ -462,6 +471,10 @@ export function checkpointTx(api: ParachainApi, bucketId: bigint, signers: Check
   return api.tx.StorageProvider.checkpoint({
     bucket_id: bucketId,
     commitment,
+    consistency_proof: consistencyProof && {
+      prev_peaks: consistencyProof.prev_peaks.map(asHex),
+      items: consistencyProof.items.map(asHex),
+    },
     signatures: signers.map(({ provider, commit }) => [
       provider.address,
       decodeMultiSignature(commit.provider_signature),
@@ -473,7 +486,10 @@ function commitmentOf({ mmr_root, start_seq, leaf_count }: ProviderCommit) {
   return { mmr_root: asHex(mmr_root), start_seq: BigInt(start_seq), leaf_count: BigInt(leaf_count) };
 }
 
-/** Submits a `checkpoint` signed by `client`; see {@link checkpointTx}. */
+/**
+ * Submits a `checkpoint` signed by `client`; see {@link checkpointTx}. Adds
+ * the consistency proof the chain needs ({@link checkpointConsistencyProof}).
+ */
 export async function submitClientCheckpoint(
   api: ParachainApi,
   client: ChainSigner,
@@ -481,10 +497,67 @@ export async function submitClientCheckpoint(
   signers: CheckpointSigner[],
   opts: SubmitOpts = {},
 ) {
-  return submitTx(checkpointTx(api, bucketId, signers), client.signer, {
+  const proof = await checkpointConsistencyProof(api, client, bucketId, signers);
+  return submitTx(checkpointTx(api, bucketId, signers, proof), client.signer, {
     label: "checkpoint",
     ...opts,
   });
+}
+
+/**
+ * The proof `checkpoint` needs for the commitment of `signers`: that the MMR
+ * of the bucket's on-chain snapshot is a prefix of the commitment's MMR.
+ * `undefined` unless the commitment appends to a snapshot with leaves. Takes
+ * the proof from a signer's commit if one has it, and otherwise requests it
+ * from the first signer's provider node with `client` (`GET
+ * /checkpoint-signature` with the snapshot). Throws if that node's
+ * commitment is not the signers' commitment.
+ */
+export async function checkpointConsistencyProof(
+  api: ParachainApi,
+  client: ChainSigner,
+  bucketId: bigint,
+  signers: CheckpointSigner[],
+  readOpts: { at: "best" | "finalized" } = READ_OPTS,
+): Promise<ProviderConsistencyProof | undefined> {
+  if (signers.length === 0) return undefined;
+  const snapshot = (await api.query.StorageProvider.Buckets.getValue(bucketId, readOpts))?.snapshot?.commitment;
+  const commitment = commitmentOf(signers[0].commit);
+  if (
+    !snapshot ||
+    snapshot.leaf_count === 0n ||
+    commitment.start_seq !== snapshot.start_seq ||
+    commitment.leaf_count <= snapshot.leaf_count
+  ) {
+    return undefined;
+  }
+  const prev = { mmrRoot: hexToBytes(asHex(snapshot.mmr_root)), startSeq: snapshot.start_seq, leafCount: snapshot.leaf_count };
+  const next = { mmrRoot: hexToBytes(commitment.mmr_root), startSeq: commitment.start_seq, leafCount: commitment.leaf_count };
+  const carried = signers
+    .map(({ commit }) => commit.consistency_proof)
+    .find((proof) => proof && verifyConsistencyProof(decodeConsistencyProof(proof), prev, next));
+  if (carried) return carried;
+
+  const { provider, commit } = signers[0];
+  const info = await api.query.StorageProvider.Providers.getValue(provider.address, readOpts);
+  const url = info && parseMultiaddrToUrl(new TextDecoder().decode(info.multiaddr));
+  if (!url) throw new Error(`Provider ${provider.address} has no resolvable HTTP endpoint`);
+  const fetched = await fetchCheckpointSignature(url, bucketId, commit.agreement_id, client, prev);
+  const same = commitmentOf(fetched);
+  if (
+    same.mmr_root.toLowerCase() !== commitment.mmr_root.toLowerCase() ||
+    same.start_seq !== commitment.start_seq ||
+    same.leaf_count !== commitment.leaf_count
+  ) {
+    throw new Error(
+      `Provider ${provider.address} has another commitment for bucket ${bucketId} ` +
+        `(start_seq ${same.start_seq}, leaf_count ${same.leaf_count}) than the one to checkpoint`,
+    );
+  }
+  if (!fetched.consistency_proof) {
+    throw new Error(`Provider ${provider.address} returned no consistency proof for bucket ${bucketId}`);
+  }
+  return fetched.consistency_proof;
 }
 
 /**

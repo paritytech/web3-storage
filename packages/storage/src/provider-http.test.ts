@@ -26,6 +26,7 @@ import {
   commitmentPayload,
   downloadChunk,
   downloadNode,
+  fetchCheckpointSignature,
   getCommitment,
   getMmrProof,
   parseMultiSignature,
@@ -493,6 +494,45 @@ function stubFetch(handler: (url: URL, init?: RequestInit) => unknown) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("fetchCheckpointSignature", () => {
+  // An MMR of two leaves: the snapshot is its first leaf, whose hash is its
+  // only peak and its root. The proof's one item is the second leaf's hash.
+  const first = new Uint8Array(32).fill(1);
+  const second = new Uint8Array(32).fill(2);
+  const snapshot = { mmrRoot: first, startSeq: 0n, leafCount: 1n };
+  const response = (items: Uint8Array[]) => ({
+    agreement_id: 0,
+    mmr_root: toHex(hashChildren(first, second)),
+    start_seq: 0,
+    leaf_count: 2,
+    provider_signatures: [{ signer: "5Provider", signature: "0x01" }],
+    consistency_proof: { prev_peaks: [toHex(first)], items: items.map(toHex) },
+  });
+
+  it("sends the snapshot and returns the proof from it, verified", async () => {
+    const fetchMock = stubFetch(() => response([second]));
+    const commit = await fetchCheckpointSignature("http://provider", 1n, 0, undefined, snapshot);
+    const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.searchParams.get("prev_start_seq")).toBe("0");
+    expect(url.searchParams.get("prev_leaf_count")).toBe("1");
+    expect(commit.consistency_proof).toEqual({ prev_peaks: [toHex(first)], items: [toHex(second)] });
+  });
+
+  it("rejects a proof that does not verify against the snapshot", async () => {
+    stubFetch(() => response([first]));
+    await expect(fetchCheckpointSignature("http://provider", 1n, 0, undefined, snapshot)).rejects.toThrow(
+      /does not verify against the snapshot/,
+    );
+  });
+
+  it("returns no proof without a snapshot", async () => {
+    const fetchMock = stubFetch(() => response([second]));
+    const commit = await fetchCheckpointSignature("http://provider", 1n, 0);
+    expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.has("prev_start_seq")).toBe(false);
+    expect(commit.consistency_proof).toBeUndefined();
+  });
 });
 
 describe("downloadChunk", () => {

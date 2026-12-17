@@ -29,6 +29,7 @@ import {
   asHex,
   bytesEq,
   challengeCheckpoint,
+  checkpointConsistencyProof,
   checkpointTx,
   createBucket,
   currentRelayBlock,
@@ -227,6 +228,7 @@ async function main() {
         "the SDK should reject commits that differ"
       );
       // Build the tx directly so the chain checks the signature.
+      const proof = await checkpointConsistencyProof(api, client, two.bucketId, [{ provider: first, commit: fresh }]);
       const tx = api.tx.StorageProvider.checkpoint({
         bucket_id: two.bucketId,
         commitment: {
@@ -234,6 +236,7 @@ async function main() {
           start_seq: BigInt(fresh.start_seq),
           leaf_count: BigInt(fresh.leaf_count),
         },
+        consistency_proof: proof && { prev_peaks: proof.prev_peaks.map(asHex), items: proof.items.map(asHex) },
         signatures: [
           [first.address, decodeMultiSignature(fresh.provider_signature)],
           [second.address, decodeMultiSignature(stale.provider_signature)],
@@ -404,6 +407,9 @@ async function main() {
       const fresh = (
         await uploadTo(SECOND_PROVIDER_URL, second, leaving.bucketId, `removed @ ${Date.now()}`)
       ).commit;
+      const proof = await checkpointConsistencyProof(api, client, leaving.bucketId, [
+        { provider: second, commit: fresh },
+      ]);
       const tx = api.tx.StorageProvider.checkpoint({
         bucket_id: leaving.bucketId,
         commitment: {
@@ -411,6 +417,7 @@ async function main() {
           start_seq: BigInt(fresh.start_seq),
           leaf_count: BigInt(fresh.leaf_count),
         },
+        consistency_proof: proof && { prev_peaks: proof.prev_peaks.map(asHex), items: proof.items.map(asHex) },
         signatures: [
           [first.address, decodeMultiSignature(leaving.first.provider_signature)],
           [second.address, decodeMultiSignature(fresh.provider_signature)],
@@ -425,7 +432,9 @@ async function main() {
     fn: async () => {
       assert.ok(leaving, "15.9 must pass first");
       const upload = await uploadTo(SECOND_PROVIDER_URL, second, leaving.bucketId, `after-leave @ ${Date.now()}`);
-      const tx = checkpointTx(api, leaving.bucketId, [{ provider: second, commit: upload.commit }]);
+      const signers = [{ provider: second, commit: upload.commit }];
+      const proof = await checkpointConsistencyProof(api, client, leaving.bucketId, signers);
+      const tx = checkpointTx(api, leaving.bucketId, signers, proof);
       await submitTxExpectFailure(tx, client.signer, "InsufficientSignatures", "15.11");
       afterLeave = upload;
     },

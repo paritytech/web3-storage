@@ -251,6 +251,83 @@ export interface MmrProof {
   items: Uint8Array[];
 }
 
+/** Largest `leaf_count` a `Commitment` decodes with (`storage_primitives::MAX_LEAF_COUNT`). */
+export const MAX_LEAF_COUNT = 1n << 48n;
+
+/** `storage_primitives::MmrConsistencyProof`. */
+export interface MmrConsistencyProof {
+  /** Peaks of the earlier MMR, highest first. */
+  prevPeaks: Uint8Array[];
+  /**
+   * The right siblings that grow the lowest earlier peak into the new peak
+   * that contains the earlier MMR's last leaf, lowest level first, then one
+   * hash of the bagged new peaks right of that peak, if any.
+   */
+  items: Uint8Array[];
+}
+
+/** The `(mmr_root, start_seq, leaf_count)` of an MMR. */
+export interface MmrCommitment {
+  mmrRoot: Uint8Array;
+  startSeq: bigint;
+  leafCount: bigint;
+}
+
+function popcount(value: bigint): number {
+  let count = 0;
+  for (let rest = value; rest > 0n; rest >>= 1n) count += Number(rest & 1n);
+  return count;
+}
+
+/**
+ * Port of `storage_primitives::verify_consistency_proof`: `proof` shows that
+ * the MMR of `prev` is a prefix of the MMR of `next`. Requires the same
+ * `startSeq`, `0 < prev.leafCount < next.leafCount <= MAX_LEAF_COUNT`, and
+ * exactly the items the two leaf counts call for.
+ */
+export function verifyConsistencyProof(proof: MmrConsistencyProof, prev: MmrCommitment, next: MmrCommitment): boolean {
+  const m = prev.leafCount;
+  const n = next.leafCount;
+  if (prev.startSeq !== next.startSeq || m === 0n || m >= n || n > MAX_LEAF_COUNT) return false;
+  if ([...proof.prevPeaks, ...proof.items].some((hash) => hash.length !== 32)) return false;
+  if (proof.prevPeaks.length !== popcount(m) || !bytesEq(bagPeaks(proof.prevPeaks), prev.mmrRoot)) return false;
+  // Height of the new peak that contains leaf `m - 1`. The earlier peaks
+  // above it are also the new peaks left of it.
+  const height = ((m - 1n) ^ n).toString(2).length - 1;
+  const left = popcount(m >> BigInt(height + 1));
+  const lower = proof.prevPeaks.slice(left).reverse();
+  let nextLower = 0;
+  let nextItem = 0;
+
+  // Grow the lowest earlier peak up to `height`. A set bit of `m - 1` puts
+  // the sibling on the left: the earlier peak of that height. A clear bit
+  // puts it on the right: the next item.
+  let node = lower[nextLower++];
+  if (!node) return false;
+  const lowest = (m & -m).toString(2).length - 1;
+  for (let level = lowest; level < height; level++) {
+    if (((m - 1n) >> BigInt(level)) & 1n) {
+      const sibling = lower[nextLower++];
+      if (!sibling) return false;
+      node = hashChildren(sibling, node);
+    } else {
+      const sibling = proof.items[nextItem++];
+      if (!sibling) return false;
+      node = hashChildren(node, sibling);
+    }
+  }
+  if (nextLower !== lower.length) return false;
+
+  const newPeaks = [...proof.prevPeaks.slice(0, left), node];
+  // One item bags the new peaks right of the grown peak.
+  if ((n & ((1n << BigInt(height)) - 1n)) !== 0n) {
+    const right = proof.items[nextItem++];
+    if (!right) return false;
+    newPeaks.push(right);
+  }
+  return nextItem === proof.items.length && bytesEq(bagPeaks(newPeaks), next.mmrRoot);
+}
+
 /**
  * Port of `storage_primitives::verify_mmr_proof`: the proof is for leaf
  * `leafIndex` of an MMR with `leafCount` leaves, has the item count that
