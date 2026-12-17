@@ -2227,10 +2227,10 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            118u8, 42u8, 14u8, 100u8, 248u8, 188u8, 176u8, 55u8, 124u8, 105u8,
-                            120u8, 185u8, 68u8, 82u8, 237u8, 129u8, 138u8, 159u8, 183u8, 228u8,
-                            98u8, 106u8, 191u8, 41u8, 68u8, 5u8, 164u8, 183u8, 33u8, 116u8, 222u8,
-                            185u8,
+                            196u8, 227u8, 23u8, 159u8, 161u8, 87u8, 160u8, 174u8, 66u8, 163u8,
+                            83u8, 107u8, 231u8, 182u8, 34u8, 20u8, 191u8, 237u8, 247u8, 17u8,
+                            249u8, 211u8, 254u8, 25u8, 98u8, 162u8, 123u8, 68u8, 169u8, 234u8,
+                            118u8, 155u8,
                         ],
                     )
                 }
@@ -4250,9 +4250,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                250u8, 143u8, 83u8, 128u8, 49u8, 1u8, 38u8, 54u8, 158u8, 56u8, 87u8, 74u8, 1u8,
-                55u8, 113u8, 9u8, 20u8, 228u8, 184u8, 24u8, 184u8, 43u8, 165u8, 117u8, 5u8, 252u8,
-                150u8, 119u8, 15u8, 103u8, 58u8, 167u8,
+                15u8, 231u8, 83u8, 182u8, 28u8, 121u8, 29u8, 205u8, 100u8, 176u8, 28u8, 122u8,
+                252u8, 192u8, 178u8, 105u8, 245u8, 149u8, 217u8, 226u8, 254u8, 128u8, 127u8, 25u8,
+                164u8, 205u8, 227u8, 71u8, 127u8, 30u8, 174u8, 40u8,
             ]
     }
     pub mod system {
@@ -9297,10 +9297,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                246u8, 19u8, 185u8, 188u8, 25u8, 0u8, 212u8, 204u8, 253u8, 48u8,
-                                32u8, 117u8, 80u8, 164u8, 86u8, 133u8, 174u8, 20u8, 73u8, 161u8,
-                                121u8, 169u8, 120u8, 9u8, 235u8, 172u8, 201u8, 192u8, 196u8, 135u8,
-                                147u8, 26u8,
+                                59u8, 81u8, 68u8, 148u8, 97u8, 240u8, 93u8, 112u8, 209u8, 239u8,
+                                131u8, 195u8, 151u8, 18u8, 165u8, 222u8, 227u8, 47u8, 152u8, 247u8,
+                                29u8, 6u8, 37u8, 106u8, 107u8, 150u8, 50u8, 4u8, 56u8, 207u8,
+                                222u8, 125u8,
                             ],
                         )
                     }
@@ -9323,10 +9323,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                122u8, 14u8, 228u8, 183u8, 59u8, 80u8, 227u8, 84u8, 155u8, 133u8,
-                                207u8, 167u8, 198u8, 73u8, 64u8, 76u8, 119u8, 67u8, 79u8, 166u8,
-                                251u8, 65u8, 199u8, 95u8, 74u8, 120u8, 63u8, 159u8, 177u8, 174u8,
-                                103u8, 91u8,
+                                240u8, 145u8, 21u8, 47u8, 72u8, 50u8, 219u8, 132u8, 117u8, 74u8,
+                                15u8, 133u8, 9u8, 170u8, 8u8, 186u8, 39u8, 196u8, 64u8, 182u8,
+                                24u8, 20u8, 196u8, 202u8, 51u8, 137u8, 105u8, 183u8, 27u8, 118u8,
+                                134u8, 148u8,
                             ],
                         )
                     }
@@ -9365,10 +9365,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                234u8, 232u8, 26u8, 56u8, 90u8, 27u8, 181u8, 215u8, 149u8, 130u8,
-                                196u8, 102u8, 114u8, 162u8, 180u8, 187u8, 253u8, 107u8, 177u8,
-                                245u8, 177u8, 29u8, 95u8, 121u8, 101u8, 83u8, 191u8, 42u8, 58u8,
-                                154u8, 165u8, 189u8,
+                                170u8, 57u8, 187u8, 74u8, 54u8, 242u8, 95u8, 179u8, 240u8, 224u8,
+                                136u8, 167u8, 217u8, 3u8, 240u8, 136u8, 200u8, 167u8, 122u8, 56u8,
+                                14u8, 146u8, 73u8, 7u8, 197u8, 204u8, 169u8, 197u8, 110u8, 12u8,
+                                105u8, 33u8,
                             ],
                         )
                     }
@@ -15565,10 +15565,10 @@ pub mod api {
                             "batch",
                             super::Batch { calls },
                             [
-                                197u8, 219u8, 26u8, 158u8, 107u8, 52u8, 51u8, 89u8, 26u8, 239u8,
-                                29u8, 4u8, 51u8, 27u8, 90u8, 241u8, 238u8, 193u8, 85u8, 130u8,
-                                69u8, 210u8, 239u8, 49u8, 66u8, 35u8, 179u8, 156u8, 19u8, 133u8,
-                                145u8, 196u8,
+                                40u8, 226u8, 34u8, 149u8, 78u8, 13u8, 45u8, 254u8, 124u8, 170u8,
+                                18u8, 196u8, 181u8, 164u8, 162u8, 122u8, 87u8, 8u8, 171u8, 100u8,
+                                75u8, 15u8, 144u8, 163u8, 218u8, 34u8, 16u8, 141u8, 13u8, 64u8,
+                                61u8, 164u8,
                             ],
                         )
                     }
@@ -15599,10 +15599,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                164u8, 209u8, 195u8, 203u8, 90u8, 90u8, 205u8, 96u8, 196u8, 229u8,
-                                253u8, 93u8, 53u8, 51u8, 20u8, 171u8, 38u8, 209u8, 58u8, 157u8,
-                                190u8, 163u8, 158u8, 210u8, 138u8, 206u8, 114u8, 32u8, 169u8,
-                                175u8, 80u8, 43u8,
+                                127u8, 215u8, 120u8, 190u8, 244u8, 245u8, 14u8, 166u8, 110u8,
+                                241u8, 194u8, 98u8, 194u8, 147u8, 237u8, 182u8, 112u8, 91u8, 222u8,
+                                20u8, 155u8, 150u8, 225u8, 86u8, 21u8, 37u8, 241u8, 58u8, 227u8,
+                                165u8, 213u8, 94u8,
                             ],
                         )
                     }
@@ -15628,10 +15628,10 @@ pub mod api {
                             "batch_all",
                             super::BatchAll { calls },
                             [
-                                100u8, 35u8, 198u8, 122u8, 25u8, 149u8, 136u8, 169u8, 36u8, 180u8,
-                                208u8, 63u8, 70u8, 37u8, 169u8, 102u8, 40u8, 184u8, 153u8, 252u8,
-                                24u8, 187u8, 124u8, 61u8, 118u8, 51u8, 138u8, 99u8, 20u8, 133u8,
-                                45u8, 12u8,
+                                166u8, 100u8, 117u8, 185u8, 102u8, 114u8, 173u8, 87u8, 108u8, 94u8,
+                                93u8, 109u8, 96u8, 159u8, 45u8, 53u8, 231u8, 8u8, 30u8, 123u8,
+                                53u8, 27u8, 54u8, 7u8, 243u8, 75u8, 75u8, 33u8, 219u8, 248u8,
+                                112u8, 70u8,
                             ],
                         )
                     }
@@ -15655,10 +15655,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                198u8, 142u8, 175u8, 60u8, 97u8, 79u8, 3u8, 193u8, 98u8, 179u8,
-                                200u8, 27u8, 88u8, 254u8, 241u8, 51u8, 81u8, 193u8, 44u8, 71u8,
-                                180u8, 169u8, 133u8, 87u8, 61u8, 41u8, 152u8, 63u8, 223u8, 47u8,
-                                118u8, 219u8,
+                                197u8, 64u8, 158u8, 75u8, 140u8, 78u8, 221u8, 112u8, 129u8, 119u8,
+                                113u8, 4u8, 56u8, 98u8, 175u8, 28u8, 116u8, 45u8, 57u8, 4u8, 57u8,
+                                167u8, 243u8, 130u8, 245u8, 0u8, 123u8, 122u8, 110u8, 119u8, 71u8,
+                                101u8,
                             ],
                         )
                     }
@@ -15685,10 +15685,10 @@ pub mod api {
                             "force_batch",
                             super::ForceBatch { calls },
                             [
-                                72u8, 185u8, 99u8, 189u8, 247u8, 51u8, 46u8, 121u8, 65u8, 84u8,
-                                76u8, 198u8, 182u8, 22u8, 157u8, 176u8, 144u8, 66u8, 215u8, 208u8,
-                                18u8, 114u8, 49u8, 168u8, 213u8, 57u8, 173u8, 71u8, 174u8, 41u8,
-                                46u8, 215u8,
+                                11u8, 116u8, 78u8, 96u8, 249u8, 172u8, 147u8, 224u8, 102u8, 201u8,
+                                27u8, 140u8, 53u8, 182u8, 170u8, 203u8, 119u8, 117u8, 1u8, 219u8,
+                                114u8, 206u8, 38u8, 1u8, 78u8, 90u8, 63u8, 71u8, 25u8, 33u8, 186u8,
+                                147u8,
                             ],
                         )
                     }
@@ -15712,10 +15712,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                144u8, 117u8, 230u8, 246u8, 151u8, 116u8, 69u8, 227u8, 136u8,
-                                172u8, 235u8, 174u8, 188u8, 154u8, 189u8, 172u8, 86u8, 119u8, 86u8,
-                                148u8, 42u8, 221u8, 159u8, 102u8, 171u8, 171u8, 179u8, 239u8,
-                                153u8, 255u8, 149u8, 185u8,
+                                131u8, 47u8, 173u8, 68u8, 196u8, 87u8, 204u8, 99u8, 153u8, 222u8,
+                                1u8, 15u8, 143u8, 212u8, 183u8, 181u8, 77u8, 8u8, 253u8, 155u8,
+                                38u8, 59u8, 189u8, 191u8, 140u8, 46u8, 202u8, 111u8, 14u8, 187u8,
+                                135u8, 126u8,
                             ],
                         )
                     }
@@ -15755,10 +15755,10 @@ pub mod api {
                                 fallback: ::subxt::alloc::boxed::Box::new(fallback),
                             },
                             [
-                                128u8, 73u8, 130u8, 16u8, 166u8, 159u8, 7u8, 138u8, 14u8, 234u8,
-                                95u8, 199u8, 134u8, 239u8, 233u8, 108u8, 109u8, 34u8, 10u8, 21u8,
-                                150u8, 201u8, 122u8, 131u8, 108u8, 192u8, 233u8, 60u8, 247u8,
-                                157u8, 183u8, 98u8,
+                                254u8, 246u8, 243u8, 7u8, 64u8, 58u8, 44u8, 0u8, 48u8, 119u8,
+                                141u8, 24u8, 66u8, 32u8, 48u8, 1u8, 117u8, 44u8, 229u8, 101u8,
+                                67u8, 190u8, 148u8, 162u8, 249u8, 104u8, 97u8, 71u8, 76u8, 6u8,
+                                248u8, 209u8,
                             ],
                         )
                     }
@@ -15781,9 +15781,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                185u8, 175u8, 170u8, 117u8, 160u8, 19u8, 241u8, 1u8, 174u8, 189u8,
-                                1u8, 43u8, 7u8, 98u8, 96u8, 126u8, 111u8, 202u8, 122u8, 8u8, 201u8,
-                                111u8, 53u8, 49u8, 13u8, 0u8, 110u8, 38u8, 16u8, 20u8, 94u8, 68u8,
+                                165u8, 35u8, 1u8, 124u8, 75u8, 200u8, 146u8, 158u8, 197u8, 119u8,
+                                44u8, 215u8, 190u8, 105u8, 178u8, 216u8, 196u8, 145u8, 94u8, 74u8,
+                                60u8, 14u8, 129u8, 236u8, 105u8, 201u8, 133u8, 98u8, 182u8, 61u8,
+                                31u8, 49u8,
                             ],
                         )
                     }
@@ -16841,19 +16842,33 @@ pub mod api {
             #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
             #[doc = "agreement on the bucket and `commitment`."]
             #[doc = ""]
-            #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
-            #[doc = "as the current snapshot, its end must be past the current end. A"]
-            #[doc = "deletion moves the start forward and keeps the end, so with a later"]
-            #[doc = "start the end must not be before the current end."]
+            #[doc = "The commitment replaces the current snapshot, or an empty MMR at"]
+            #[doc = "`start_seq` 0 for a bucket without one, in one of three ways:"]
+            #[doc = "- the same commitment again, which replaces the snapshot's signers;"]
+            #[doc = "- an append: the same `start_seq` and more leaves. When the"]
+            #[doc = "  snapshot has leaves, `consistency_proof` must show that its MMR"]
+            #[doc = "  is a prefix of the new one (`InvalidConsistencyProof`);"]
+            #[doc = "- a deletion, admin only (`NotBucketAdmin`): a later `start_seq`"]
+            #[doc = "  and an end (`start_seq + leaf_count`) not before the snapshot's"]
+            #[doc = "  end."]
+            #[doc = ""]
+            #[doc = "Any other commitment fails with `SnapshotNotForward`. A proof with"]
+            #[doc = "any other checkpoint fails with `InvalidConsistencyProof`. A"]
+            #[doc = "commitment without leaves must have the empty root"]
+            #[doc = "(`InvalidEmptyRoot`)."]
             pub struct Checkpoint {
                 pub bucket_id: checkpoint::BucketId,
                 pub commitment: checkpoint::Commitment,
+                pub consistency_proof: checkpoint::ConsistencyProof,
                 pub signatures: checkpoint::Signatures,
             }
             pub mod checkpoint {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
                 pub type Commitment = runtime_types::storage_primitives::Commitment;
+                pub type ConsistencyProof = ::core::option::Option<
+                    runtime_types::storage_primitives::mmr::MmrConsistencyProof,
+                >;
                 pub type Signatures =
                     runtime_types::bounded_collections::bounded_vec::BoundedVec<(
                         ::subxt::utils::AccountId32,
@@ -17854,14 +17869,25 @@ pub mod api {
                     #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
                     #[doc = "agreement on the bucket and `commitment`."]
                     #[doc = ""]
-                    #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
-                    #[doc = "as the current snapshot, its end must be past the current end. A"]
-                    #[doc = "deletion moves the start forward and keeps the end, so with a later"]
-                    #[doc = "start the end must not be before the current end."]
+                    #[doc = "The commitment replaces the current snapshot, or an empty MMR at"]
+                    #[doc = "`start_seq` 0 for a bucket without one, in one of three ways:"]
+                    #[doc = "- the same commitment again, which replaces the snapshot's signers;"]
+                    #[doc = "- an append: the same `start_seq` and more leaves. When the"]
+                    #[doc = "  snapshot has leaves, `consistency_proof` must show that its MMR"]
+                    #[doc = "  is a prefix of the new one (`InvalidConsistencyProof`);"]
+                    #[doc = "- a deletion, admin only (`NotBucketAdmin`): a later `start_seq`"]
+                    #[doc = "  and an end (`start_seq + leaf_count`) not before the snapshot's"]
+                    #[doc = "  end."]
+                    #[doc = ""]
+                    #[doc = "Any other commitment fails with `SnapshotNotForward`. A proof with"]
+                    #[doc = "any other checkpoint fails with `InvalidConsistencyProof`. A"]
+                    #[doc = "commitment without leaves must have the empty root"]
+                    #[doc = "(`InvalidEmptyRoot`)."]
                     pub fn checkpoint(
                         &self,
                         bucket_id: super::checkpoint::BucketId,
                         commitment: super::checkpoint::Commitment,
+                        consistency_proof: super::checkpoint::ConsistencyProof,
                         signatures: super::checkpoint::Signatures,
                     ) -> ::subxt::transactions::StaticPayload<super::Checkpoint>
                     {
@@ -17871,13 +17897,14 @@ pub mod api {
                             super::Checkpoint {
                                 bucket_id,
                                 commitment,
+                                consistency_proof,
                                 signatures,
                             },
                             [
-                                73u8, 81u8, 114u8, 65u8, 146u8, 157u8, 136u8, 82u8, 59u8, 151u8,
-                                45u8, 159u8, 241u8, 70u8, 172u8, 204u8, 37u8, 116u8, 45u8, 34u8,
-                                89u8, 17u8, 182u8, 185u8, 246u8, 216u8, 26u8, 185u8, 161u8, 67u8,
-                                228u8, 194u8,
+                                191u8, 209u8, 221u8, 189u8, 81u8, 135u8, 44u8, 31u8, 56u8, 18u8,
+                                68u8, 84u8, 49u8, 141u8, 93u8, 211u8, 195u8, 102u8, 104u8, 132u8,
+                                88u8, 96u8, 190u8, 66u8, 138u8, 43u8, 251u8, 75u8, 225u8, 113u8,
+                                113u8, 181u8,
                             ],
                         )
                     }
@@ -20470,10 +20497,10 @@ pub mod api {
                                 transaction_encoded,
                             },
                             [
-                                244u8, 7u8, 129u8, 151u8, 184u8, 243u8, 156u8, 136u8, 151u8, 214u8,
-                                165u8, 157u8, 175u8, 43u8, 233u8, 176u8, 168u8, 36u8, 43u8, 0u8,
-                                16u8, 219u8, 26u8, 52u8, 181u8, 234u8, 255u8, 1u8, 184u8, 229u8,
-                                80u8, 19u8,
+                                232u8, 139u8, 113u8, 132u8, 128u8, 96u8, 140u8, 204u8, 124u8, 49u8,
+                                242u8, 245u8, 198u8, 161u8, 199u8, 225u8, 228u8, 232u8, 134u8,
+                                158u8, 84u8, 199u8, 169u8, 153u8, 9u8, 191u8, 134u8, 249u8, 166u8,
+                                134u8, 112u8, 67u8,
                             ],
                         )
                     }
@@ -20641,10 +20668,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                112u8, 148u8, 83u8, 100u8, 224u8, 95u8, 154u8, 136u8, 55u8, 239u8,
-                                7u8, 237u8, 118u8, 114u8, 102u8, 51u8, 190u8, 3u8, 140u8, 120u8,
-                                100u8, 100u8, 229u8, 182u8, 73u8, 24u8, 54u8, 56u8, 15u8, 12u8,
-                                60u8, 208u8,
+                                121u8, 46u8, 190u8, 190u8, 184u8, 250u8, 17u8, 87u8, 186u8, 149u8,
+                                222u8, 53u8, 158u8, 206u8, 94u8, 153u8, 210u8, 102u8, 44u8, 251u8,
+                                29u8, 27u8, 165u8, 77u8, 77u8, 6u8, 250u8, 44u8, 191u8, 146u8,
+                                200u8, 13u8,
                             ],
                         )
                     }
@@ -21068,10 +21095,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            116u8, 166u8, 102u8, 147u8, 101u8, 7u8, 206u8, 214u8, 182u8, 48u8,
-                            13u8, 231u8, 127u8, 31u8, 239u8, 190u8, 57u8, 113u8, 220u8, 48u8,
-                            235u8, 146u8, 231u8, 159u8, 0u8, 226u8, 33u8, 141u8, 210u8, 200u8,
-                            66u8, 23u8,
+                            71u8, 238u8, 147u8, 189u8, 43u8, 68u8, 7u8, 59u8, 65u8, 129u8, 195u8,
+                            104u8, 36u8, 47u8, 160u8, 177u8, 141u8, 216u8, 47u8, 58u8, 4u8, 214u8,
+                            89u8, 77u8, 42u8, 174u8, 103u8, 255u8, 95u8, 196u8, 25u8, 232u8,
                         ],
                     )
                 }
@@ -27469,13 +27495,26 @@ pub mod api {
                     #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
                     #[doc = "agreement on the bucket and `commitment`."]
                     #[doc = ""]
-                    #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
-                    #[doc = "as the current snapshot, its end must be past the current end. A"]
-                    #[doc = "deletion moves the start forward and keeps the end, so with a later"]
-                    #[doc = "start the end must not be before the current end."]
+                    #[doc = "The commitment replaces the current snapshot, or an empty MMR at"]
+                    #[doc = "`start_seq` 0 for a bucket without one, in one of three ways:"]
+                    #[doc = "- the same commitment again, which replaces the snapshot's signers;"]
+                    #[doc = "- an append: the same `start_seq` and more leaves. When the"]
+                    #[doc = "  snapshot has leaves, `consistency_proof` must show that its MMR"]
+                    #[doc = "  is a prefix of the new one (`InvalidConsistencyProof`);"]
+                    #[doc = "- a deletion, admin only (`NotBucketAdmin`): a later `start_seq`"]
+                    #[doc = "  and an end (`start_seq + leaf_count`) not before the snapshot's"]
+                    #[doc = "  end."]
+                    #[doc = ""]
+                    #[doc = "Any other commitment fails with `SnapshotNotForward`. A proof with"]
+                    #[doc = "any other checkpoint fails with `InvalidConsistencyProof`. A"]
+                    #[doc = "commitment without leaves must have the empty root"]
+                    #[doc = "(`InvalidEmptyRoot`)."]
                     checkpoint {
                         bucket_id: ::core::primitive::u64,
                         commitment: runtime_types::storage_primitives::Commitment,
+                        consistency_proof: ::core::option::Option<
+                            runtime_types::storage_primitives::mmr::MmrConsistencyProof,
+                        >,
                         signatures: runtime_types::bounded_collections::bounded_vec::BoundedVec<(
                             ::subxt::utils::AccountId32,
                             runtime_types::sp_runtime::MultiSignature,
@@ -27874,75 +27913,88 @@ pub mod api {
                     #[doc = "`frozen_start_seq`."]
                     SnapshotViolatesFrozen,
                     #[codec(index = 58)]
-                    #[doc = "The checkpoint moves the bucket backwards. Its start is before the"]
-                    #[doc = "current start, or, with the same start, its end is not past the"]
-                    #[doc = "current end, or, with a later start, its end is before the current"]
-                    #[doc = "end. Submit a commitment that covers new or deleted leaves; to add"]
-                    #[doc = "signers to the current commitment, use `extend_checkpoint`."]
+                    #[doc = "The checkpoint neither repeats nor advances the current snapshot."]
+                    #[doc = "Its start is before the current start; or it has the current start"]
+                    #[doc = "and not more leaves, with another root; or it has a later start and"]
+                    #[doc = "its end is before the current end; or its end overflows. Submit a"]
+                    #[doc = "commitment that covers new or deleted leaves; to add signers to the"]
+                    #[doc = "current commitment, submit it again or use `extend_checkpoint`."]
                     SnapshotNotForward,
                     #[codec(index = 59)]
+                    #[doc = "The consistency proof is missing or does not verify, or the"]
+                    #[doc = "checkpoint is not an append to a snapshot with leaves and has one."]
+                    #[doc = "An append to a snapshot with leaves needs the proof that the"]
+                    #[doc = "snapshot's MMR is a prefix of the new one: a provider returns it"]
+                    #[doc = "from `GET /checkpoint-signature` with the snapshot's"]
+                    #[doc = "`prev_start_seq` and `prev_leaf_count`."]
+                    InvalidConsistencyProof,
+                    #[codec(index = 60)]
+                    #[doc = "The commitment has no leaves, and its `mmr_root` is not the root of"]
+                    #[doc = "the empty MMR."]
+                    InvalidEmptyRoot,
+                    #[codec(index = 61)]
                     #[doc = "Fewer distinct primary providers signed than the bucket's"]
                     #[doc = "`min_providers`, or none. A repeated signature counts once."]
                     InsufficientSignatures,
-                    #[codec(index = 60)]
+                    #[codec(index = 62)]
                     #[doc = "A balance or counter computation overflowed."]
                     ArithmeticOverflow,
-                    #[codec(index = 61)]
+                    #[codec(index = 63)]
                     #[doc = "The public key is not 32 bytes (sr25519/ed25519) or 33 bytes"]
                     #[doc = "(compressed ecdsa), or does not match the signature's scheme."]
                     InvalidPublicKey,
-                    #[codec(index = 62)]
+                    #[codec(index = 64)]
                     #[doc = "Account is a member of too many buckets."]
                     TooManyBucketsForMember,
-                    #[codec(index = 63)]
+                    #[codec(index = 65)]
                     #[doc = "Provider signature over the SCALE-encoded terms is invalid."]
                     InvalidProviderSignature,
-                    #[codec(index = 64)]
+                    #[codec(index = 66)]
                     #[doc = "Signed terms have passed their `valid_until` block."]
                     TermsExpired,
-                    #[codec(index = 65)]
+                    #[codec(index = 67)]
                     #[doc = "Signed terms' `valid_until` extends beyond `now + RequestTimeout` —"]
                     #[doc = "the provider-signed validity window cap enforced on-chain."]
                     TermsValidityTooLong,
-                    #[codec(index = 66)]
+                    #[codec(index = 68)]
                     #[doc = "The terms' nonce does not match the owner's next expected"]
                     #[doc = "[`AgreementNonces`] value. Read the current value and request a"]
                     #[doc = "new quote with it."]
                     NonceMismatch,
-                    #[codec(index = 67)]
+                    #[codec(index = 69)]
                     #[doc = "The terms' declared owner does not match the extrinsic origin."]
                     TermsOwnerMismatch,
-                    #[codec(index = 68)]
+                    #[codec(index = 70)]
                     #[doc = "Replica terms missing from a signed quote redeemed as a replica"]
                     #[doc = "agreement."]
                     MissingReplicaTerms,
-                    #[codec(index = 69)]
+                    #[codec(index = 71)]
                     #[doc = "Replica terms present in a signed quote redeemed as a primary"]
                     #[doc = "agreement. Negotiate the quote without `replica_params`, or"]
                     #[doc = "redeem it with `add_replica_provider`."]
                     UnexpectedReplicaTerms,
-                    #[codec(index = 70)]
+                    #[codec(index = 72)]
                     #[doc = "The terms' `bucket` does not name the bucket the call targets:"]
                     #[doc = "`New` is redeemable only by the calls that create a bucket, and"]
                     #[doc = "`Existing(id)` only against bucket `id`."]
                     TermsBucketMismatch,
-                    #[codec(index = 71)]
+                    #[codec(index = 73)]
                     #[doc = "Storage agreement requested 0 byte"]
                     InvalidMaxBytesRequest,
-                    #[codec(index = 72)]
+                    #[codec(index = 74)]
                     #[doc = "The terms' `max_bytes` is below the provider's `min_agreement_bytes`."]
                     #[doc = "Negotiate a quote with at least that many bytes."]
                     MaxBytesBelowMinimum,
-                    #[codec(index = 73)]
+                    #[codec(index = 75)]
                     #[doc = "The bucket still has a storage agreement. End or claim every"]
                     #[doc = "agreement before deleting the bucket."]
                     BucketNotEmpty,
-                    #[codec(index = 74)]
+                    #[codec(index = 76)]
                     #[doc = "The bucket's snapshot covers the leaf that `challenge_offchain`"]
                     #[doc = "targets. Use `challenge_checkpoint` for a primary and"]
                     #[doc = "`challenge_replica` for a replica."]
                     LeafInSnapshot,
-                    #[codec(index = 75)]
+                    #[codec(index = 77)]
                     #[doc = "The leaf that `challenge_offchain` targets is below the snapshot's"]
                     #[doc = "`start_seq`: a deletion removed it, and no primary is liable for"]
                     #[doc = "it. A replica stays liable for its last sync; use"]
@@ -32916,6 +32968,24 @@ pub mod api {
             }
             pub mod mmr {
                 use super::runtime_types;
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct MmrConsistencyProof {
+                    pub prev_peaks: runtime_types::bounded_collections::bounded_vec::BoundedVec<
+                        ::subxt::utils::H256,
+                    >,
+                    pub items: runtime_types::bounded_collections::bounded_vec::BoundedVec<
+                        ::subxt::utils::H256,
+                    >,
+                }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
                     :: subxt :: ext :: scale_encode :: EncodeAsType,
