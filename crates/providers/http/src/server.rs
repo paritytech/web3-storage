@@ -4,7 +4,7 @@
 //! timeouts, which `axum::serve` 0.7 does not offer.
 
 use crate::HttpMetrics;
-use axum::{extract::ConnectInfo, Extension, Router};
+use axum::{extract::ConnectInfo, Router};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
@@ -80,8 +80,7 @@ pub(crate) fn client_key(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// The reverse proxies of [`ServeConfig::trusted_proxies`]. [`serve`] adds
-/// them to every request as an extension.
+/// A list of reverse proxies.
 #[derive(Clone)]
 pub(crate) struct TrustedProxies(Arc<[IpAddr]>);
 
@@ -135,9 +134,8 @@ impl Drop for PeerSlot {
 }
 
 /// Serve `app` on `listener` until the task is dropped. Handlers can extract
-/// `ConnectInfo<SocketAddr>`, and the `/negotiate` rate limit reads
-/// `config.trusted_proxies` from each request. Returns only if the connection
-/// semaphore closes, which this function never does.
+/// `ConnectInfo<SocketAddr>`. Returns only if the connection semaphore
+/// closes, which this function never does.
 pub async fn serve(
     listener: TcpListener,
     app: Router,
@@ -146,7 +144,6 @@ pub async fn serve(
     let connections = Arc::new(Semaphore::new(config.max_connections));
     let peers = PeerCounts::default();
     let trusted_proxies = TrustedProxies::new(&config.trusted_proxies);
-    let app = app.layer(Extension(trusted_proxies.clone()));
     let mut warned_full = false;
     // HTTP/1 only: the header-read timeout does not apply to HTTP/2.
     let mut builder = Builder::new(TokioExecutor::new()).http1_only();
@@ -180,18 +177,20 @@ pub async fn serve(
             continue;
         };
 
-        // 4. Take a per-IP slot, or close the connection by dropping it.
-        let limit = if trusted_proxies.contains(peer.ip()) {
-            // no limitation applied, return an outbound value
-            config.max_connections
+        // 4. Take a per-IP slot, or close the connection by dropping it. A
+        //    trusted proxy has no per-IP limit and takes no slot.
+        let slot = if trusted_proxies.contains(peer.ip()) {
+            None
         } else {
-            config.max_connections_per_ip
-        };
-        let Some(slot) = PeerSlot::take(&peers, client_key(peer.ip()), limit) else {
-            if let Some(metrics) = &config.metrics {
-                metrics.count_connection_over_client_limit();
-            }
-            continue;
+            let Some(slot) =
+                PeerSlot::take(&peers, client_key(peer.ip()), config.max_connections_per_ip)
+            else {
+                if let Some(metrics) = &config.metrics {
+                    metrics.count_connection_over_client_limit();
+                }
+                continue;
+            };
+            Some(slot)
         };
 
         // 5. Serve the connection in its own task, which frees both slots when
@@ -227,7 +226,7 @@ async fn serve_connection(
     stream: TcpStream,
     service: AddExtension<Router, ConnectInfo<SocketAddr>>,
     lifetime: Duration,
-    _slots: (OwnedSemaphorePermit, PeerSlot),
+    _slots: (OwnedSemaphorePermit, Option<PeerSlot>),
 ) {
     let connection =
         builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
@@ -395,6 +394,23 @@ mod tests {
             scrape.contains("http_connections_over_client_limit_total 1\n"),
             "{scrape}"
         );
+    }
+
+    /// All clients of a proxy connect from the proxy's address.
+    #[tokio::test]
+    async fn a_trusted_proxy_has_no_per_ip_limit() {
+        let config = ServeConfig {
+            max_connections_per_ip: 1,
+            trusted_proxies: vec!["127.0.0.1".parse().unwrap()],
+            ..ServeConfig::default()
+        };
+        let addr = start(Router::new(), config).await;
+
+        let mut first = TcpStream::connect(addr).await.unwrap();
+        let mut second = TcpStream::connect(addr).await.unwrap();
+
+        assert!(!closed_within_a_second(&mut first).await);
+        assert!(!closed_within_a_second(&mut second).await);
     }
 
     #[tokio::test]

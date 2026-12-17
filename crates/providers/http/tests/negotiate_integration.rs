@@ -79,7 +79,7 @@ impl TestServer {
         dir: tempfile::TempDir,
         trusted_proxies: Vec<IpAddr>,
     ) -> Self {
-        let app = create_router(state, None);
+        let app = create_router(state, None, &trusted_proxies);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(provider_http::server::serve(
