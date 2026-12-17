@@ -38,8 +38,8 @@ const DESCRIPTOR_RESERVE: u64 = 128;
 /// Raise the soft limit on open file descriptors (`RLIMIT_NOFILE`) to the
 /// hard limit, and warn when the result is below what `max_connections` HTTP
 /// connections and the store need.
-fn raise_descriptor_limit(max_connections: usize) {
-    let needed = max_connections as u64 + MAX_OPEN_FILES as u64 + DESCRIPTOR_RESERVE;
+fn raise_descriptor_limit(max_connections: u32) {
+    let needed = u64::from(max_connections) + MAX_OPEN_FILES as u64 + DESCRIPTOR_RESERVE;
     let limit = match fdlimit::raise_fd_limit() {
         Ok(fdlimit::Outcome::LimitRaised { to, .. }) => to,
         Ok(fdlimit::Outcome::Unsupported) => return,
@@ -71,7 +71,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
-    raise_descriptor_limit(ServeConfig::DEFAULT_MAX_CONNECTIONS);
+    raise_descriptor_limit(cli.rpc.http_max_connections);
 
     // One chain connection for the whole node, published through a watch
     // channel. The chain-state coordinator owns the sender and rebuilds the
@@ -234,6 +234,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &cli.rpc.trusted_proxies,
     );
     let serve_config = ServeConfig {
+        max_connections: cli.rpc.http_max_connections as usize,
         trusted_proxies: cli.rpc.trusted_proxies.clone(),
         metrics: http_metrics,
         ..Default::default()
