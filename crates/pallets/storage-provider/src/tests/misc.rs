@@ -281,6 +281,7 @@ fn checkpoint_emits_event() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
@@ -314,6 +315,7 @@ fn extend_checkpoint_emits_event() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 

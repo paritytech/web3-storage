@@ -519,6 +519,35 @@ pub fn setup_added_primary(
     ));
 }
 
+/// The commitment over the first `leaf_count` leaves of a test MMR at
+/// `start_seq`. Its root is real, so an append to it has a consistency proof
+/// ([`append_proof`]).
+pub fn mmr_commitment(start_seq: u64, leaf_count: u64) -> storage_primitives::Commitment {
+    storage_primitives::Commitment {
+        mmr_root: storage_primitives::mmr::root(&test_leaves(leaf_count)).unwrap(),
+        start_seq,
+        leaf_count,
+    }
+}
+
+/// The proof that the MMR of `mmr_commitment(_, prev)` is a prefix of the MMR
+/// of `mmr_commitment(_, new)`.
+pub fn append_proof(prev: u64, new: u64) -> storage_primitives::MmrConsistencyProof {
+    storage_primitives::mmr::consistency_proof(&test_leaves(new), prev)
+        .unwrap()
+        .expect("0 < prev < new")
+}
+
+fn test_leaves(count: u64) -> Vec<storage_primitives::MmrLeaf> {
+    (0..count)
+        .map(|i| storage_primitives::MmrLeaf {
+            leaf_version: storage_primitives::LEAF_VERSION,
+            data_root: H256::from_low_u64_be(i + 1),
+            data_size: i + 1,
+        })
+        .collect()
+}
+
 /// Helper: register providers 2 and 3, open a primary agreement for 2 with
 /// admin 1 and checkpoint the bucket with 2's signature. Provider 3 is free
 /// for `setup_added_primary`.
@@ -537,6 +566,7 @@ pub fn setup_signed_checkpoint() -> (u64, storage_primitives::Commitment) {
         RuntimeOrigin::signed(1),
         bucket_id,
         commitment,
+        None,
         sign_commitment(bucket_id, commitment, &[2]),
     ));
     (bucket_id, commitment)

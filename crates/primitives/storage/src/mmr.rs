@@ -4,8 +4,12 @@
 //! `std` feature, a builder that rebuilds the MMR in memory from a bucket's
 //! leaves on every call.
 
-use crate::{hash_children, hash_leaf, hash_pair, Commitment, PEAK_PREFIX};
+use crate::{
+    hash_children, hash_leaf, hash_pair, Commitment, MAX_LEAF_COUNT, MAX_LEAF_COUNT_BITS,
+    PEAK_PREFIX,
+};
 use alloc::vec::Vec;
+use bounded_collections::{BoundedVec, ConstU32};
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 #[cfg(feature = "std")]
 use mmr_lib::util::{MemMMR, MemStore};
@@ -94,6 +98,92 @@ pub struct MmrProof {
     /// leaf up to its peak, then one hash of the bagged peaks to its right (see
     /// the `MmrProof` section of the implementation design doc).
     pub items: Vec<H256>,
+}
+
+/// Maximum number of MMR peaks. An MMR has one peak per set bit of its leaf
+/// count, and a leaf count of at most [`MAX_LEAF_COUNT`] (`2^48`) has at most
+/// 48 set bits.
+pub type MaxMmrPeaks = ConstU32<MAX_LEAF_COUNT_BITS>;
+
+/// Maximum number of items in an [`MmrConsistencyProof`]. The peak of `new`
+/// that contains the last leaf of `prev` has a height of at most 48. The
+/// proof has at most one sibling per level below that height, and one hash of
+/// the peaks of `new` right of that peak.
+pub type MaxMmrProofItems = ConstU32<{ MAX_LEAF_COUNT_BITS + 1 }>;
+
+/// Proves that the MMR of a commitment `prev` is a prefix of the MMR of a
+/// commitment `new` with the same `start_seq` and more leaves. The proof
+/// contains hashes only; their number and order follow from the two leaf
+/// counts ([`verify_consistency_proof`]).
+#[derive(Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MmrConsistencyProof {
+    /// Peaks of the MMR of `prev`, highest first.
+    pub prev_peaks: BoundedVec<H256, MaxMmrPeaks>,
+    /// The right siblings that grow the lowest peak of `prev` into the peak of
+    /// `new` that contains the last leaf of `prev`, lowest level first, then
+    /// one hash of the bagged peaks of `new` right of that peak, if any.
+    pub items: BoundedVec<H256, MaxMmrProofItems>,
+}
+
+/// Verify that `proof` shows the MMR of `prev` is a prefix of the MMR of
+/// `new`. Requires the same `start_seq` and `0 < prev.leaf_count <
+/// new.leaf_count <= MAX_LEAF_COUNT`, and exactly the items the two leaf
+/// counts call for.
+pub fn verify_consistency_proof(
+    proof: &MmrConsistencyProof,
+    prev: &Commitment,
+    new: &Commitment,
+) -> bool {
+    let (m, n) = (prev.leaf_count, new.leaf_count);
+    if prev.start_seq != new.start_seq || m == 0 || m >= n || n > MAX_LEAF_COUNT {
+        return false;
+    }
+    let prev_peaks: &[H256] = &proof.prev_peaks;
+    if prev_peaks.len() != m.count_ones() as usize || bag_peaks(prev_peaks) != prev.mmr_root {
+        return false;
+    }
+    // Height of the peak of `new` that contains leaf `m - 1`. The peaks of
+    // `prev` above it are also the peaks of `new` left of it.
+    let height = ((m - 1) ^ n).ilog2();
+    let left = (m >> (height + 1)).count_ones() as usize;
+    let mut lower = prev_peaks[left..].iter().rev();
+    let mut items = proof.items.iter();
+
+    // Grow the lowest peak of `prev` (height `trailing_zeros(m)`) up to
+    // `height`. A set bit of `m - 1` puts the sibling on the left: the peak
+    // of `prev` of that height. A clear bit puts it on the right: the next
+    // item.
+    let Some(mut node) = lower.next().copied() else {
+        return false;
+    };
+    for level in m.trailing_zeros()..height {
+        node = if ((m - 1) >> level) & 1 == 1 {
+            match lower.next() {
+                Some(sibling) => hash_children(*sibling, node),
+                None => return false,
+            }
+        } else {
+            match items.next() {
+                Some(sibling) => hash_children(node, *sibling),
+                None => return false,
+            }
+        };
+    }
+    if lower.next().is_some() {
+        return false;
+    }
+
+    let mut new_peaks: Vec<H256> = prev_peaks[..left].to_vec();
+    new_peaks.push(node);
+    // One item bags the peaks of `new` right of the grown peak.
+    if n & ((1u64 << height) - 1) != 0 {
+        match items.next() {
+            Some(right) => new_peaks.push(*right),
+            None => return false,
+        }
+    }
+    items.next().is_none() && bag_peaks(&new_peaks) == new.mmr_root
 }
 
 /// Combine MMR peaks into the MMR root.
@@ -244,6 +334,56 @@ pub fn proof(leaves: &[MmrLeaf], leaf_index: u64) -> Result<Option<(H256, MmrPro
             items,
         },
     )))
+}
+
+/// The proof that the MMR over `leaves[..prev_leaf_count]` is a prefix of the
+/// MMR over `leaves` ([`verify_consistency_proof`]). `None` unless
+/// `0 < prev_leaf_count < leaves.len() <= MAX_LEAF_COUNT`.
+#[cfg(feature = "std")]
+pub fn consistency_proof(
+    leaves: &[MmrLeaf],
+    prev_leaf_count: u64,
+) -> Result<Option<MmrConsistencyProof>, Error> {
+    let (m, n) = (prev_leaf_count, leaves.len() as u64);
+    if m == 0 || m >= n || n > MAX_LEAF_COUNT {
+        return Ok(None);
+    }
+    let height = ((m - 1) ^ n).ilog2();
+    let mut items = Vec::new();
+    for level in m.trailing_zeros()..height {
+        if ((m - 1) >> level) & 1 == 0 {
+            // The right sibling at `level` covers the `2^level` leaves after
+            // the node that contains leaf `m - 1`.
+            let start = (((m - 1) >> level) + 1) << level;
+            let range = start as usize..(start + (1 << level)) as usize;
+            items.push(perfect_tree_root(&leaves[range]));
+        }
+    }
+    let (_, new_peaks) = peaks(leaves)?;
+    let right = (n & ((1u64 << height) - 1)).count_ones() as usize;
+    if right > 0 {
+        items.push(bag_peaks(&new_peaks[new_peaks.len() - right..]));
+    }
+    let (_, prev_peaks) = peaks(&leaves[..m as usize])?;
+    Ok(Some(MmrConsistencyProof {
+        prev_peaks: prev_peaks
+            .try_into()
+            .map_err(|_| Error::InconsistentStore)?,
+        items: items.try_into().map_err(|_| Error::InconsistentStore)?,
+    }))
+}
+
+/// Root of the perfect MMR subtree over `leaves`, whose number is a power of
+/// two.
+#[cfg(feature = "std")]
+fn perfect_tree_root(leaves: &[MmrLeaf]) -> H256 {
+    match leaves {
+        [leaf] => hash_leaf(&leaf.encode()),
+        _ => {
+            let (left, right) = leaves.split_at(leaves.len() / 2);
+            hash_children(perfect_tree_root(left), perfect_tree_root(right))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -645,12 +785,174 @@ mod tests {
         }
     }
 
-    /// Proofs of every leaf of MMRs with 1, 2, 3, 7 and 11 leaves, as JSON.
+    /// A commitment over `leaves` at `start_seq` 5.
+    fn commitment_over(leaves: &[MmrLeaf]) -> Commitment {
+        Commitment {
+            mmr_root: root(leaves).unwrap(),
+            start_seq: 5,
+            leaf_count: leaves.len() as u64,
+        }
+    }
+
+    /// `proof` with `items` in place of its items.
+    fn with_items(proof: &MmrConsistencyProof, items: Vec<H256>) -> MmrConsistencyProof {
+        MmrConsistencyProof {
+            prev_peaks: proof.prev_peaks.clone(),
+            items: items.try_into().unwrap(),
+        }
+    }
+
+    #[test]
+    fn consistency_proof_verifies_for_every_prefix() {
+        let all = leaves(70);
+        for n in (2..=40).chain([63, 64, 65, 70]) {
+            let new = commitment_over(&all[..n]);
+            for m in 1..n {
+                let prev = commitment_over(&all[..m]);
+                let proof = consistency_proof(&all[..n], m as u64).unwrap().unwrap();
+                assert!(verify_consistency_proof(&proof, &prev, &new), "m {m} n {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn consistency_proof_exists_only_for_a_shorter_non_empty_prefix() {
+        let all = leaves(4);
+        assert_eq!(consistency_proof(&all, 0).unwrap(), None);
+        assert_eq!(consistency_proof(&all, 4).unwrap(), None);
+        assert_eq!(consistency_proof(&all, 5).unwrap(), None);
+    }
+
+    #[test]
+    fn consistency_proof_fails_for_other_commitments() {
+        let all = leaves(12);
+        let (m, n) = (5, 11);
+        let prev = commitment_over(&all[..m]);
+        let new = commitment_over(&all[..n]);
+        let proof = consistency_proof(&all[..n], m as u64).unwrap().unwrap();
+        assert!(verify_consistency_proof(&proof, &prev, &new));
+
+        // An MMR of the same size whose leaves after the prefix differ.
+        let mut other = all[..n].to_vec();
+        other[7].data_size += 1;
+        assert!(!verify_consistency_proof(
+            &proof,
+            &prev,
+            &commitment_over(&other)
+        ));
+        // A prefix whose first leaf differs.
+        let mut other_prev = all[..m].to_vec();
+        other_prev[0].data_size += 1;
+        assert!(!verify_consistency_proof(
+            &proof,
+            &commitment_over(&other_prev),
+            &new
+        ));
+        // Another start_seq, or the counts out of order.
+        let moved = Commitment {
+            start_seq: 6,
+            ..prev
+        };
+        assert!(!verify_consistency_proof(&proof, &moved, &new));
+        assert!(!verify_consistency_proof(&proof, &new, &prev));
+        assert!(!verify_consistency_proof(&proof, &prev, &prev));
+        // The proof for 5 of 11 leaves, checked as a proof for 5 of 12.
+        assert!(!verify_consistency_proof(
+            &proof,
+            &prev,
+            &commitment_over(&all)
+        ));
+        // A leaf count above the cap.
+        let huge = Commitment {
+            leaf_count: crate::MAX_LEAF_COUNT + 1,
+            ..new
+        };
+        assert!(!verify_consistency_proof(&proof, &prev, &huge));
+        let empty = Commitment::empty(5);
+        assert!(!verify_consistency_proof(&proof, &empty, &new));
+    }
+
+    #[test]
+    fn consistency_proof_fails_when_altered() {
+        let all = leaves(11);
+        let (m, n) = (5, 11);
+        let prev = commitment_over(&all[..m]);
+        let new = commitment_over(&all[..n]);
+        let proof = consistency_proof(&all[..n], m as u64).unwrap().unwrap();
+        let items = proof.items.clone().into_inner();
+        assert!(!items.is_empty());
+
+        for i in 0..items.len() {
+            let mut altered = items.clone();
+            altered[i] = H256::repeat_byte(0xee);
+            assert!(!verify_consistency_proof(
+                &with_items(&proof, altered),
+                &prev,
+                &new
+            ));
+        }
+        let mut longer = items.clone();
+        longer.push(H256::zero());
+        assert!(!verify_consistency_proof(
+            &with_items(&proof, longer),
+            &prev,
+            &new
+        ));
+        let shorter = items[..items.len() - 1].to_vec();
+        assert!(!verify_consistency_proof(
+            &with_items(&proof, shorter),
+            &prev,
+            &new
+        ));
+
+        let mut peaks = proof.prev_peaks.clone().into_inner();
+        peaks.reverse();
+        let reordered = MmrConsistencyProof {
+            prev_peaks: peaks.try_into().unwrap(),
+            items: proof.items.clone(),
+        };
+        assert!(!verify_consistency_proof(&reordered, &prev, &new));
+        let missing_peak = MmrConsistencyProof {
+            prev_peaks: proof.prev_peaks.clone().into_inner()[1..]
+                .to_vec()
+                .try_into()
+                .unwrap(),
+            items: proof.items.clone(),
+        };
+        assert!(!verify_consistency_proof(&missing_peak, &prev, &new));
+    }
+
+    /// Proofs of every leaf of MMRs with 1, 2, 3, 7 and 11 leaves, and
+    /// consistency proofs of every prefix of MMRs with 2 to 9 leaves, as JSON.
     /// `packages/core/src/merkle.test.ts` checks that the TypeScript
-    /// `verifyMmrProof` accepts each one. Set `MMR_PROOF_VECTORS` to a file
-    /// path to write them: `just mmr-proof-vectors` does that.
+    /// `verifyMmrProof` and `verifyConsistencyProof` accept each one. Set
+    /// `MMR_PROOF_VECTORS` to a file path to write them: `just
+    /// mmr-proof-vectors` does that.
     #[test]
     fn proof_vectors() {
+        let hex_list = |hashes: &[H256]| -> String {
+            hashes
+                .iter()
+                .map(|h| format!("\"{h:#x}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut consistency = Vec::new();
+        let all = leaves(9);
+        for n in 2..=9usize {
+            for m in 1..n {
+                let proof = consistency_proof(&all[..n], m as u64).unwrap().unwrap();
+                let (prev, new) = (commitment_over(&all[..m]), commitment_over(&all[..n]));
+                assert!(verify_consistency_proof(&proof, &prev, &new));
+                consistency.push(format!(
+                    "    {{ \"prev_leaf_count\": {m}, \"leaf_count\": {n}, \"prev_root\": \"{:#x}\", \"root\": \"{:#x}\", \"prev_peaks\": [{}], \"items\": [{}] }}",
+                    prev.mmr_root,
+                    new.mmr_root,
+                    hex_list(&proof.prev_peaks),
+                    hex_list(&proof.items),
+                ));
+            }
+        }
         let mut vectors = Vec::new();
         for leaf_count in [1u64, 2, 3, 7, 11] {
             let leaves = leaves(leaf_count);
@@ -674,8 +976,9 @@ mod tests {
             return;
         };
         let json = format!(
-            "{{\n  \"about\": \"Written by crates/primitives/storage/src/mmr.rs; read by packages/core/src/merkle.test.ts. Leaf i: leaf_version = LEAF_VERSION, data_root = 32 bytes of i + 1, data_size = i.\",\n  \"vectors\": [\n{}\n  ]\n}}\n",
-            vectors.join(",\n")
+            "{{\n  \"about\": \"Written by crates/primitives/storage/src/mmr.rs; read by packages/core/src/merkle.test.ts. Leaf i: leaf_version = LEAF_VERSION, data_root = 32 bytes of i + 1, data_size = i.\",\n  \"vectors\": [\n{}\n  ],\n  \"consistency_vectors\": [\n{}\n  ]\n}}\n",
+            vectors.join(",\n"),
+            consistency.join(",\n")
         );
         let path = std::path::Path::new(&path);
         if let Some(dir) = path.parent() {
