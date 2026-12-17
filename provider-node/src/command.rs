@@ -31,19 +31,33 @@ use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-/// Soft limit on open file descriptors (`RLIMIT_NOFILE`) under default
-/// systemd and shell settings.
-const DEFAULT_DESCRIPTOR_LIMIT: usize = 1024;
-
 /// Descriptors for the chain connection, replica fetches, the metrics
 /// endpoint and the standard streams.
-const DESCRIPTOR_RESERVE: usize = 128;
+const DESCRIPTOR_RESERVE: u64 = 128;
 
-const _: () = assert!(
-    ServeConfig::DEFAULT_MAX_CONNECTIONS + MAX_OPEN_FILES as usize + DESCRIPTOR_RESERVE
-        <= DEFAULT_DESCRIPTOR_LIMIT,
-    "HTTP connections and RocksDB files exceed the default descriptor limit"
-);
+/// Raise the soft limit on open file descriptors (`RLIMIT_NOFILE`) to the
+/// hard limit, and warn when the result is below what `max_connections` HTTP
+/// connections and the store need.
+fn raise_descriptor_limit(max_connections: usize) {
+    let needed = max_connections as u64 + MAX_OPEN_FILES as u64 + DESCRIPTOR_RESERVE;
+    let limit = match fdlimit::raise_fd_limit() {
+        Ok(fdlimit::Outcome::LimitRaised { to, .. }) => to,
+        Ok(fdlimit::Outcome::Unsupported) => return,
+        Err(fdlimit::Error::FailedToSetLimit { from, .. }) => from,
+        Err(error) => {
+            tracing::warn!(
+                "cannot read the open file descriptor limit: {error}; the node needs {needed}"
+            );
+            return;
+        }
+    };
+    if limit < needed {
+        tracing::warn!(
+            "the limit on open file descriptors is {limit}; the node needs {needed}. \
+             Raise the hard limit (`ulimit -Hn`, or `LimitNOFILE=` in the systemd unit)."
+        );
+    }
+}
 
 /// Parse CLI arguments, initialize the node, and run the server.
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -57,6 +71,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
+    raise_descriptor_limit(ServeConfig::DEFAULT_MAX_CONNECTIONS);
 
     // One chain connection for the whole node, published through a watch
     // channel. The chain-state coordinator owns the sender and rebuilds the
