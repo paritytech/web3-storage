@@ -228,11 +228,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
-    let app = create_router(
-        state,
-        cli.rpc.cors_allowed_origins.as_deref(),
-        &cli.rpc.trusted_proxies,
-    );
+    let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
     let serve_config = ServeConfig {
         max_connections: cli.rpc.http_max_connections as usize,
         trusted_proxies: cli.rpc.trusted_proxies.clone(),

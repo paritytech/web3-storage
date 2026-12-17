@@ -15,7 +15,7 @@ use axum::{
     middleware::{from_fn, from_fn_with_state, Next},
     response::Response,
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use provider_auth::LocalBucketAgreement;
@@ -106,27 +106,16 @@ fn routes_except_negotiate() -> Router<Arc<ProviderState>> {
 /// Create the API router with all endpoints.
 ///
 /// `cors_allowed_origins` lists the browser origins allowed via CORS. `None`
-/// or an empty list keeps the permissive policy. On requests from
-/// `trusted_proxies`, the `/negotiate` rate limit keys on the client in
-/// `X-Forwarded-For`; pass the list of
-/// [`ServeConfig::trusted_proxies`](crate::server::ServeConfig::trusted_proxies).
+/// or an empty list keeps the permissive policy.
 ///
-/// `/negotiate` needs `ConnectInfo<SocketAddr>`, which
-/// [`crate::server::serve`] adds to each request.
-pub fn create_router(
-    state: Arc<ProviderState>,
-    cors_allowed_origins: Option<&[String]>,
-    trusted_proxies: &[IpAddr],
-) -> Router {
+/// `/negotiate` works only when [`crate::server::serve`] serves the router.
+pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
     // Per-IP token-bucket limiter for `/negotiate`.
-    let negotiate_limiter = Arc::new(NegotiateLimiter {
-        limiter: RateLimiter::from_algorithm(TokenBucket::with_ttl(
-            NEGOTIATE_RATE_LIMIT_BURST,
-            NEGOTIATE_RATE_LIMIT_PER_SEC,
-            NEGOTIATE_RATE_LIMIT_IDLE_TTL,
-        )),
-        trusted_proxies: TrustedProxies::new(trusted_proxies),
-    });
+    let negotiate_limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
+        NEGOTIATE_RATE_LIMIT_BURST,
+        NEGOTIATE_RATE_LIMIT_PER_SEC,
+        NEGOTIATE_RATE_LIMIT_IDLE_TTL,
+    )));
 
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match cors_allowed_origins {
@@ -189,13 +178,6 @@ pub fn create_router(
         .with_state(state)
 }
 
-/// The `/negotiate` rate limiter and the proxies whose `X-Forwarded-For` it
-/// trusts.
-struct NegotiateLimiter {
-    limiter: RateLimiter,
-    trusted_proxies: TrustedProxies,
-}
-
 /// The client's IP. When `peer` is a trusted proxy, this is the last
 /// `X-Forwarded-For` entry that is not a trusted proxy: each proxy appends
 /// the address it saw, and the client writes the entries before those.
@@ -243,17 +225,14 @@ fn rate_limit_key(ip: IpAddr) -> String {
 }
 
 async fn rate_limit_by_ip_middleware(
-    State(negotiate): State<Arc<NegotiateLimiter>>,
+    State(limiter): State<Arc<RateLimiter>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(trusted_proxies): Extension<TrustedProxies>,
     request: Request,
     next: Next,
 ) -> Result<Response, Error> {
-    let ip = rate_limit_key(client_ip(
-        addr.ip(),
-        request.headers(),
-        &negotiate.trusted_proxies,
-    ));
-    match negotiate.limiter.check(&ip).await {
+    let ip = rate_limit_key(client_ip(addr.ip(), request.headers(), &trusted_proxies));
+    match limiter.check(&ip).await {
         Ok(decision) if decision.permitted => Ok(next.run(request).await),
         Ok(_) => Err(Error::RateLimited),
         // Fail closed: a limiter-internal error rejects the request rather than

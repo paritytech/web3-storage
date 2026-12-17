@@ -4,7 +4,7 @@
 //! timeouts, which `axum::serve` 0.7 does not offer.
 
 use crate::HttpMetrics;
-use axum::{extract::ConnectInfo, Router};
+use axum::{extract::ConnectInfo, Extension, Router};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
@@ -80,7 +80,8 @@ pub(crate) fn client_key(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// A list of reverse proxies.
+/// The reverse proxies of [`ServeConfig::trusted_proxies`]. [`serve`] adds
+/// them to every request as an extension.
 #[derive(Clone)]
 pub(crate) struct TrustedProxies(Arc<[IpAddr]>);
 
@@ -134,8 +135,9 @@ impl Drop for PeerSlot {
 }
 
 /// Serve `app` on `listener` until the task is dropped. Handlers can extract
-/// `ConnectInfo<SocketAddr>`. Returns only if the connection semaphore
-/// closes, which this function never does.
+/// `ConnectInfo<SocketAddr>`, and the `/negotiate` rate limit reads
+/// `config.trusted_proxies` from each request. Returns only if the connection
+/// semaphore closes, which this function never does.
 pub async fn serve(
     listener: TcpListener,
     app: Router,
@@ -144,6 +146,7 @@ pub async fn serve(
     let connections = Arc::new(Semaphore::new(config.max_connections));
     let peers = PeerCounts::default();
     let trusted_proxies = TrustedProxies::new(&config.trusted_proxies);
+    let app = app.layer(Extension(trusted_proxies.clone()));
     let mut warned_full = false;
     // HTTP/1 only: the header-read timeout does not apply to HTTP/2.
     let mut builder = Builder::new(TokioExecutor::new()).http1_only();
