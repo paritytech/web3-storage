@@ -585,16 +585,21 @@ impl StorageUserClient {
     /// provider's registered key, and fails with
     /// [`ClientError::VerificationFailed`] if it does not verify.
     ///
-    /// The client reads the commitment again when another writer commits
-    /// first, and fails with [`ClientError::CommitAttemptsExhausted`] when
-    /// that occurs in every attempt.
+    /// The client reads the commitment again when the provider answers
+    /// `unknown_base`. When the result does not extend the bucket's on-chain
+    /// snapshot, the provider answers `base_superseded`, or the chain check
+    /// fails with [`ClientError::BaseSuperseded`]: the client then commits
+    /// again with the snapshot as base. It fails with
+    /// [`ClientError::CommitAttemptsExhausted`] when no attempt gives a
+    /// commitment that passes these checks.
     ///
     /// Needs the bucket's agreement ([`Self::with_agreement`]). The client
     /// then runs the chain checks of the commit with the agreement's chain
     /// ([`SubstrateClient::check_commit`]) and fails with
     /// [`ClientError::VoidCommitment`] when the commitment is void. These
     /// checks run after the provider appended the leaves: when they fail,
-    /// another commit of the same leaves appends them again.
+    /// another commit of the same leaves appends them again. Without a chain,
+    /// `base_superseded` fails with [`ClientError::HttpStatus`].
     ///
     /// # Example
     /// ```no_run
@@ -613,33 +618,58 @@ impl StorageUserClient {
         bucket_id: BucketId,
         leaves: &[CommitLeaf],
     ) -> ClientResult<CommitResponse> {
+        let agreement = self.agreement(bucket_id)?;
+        // `None`: commit on the provider's commitment.
+        let mut snapshot = None;
         for _ in 0..COMMIT_ATTEMPTS {
-            if let Some(committed) = self.commit_on_provider_base(bucket_id, leaves).await? {
-                let agreement = self.agreement(bucket_id)?;
-                if let Some(chain) = &agreement.chain {
-                    chain
-                        .check_commit(bucket_id, &agreement.provider, &committed)
-                        .await?;
+            let base = match &snapshot {
+                None => self.base_with_peaks(bucket_id).await?,
+                Some(snapshot) => self.snapshot_with_peaks(bucket_id, *snapshot).await?,
+            };
+            // The peaks do not match the base. For the provider's
+            // commitment, the provider committed between the two reads.
+            let Some((base, peaks)) = base else {
+                continue;
+            };
+            let committed = match self.commit_on(bucket_id, leaves, base, peaks).await? {
+                CommitAttempt::Signed(committed) => committed,
+                CommitAttempt::UnknownBase => {
+                    snapshot = None;
+                    continue;
                 }
+                CommitAttempt::BaseSuperseded => {
+                    let chain = agreement.chain.as_ref().ok_or(ClientError::HttpStatus {
+                        request: "POST /commit",
+                        status: 409,
+                    })?;
+                    snapshot = Some(chain.snapshot(bucket_id).await?);
+                    continue;
+                }
+            };
+            let Some(chain) = &agreement.chain else {
                 return Ok(committed);
+            };
+            match chain
+                .check_commit(bucket_id, &agreement.provider, &committed)
+                .await
+            {
+                Err(ClientError::BaseSuperseded(on_chain)) => snapshot = Some(on_chain),
+                result => return result.map(|()| committed),
             }
         }
         Err(ClientError::CommitAttemptsExhausted)
     }
 
-    /// One commit attempt with the provider's current commitment as `base`;
-    /// the provider accepts no other base. `None` when the provider's
-    /// commitment changed after the client read it.
-    async fn commit_on_provider_base(
+    /// One commit attempt on `base`, whose peaks are `peaks`.
+    async fn commit_on(
         &self,
         bucket_id: BucketId,
         leaves: &[CommitLeaf],
-    ) -> ClientResult<Option<CommitResponse>> {
+        base: Commitment,
+        mut peaks: Vec<H256>,
+    ) -> ClientResult<CommitAttempt> {
         let provider_url = self.base.get_provider_url()?;
         let agreement = self.agreement(bucket_id)?;
-        let Some((base, mut peaks)) = self.base_with_peaks(bucket_id).await? else {
-            return Ok(None);
-        };
 
         let mut leaf_count = base.leaf_count;
         for leaf in leaves {
@@ -676,9 +706,11 @@ impl StorageUserClient {
         let status = response.status();
         if !status.is_success() {
             let body: serde_json::Value = response.json().await.unwrap_or_default();
-            // Another writer committed after this client read the base.
             if body["error"] == "unknown_base" {
-                return Ok(None);
+                return Ok(CommitAttempt::UnknownBase);
+            }
+            if body["error"] == "base_superseded" {
+                return Ok(CommitAttempt::BaseSuperseded);
             }
             return Err(ClientError::HttpStatus {
                 request: "POST /commit",
@@ -706,7 +738,7 @@ impl StorageUserClient {
             return Err(ClientError::VerificationFailed);
         }
 
-        Ok(Some(CommitResponse {
+        Ok(CommitAttempt::Signed(CommitResponse {
             agreement_id: agreement.agreement_id,
             mmr_root: commitment.mmr_root,
             start_seq: commitment.start_seq,
@@ -728,13 +760,43 @@ impl StorageUserClient {
             return Ok(Some((Commitment::default(), Vec::new())));
         };
         let base = base.commitment();
+        let peaks = self.mmr_peaks(bucket_id, None).await?;
+        Ok(peaks_match(&base, &peaks).then_some((base, peaks)))
+    }
 
+    /// `snapshot` and the peaks of its MMR from the provider. `None` when
+    /// the provider's peaks are not the peaks of `snapshot`.
+    async fn snapshot_with_peaks(
+        &self,
+        bucket_id: BucketId,
+        snapshot: Commitment,
+    ) -> ClientResult<Option<(Commitment, Vec<H256>)>> {
+        let peaks = match snapshot.leaf_count {
+            0 => Vec::new(),
+            _ => self.mmr_peaks(bucket_id, Some(&snapshot)).await?,
+        };
+        Ok(peaks_match(&snapshot, &peaks).then_some((snapshot, peaks)))
+    }
+
+    /// `GET /mmr_peaks`: the peaks of the MMR of `commitment`, or of the
+    /// provider's current MMR.
+    async fn mmr_peaks(
+        &self,
+        bucket_id: BucketId,
+        commitment: Option<&Commitment>,
+    ) -> ClientResult<Vec<H256>> {
         let provider_url = self.base.get_provider_url()?;
+        let mut query = vec![("bucket_id", bucket_id.to_string())];
+        if let Some(commitment) = commitment {
+            query.push(("mmr_root", format!("{:#x}", commitment.mmr_root)));
+            query.push(("start_seq", commitment.start_seq.to_string()));
+            query.push(("leaf_count", commitment.leaf_count.to_string()));
+        }
         let req = self
             .base
             .http
             .get(format!("{provider_url}/mmr_peaks"))
-            .query(&[("bucket_id", bucket_id.to_string())]);
+            .query(&query);
         let response = self.sign(req, "GET", bucket_id).send().await?;
         if !response.status().is_success() {
             return Err(ClientError::HttpStatus {
@@ -742,15 +804,11 @@ impl StorageUserClient {
                 status: response.status().as_u16(),
             });
         }
-        let peaks = response
+        Ok(response
             .json::<MmrPeaksResponse>()
             .await
             .map_err(|e| ClientError::Serialization(e.to_string()))?
-            .peaks;
-
-        let matches_base = peaks.len() as u32 == base.leaf_count.count_ones()
-            && bag_peaks(&peaks) == base.mmr_root;
-        Ok(matches_base.then_some((base, peaks)))
+            .peaks)
     }
 
     /// Get a checkpoint-compatible signature from the provider.
@@ -1212,6 +1270,22 @@ pub struct ProviderSignature {
 #[derive(serde::Deserialize)]
 struct SignedResponse {
     provider_signatures: [ProviderSignature; 1],
+}
+
+/// What one commit attempt gives.
+enum CommitAttempt {
+    /// The provider's signature over the commitment, verified.
+    Signed(CommitResponse),
+    /// The provider holds no MMR for the base.
+    UnknownBase,
+    /// The result does not extend the bucket's on-chain snapshot.
+    BaseSuperseded,
+}
+
+/// Whether `peaks` are the peaks of the MMR of `commitment`.
+fn peaks_match(commitment: &Commitment, peaks: &[H256]) -> bool {
+    peaks.len() as u32 == commitment.leaf_count.count_ones()
+        && bag_peaks(peaks) == commitment.mmr_root
 }
 
 /// Deserialize the provider node's signature wire format — `0x`-prefixed hex
@@ -1747,6 +1821,68 @@ mod tests {
             "got {err:?}"
         );
         assert_eq!(commits.load(Ordering::SeqCst), 1);
+
+        // Without a chain the client cannot read the snapshot to commit on.
+        let (url, commits) = serve_commit_error("base_superseded").await;
+        let err = commit(url).await;
+        assert!(
+            matches!(
+                err,
+                ClientError::HttpStatus {
+                    request: "POST /commit",
+                    status: 409
+                }
+            ),
+            "got {err:?}"
+        );
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
+    }
+
+    /// The client reads the peaks of a snapshot with leaves from the
+    /// provider, by commitment, and uses them only if they are the
+    /// snapshot's.
+    #[tokio::test]
+    async fn snapshot_with_peaks_reads_the_peaks_of_the_snapshot() {
+        use axum::extract::Query;
+        use axum::{routing::get, Router};
+
+        let leaf = one_byte_leaf().with_version(LEAF_VERSION);
+        let mut peaks = Vec::new();
+        append(&mut peaks, 0, &leaf).unwrap();
+        let snapshot = Commitment {
+            mmr_root: bag_peaks(&peaks),
+            start_seq: 3,
+            leaf_count: 1,
+        };
+        let peak = format!("{:#x}", peaks[0]);
+        let app = Router::new().route(
+            "/mmr_peaks",
+            get(move |Query(query): Query<HashMap<String, String>>| {
+                let found = query.get("leaf_count").map(String::as_str) == Some("1")
+                    && query.get("start_seq").map(String::as_str) == Some("3");
+                let body = if found {
+                    format!(r#"{{"bucket_id":1,"mmr_root":"{peak}","peaks":["{peak}"]}}"#)
+                } else {
+                    r#"{"bucket_id":1,"mmr_root":"0x00","peaks":[]}"#.to_string()
+                };
+                async move { json(body) }
+            }),
+        );
+        let client = committing_client(&serve(app).await);
+
+        let read = client.snapshot_with_peaks(1, snapshot).await.unwrap();
+        assert_eq!(read, Some((snapshot, peaks)));
+
+        let other = Commitment {
+            mmr_root: H256::repeat_byte(5),
+            ..snapshot
+        };
+        assert_eq!(client.snapshot_with_peaks(1, other).await.unwrap(), None);
+
+        // The empty snapshot needs no request.
+        let empty = Commitment::empty(3);
+        let read = client.snapshot_with_peaks(1, empty).await.unwrap();
+        assert_eq!(read, Some((empty, Vec::new())));
     }
 
     async fn download_full(body: fn(u64) -> String) -> ClientResult<Vec<u8>> {

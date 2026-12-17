@@ -46,19 +46,26 @@ pub enum ClientError {
     #[error("Provider unavailable: {0}")]
     ProviderUnavailable(String),
 
-    /// A commit got no signature: in every attempt the provider's commitment
-    /// changed after the client read it (another writer commits to the
-    /// bucket), or the provider's MMR peaks did not match its commitment.
+    /// A commit got no usable signature: in every attempt the provider's
+    /// commitment changed after the client read it (another writer commits
+    /// to the bucket), the provider's MMR peaks did not match the base, or
+    /// the result did not extend the bucket's on-chain snapshot.
     #[error(
-        "No commit: in every attempt the provider's commitment changed or its MMR peaks did not match it"
+        "No commit: in every attempt the provider's commitment changed, its MMR peaks did not match it, or the result did not extend the on-chain snapshot"
     )]
     CommitAttemptsExhausted,
 
     /// The chain gives no guarantee for a commitment: the provider's
-    /// agreement it is under has expired or does not exist, or the
-    /// commitment does not contain the bucket's on-chain snapshot.
+    /// agreement it is under has expired or does not exist.
     #[error("Void commitment: {0}")]
     VoidCommitment(String),
+
+    /// A commitment does not contain the bucket's on-chain snapshot, which
+    /// this error contains: it has another `start_seq` or fewer leaves, so
+    /// the chain gives no guarantee for it. Commit again with the snapshot as
+    /// base.
+    #[error("Commitment does not contain the on-chain snapshot {0:?}")]
+    BaseSuperseded(storage_primitives::Commitment),
 
     /// A chain RPC call, storage read or transaction failed.
     #[error("Chain error: {0}")]
