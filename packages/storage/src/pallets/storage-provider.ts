@@ -18,6 +18,7 @@ export { signedTermsBucketId };
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
   getProviderNodeInfo,
+  parseMultiSignature,
   type ProviderAgreement,
   type ProviderCommit,
 } from "../provider-http.js";
@@ -123,15 +124,6 @@ export async function ensureProviderRegistered(
   );
 }
 
-// SCALE variant ordering of sp_runtime::MultiSignature, with the inner
-// signature length per scheme.
-const MULTI_SIGNATURE_VARIANTS: Record<number, { name: string; sigLen: number }> = {
-  0: { name: "Ed25519", sigLen: 64 },
-  1: { name: "Sr25519", sigLen: 64 },
-  2: { name: "Ecdsa", sigLen: 65 },
-  3: { name: "Eth", sigLen: 65 },
-};
-
 /**
  * Decode a provider-emitted signature — 0x-hex of a SCALE-encoded
  * `MultiSignature`, the wire format of every provider-node signing endpoint
@@ -142,21 +134,8 @@ const MULTI_SIGNATURE_VARIANTS: Record<number, { name: string; sigLen: number }>
  * (asHex), not a `Uint8Array`.
  */
 export function decodeMultiSignature(sigHex: string) {
-  const sigBytes = hexToBytes(sigHex);
-  if (sigBytes.length < 1) {
-    throw new Error("signature too short to contain a MultiSignature variant byte");
-  }
-  const variant = MULTI_SIGNATURE_VARIANTS[sigBytes[0]];
-  if (!variant) {
-    throw new Error(`unknown MultiSignature variant byte: ${sigBytes[0]}`);
-  }
-  const inner = sigBytes.slice(1);
-  if (inner.length !== variant.sigLen) {
-    throw new Error(
-      `${variant.name} signature must be ${variant.sigLen} bytes, got ${inner.length}`,
-    );
-  }
-  return Enum(variant.name as never, asHex(inner));
+  const { scheme, signature } = parseMultiSignature(sigHex);
+  return Enum(scheme as never, asHex(signature));
 }
 
 /**

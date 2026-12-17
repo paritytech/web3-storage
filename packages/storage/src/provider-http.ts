@@ -6,6 +6,8 @@
  * consumers can typecheck and use these directly.
  */
 
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ecdsa, ed25519, sr25519 } from "@polkadot-labs/hdkd-helpers";
 import {
   bagPeaks,
@@ -263,24 +265,65 @@ export function commitmentPayload(
   );
 }
 
-/** Signature schemes by `MultiSignature` variant byte. */
-const SIGNATURE_SCHEMES = [ed25519, sr25519, ecdsa];
-const ETH_SIGNATURE_VARIANT = 3;
+/**
+ * The schemes of `sp_runtime::MultiSignature` in SCALE variant order, with
+ * the length of the inner signature.
+ */
+const MULTI_SIGNATURE_SCHEMES = [
+  { name: "Ed25519", sigLen: 64 },
+  { name: "Sr25519", sigLen: 64 },
+  { name: "Ecdsa", sigLen: 65 },
+  { name: "Eth", sigLen: 65 },
+] as const;
+
+export type SignatureScheme = (typeof MULTI_SIGNATURE_SCHEMES)[number]["name"];
+
+/**
+ * Split a provider signature — 0x-hex of a SCALE-encoded `MultiSignature`,
+ * the wire format of every provider-node signing endpoint — into its scheme
+ * and the inner signature. Throws for an unknown variant byte or an inner
+ * signature of the wrong length.
+ */
+export function parseMultiSignature(sigHex: string): { scheme: SignatureScheme; signature: Uint8Array } {
+  const bytes = hexToBytes(sigHex);
+  if (bytes.length < 1) {
+    throw new Error("signature too short to contain a MultiSignature variant byte");
+  }
+  const variant = MULTI_SIGNATURE_SCHEMES[bytes[0]];
+  if (!variant) {
+    throw new Error(`unknown MultiSignature variant byte: ${bytes[0]}`);
+  }
+  const signature = bytes.subarray(1);
+  if (signature.length !== variant.sigLen) {
+    throw new Error(`${variant.name} signature must be ${variant.sigLen} bytes, got ${signature.length}`);
+  }
+  return { scheme: variant.name, signature };
+}
+
+/**
+ * The `Eth` scheme: secp256k1 over keccak-256 of the message, as
+ * `sp_core::ecdsa::KeccakPair` signs. The signature is `r || s || v`.
+ */
+const eth = {
+  verify(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+    const recovered = new Uint8Array(65);
+    recovered[0] = signature[64];
+    recovered.set(signature.subarray(0, 64), 1);
+    return secp256k1.verify(recovered, keccak_256(message), publicKey, { prehash: false, format: "recovered" });
+  },
+};
+
+const SIGNATURE_VERIFIERS = { Ed25519: ed25519, Sr25519: sr25519, Ecdsa: ecdsa, Eth: eth };
 
 /**
  * Whether `signatureHex` (0x-hex of a SCALE `MultiSignature`) is a signature
  * over `message` by the provider's registered `publicKey`. `false` for a
- * signature or key of the wrong length. Throws for an `Eth` signature.
+ * malformed signature or a key of the wrong length.
  */
 export function verifyProviderSignature(publicKey: Uint8Array, signatureHex: string, message: Uint8Array): boolean {
-  const signature = hexToBytes(signatureHex);
-  if (signature[0] === ETH_SIGNATURE_VARIANT) {
-    throw new Error("this client cannot verify an Eth-scheme provider signature");
-  }
-  const scheme = SIGNATURE_SCHEMES[signature[0]];
-  if (!scheme) return false;
   try {
-    return scheme.verify(signature.subarray(1), message, publicKey);
+    const { scheme, signature } = parseMultiSignature(signatureHex);
+    return SIGNATURE_VERIFIERS[scheme].verify(signature, message, publicKey);
   } catch {
     return false;
   }

@@ -1399,6 +1399,24 @@ mod tests {
         assert!(!provider_signature_verifies(&other, &cases[0].1, MSG));
     }
 
+    /// The `Eth` key and signature that `provider-http.test.ts` verifies in
+    /// TypeScript: the key of seed `[4; 32]` over `b"commitment payload"`.
+    #[test]
+    fn eth_signature_is_the_vector_of_the_typescript_test() {
+        use sp_core::{ecdsa, ByteArray, Pair};
+
+        let eth = ecdsa::KeccakPair::from_seed(&[4; 32]);
+        let signature = sp_runtime::MultiSignature::Eth(eth.sign(b"commitment payload"));
+        assert_eq!(
+            array_bytes::bytes2hex("0x", eth.public().to_raw_vec()),
+            "0x03462779ad4aad39514614751a71085f2f10e1c7a593e4e030efb5b8721ce55b0b"
+        );
+        assert_eq!(
+            array_bytes::bytes2hex("0x", signature.encode()),
+            "0x03a774dfd6d82dc2932949b6e01aef0d5c084d00e24db2da7a1f2428a29b3d6d6829831437cf8cd428b0368ac4baa05236f52e68c7fb079e45bbde0fd09d4ddac700"
+        );
+    }
+
     /// Chunks of the test tree: two 5-byte chunks and a shorter last one.
     const CHUNKS: [&[u8]; 3] = [b"aaaaa", b"bbbbb", b"cc"];
 

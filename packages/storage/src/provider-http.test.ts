@@ -11,6 +11,7 @@ import {
   DEFAULT_CHUNK_SIZE,
   hashChildren,
   hashLeaf,
+  hexToBytes,
   LEAF_VERSION,
   nodeHash,
   parseNode,
@@ -27,6 +28,7 @@ import {
   downloadNode,
   getCommitment,
   getMmrProof,
+  parseMultiSignature,
   putChunk,
   putInternalNode,
   readBlob,
@@ -365,11 +367,32 @@ describe("commitmentPayload / verifyProviderSignature", () => {
     expect(verifyProviderSignature(other.publicKey, signature, payload)).toBe(false);
   });
 
-  it("returns false for a malformed signature and throws for an Eth signature", () => {
+  // The vector of `eth_signature_is_the_vector_of_the_typescript_test` in clients/storage.
+  it("verifies an Eth signature that the Rust side produced", () => {
+    const publicKey = hexToBytes("0x03462779ad4aad39514614751a71085f2f10e1c7a593e4e030efb5b8721ce55b0b");
+    const signature =
+      "0x03a774dfd6d82dc2932949b6e01aef0d5c084d00e24db2da7a1f2428a29b3d6d6829831437cf8cd428b0368ac4baa05236f52e68c7fb079e45bbde0fd09d4ddac700";
+    const message = new TextEncoder().encode("commitment payload");
+    expect(verifyProviderSignature(publicKey, signature, message)).toBe(true);
+    expect(verifyProviderSignature(publicKey, signature, message.subarray(1))).toBe(false);
+    expect(verifyProviderSignature(keypair(ecdsa, 9).publicKey, signature, message)).toBe(false);
+    // The same bytes under the `Ecdsa` variant: blake2b-256 instead of keccak-256.
+    expect(verifyProviderSignature(publicKey, "0x02" + signature.slice(4), message)).toBe(false);
+  });
+
+  it("parseMultiSignature throws for an empty signature, an unknown variant and a wrong length", () => {
+    expect(() => parseMultiSignature("0x")).toThrow("signature too short to contain a MultiSignature variant byte");
+    expect(() => parseMultiSignature("0x09" + "00".repeat(64))).toThrow("unknown MultiSignature variant byte: 9");
+    expect(() => parseMultiSignature("0x01" + "00".repeat(63))).toThrow("Sr25519 signature must be 64 bytes, got 63");
+    expect(parseMultiSignature("0x03" + "07".repeat(65))).toEqual({ scheme: "Eth", signature: new Uint8Array(65).fill(7) });
+  });
+
+  it("returns false for a malformed signature", () => {
     const publicKey = new Uint8Array(32).fill(1);
+    expect(verifyProviderSignature(publicKey, "0x", payload)).toBe(false);
     expect(verifyProviderSignature(publicKey, "0x01", payload)).toBe(false);
     expect(verifyProviderSignature(publicKey, "0x09" + "00".repeat(64), payload)).toBe(false);
-    expect(() => verifyProviderSignature(publicKey, "0x03" + "00".repeat(65), payload)).toThrow(/Eth-scheme/);
+    expect(verifyProviderSignature(publicKey, "0x03" + "00".repeat(65), payload)).toBe(false);
   });
 });
 
