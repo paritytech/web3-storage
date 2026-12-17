@@ -413,10 +413,6 @@ jobs:
       - name: Run E2E test suite
         run: just e2e "http://127.0.0.1:3333" "http://127.0.0.1:3334"
 
-      # Drives `storage-cli provider` (generate-key, register, update-settings,
-      # deregister) against the same chain with a generated account funded by
-      # //Bob. The tests are ignored by default because they need this chain;
-      # --release reuses the dependency artifacts from the build job's cache.
       - name: Run storage-cli provider e2e
         run: just storage-cli-provider-e2e
 
