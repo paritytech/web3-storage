@@ -9,7 +9,9 @@ use bitvec::prelude::{BitVec, Lsb0};
 use frame_support::{pallet_prelude::*, traits::fungible::Inspect, DefaultNoBound};
 use sp_core::H256;
 use sp_runtime::traits::{Bounded, SaturatedConversion, Saturating, Zero};
-use storage_primitives::{BucketId, ChunkLocation, Commitment, MmrProof, Role, Visibility};
+use storage_primitives::{
+    AgreementId, BucketId, ChunkLocation, Commitment, MmrProof, Role, Visibility,
+};
 
 /// Balance type of the configured currency.
 pub type BalanceOf<T> =
@@ -251,6 +253,9 @@ pub struct Bucket<T: Config> {
     pub member_count: u32,
     /// Number of members with role `Admin`, at least 1.
     pub admin_count: u32,
+    /// Id for the next agreement opened on this bucket. Incremented for each
+    /// agreement, so no two agreements of the bucket have the same id.
+    pub next_agreement_id: AgreementId,
     /// Read visibility (see [`Visibility`]). On-chain, only challenge
     /// creation reads it: `Private` allows only bucket members and owners of
     /// primary agreements to challenge a primary provider.
@@ -341,8 +346,6 @@ pub struct ChallengeId<BlockNumber> {
     Debug,
 )]
 pub enum RemovalReason {
-    /// A failed challenge slashed the provider.
-    Slashed,
     /// The bucket admin ended the agreement early.
     AdminTerminated,
     /// The agreement reached `expires_at`.
@@ -356,13 +359,11 @@ pub enum RemovalReason {
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProviderRole<Balance, BlockNumber> {
     /// Receives data directly from writers. Only a bucket admin can add a
-    /// primary provider. Before `expires_at`, only a bucket admin or
-    /// `remove_slashed` can end its agreement.
+    /// primary provider. Before `expires_at`, only a bucket admin can end
+    /// its agreement.
     Primary,
     /// Syncs data from other providers. Anyone can add a replica. Replicas
-    /// do not count toward `min_providers`. Before `expires_at`, only
-    /// `remove_slashed` can end a replica agreement. The pallet pays `sync_price`
-    /// from `sync_balance` for each confirmed sync.
+    /// do not count toward `min_providers`.
     Replica {
         /// Balance for per-sync payments, reduced on each confirmed sync.
         sync_balance: Balance,
@@ -401,6 +402,10 @@ pub struct ReplicaSyncRecord<BlockNumber> {
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct StorageAgreement<T: Config> {
+    /// Id of this agreement, unique within the bucket. A provider signs it
+    /// into every commitment (`CommitmentPayload.agreement_id`), so the
+    /// commitment is valid only while this agreement is live.
+    pub agreement_id: AgreementId,
     /// Account that owns the agreement. Only the owner can top up the
     /// agreement, transfer ownership, extend it at a higher price, and settle
     /// it within `SettlementTimeout` after expiry.
@@ -458,6 +463,8 @@ pub struct Challenge<T: Config> {
     pub provider: T::AccountId,
     /// Account that issued the challenge.
     pub challenger: T::AccountId,
+    /// The provider's agreement at challenge creation.
+    pub agreement_id: AgreementId,
     /// The commitment being challenged; its `leaf_count` binds the proof
     /// to the exact `leaf_index` in `respond_to_challenge`.
     pub commitment: Commitment,
@@ -501,7 +508,8 @@ pub enum ChallengeKind {
     Replica,
 }
 
-/// Challenge response from provider.
+/// Challenge response from provider. A challenge on a deleted bucket needs
+/// no response.
 #[derive(
     CloneNoBound,
     PartialEqNoBound,
@@ -515,7 +523,7 @@ pub enum ChallengeKind {
 #[scale_info(skip_type_params(T))]
 pub enum ChallengeResponse<T: Config> {
     /// The challenged chunk with an MMR proof for its leaf and a Merkle proof
-    /// for the chunk.
+    /// for the chunk. Still valid after `delete_bucket`.
     Proof {
         /// Bytes of the challenged chunk.
         chunk_data: BoundedVec<u8, T::MaxChunkSize>,
@@ -528,7 +536,8 @@ pub enum ChallengeResponse<T: Config> {
     /// The challenged `chunk_index` is at or beyond the leaf's chunk count,
     /// so the leaf has no such chunk. Valid when the proof is for the
     /// challenged `leaf_index` and the leaf's chunk count (from
-    /// `data_size` and `leaf_version`) is at most the index.
+    /// `data_size` and `leaf_version`) is at most the index. Still valid
+    /// after `delete_bucket`.
     ChunkOutOfRange {
         /// Proves the leaf is part of the committed MMR.
         mmr_proof: MmrProof,
@@ -537,6 +546,7 @@ pub enum ChallengeResponse<T: Config> {
     /// sequence number.
     /// Not valid for a `challenge_replica` challenge
     /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
+    /// Not valid after `delete_bucket` (`InvalidDeletionClaim`).
     Deleted {
         /// Root of the newer commitment that no longer contains the
         /// challenged sequence number.
@@ -546,9 +556,10 @@ pub enum ChallengeResponse<T: Config> {
         new_start_seq: u64,
         /// Bucket admin who authorized the deletion.
         admin: T::AccountId,
-        /// The admin's signature over the SCALE-encoded
-        /// `CommitmentPayload::new(bucket_id, Commitment { mmr_root:
-        /// new_mmr_root, start_seq: new_start_seq, leaf_count: 0 })`.
+        /// The admin's signature over the SCALE-encoded `CommitmentPayload`
+        /// with this chain's genesis hash, the challenge's `bucket_id` and
+        /// `agreement_id`, and `Commitment { mmr_root: new_mmr_root,
+        /// start_seq: new_start_seq, leaf_count: 0 }`.
         admin_signature: sp_runtime::MultiSignature,
     },
     /// The bucket's current snapshot has a different root from the challenged
@@ -561,5 +572,6 @@ pub enum ChallengeResponse<T: Config> {
     /// after any later checkpoint, so the provider keeps the leaves of a
     /// snapshot it signed while a challenge on it is open. If a later
     /// checkpoint deletes the leaf, `Deleted` also answers.
+    /// Not valid after `delete_bucket` (`InvalidSupersededClaim`).
     Superseded,
 }

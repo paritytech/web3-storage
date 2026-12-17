@@ -8,7 +8,7 @@ use common::{hex_hash, peaks_body, spawn_primary};
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{
     Error, ReplicaSyncChainClient, ReplicaSyncCoordinator, ReplicaSyncCoordinatorConfig,
-    SignedSyncRoots, SyncDuty, SyncResult, SyncRoots, SyncRootsSigner,
+    SignedSyncRoots, SyncDuty, SyncResult, SyncRootsSigner,
 };
 use provider_storage::{temp_rocksdb, ChunkTreeNode, StorageBackend};
 use provider_types::ChainClientError;
@@ -16,7 +16,10 @@ use sp_core::H256;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use storage_primitives::{hash_leaf, BucketId};
+use storage_primitives::{hash_leaf, AgreementId, BucketId, ReplicaSyncPayload};
+
+/// Genesis hash the coordinator under test signs for.
+const GENESIS_HASH: H256 = H256::repeat_byte(0x11);
 
 /// Full Alice SS58 address (substrate prefix 42).
 const ALICE_SS58: &str = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
@@ -37,12 +40,12 @@ impl AliceSigner {
 impl SyncRootsSigner for AliceSigner {
     fn sign_sync_roots(
         &self,
-        roots: &SyncRoots,
+        payload: &ReplicaSyncPayload,
     ) -> Result<sp_runtime::MultiSignature, provider_types::SigningRefused> {
         use codec::Encode;
         use sp_core::Pair as _;
         Ok(sp_runtime::MultiSignature::Sr25519(
-            self.0.sign(&roots.encode()),
+            self.0.sign(&payload.encode()),
         ))
     }
 }
@@ -60,6 +63,7 @@ fn coordinator(
         ALICE_SS58.to_string(),
         Box::new(chain_client),
         AliceSigner::new(),
+        GENESIS_HASH,
     )
 }
 
@@ -233,6 +237,7 @@ async fn confirm_on_chain_attests_roots_with_signing_key() {
     let target = H256::repeat_byte(0xAB);
     let duty = SyncDuty {
         bucket_id: 42,
+        agreement_id: AgreementId(3),
         target_mmr_root: target,
         target_leaf_count: 10,
         source_endpoints: vec![],
@@ -251,18 +256,20 @@ async fn confirm_on_chain_attests_roots_with_signing_key() {
     assert!(matches!(result, SyncResult::Success { bucket_id: 42, .. }));
 
     // The submitted roots have the target at position 0 (rest empty) and
-    // the signature verifies over their SCALE encoding under //Alice —
-    // exactly what the pallet checks against the registered public_key.
+    // the signature verifies over the `ReplicaSyncPayload` for the duty's
+    // bucket and agreement under //Alice: what the pallet checks against the
+    // registered public_key.
     let attestation = mock.attestations.lock().unwrap()[0].clone();
     let mut expected_roots = [None; 7];
     expected_roots[0] = Some(target);
     assert_eq!(attestation.roots, expected_roots);
     let alice = sp_core::sr25519::Pair::from_string("//Alice", None).unwrap();
     let expected_signer = sp_runtime::AccountId32::new(sp_core::Pair::public(&alice).0);
+    let payload = ReplicaSyncPayload::new(GENESIS_HASH, 42, AgreementId(3), attestation.roots);
     assert!(
         attestation
             .signature
-            .verify(&attestation.roots.encode()[..], &expected_signer),
+            .verify(&payload.encode()[..], &expected_signer),
         "attestation must verify under //Alice's key"
     );
     assert_eq!(mock.confirmations.lock().unwrap().as_slice(), &[42]);
@@ -272,6 +279,7 @@ async fn confirm_on_chain_attests_roots_with_signing_key() {
 async fn confirm_on_chain_surfaces_submission_errors() {
     let duty = SyncDuty {
         bucket_id: 9,
+        agreement_id: AgreementId(3),
         target_mmr_root: H256::repeat_byte(0xEF),
         target_leaf_count: 1,
         source_endpoints: vec![],
@@ -309,7 +317,7 @@ struct UnregisteredSigner;
 impl SyncRootsSigner for UnregisteredSigner {
     fn sign_sync_roots(
         &self,
-        _roots: &SyncRoots,
+        _payload: &ReplicaSyncPayload,
     ) -> Result<sp_runtime::MultiSignature, provider_types::SigningRefused> {
         Err(provider_types::SigningRefused::Unregistered)
     }
@@ -321,6 +329,7 @@ impl SyncRootsSigner for UnregisteredSigner {
 async fn confirm_on_chain_submits_nothing_when_the_signer_rejects() {
     let duty = SyncDuty {
         bucket_id: 7,
+        agreement_id: AgreementId(3),
         target_mmr_root: H256::repeat_byte(0xCD),
         target_leaf_count: 1,
         source_endpoints: vec![],
@@ -338,6 +347,7 @@ async fn confirm_on_chain_submits_nothing_when_the_signer_rejects() {
         ALICE_SS58.to_string(),
         Box::new(mock.clone()),
         Arc::new(UnregisteredSigner),
+        GENESIS_HASH,
     );
 
     match coordinator.confirm_on_chain(&duty).await {
@@ -357,6 +367,7 @@ async fn confirm_on_chain_submits_nothing_when_the_signer_rejects() {
 async fn test_insufficient_balance() {
     let duty = SyncDuty {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         target_mmr_root: H256::repeat_byte(0xAA),
         target_leaf_count: 10,
         source_endpoints: vec![],
@@ -388,6 +399,7 @@ async fn test_already_synced() {
 
     let duty = SyncDuty {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         target_mmr_root: mmr_root,
         target_leaf_count: 1,
         source_endpoints: vec![],
@@ -409,6 +421,7 @@ async fn test_already_synced() {
 async fn test_no_data_to_sync() {
     let duty = SyncDuty {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         target_mmr_root: H256::zero(),
         target_leaf_count: 0,
         source_endpoints: vec![],
@@ -431,6 +444,7 @@ async fn test_no_data_to_sync() {
 async fn test_primary_unavailable() {
     let duty = SyncDuty {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         target_mmr_root: H256::repeat_byte(0xAA),
         target_leaf_count: 10,
         source_endpoints: vec!["http://127.0.0.1:19999".to_string()],
@@ -457,6 +471,7 @@ async fn test_sync_from_source_succeeds_but_final_verification_fails() {
 
     let duty = SyncDuty {
         bucket_id,
+        agreement_id: AgreementId(3),
         target_mmr_root: target_root,
         target_leaf_count: 0,
         source_endpoints: vec![primary_url],
@@ -561,6 +576,7 @@ async fn test_pause_resume() {
 async fn test_duties_filter_insufficient_balance() {
     let agreement = ReplicaAgreementInfo {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         sync_balance: 50,
         sync_price: 100,
         min_sync_interval: 0,
@@ -589,6 +605,7 @@ async fn test_duties_filter_insufficient_balance() {
 async fn test_duties_filter_sync_interval_not_elapsed() {
     let agreement = ReplicaAgreementInfo {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         sync_balance: 1000,
         sync_price: 100,
         min_sync_interval: 200,
@@ -620,6 +637,7 @@ async fn test_duties_filter_sync_interval_not_elapsed() {
 async fn test_duties_filter_zero_snapshot_root() {
     let agreement = ReplicaAgreementInfo {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         sync_balance: 1000,
         sync_price: 100,
         min_sync_interval: 0,
@@ -660,6 +678,7 @@ async fn test_duties_filter_already_synced() {
 
     let agreement = ReplicaAgreementInfo {
         bucket_id: 1,
+        agreement_id: AgreementId(3),
         sync_balance: 1000,
         sync_price: 100,
         min_sync_interval: 0,
@@ -690,6 +709,7 @@ fn mock_with_bucket_42_duty() -> MockReplicaSyncChainClient {
     MockReplicaSyncChainClient::new()
         .with_agreements(vec![ReplicaAgreementInfo {
             bucket_id: 42,
+            agreement_id: AgreementId(3),
             sync_balance: 1000,
             sync_price: 100,
             min_sync_interval: 0,
@@ -740,6 +760,7 @@ fn mock_with_buckets_7_and_42() -> MockReplicaSyncChainClient {
         0,
         ReplicaAgreementInfo {
             bucket_id: 7,
+            agreement_id: AgreementId(3),
             sync_balance: 1000,
             sync_price: 100,
             min_sync_interval: 0,
@@ -832,6 +853,48 @@ async fn test_status_command() {
 
     handle.stop().await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+/// A requested sync runs for a bucket with a replica agreement and does
+/// nothing for a bucket without one.
+#[tokio::test(start_paused = true)]
+async fn force_sync_needs_a_replica_agreement() {
+    let mock = MockReplicaSyncChainClient::new().with_agreements(vec![ReplicaAgreementInfo {
+        bucket_id: 5,
+        agreement_id: AgreementId(3),
+        sync_balance: 0,
+        sync_price: 0,
+        min_sync_interval: 0,
+        last_sync: None,
+    }]);
+    let (storage, _dir) = temp_rocksdb();
+    let coordinator = coordinator(ReplicaSyncCoordinatorConfig::default(), storage, mock);
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let sink = results.clone();
+    let handle = coordinator
+        .start(
+            tokio::sync::broadcast::channel(16).1,
+            Some(Arc::new(move |result| sink.lock().unwrap().push(result))),
+        )
+        .await
+        .unwrap();
+
+    handle.force_sync(6).await.unwrap();
+    handle.force_sync(5).await.unwrap();
+    // Commands run in order, so both syncs are done when the status returns.
+    handle.status().await.unwrap();
+
+    handle.stop().await.unwrap();
+
+    // The mock's snapshot of bucket 5 has no data.
+    let results = results.lock().unwrap();
+    assert!(
+        matches!(
+            results.as_slice(),
+            [SyncResult::NoDataToSync { bucket_id: 5 }]
+        ),
+        "unexpected results: {results:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

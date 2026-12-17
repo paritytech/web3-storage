@@ -16,7 +16,7 @@ use reqwest::Method;
 use serde_json::{json, Value};
 use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair, H256};
-use storage_primitives::{Commitment, CommitmentPayload};
+use storage_primitives::{AgreementId, Commitment, CommitmentPayload};
 
 use server::TestServer;
 
@@ -677,7 +677,9 @@ async fn commit_returns_valid_sr25519_signature_over_commitment_payload() {
         .as_u64()
         .expect("leaf_count present in /commit response");
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -722,7 +724,9 @@ async fn checkpoint_signature_verifies_with_real_leaf_count() {
     assert_ne!(sig.0, [0u8; 64]);
 
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -750,7 +754,9 @@ async fn commitment_signature_does_not_verify_under_a_different_key() {
         body["provider_signature"].as_str().unwrap(),
     ));
     let encoded = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -787,7 +793,9 @@ async fn commit_signs_with_configured_ed25519_scheme() {
     };
 
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -1430,7 +1438,9 @@ async fn test_delete_happy_path() {
     assert_ne!(sig.0, [0u8; 64], "delete returned a zeroed placeholder");
 
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         1,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq: 1,

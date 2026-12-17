@@ -452,6 +452,8 @@ export async function challengeOffchain(
   provider: ChainSigner | { address: string },
   bucketId: bigint,
   upload: {
+    /** The provider's agreement that `providerSignature` is under. */
+    agreementId: number;
     mmrRoot: string;
     startSeq: number | string;
     leafCount: number | string;
@@ -468,9 +470,11 @@ export async function challengeOffchain(
     api.tx.StorageProvider.challenge_offchain({
       bucket_id: bucketId,
       provider: provider.address,
-      // `commitment` is the (mmr_root, start_seq, leaf_count) the provider
-      // signed over in /commit; passed through verbatim so the pallet's
-      // CommitmentPayload reconstruction matches the signature.
+      // `agreement_id` and `commitment` (mmr_root, start_seq, leaf_count)
+      // are what the provider signed over in /commit; passed through
+      // verbatim so the pallet's CommitmentPayload reconstruction matches
+      // the signature.
+      agreement_id: upload.agreementId,
       commitment: {
         mmr_root: asHex(upload.mmrRoot),
         start_seq: BigInt(upload.startSeq),
@@ -634,21 +638,24 @@ export async function setMinProviders(
 
 /**
  * Collect the payment of an expired agreement that its owner did not settle.
- * Only the agreement's provider may call it, and only for a bucket that the
- * `claimable_agreements` runtime API lists: the owner's settlement window has
- * passed and no challenge against the provider is open for the bucket. It
- * pays the provider in full, removes the agreement and releases its bytes
- * from the provider's `committed_bytes`.
+ * Any account can call it, for a bucket that the `claimable_agreements`
+ * runtime API lists: the owner's settlement window has passed. It pays the
+ * provider in full, removes the agreement and releases its bytes from the
+ * provider's `committed_bytes`.
  */
 export async function claimExpiredAgreement(
   api: ParachainApi,
   caller: ChainSigner,
+  provider: ChainSigner | { address: string },
   bucketId: bigint,
   opts: SubmitOpts = {},
 ) {
   return submitTx(
-    // The runtime derives the provider from the signed origin.
-    api.tx.StorageProvider.claim_expired_agreement({ bucket_id: bucketId }),
+    // Any account can call; the runtime pays `provider`.
+    api.tx.StorageProvider.claim_expired_agreement({
+      bucket_id: bucketId,
+      provider: provider.address,
+    }),
     caller.signer,
     { label: "claim_expired_agreement", ...opts },
   );
@@ -747,8 +754,11 @@ export async function freezeBucket(
 }
 
 /**
- * Delete a bucket that has no agreements and no open challenges (admin only).
- * Releases the bucket's and every member's storage deposit to whoever paid it.
+ * Delete a bucket that has no agreements (admin only). Open challenges do
+ * not block the call. The caller must be the bucket's only member
+ * (`BucketHasMembers` otherwise).
+ * Releases the bucket's and the caller's member storage deposit to whoever
+ * paid it.
  */
 export async function deleteBucket(
   api: ParachainApi,

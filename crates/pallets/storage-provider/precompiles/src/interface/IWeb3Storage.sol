@@ -96,8 +96,9 @@ interface IWeb3Storage {
     /// Freeze a bucket — append-only, irreversible.
     function freezeBucket(uint64 bucketId) external;
 
-    /// Delete a bucket with no agreements and no open challenges (admin
-    /// only); releases its storage deposits.
+    /// Delete a bucket with no agreements (admin only); releases its
+    /// storage deposits. Open challenges do not block the call. The caller
+    /// must be the bucket's only member.
     function deleteBucket(uint64 bucketId) external;
 
     /// Set bucket read visibility (admin only).
