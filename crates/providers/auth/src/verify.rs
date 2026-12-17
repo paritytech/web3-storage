@@ -10,7 +10,7 @@ use crate::membership::{
 };
 use sp_core::{crypto::AccountId32, sr25519, Pair};
 use std::time::Duration;
-use storage_primitives::{AgreementId, BucketId, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, Commitment, Role, Visibility};
 
 /// Wrap a payload the way Polkadot message-signing surfaces do before signing:
 /// `<Bytes>` ++ payload ++ `</Bytes>`. Browser extensions (`signRaw`) and PAPI's
@@ -254,6 +254,18 @@ impl Authenticator {
             return Err(AuthError::AgreementExpired(bucket_id));
         }
         Ok(agreement)
+    }
+
+    /// Commitment of the on-chain snapshot of `bucket_id`, or the empty MMR at
+    /// `start_seq` 0 if the bucket has none (`checkpoint`).
+    pub async fn snapshot(&self, bucket_id: BucketId) -> Result<Commitment, AuthError> {
+        Ok(self
+            .membership
+            .lookup(bucket_id)
+            .await?
+            .access
+            .snapshot
+            .unwrap_or_else(|| Commitment::empty(0)))
     }
 
     /// This node's agreement on `bucket_id`, or [`AuthError::NoAgreement`].
@@ -509,12 +521,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn snapshot_is_the_empty_mmr_at_zero_for_a_bucket_without_one() {
+        let without = Authenticator::new(StaticMembershipResolver::private(vec![]));
+        assert_eq!(without.snapshot(1).await.unwrap(), Commitment::empty(0));
+
+        let snapshot = Commitment {
+            mmr_root: sp_core::H256::repeat_byte(1),
+            start_seq: 4,
+            leaf_count: 2,
+        };
+        let with = Authenticator::new(StaticMembershipResolver::new(BucketAccess {
+            snapshot: Some(snapshot),
+            ..BucketAccess::private(vec![])
+        }));
+        assert_eq!(with.snapshot(1).await.unwrap(), snapshot);
+    }
+
+    #[tokio::test]
     async fn public_bucket_serves_reads_without_auth_but_still_gates_writes() {
         let alice = sr25519::Pair::from_string("//Alice", None).unwrap();
         let auth = Authenticator::new(StaticMembershipResolver::new(BucketAccess {
             members: vec![(AccountId32::new(alice.public().0), Role::Reader).into()],
             visibility: Visibility::Public,
             local_agreement: None,
+            snapshot: None,
         }));
 
         let anonymous_read = auth.require_role(None, "GET", 1, Role::Reader).await;

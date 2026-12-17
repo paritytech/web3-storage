@@ -79,7 +79,7 @@ pub(crate) fn to_runtime_mmr_proof(mmr_proof: storage_primitives::MmrProof) -> R
     }
 }
 
-fn commitment(commitment: RuntimeCommitment) -> Commitment {
+pub(crate) fn commitment(commitment: RuntimeCommitment) -> Commitment {
     Commitment {
         mmr_root: H256::from(commitment.mmr_root.0),
         start_seq: commitment.start_seq,

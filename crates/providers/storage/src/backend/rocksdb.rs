@@ -7,6 +7,7 @@
 //!
 //! [`types`]: super::types
 
+use super::forks;
 use super::types::{NodeKind, RefcountEntry, FORMAT_VERSION};
 use super::{
     BucketInfo, BucketState, ChunkTreeNode, DeletionReceipt, EraseOutcome, NodeShape, PrunedRange,
@@ -100,8 +101,8 @@ struct EraseWalk {
 struct CommitWalk {
     data_roots: Vec<H256>,
     data_sizes: Vec<u64>,
-    /// Number of times each node occurs in the walked trees.
-    increments: HashMap<H256, u64>,
+    /// For each root, the number of times each node occurs in its tree.
+    increments: Vec<HashMap<H256, u64>>,
 }
 
 /// The commitment the provider signs for the bucket in this state.
@@ -249,8 +250,8 @@ impl DiskStorage {
     /// this build's decoders cannot be trusted to read it. A recorded version
     /// that disagrees with [`FORMAT_VERSION`] fails - silently reading its
     /// buckets as missing would look like data loss, not a format error. The
-    /// exception is a version 1 store without nodes, which is rewritten to
-    /// version 2.
+    /// exception is a store of an earlier version without nodes and buckets,
+    /// which is rewritten to the current version.
     fn check_format_version(db: &TransactionDB) -> Result<(), Error> {
         let cf = db
             .cf_handle(CF_METADATA)
@@ -261,10 +262,14 @@ impl DiskStorage {
                 let mut stored = u32::from_le_bytes(raw.as_slice().try_into().map_err(|_| {
                     Error::IncompatibleFormat("corrupt format_version value".to_string())
                 })?);
-                // Version 2 changed only the refcount rows, so a version 1
-                // store without nodes is a version 2 store.
-                if stored == 1 && Self::cf_is_empty(db, CF_NODE_REFS)? {
-                    stored = 2;
+                // An earlier version encoded only refcount and bucket rows
+                // differently, so a store without them has no record to
+                // convert.
+                if stored < FORMAT_VERSION
+                    && Self::cf_is_empty(db, CF_NODE_REFS)?
+                    && Self::cf_is_empty(db, CF_BUCKETS)?
+                {
+                    stored = FORMAT_VERSION;
                     db.put_cf(&cf, KEY_FORMAT_VERSION, stored.to_le_bytes())?;
                 }
                 if stored != FORMAT_VERSION {
@@ -599,27 +604,23 @@ impl DiskStorage {
         Ok((exists, missing))
     }
 
-    /// Append `data_roots`, in order, to the bucket's MMR as leaves of
-    /// `leaf_version`. Fails with [`Error::UnknownBase`] unless `base` is the
-    /// bucket's current commitment, and with [`Error::RootsNotFound`] unless
-    /// every root is stored. Returns the resulting commitment.
+    /// See [`StorageBackend::commit`].
     pub fn commit(
         &self,
         bucket_id: BucketId,
         base: &Commitment,
         leaf_version: u8,
         data_roots: Vec<H256>,
+        snapshot: &Commitment,
     ) -> Result<Commitment, Error> {
         // `apply_commit` checks the base again under the bucket lock. This
-        // check rejects a stale base before the tree walks.
+        // check rejects an unknown base before the tree walks.
         let bucket = self
             .get_bucket(bucket_id)?
             .ok_or(Error::BucketNotFound(bucket_id))?;
-        if commitment_of(&bucket) != *base {
-            return Err(Error::UnknownBase);
-        }
+        forks::check_base(&bucket, base, snapshot)?;
         let walk = self.walk_commit_roots(data_roots)?;
-        self.apply_commit(bucket_id, base, leaf_version, walk)
+        self.apply_commit(bucket_id, base, leaf_version, snapshot, walk)
     }
 
     /// Read the data size of each root and walk the trees under
@@ -640,13 +641,15 @@ impl DiskStorage {
             return Err(Error::RootsNotFound(missing));
         }
 
-        // The refcount increments this commit adds.
+        // The refcount increments of each root.
         let mut visited = 0u64;
-        let mut increments: HashMap<H256, u64> = HashMap::new();
+        let mut increments = Vec::with_capacity(data_roots.len());
         for root in &data_roots {
+            let mut tree: HashMap<H256, u64> = HashMap::new();
             self.walk_tree(*root, &mut visited, &mut |hash, _| {
-                *increments.entry(hash).or_default() += 1;
+                *tree.entry(hash).or_default() += 1;
             })?;
+            increments.push(tree);
         }
 
         Ok(CommitWalk {
@@ -657,12 +660,14 @@ impl DiskStorage {
     }
 
     /// Append the walked roots as leaves and add their refcounts in one
-    /// transaction.
+    /// transaction. Only the leaves that no MMR of the bucket holds at their
+    /// position add refcounts.
     fn apply_commit(
         &self,
         bucket_id: BucketId,
         base: &Commitment,
         leaf_version: u8,
+        snapshot: &Commitment,
         walk: CommitWalk,
     ) -> Result<Commitment, Error> {
         let CommitWalk {
@@ -674,27 +679,29 @@ impl DiskStorage {
         let mut bucket = self
             .bucket_for_update(&txn, bucket_id)?
             .ok_or(Error::BucketNotFound(bucket_id))?;
-        if commitment_of(&bucket) != *base {
-            return Err(Error::UnknownBase);
-        }
-
-        for (data_root, data_size) in data_roots.into_iter().zip(data_sizes) {
-            let leaf = MmrLeaf {
+        let leaves = data_roots
+            .into_iter()
+            .zip(data_sizes)
+            .map(|(data_root, data_size)| MmrLeaf {
                 leaf_version,
                 data_root,
                 data_size,
-            };
-            mmr::append(&mut bucket.peaks, bucket.leaves.len() as u64, &leaf)?;
-            bucket.leaves.push(leaf);
+            })
+            .collect();
+        let (commitment, new_from) = forks::append(&mut bucket, base, leaves, snapshot)?;
+        let Some(new_from) = new_from else {
+            return Ok(commitment);
+        };
+        let mut added: HashMap<H256, u64> = HashMap::new();
+        for (hash, n) in increments.into_iter().skip(new_from).flatten() {
+            *added.entry(hash).or_default() += n;
         }
-
-        bucket.mmr_root = mmr::bag_peaks(&bucket.peaks);
 
         let cf_refcounts = self
             .db
             .cf_handle(CF_NODE_REFS)
             .ok_or(Error::ColumnFamilyMissing(CF_NODE_REFS))?;
-        for (hash, n) in increments {
+        for (hash, n) in added {
             // The row exists while the node does, so a missing row means an
             // erase deleted the node after the walk. Enforcing user to re-upload
             // rather than use fallback calculation for better accuracy.
@@ -716,7 +723,7 @@ impl DiskStorage {
         self.put_bucket(&txn, bucket_id, &bucket)?;
         txn.commit()?;
 
-        Ok(commitment_of(&bucket))
+        Ok(commitment)
     }
 
     /// Delete data before a given sequence number.
@@ -756,6 +763,7 @@ impl DiskStorage {
                 first_seq: bucket.start_seq,
                 leaves: removed,
                 new_start_seq,
+                forks: Vec::new(),
             });
             bucket.start_seq = new_start_seq;
 
@@ -803,7 +811,10 @@ impl DiskStorage {
                 first_seq: range.first_seq,
                 end_seq: range.first_seq.saturating_add(range.leaves.len() as u64),
                 new_start_seq: range.new_start_seq,
-                has_receipt: bucket.deletion_receipts.contains_key(&range.new_start_seq),
+                // A range without leaves contains only a condemned bucket's
+                // forks, which no deletion receipt covers.
+                has_receipt: !range.leaves.is_empty()
+                    && bucket.deletion_receipts.contains_key(&range.new_start_seq),
             })
             .collect())
     }
@@ -862,9 +873,10 @@ impl DiskStorage {
         }))
     }
 
-    /// Bucket teardown, first half: stash all remaining leaves and mark the
-    /// bucket condemned; `erase_pruned_range` later erases the stash and
-    /// removes the row. If nothing is stored, the row is dropped right away.
+    /// Bucket teardown, first half: stash the current MMR's leaves and the
+    /// forks as one range and mark the bucket condemned; `erase_pruned_range`
+    /// later erases the stash and removes the row. If nothing is stored, the
+    /// row is dropped right away.
     pub fn condemn_bucket(&self, bucket_id: BucketId) -> Result<(), Error> {
         let txn = self.transaction();
         let Some(mut bucket) = self.bucket_for_update(&txn, bucket_id)? else {
@@ -874,7 +886,10 @@ impl DiskStorage {
             return Ok(());
         }
 
-        if !bucket.leaves.is_empty() {
+        let forks = std::mem::take(&mut bucket.forks);
+        if !bucket.leaves.is_empty() || !forks.is_empty() {
+            // Earlier ranges end at or before `start_seq`, so `first_seq` is
+            // unique also for a range without leaves.
             let first_seq = bucket.start_seq;
             let leaves = std::mem::take(&mut bucket.leaves);
             let new_start_seq = first_seq.saturating_add(leaves.len() as u64);
@@ -882,6 +897,7 @@ impl DiskStorage {
                 first_seq,
                 leaves,
                 new_start_seq,
+                forks,
             });
             bucket.start_seq = new_start_seq;
             (bucket.mmr_root, bucket.peaks) = mmr::peaks(&bucket.leaves)?;
@@ -927,7 +943,11 @@ impl DiskStorage {
         };
         // Walk outside the transaction so that uploads and commits to the
         // bucket do not wait for the walk.
-        let walk = self.walk_erase_range(&range.leaves);
+        let fork_leaves = range
+            .forks
+            .iter()
+            .flat_map(|fork| &fork.leaves[fork.own_from as usize..]);
+        let walk = self.walk_erase_range(range.leaves.iter().chain(fork_leaves));
         self.apply_erase(bucket_id, &range, walk)
     }
 
@@ -936,7 +956,7 @@ impl DiskStorage {
     ///
     /// A committed leaf is a canonical tree of `data_size` bytes, so the walk
     /// reads only its internal nodes and never a chunk body.
-    fn walk_erase_range(&self, leaves: &[MmrLeaf]) -> EraseWalk {
+    fn walk_erase_range<'a>(&self, leaves: impl IntoIterator<Item = &'a MmrLeaf>) -> EraseWalk {
         let mut walk = EraseWalk::default();
         for leaf in leaves {
             let chunk_count = leaf.data_size.div_ceil(u64::from(DEFAULT_CHUNK_SIZE));
@@ -1063,6 +1083,7 @@ impl DiskStorage {
             let fully_gone = id == bucket_id
                 && state.condemned
                 && state.leaves.is_empty()
+                && state.forks.is_empty()
                 && state.pruned.is_empty();
             if fully_gone {
                 txn.delete_cf(&cf_buckets, id.to_le_bytes())
@@ -1087,7 +1108,8 @@ impl DiskStorage {
 
     /// See [`StorageBackend::get_mmr_proof_for_commitment`]. The cited
     /// window is read from the full known leaf history: stashed (pruned but
-    /// not yet erased) ranges, then the live leaves.
+    /// not yet erased) ranges, then the live leaves. A commitment that
+    /// history does not reproduce is looked up in the forks.
     pub fn get_mmr_proof_for_commitment(
         &self,
         bucket_id: BucketId,
@@ -1117,34 +1139,49 @@ impl DiskStorage {
         let window = (commitment.start_seq..)
             .take(commitment.leaf_count as usize)
             .map(|seq| history.get(&seq).map(|leaf| (*leaf).clone()))
-            .collect::<Option<Vec<MmrLeaf>>>()
-            .ok_or_else(|| Error::LeavesNotHeld {
+            .collect::<Option<Vec<MmrLeaf>>>();
+        if let Some(window) = &window {
+            let (root, proof) = mmr::proof(window, leaf_index)?.ok_or_else(outside)?;
+            if root == commitment.mmr_root {
+                return Ok(proof);
+            }
+        }
+        if let Some(leaves) = forks::fork_leaves_of(&bucket, commitment)? {
+            let (_, proof) = mmr::proof(leaves, leaf_index)?.ok_or_else(outside)?;
+            return Ok(proof);
+        }
+
+        // A proof from leaves that do not reproduce the cited root would
+        // fail on-chain verification anyway.
+        Err(match window {
+            Some(_) => Error::CommitmentNotReproducible(format!(
+                "commitment_root {:#x} not reproducible from local leaves",
+                commitment.mmr_root
+            )),
+            None => Error::LeavesNotHeld {
                 start_seq: commitment.start_seq,
                 leaf_count: commitment.leaf_count,
                 local_start_seq: history.keys().next().copied().unwrap_or(bucket.start_seq),
                 local_end: bucket.start_seq.saturating_add(bucket.leaf_count()),
-            })?;
-
-        let (root, proof) = mmr::proof(&window, leaf_index)?.ok_or_else(outside)?;
-        // The rebuilt window must reproduce the cited root; a mismatch means
-        // the local history diverged from what was signed, and any proof from
-        // it would fail on-chain verification anyway.
-        if root != commitment.mmr_root {
-            return Err(Error::CommitmentNotReproducible(format!(
-                "commitment_root {:#x} not reproducible from local leaves",
-                commitment.mmr_root
-            )));
-        }
-        Ok(proof)
+            },
+        })
     }
 
-    /// Get MMR peaks.
-    pub fn get_mmr_peaks(&self, bucket_id: BucketId) -> Result<(H256, Vec<H256>), Error> {
+    /// See [`StorageBackend::get_mmr_peaks`].
+    pub fn get_mmr_peaks(
+        &self,
+        bucket_id: BucketId,
+        commitment: Option<&Commitment>,
+    ) -> Result<(H256, Vec<H256>), Error> {
         let bucket = self
             .get_bucket(bucket_id)?
             .ok_or(Error::BucketNotFound(bucket_id))?;
-
-        Ok((bucket.mmr_root, bucket.peaks))
+        match commitment {
+            None => Ok((bucket.mmr_root, bucket.peaks)),
+            Some(commitment) => forks::peaks_of(&bucket, commitment)?
+                .map(|peaks| (commitment.mmr_root, peaks))
+                .ok_or(Error::UnknownCommitment),
+        }
     }
 
     /// See [`StorageBackend::commitment_with_consistency_proof`].
@@ -1218,8 +1255,9 @@ impl StorageBackend for DiskStorage {
         base: &Commitment,
         leaf_version: u8,
         data_roots: Vec<H256>,
+        snapshot: &Commitment,
     ) -> Result<Commitment, Error> {
-        self.commit(bucket_id, base, leaf_version, data_roots)
+        self.commit(bucket_id, base, leaf_version, data_roots, snapshot)
     }
 
     fn delete_before(&self, bucket_id: BucketId, new_start_seq: u64) -> Result<Commitment, Error> {
@@ -1275,8 +1313,12 @@ impl StorageBackend for DiskStorage {
         self.get_mmr_proof_for_commitment(bucket_id, commitment, leaf_index)
     }
 
-    fn get_mmr_peaks(&self, bucket_id: BucketId) -> Result<(H256, Vec<H256>), Error> {
-        self.get_mmr_peaks(bucket_id)
+    fn get_mmr_peaks(
+        &self,
+        bucket_id: BucketId,
+        commitment: Option<&Commitment>,
+    ) -> Result<(H256, Vec<H256>), Error> {
+        self.get_mmr_peaks(bucket_id, commitment)
     }
 
     fn commitment_with_consistency_proof(
@@ -1357,6 +1399,7 @@ mod tests {
             _: &Commitment,
             _: u8,
             _: Vec<H256>,
+            _: &Commitment,
         ) -> Result<Commitment, Error> {
             unreachable!("read-only")
         }
@@ -1396,7 +1439,11 @@ mod tests {
         ) -> Result<MmrProof, Error> {
             unreachable!("read-only")
         }
-        fn get_mmr_peaks(&self, _: BucketId) -> Result<(H256, Vec<H256>), Error> {
+        fn get_mmr_peaks(
+            &self,
+            _: BucketId,
+            _: Option<&Commitment>,
+        ) -> Result<(H256, Vec<H256>), Error> {
             unreachable!("read-only")
         }
         fn commitment_with_consistency_proof(
@@ -1476,7 +1523,7 @@ mod tests {
             array_bytes::bytes2hex("", &raw),
             // BucketState::new(1_000_000): zero root, no peaks, no leaves, no
             // nodes, max_bytes = 1_000_000, then empty pruned stash, empty receipts map,
-            // condemned = false
+            // condemned = false, no forks
             "0000000000000000000000000000000000000000000000000000000000000000\
              00\
              0000000000000000\
@@ -1484,7 +1531,7 @@ mod tests {
              0000000000000000\
              0000000000000000\
              40420f0000000000\
-             000000"
+             00000000"
         );
 
         // CF_NODES: key = hash_leaf(data), value = SCALE(ChunkTreeNode).
@@ -2125,7 +2172,20 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_version_1_database_without_nodes_records_the_current_version() {
+    fn opening_a_version_1_database_without_nodes_and_buckets_records_the_current_version() {
+        let dir = TempDir::new().unwrap();
+        drop(DiskStorage::open(dir.path(), None).unwrap());
+        record_format_version_1(dir.path());
+
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
+
+        let cf = storage.db.cf_handle(CF_METADATA).unwrap();
+        let raw = storage.db.get_cf(&cf, KEY_FORMAT_VERSION).unwrap().unwrap();
+        assert_eq!(raw, FORMAT_VERSION.to_le_bytes());
+    }
+
+    #[test]
+    fn opening_a_version_1_database_with_a_bucket_fails() {
         let dir = TempDir::new().unwrap();
         DiskStorage::open(dir.path(), None)
             .unwrap()
@@ -2133,12 +2193,10 @@ mod tests {
             .unwrap();
         record_format_version_1(dir.path());
 
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-
-        assert!(storage.get_bucket(BUCKET).unwrap().is_some());
-        let cf = storage.db.cf_handle(CF_METADATA).unwrap();
-        let raw = storage.db.get_cf(&cf, KEY_FORMAT_VERSION).unwrap().unwrap();
-        assert_eq!(raw, FORMAT_VERSION.to_le_bytes());
+        assert!(matches!(
+            DiskStorage::open(dir.path(), None),
+            Err(Error::IncompatibleFormat(_))
+        ));
     }
 
     #[test]
@@ -2764,28 +2822,176 @@ mod tests {
     }
 
     #[test]
-    fn commit_rejects_a_base_that_is_not_the_current_commitment() {
+    fn commit_on_an_earlier_commitment_keeps_both_mmrs_and_counts_each_leaf_once() {
         let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
         let [first, second] = [1, 2].map(|b| store_chunk_of_len(&storage, b, 10));
-        let empty = Commitment::default();
+        let empty = Commitment::empty(0);
         let version = storage_primitives::LEAF_VERSION;
         let after_first = storage
-            .commit(BUCKET, &empty, version, vec![first])
+            .commit(BUCKET, &empty, version, vec![first], &empty)
             .unwrap();
-        let before = storage.get_bucket(BUCKET).unwrap().unwrap();
-        assert_eq!(before.leaves[0].leaf_version, version);
+        assert_eq!(
+            storage.get_bucket(BUCKET).unwrap().unwrap().leaves[0].leaf_version,
+            version
+        );
 
-        // The bucket has one leaf; the empty commitment is not its state.
+        // A second writer commits on the empty MMR too: a fork.
+        let fork = storage
+            .commit(BUCKET, &empty, version, vec![second], &empty)
+            .unwrap();
+        let bucket = storage.get_bucket(BUCKET).unwrap().unwrap();
+        assert_eq!(commitment_of(&bucket), fork);
+        assert_eq!(bucket.forks.len(), 1);
+        for (commitment, root) in [(after_first, first), (fork, second)] {
+            let proof = storage
+                .get_mmr_proof_for_commitment(BUCKET, &commitment, 0)
+                .unwrap();
+            assert_eq!(proof.leaf.data_root, root);
+            assert!(storage_primitives::verify_mmr_proof(proof, 0, &commitment));
+            let (_, peaks) = storage.get_mmr_peaks(BUCKET, Some(&commitment)).unwrap();
+            assert_eq!(storage_primitives::bag_peaks(&peaks), commitment.mmr_root);
+        }
+
+        // The same commit again: the bucket holds the result, so nothing
+        // changes and the chunk keeps one reference.
+        let again = storage
+            .commit(BUCKET, &empty, version, vec![first], &empty)
+            .unwrap();
+        assert_eq!(again, after_first);
+        assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap(), bucket);
+        for root in [first, second] {
+            assert_eq!(storage.refcount_entry(&root).unwrap().unwrap().0, 1);
+        }
+
+        // Condemning stashes both MMRs as one range; both stay provable.
+        storage.condemn_bucket(BUCKET).unwrap();
+        let ranges = storage.pruned_ranges(BUCKET).unwrap();
+        assert_eq!(ranges.len(), 1);
+        for commitment in [after_first, fork] {
+            let proof = storage
+                .get_mmr_proof_for_commitment(BUCKET, &commitment, 0)
+                .unwrap();
+            assert!(storage_primitives::verify_mmr_proof(proof, 0, &commitment));
+        }
+
+        // Erasing the range deletes both chunks and the bucket row.
+        storage
+            .erase_pruned_range(BUCKET, ranges[0].first_seq)
+            .unwrap();
+        for root in [first, second] {
+            assert_eq!(storage.refcount_entry(&root).unwrap(), None);
+        }
+        assert_eq!(storage.get_bucket(BUCKET).unwrap(), None);
+    }
+
+    #[test]
+    fn condemning_a_bucket_whose_current_mmr_is_empty_stashes_its_forks() {
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let [x, y] = [1, 2].map(|b| store_chunk_of_len(&storage, b, 10));
+        let empty = Commitment::empty(0);
+        let version = storage_primitives::LEAF_VERSION;
+        storage
+            .commit(BUCKET, &empty, version, vec![x], &empty)
+            .unwrap();
+        storage
+            .commit(BUCKET, &empty, version, vec![y], &empty)
+            .unwrap();
+        storage.delete_before(BUCKET, 1).unwrap();
+
+        storage.condemn_bucket(BUCKET).unwrap();
+
+        let ranges = storage.pruned_ranges(BUCKET).unwrap();
+        assert_eq!(ranges.len(), 2);
+        assert!(!ranges[1].has_receipt);
+        for range in ranges {
+            storage.erase_pruned_range(BUCKET, range.first_seq).unwrap();
+        }
+        for root in [x, y] {
+            assert_eq!(storage.refcount_entry(&root).unwrap(), None);
+        }
+        assert_eq!(storage.get_bucket(BUCKET).unwrap(), None);
+    }
+
+    #[test]
+    fn a_leaf_another_mmr_holds_at_its_position_adds_no_refcount() {
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let [x, y, w, v] = [1, 2, 3, 4].map(|b| store_chunk_of_len(&storage, b, 10));
+        let empty = Commitment::empty(0);
+        let version = storage_primitives::LEAF_VERSION;
+        let x_only = storage
+            .commit(BUCKET, &empty, version, vec![x], &empty)
+            .unwrap();
+        storage
+            .commit(BUCKET, &x_only, version, vec![y, w], &empty)
+            .unwrap();
+
+        // [x, y] is in the current MMR: y adds no reference, v adds one.
+        let fork = storage
+            .commit(BUCKET, &x_only, version, vec![y, v], &empty)
+            .unwrap();
+        assert_eq!(fork.leaf_count, 3);
+        for root in [x, y, w, v] {
+            assert_eq!(storage.refcount_entry(&root).unwrap().unwrap().0, 1);
+        }
+
+        storage.condemn_bucket(BUCKET).unwrap();
+        for range in storage.pruned_ranges(BUCKET).unwrap() {
+            storage.erase_pruned_range(BUCKET, range.first_seq).unwrap();
+        }
+        for root in [x, y, w, v] {
+            assert_eq!(storage.refcount_entry(&root).unwrap(), None);
+        }
+        assert_eq!(storage.get_bucket(BUCKET).unwrap(), None);
+    }
+
+    #[test]
+    fn commit_rejects_a_base_the_bucket_holds_no_mmr_for() {
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let [first, second] = [1, 2].map(|b| store_chunk_of_len(&storage, b, 10));
+        commit_roots(&storage, BUCKET, vec![first]).unwrap();
+        let before = storage.get_bucket(BUCKET).unwrap().unwrap();
+        let unknown = Commitment {
+            mmr_root: H256::repeat_byte(9),
+            start_seq: 0,
+            leaf_count: 1,
+        };
+
         let err = storage
-            .commit(BUCKET, &empty, version, vec![second])
+            .commit(
+                BUCKET,
+                &unknown,
+                storage_primitives::LEAF_VERSION,
+                vec![second],
+                &Commitment::empty(0),
+            )
             .unwrap_err();
+
         assert!(matches!(err, Error::UnknownBase), "got {err:?}");
         assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap(), before);
+        assert!(matches!(
+            storage.get_mmr_peaks(BUCKET, Some(&unknown)),
+            Err(Error::UnknownCommitment)
+        ));
+    }
 
-        let after_second = storage
-            .commit(BUCKET, &after_first, version, vec![second])
+    #[test]
+    fn commit_rejects_a_result_that_does_not_extend_the_snapshot() {
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let [first, second] = [1, 2].map(|b| store_chunk_of_len(&storage, b, 10));
+        let empty = Commitment::empty(0);
+        let version = storage_primitives::LEAF_VERSION;
+        let snapshot = storage
+            .commit(BUCKET, &empty, version, vec![first], &empty)
             .unwrap();
-        assert_eq!(after_second.leaf_count, 2);
+        let before = storage.get_bucket(BUCKET).unwrap().unwrap();
+
+        let err = storage
+            .commit(BUCKET, &empty, version, vec![second], &snapshot)
+            .unwrap_err();
+
+        assert!(matches!(err, Error::BaseSuperseded), "got {err:?}");
+        assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap(), before);
+        assert_eq!(storage.refcount_entry(&second).unwrap().unwrap().0, 0);
     }
 
     #[test]
@@ -2914,6 +3120,7 @@ mod tests {
             1,
             &commitment_of(&before),
             storage_primitives::LEAF_VERSION,
+            &Commitment::empty(before.start_seq),
             walk,
         );
 
@@ -3547,14 +3754,8 @@ mod tests {
                             .store_node(bucket_id, hash, ChunkTreeNode::Chunk(data))
                             .unwrap();
                         // Another writer's commit between the read of the
-                        // base and this commit gives `UnknownBase`.
-                        loop {
-                            match commit_roots(storage, bucket_id, vec![hash]) {
-                                Ok(_) => break,
-                                Err(Error::UnknownBase) => continue,
-                                Err(err) => panic!("{err:?}"),
-                            }
-                        }
+                        // base and this commit makes a fork.
+                        commit_roots(storage, bucket_id, vec![hash]).unwrap();
                     }
                 });
             }
@@ -3564,7 +3765,16 @@ mod tests {
             let bucket = storage.get_bucket(bucket_id).unwrap().unwrap();
             assert_eq!(bucket.used_bytes, WRITERS / 2 * NODES_PER_WRITER * NODE_LEN);
             assert_eq!(bucket.node_count, WRITERS / 2 * NODES_PER_WRITER);
-            assert_eq!(bucket.leaf_count(), WRITERS / 2 * NODES_PER_WRITER);
+            // Each commit added one leaf, which one MMR counts.
+            let fork_leaves: u64 = bucket
+                .forks
+                .iter()
+                .map(|fork| fork.leaves.len() as u64 - fork.own_from)
+                .sum();
+            assert_eq!(
+                bucket.leaf_count() + fork_leaves,
+                WRITERS / 2 * NODES_PER_WRITER
+            );
         }
     }
 

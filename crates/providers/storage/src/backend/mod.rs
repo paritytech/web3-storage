@@ -5,6 +5,7 @@
 //! [`StorageBackendSpec`] names an implementation and its configuration, and
 //! builds it — that is what the provider node selects at startup.
 
+mod forks;
 pub mod rocksdb;
 pub mod types;
 
@@ -235,17 +236,26 @@ pub trait StorageBackend: Send + Sync {
         hashes: &[H256],
     ) -> Result<(Vec<H256>, Vec<H256>), Error>;
 
-    /// Append `data_roots`, in order, to the bucket's MMR as leaves of
-    /// `leaf_version`, and return the resulting commitment. Fails with
-    /// [`Error::UnknownBase`] unless `base` is the bucket's current
-    /// commitment, and with [`Error::RootsNotFound`] unless every root is
-    /// stored.
+    /// Append `data_roots`, in order, to the MMR of `base` as leaves of
+    /// `leaf_version`, and return the resulting commitment. `snapshot` is the
+    /// commitment of the bucket's on-chain snapshot, or the empty MMR at
+    /// `start_seq` 0 if it has none.
+    ///
+    /// A `base` other than the current commitment makes a fork: the result
+    /// becomes the current commitment, and the bucket keeps the previous MMR.
+    /// A result that is a prefix of an MMR the bucket holds changes nothing.
+    /// Fails with [`Error::UnknownBase`] unless the bucket holds an MMR at
+    /// the current `start_seq` that `base` is a prefix of, or `base` is the
+    /// empty MMR at `snapshot.start_seq`; with [`Error::RootsNotFound`]
+    /// unless every root is stored; and with [`Error::BaseSuperseded`] unless
+    /// the result extends `snapshot`.
     fn commit(
         &self,
         bucket_id: BucketId,
         base: &Commitment,
         leaf_version: u8,
         data_roots: Vec<H256>,
+        snapshot: &Commitment,
     ) -> Result<Commitment, Error>;
 
     /// Node budget for one tree walk, or for all tree walks of one commit; see
@@ -447,11 +457,12 @@ pub trait StorageBackend: Send + Sync {
         first_seq: u64,
     ) -> Result<EraseOutcome, Error>;
 
-    /// Bucket teardown, first half: stash all remaining leaves as one pruned
-    /// range and mark the bucket condemned. The second half is the caller
-    /// (the GC) invoking [`erase_pruned_range`](Self::erase_pruned_range)
-    /// once liability has passed — on a condemned bucket that also removes
-    /// the bucket row itself. Idempotent; `Ok` if the bucket is already
+    /// Bucket teardown, first half: stash the current MMR's leaves and the
+    /// forks as one pruned range and mark the bucket condemned. The second
+    /// half is the caller (the GC) invoking
+    /// [`erase_pruned_range`](Self::erase_pruned_range) once liability has
+    /// passed — on a condemned bucket that also removes the bucket row
+    /// itself. Idempotent; `Ok` if the bucket is already
     /// condemned or already gone.
     fn condemn_bucket(&self, bucket_id: BucketId) -> Result<(), Error>;
 
@@ -469,8 +480,14 @@ pub trait StorageBackend: Send + Sync {
         leaf_index: u64,
     ) -> Result<storage_primitives::MmrProof, Error>;
 
-    /// Get MMR peaks.
-    fn get_mmr_peaks(&self, bucket_id: BucketId) -> Result<(H256, Vec<H256>), Error>;
+    /// The root and peaks of the MMR of `commitment`, or of the current MMR
+    /// without one. Fails with [`Error::UnknownCommitment`] if the bucket
+    /// holds no MMR with `commitment`.
+    fn get_mmr_peaks(
+        &self,
+        bucket_id: BucketId,
+        commitment: Option<&Commitment>,
+    ) -> Result<(H256, Vec<H256>), Error>;
 
     /// The bucket's commitment, read once with the proof that the MMR of its
     /// first `prev_leaf_count` leaves is a prefix of its MMR. The proof is
@@ -699,8 +716,9 @@ pub fn build_merkle_tree(
 }
 
 /// Append `data_roots` to the bucket's current commitment as leaves of
-/// `storage_primitives::LEAF_VERSION`. Test helper: clients name the base and
-/// the leaf version in `POST /commit`.
+/// `storage_primitives::LEAF_VERSION`, with a snapshot every result extends.
+/// Test helper: clients name the base and the leaf version in
+/// `POST /commit`, and the node reads the snapshot from the chain.
 #[cfg(any(test, feature = "test-helpers"))]
 pub fn commit_roots(
     storage: &dyn StorageBackend,
@@ -716,6 +734,7 @@ pub fn commit_roots(
         &base,
         storage_primitives::LEAF_VERSION,
         data_roots,
+        &Commitment::empty(base.start_seq),
     )
 }
 

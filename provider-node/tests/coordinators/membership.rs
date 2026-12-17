@@ -202,9 +202,9 @@ async fn unrelated_events_leave_the_cache_alone() {
     authorized_read(&auth, &keypair, 1).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    // A checkpoint event carries no membership information and must not evict
+    // A runtime upgrade carries no membership information and must not evict
     // anything.
-    let _ = tx.send(BlockEvent::BucketCheckpointed { bucket_id: 1 });
+    let _ = tx.send(BlockEvent::RuntimeUpgraded { at_block: 100 });
 
     authorized_read(&auth, &keypair, 1).await;
     assert_eq!(

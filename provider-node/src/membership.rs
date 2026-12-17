@@ -129,6 +129,9 @@ impl MembershipResolver for ChainMembershipResolver {
             members,
             visibility: bucket.visibility.into(),
             local_agreement,
+            snapshot: bucket
+                .snapshot
+                .map(|snapshot| crate::runtime_conversions::commitment(snapshot.commitment)),
         })
     }
 }
@@ -205,6 +208,9 @@ impl MembershipInvalidations for BlockEventInvalidations {
                 Ok(BlockEvent::ReplicaAgreementEstablished { bucket_id, .. }) if !all => {
                     buckets.push(bucket_id)
                 }
+                // A checkpoint changes the cached snapshot, which `/commit`
+                // checks results against.
+                Ok(BlockEvent::BucketCheckpointed { bucket_id }) if !all => buckets.push(bucket_id),
                 // The follower re-read chain state wholesale, or this task
                 // fell behind the fan-out — either way, events before this
                 // point were missed for good. Keep draining rather than
@@ -308,6 +314,15 @@ mod tests {
 
         let feed = BlockEventInvalidations::new(rx);
         assert_eq!(feed.drain(), Invalidation::Buckets(vec![5]));
+    }
+
+    #[test]
+    fn a_checkpoint_invalidates_its_bucket() {
+        let (tx, rx) = broadcast::channel(4);
+        let _ = tx.send(BlockEvent::BucketCheckpointed { bucket_id: 9 });
+
+        let feed = BlockEventInvalidations::new(rx);
+        assert_eq!(feed.drain(), Invalidation::Buckets(vec![9]));
     }
 
     #[test]
