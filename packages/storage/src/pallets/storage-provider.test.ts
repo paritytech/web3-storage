@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { hashChildren, toHex } from "@web3-storage/core";
 import type { ParachainApi } from "../address.js";
-import type { ProviderCommit } from "../provider-http.js";
+import { BaseSupersededError, type ProviderCommit } from "../provider-http.js";
 import { makeSigner } from "../signers.js";
-import { checkCommit, checkpointConsistencyProof } from "./storage-provider.js";
+import { checkCommit, checkpointConsistencyProof, getSnapshot } from "./storage-provider.js";
 
 const PROVIDER = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 
@@ -14,7 +14,7 @@ const PROVIDER = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 function chain(state: {
   agreement?: { agreement_id: number; expires_at: number };
   now: number;
-  snapshot?: { start_seq: bigint; leaf_count: bigint };
+  snapshot?: { mmr_root?: string; start_seq: bigint; leaf_count: bigint };
 }): ParachainApi {
   return {
     apis: { StorageProviderApi: { current_anchor_block: async () => state.now } },
@@ -48,12 +48,34 @@ describe("checkCommit", () => {
     await expect(check({ now: 99 })).rejects.toThrow(/no agreement 7/);
   });
 
-  it("rejects a commitment that does not contain the on-chain snapshot", async () => {
-    const snapshot = { start_seq: 5n, leaf_count: 10n };
+  it("rejects a commitment that does not contain the on-chain snapshot with the snapshot", async () => {
+    const snapshot = { mmr_root: "0x" + "07".repeat(32), start_seq: 5n, leaf_count: 10n };
     const check = (c: ProviderCommit, s?: typeof snapshot) => checkCommit(chain({ agreement, now: 0, snapshot: s }), 1n, PROVIDER, c);
-    await expect(check(commit(5, 9), snapshot)).rejects.toThrow(/does not contain the on-chain snapshot/);
-    await expect(check(commit(4, 11), snapshot)).rejects.toThrow(/does not contain the on-chain snapshot/);
-    await expect(check(commit(1, 3))).rejects.toThrow(/does not contain the on-chain snapshot/);
+    for (const rejected of [check(commit(5, 9), snapshot), check(commit(4, 11), snapshot)]) {
+      const err = await rejected.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BaseSupersededError);
+      expect(err).toMatchObject({ snapshot: { mmrRoot: new Uint8Array(32).fill(7), startSeq: 5n, leafCount: 10n } });
+    }
+    await expect(check(commit(1, 3))).rejects.toMatchObject({
+      message: expect.stringMatching(/does not contain the on-chain snapshot/),
+      snapshot: { mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n },
+    });
+  });
+});
+
+describe("getSnapshot", () => {
+  it("reads the bucket's snapshot, or the empty MMR at start_seq 0 without one", async () => {
+    const snapshot = { mmr_root: "0x" + "07".repeat(32), start_seq: 5n, leaf_count: 10n };
+    expect(await getSnapshot(chain({ now: 0, snapshot }), 1n)).toEqual({
+      mmrRoot: new Uint8Array(32).fill(7),
+      startSeq: 5n,
+      leafCount: 10n,
+    });
+    expect(await getSnapshot(chain({ now: 0 }), 1n)).toEqual({
+      mmrRoot: new Uint8Array(32),
+      startSeq: 0n,
+      leafCount: 0n,
+    });
   });
 });
 

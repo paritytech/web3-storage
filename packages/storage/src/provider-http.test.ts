@@ -21,6 +21,7 @@ import {
 
 import { FakeProvider } from "./fake-provider.testing.js";
 import {
+  BaseSupersededError,
   BlobVerificationError,
   commitDataRoots,
   commitmentPayload,
@@ -286,6 +287,54 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
     expect(provider.committed(BUCKET)).toEqual([]);
   });
 
+  it("commits on the snapshot after the provider answers base_superseded", async () => {
+    const provider = new FakeProvider();
+    const [a, b, c] = await Promise.all(
+      [blob(1), blob(2), blob(3)].map((x) => uploadBlob(PROVIDER, BUCKET, x, signer, { fetch: provider.fetch })),
+    );
+    const first = await commitDataRoots(PROVIDER, BUCKET, [a], signer, provider.agreement, { fetch: provider.fetch });
+    await commitDataRoots(PROVIDER, BUCKET, [b], signer, provider.agreement, { fetch: provider.fetch });
+    const snapshot = { mmrRoot: hexToBytes(first.mmrRoot), startSeq: 0n, leafCount: 1n };
+    const peakQueries: Record<string, string>[] = [];
+    let commits = 0;
+    const superseded = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/mmr_peaks") peakQueries.push(Object.fromEntries(url.searchParams));
+      if (url.pathname === "/commit" && commits++ === 0) {
+        return new Response(JSON.stringify({ error: "base_superseded" }), { status: 409 });
+      }
+      return provider.fetch(input, init);
+    }) as typeof fetch;
+    const agreement = { ...provider.agreement, snapshot: async () => snapshot };
+    const commit = await commitDataRoots(PROVIDER, BUCKET, [c], signer, agreement, { fetch: superseded });
+    expect(commits).toBe(2);
+    expect(commit.leafIndices).toEqual([1n]);
+    expect(peakQueries[1]).toMatchObject({ mmr_root: first.mmrRoot, start_seq: "0", leaf_count: "1" });
+    expect(provider.committed(BUCKET)).toEqual([a.dataRoot, c.dataRoot]);
+  });
+
+  it("commits on the snapshot when the chain check reports that the commitment does not contain it", async () => {
+    const provider = new FakeProvider();
+    const [a, b, c] = await Promise.all(
+      [blob(1), blob(2), blob(3)].map((x) => uploadBlob(PROVIDER, BUCKET, x, signer, { fetch: provider.fetch })),
+    );
+    const first = await commitDataRoots(PROVIDER, BUCKET, [a], signer, provider.agreement, { fetch: provider.fetch });
+    await commitDataRoots(PROVIDER, BUCKET, [b], signer, provider.agreement, { fetch: provider.fetch });
+    const snapshot = { mmrRoot: hexToBytes(first.mmrRoot), startSeq: 0n, leafCount: 1n };
+    const checked: ProviderCommit[] = [];
+    const agreement = {
+      ...provider.agreement,
+      async checkCommit(commit: ProviderCommit) {
+        checked.push(commit);
+        if (checked.length === 1) throw new BaseSupersededError(snapshot, "void commitment");
+      },
+    };
+    const commit = await commitDataRoots(PROVIDER, BUCKET, [c], signer, agreement, { fetch: provider.fetch });
+    expect(checked).toMatchObject([{ leaf_count: 3 }, { leaf_count: 2 }]);
+    expect(commit.leafIndices).toEqual([1n]);
+    expect(provider.committed(BUCKET)).toEqual([a.dataRoot, c.dataRoot]);
+  });
+
   it("throws without a commit request when the peaks do not match the provider's commitment", async () => {
     const provider = new FakeProvider();
     const [first, second] = await Promise.all(
@@ -347,14 +396,9 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
     await commitDataRoots(PROVIDER, BUCKET, [{ dataRoot: root, size: 1 }], signer, provider.agreement, {
       fetch: provider.fetch,
     });
-    // The fake rejects unsigned writes and gated reads with 401; every call succeeded.
-    expect(provider.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
-      "PUT /node",
-      "GET /commitment",
-      "GET /mmr_peaks",
-      "POST /commit",
-    ]);
-    const commit = provider.calls[3].body;
+    // The fake rejects unsigned writes and gated reads with 401; every call succeeded. The empty MMR has no peaks to read.
+    expect(provider.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /node", "GET /commitment", "POST /commit"]);
+    const commit = provider.calls[2].body;
     expect(commit).toMatchObject({ agreement_id: 0, leaf_version: LEAF_VERSION, data_roots: [root] });
     expect(commit.base).toEqual({ mmr_root: toHex(new Uint8Array(32)), start_seq: 0, leaf_count: 0 });
   });
@@ -367,6 +411,7 @@ describe("commitmentPayload / verifyProviderSignature", () => {
     genesisHash: new Uint8Array(32).fill(0xaa),
     providerPublicKey: new Uint8Array(32),
     checkCommit: async () => {},
+    snapshot: async () => ({ mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n }),
   };
   const payload = commitmentPayload(agreement, 1n, { mmrRoot: new Uint8Array(32), startSeq: 10n, leafCount: 5n });
 

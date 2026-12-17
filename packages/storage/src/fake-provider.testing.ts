@@ -9,7 +9,9 @@
  * write and a Reader-gated read (`GET /commitment`, `GET /mmr_peaks`, `GET
  * /mmr_proof`) only need an `Authorization` header, as on a private bucket.
  * The provider signs commitments with {@link FakeProvider.keypair} under
- * {@link FakeProvider.agreement}.
+ * {@link FakeProvider.agreement}. It accepts a prefix of its MMR as a commit
+ * base and keeps only the MMR of the latest commit, so a commit on a prefix
+ * removes the leaves after it.
  * Exported for tests as `@web3-storage/storage/testing`, not from the package
  * root.
  */
@@ -109,6 +111,7 @@ export class FakeProvider {
     genesisHash: new Uint8Array(32),
     providerPublicKey: this.keypair.publicKey,
     checkCommit: async () => {},
+    snapshot: async () => ({ mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n }),
   };
 
   /** End this provider's agreement on a bucket: from then on every request to it answers 403 `no_agreement`. */
@@ -151,7 +154,7 @@ export class FakeProvider {
       case "GET /commitment":
         return authed ? this.commitment(query) : json(401, { error: "unauthorized" });
       case "GET /mmr_peaks":
-        return authed ? this.peaks(query.bucket_id) : json(401, { error: "unauthorized" });
+        return authed ? this.peaks(query) : json(401, { error: "unauthorized" });
       case "GET /mmr_proof":
         return authed ? this.mmrProof(query) : json(401, { error: "unauthorized" });
       default:
@@ -208,12 +211,9 @@ export class FakeProvider {
     if (body.leaf_version !== LEAF_VERSION) {
       return json(400, { error: "unsupported_leaf_version", details: { supported: [LEAF_VERSION] } });
     }
-    const leaves = this.buckets.get(String(body.bucket_id)) ?? [];
-    // Without forks, the only known base is the current commitment.
     const { mmr_root, start_seq, leaf_count } = body.base;
-    if (mmr_root.toLowerCase() !== toHex(this.mmrRoot(leaves)) || start_seq !== 0 || leaf_count !== leaves.length) {
-      return json(400, { error: "unknown_base" });
-    }
+    const leaves = this.prefix(String(body.bucket_id), mmr_root, start_seq, leaf_count);
+    if (!leaves) return json(400, { error: "unknown_base" });
     const roots = body.data_roots.map((r) => r.toLowerCase());
     const missing = roots.filter((r) => !this.nodes.has(r));
     if (missing.length) return json(400, { error: "root_not_found", details: { missing } });
@@ -240,6 +240,13 @@ export class FakeProvider {
 
   private mmrRoot(leaves: Leaf[]): Uint8Array {
     return bagPeaks(this.peakRoots(leaves));
+  }
+
+  /** The first `leafCount` leaves of the bucket's MMR, if they have the root `mmrRoot` at `start_seq` 0. */
+  private prefix(bucketId: string, mmrRoot: string, startSeq: number, leafCount: number): Leaf[] | null {
+    const leaves = (this.buckets.get(bucketId) ?? []).slice(0, leafCount);
+    const match = startSeq === 0 && leaves.length === leafCount && toHex(this.mmrRoot(leaves)) === mmrRoot.toLowerCase();
+    return match ? leaves : null;
   }
 
   /**
@@ -341,10 +348,16 @@ export class FakeProvider {
     });
   }
 
-  private peaks(bucketId: string): Response {
+  /** `GET /mmr_peaks`: the peaks of the current MMR, or of the prefix the query's commitment names. */
+  private peaks(query: Record<string, string>): Response {
+    const bucketId = query.bucket_id;
     const bucketError = this.requireBucket(bucketId);
     if (bucketError) return bucketError;
-    const leaves = this.buckets.get(bucketId)!;
+    const leaves =
+      query.mmr_root === undefined
+        ? this.buckets.get(bucketId)!
+        : this.prefix(bucketId, query.mmr_root, Number(query.start_seq), Number(query.leaf_count));
+    if (!leaves) return json(404, { error: "unknown_commitment" });
     return json(200, {
       bucket_id: Number(bucketId),
       mmr_root: toHex(this.mmrRoot(leaves)),

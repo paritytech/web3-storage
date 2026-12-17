@@ -10,7 +10,7 @@
 
 import { Enum } from "polkadot-api";
 
-import type { SignedTerms } from "@web3-storage/core";
+import type { MmrCommitment, SignedTerms } from "@web3-storage/core";
 import { signedTermsBucketId } from "@web3-storage/papi";
 
 export { signedTermsBucketId };
@@ -18,6 +18,7 @@ export { signedTermsBucketId };
 import { verifyConsistencyProof } from "@web3-storage/core";
 import { asHex, hexToBytes, parseMultiaddrToUrl, sameAddress, type ParachainApi } from "../address.js";
 import {
+  BaseSupersededError,
   decodeConsistencyProof,
   fetchCheckpointSignature,
   getProviderNodeInfo,
@@ -145,8 +146,8 @@ export function decodeMultiSignature(sigHex: string) {
 /**
  * `provider`'s agreement on `bucketId`, as the commit and commitment helpers
  * of the provider HTTP API take it: the agreement id, the chain's genesis
- * hash, the provider's registered public key, and {@link checkCommit} at
- * `readOpts` for each commit. Throws when the provider has no agreement on
+ * hash, the provider's registered public key, and {@link checkCommit} and
+ * {@link getSnapshot} at `readOpts`. Throws when the provider has no agreement on
  * the bucket or is not registered.
  */
 export async function getProviderAgreement(
@@ -167,7 +168,22 @@ export async function getProviderAgreement(
     genesisHash: hexToBytes(genesisHash),
     providerPublicKey: registration.public_key,
     checkCommit: (commit) => checkCommit(api, bucketId, provider, commit, readOpts),
+    snapshot: () => getSnapshot(api, bucketId, readOpts),
   };
+}
+
+/**
+ * The bucket's on-chain snapshot, at the best block by default. A bucket
+ * without a snapshot has the empty MMR at `start_seq` 0.
+ */
+export async function getSnapshot(
+  api: ParachainApi,
+  bucketId: bigint,
+  readOpts: { at: "best" | "finalized" } = READ_OPTS,
+): Promise<MmrCommitment> {
+  const snapshot = (await api.query.StorageProvider.Buckets.getValue(bucketId, readOpts))?.snapshot?.commitment;
+  if (!snapshot) return { mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n };
+  return { mmrRoot: hexToBytes(asHex(snapshot.mmr_root)), startSeq: snapshot.start_seq, leafCount: snapshot.leaf_count };
 }
 
 /**
@@ -175,7 +191,8 @@ export async function getProviderAgreement(
  * agreement on the bucket must have the commit's agreement id and must not
  * have expired, and the commitment must have the `start_seq` of the bucket's
  * on-chain snapshot and at least its `leaf_count`. Throws otherwise: the
- * chain gives no guarantee for such a commitment.
+ * chain gives no guarantee for such a commitment. For the snapshot check it
+ * throws a {@link BaseSupersededError} with the snapshot.
  */
 export async function checkCommit(
   api: ParachainApi,
@@ -199,12 +216,17 @@ export async function checkCommit(
       `agreement ${id} expired at anchor block ${agreement.expires_at}, the current anchor block is ${now}`,
     );
   }
+  const onChain = bucket?.snapshot?.commitment;
   // A bucket without a snapshot has the empty MMR at `start_seq` 0.
-  const snapshot = bucket?.snapshot?.commitment ?? { start_seq: 0n, leaf_count: 0n };
-  if (BigInt(commit.start_seq) !== snapshot.start_seq || BigInt(commit.leaf_count) < snapshot.leaf_count) {
-    throw voidCommitment(
-      `the commitment (start_seq ${commit.start_seq}, leaf_count ${commit.leaf_count}) does not contain ` +
-        `the on-chain snapshot (start_seq ${snapshot.start_seq}, leaf_count ${snapshot.leaf_count})`,
+  const snapshot: MmrCommitment = onChain
+    ? { mmrRoot: hexToBytes(asHex(onChain.mmr_root)), startSeq: onChain.start_seq, leafCount: onChain.leaf_count }
+    : { mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n };
+  if (BigInt(commit.start_seq) !== snapshot.startSeq || BigInt(commit.leaf_count) < snapshot.leafCount) {
+    throw new BaseSupersededError(
+      snapshot,
+      `Void commitment for bucket ${bucketId}: the commitment (start_seq ${commit.start_seq}, leaf_count ` +
+        `${commit.leaf_count}) does not contain the on-chain snapshot (start_seq ${snapshot.startSeq}, ` +
+        `leaf_count ${snapshot.leafCount})`,
     );
   }
 }

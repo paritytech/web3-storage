@@ -220,10 +220,33 @@ export interface ProviderAgreement {
   providerPublicKey: Uint8Array;
   /**
    * The chain checks of a commit under this agreement. Each commit runs it
-   * and throws when it throws. `getProviderAgreement` sets it to
-   * `checkCommit` of the pallet wrappers.
+   * and throws when it throws; a {@link BaseSupersededError} makes the
+   * commit run again with the snapshot as base. `getProviderAgreement` sets
+   * it to `checkCommit` of the pallet wrappers.
    */
   checkCommit(commit: ProviderCommit): Promise<void>;
+  /**
+   * The bucket's on-chain snapshot, or the empty MMR at `start_seq` 0 if it
+   * has none. A commit that the provider answers with `base_superseded`
+   * runs again with it as base. `getProviderAgreement` sets it to
+   * `getSnapshot` of the pallet wrappers.
+   */
+  snapshot(): Promise<MmrCommitment>;
+}
+
+/**
+ * A commitment does not contain the bucket's on-chain snapshot `snapshot`:
+ * it has another `start_seq` or fewer leaves, so the chain gives no
+ * guarantee for it. Commit again with the snapshot as base.
+ */
+export class BaseSupersededError extends Error {
+  constructor(
+    readonly snapshot: MmrCommitment,
+    message: string,
+  ) {
+    super(message);
+    this.name = "BaseSupersededError";
+  }
 }
 
 /**
@@ -609,8 +632,12 @@ const COMMIT_ATTEMPTS = 3;
  * verifies it over its own commitment with `agreement.providerPublicKey` and
  * throws if it does not verify. The client does not retry the request on a
  * lost response. When the provider answers `unknown_base`, the client reads
- * the base again and repeats the request. It throws when that occurs in
- * every attempt. The commit then runs `agreement.checkCommit`.
+ * the base again and repeats the request. The commit then runs
+ * `agreement.checkCommit`. When the result does not extend the bucket's
+ * on-chain snapshot, the provider answers `base_superseded` or `checkCommit`
+ * throws a {@link BaseSupersededError}: the client commits again with the
+ * snapshot as base. It throws when no attempt gives a commitment that passes
+ * these checks.
  */
 async function commitLeaves(
   providerUrl: string,
@@ -620,37 +647,52 @@ async function commitLeaves(
   agreement: ProviderAgreement,
   opts: Omit<ProviderHttpOpts, "retries"> = {},
 ): Promise<CommitResponse> {
+  // `null`: commit on the provider's commitment.
+  let snapshot: MmrCommitment | null = null;
   for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt++) {
-    const committed = await commitOnProviderBase(providerUrl, bucketId, leaves, signer, agreement, opts);
-    if (committed) {
+    const committed = await commitOn(providerUrl, bucketId, leaves, signer, agreement, snapshot, opts);
+    if (committed === "unknown_base") {
+      snapshot = null;
+      continue;
+    }
+    if (committed === "base_superseded") {
+      snapshot = await agreement.snapshot();
+      continue;
+    }
+    if (!committed) continue;
+    try {
       await agreement.checkCommit(committed);
       return committed;
+    } catch (err) {
+      if (!(err instanceof BaseSupersededError)) throw err;
+      snapshot = err.snapshot;
     }
   }
   throw new Error(
-    `No commit for bucket ${bucketId}: in every attempt the provider's commitment changed or its MMR peaks did not match it`,
+    `No commit for bucket ${bucketId}: in every attempt the provider's commitment changed, its MMR peaks did not match it, or the result did not extend the on-chain snapshot`,
   );
 }
 
 /**
- * One commit attempt with the provider's current commitment as `base`; the
- * provider accepts no other base. `null` when the provider's commitment
- * changed after the client read it.
+ * One commit attempt on `snapshot`, or on the provider's current commitment
+ * when it is `null`. `null` when the provider's peaks are not the peaks of
+ * the base, for the provider's commitment because it committed between the
+ * two reads.
  */
-async function commitOnProviderBase(
+async function commitOn(
   providerUrl: string,
   bucketId: bigint | number,
   leaves: CommitLeaf[],
   signer: ChainSigner,
   agreement: ProviderAgreement,
+  snapshot: MmrCommitment | null,
   opts: Omit<ProviderHttpOpts, "retries">,
-): Promise<CommitResponse | null> {
+): Promise<CommitResponse | "unknown_base" | "base_superseded" | null> {
   const read = { fetch: opts.fetch, signal: opts.signal, signer };
-  const current = await getCommitment(providerUrl, bucketId, agreement.agreementId, read);
-  const base = current ?? { mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n };
-  let peaks = current ? await getMmrPeaks(providerUrl, bucketId, read) : [];
+  const current = snapshot ? null : await getCommitment(providerUrl, bucketId, agreement.agreementId, read);
+  const base = snapshot ?? current ?? { mmrRoot: new Uint8Array(32), startSeq: 0n, leafCount: 0n };
+  let peaks = base.leafCount > 0n ? await getMmrPeaks(providerUrl, bucketId, { ...read, commitment: snapshot }) : [];
   const peakCount = [...base.leafCount.toString(2)].filter((bit) => bit === "1").length;
-  // The provider committed between the two reads.
   if (peaks.length !== peakCount || !bytesEq(bagPeaks(peaks), base.mmrRoot)) return null;
 
   let leafCount = base.leafCount;
@@ -681,8 +723,7 @@ async function commitOnProviderBase(
       signal: opts.signal,
     });
   } catch (err) {
-    // Another writer committed after this client read the base.
-    if (err instanceof HttpError && err.code === "unknown_base") return null;
+    if (err instanceof HttpError && (err.code === "unknown_base" || err.code === "base_superseded")) return err.code;
     throw err;
   }
   const signature = soleProviderSignature(res);
@@ -699,14 +740,23 @@ async function commitOnProviderBase(
   };
 }
 
-/** `GET /mmr_peaks`: the peaks, left to right, of the provider's MMR for the bucket. */
+/**
+ * `GET /mmr_peaks`: the peaks, left to right, of the MMR of `opts.commitment`,
+ * or of the provider's current MMR for the bucket.
+ */
 async function getMmrPeaks(
   providerUrl: string,
   bucketId: bigint | number,
-  opts: ProviderHttpOpts & { signer?: ChainSigner },
+  opts: ProviderHttpOpts & { signer?: ChainSigner; commitment?: MmrCommitment | null },
 ): Promise<Uint8Array[]> {
+  const params: Record<string, string | number | bigint> = { bucket_id: bucketId };
+  if (opts.commitment) {
+    params.mmr_root = toHex(opts.commitment.mmrRoot);
+    params.start_seq = opts.commitment.startSeq;
+    params.leaf_count = opts.commitment.leafCount;
+  }
   const res = await providerFetch(providerUrl, "/mmr_peaks", {
-    params: { bucket_id: bucketId },
+    params,
     sign: opts.signer ? { signer: opts.signer.signer, bucketId } : undefined,
     retries: opts.retries ?? IDEMPOTENT_RETRIES,
     fetch: opts.fetch,
