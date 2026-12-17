@@ -276,3 +276,29 @@ async fn test_delete_before_returns_error() {
         "error message should explain off-chain nature, got: {err_msg}"
     );
 }
+
+/// `SubstrateClient::provider_agreement` returns the agreement of the bucket's
+/// primary provider and `None` for an account without one.
+#[tokio::test]
+async fn test_provider_agreement_is_read_from_chain() {
+    let _guard = chain_guard().await;
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_provider_agreement_is_read_from_chain");
+        return;
+    };
+    let chain = storage_client::substrate::SubstrateClient::connect(client_test_support::CHAIN_WS)
+        .await
+        .expect("the chain is reachable");
+
+    let agreement = chain
+        .provider_agreement(setup.bucket_id, &client_test_support::dev_account("alice"))
+        .await
+        .unwrap()
+        .expect("Alice is the bucket's primary provider");
+    assert!(!agreement.provider_public_key.is_empty());
+    assert!(chain
+        .provider_agreement(setup.bucket_id, &client_test_support::dev_account("bob"))
+        .await
+        .unwrap()
+        .is_none());
+}

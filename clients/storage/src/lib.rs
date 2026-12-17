@@ -11,17 +11,25 @@
 //! ### For Storage Users
 //! [`StorageUserClient`] - Upload, download, and verify data
 //! ```no_run
-//! use storage_client::{StorageUserClient, ClientConfig, ChunkingStrategy, Signer};
+//! use storage_client::{StorageUserClient, ClientConfig, ChunkingStrategy, CommitLeaf, Signer};
+//! use storage_client::substrate::SubstrateClient;
 //!
-//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! let client = StorageUserClient::new(ClientConfig::default(), Signer::from_seed("//Alice")?)?;
+//! # async fn example(provider: sp_runtime::AccountId32) -> Result<(), Box<dyn std::error::Error>> {
+//! // The provider's agreement on bucket 1: the provider signs commitments
+//! // under its id, and the client verifies the signatures with its key.
+//! let config = ClientConfig::default();
+//! let chain = SubstrateClient::connect(&config.chain_ws_url).await?;
+//! let agreement = chain.provider_agreement(1, &provider).await?.ok_or("no agreement")?;
+//! let client = StorageUserClient::new(config, Signer::from_seed("//Alice")?)?
+//!     .with_agreement(1, agreement);
 //!
 //! // Upload data
 //! let data = b"Hello, decentralized world!";
 //! let data_root = client.upload(1, data, ChunkingStrategy::default()).await?;
 //!
-//! // Commit to chain
-//! let commitment = client.commit(1, vec![data_root]).await?;
+//! // Append the upload to the bucket's MMR; the provider signs the result
+//! let leaf = CommitLeaf { data_root, data_size: data.len() as u64 };
+//! let commitment = client.commit(1, &[leaf]).await?;
 //!
 //! // Download and verify
 //! let retrieved = client.download(1, &data_root, data.len() as u64, 0, data.len() as u64).await?;
@@ -153,15 +161,15 @@ pub use discovery::{
 pub use provider::{ProviderClient, ProviderSettings};
 pub use signer::Signer;
 pub use storage_user::{
-    CheckpointSignatureResponse, CommitResponse, CommitmentResponse, ExistsResponse,
-    HealthResponse, Node, StorageUserClient,
+    provider_signature_verifies, CheckpointSignatureResponse, CommitResponse, CommitmentResponse,
+    ExistsResponse, HealthResponse, Node, ProviderAgreement, ProviderSignature, StorageUserClient,
 };
 pub use verification::ClientVerifier;
 
 // Commitment / ChunkLocation appear in the public challenge & checkpoint method
 // signatures, so re-export them rather than make callers depend on
 // storage_primitives directly.
-pub use storage_primitives::{ChunkLocation, Commitment, Visibility};
+pub use storage_primitives::{ChunkLocation, CommitLeaf, Commitment, Visibility};
 
 // Encryption re-exports
 pub use encryption::{Cipher, EncryptionKey, XChaCha20Poly1305Cipher, ENCRYPTION_OVERHEAD};

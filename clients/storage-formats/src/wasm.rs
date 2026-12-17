@@ -12,7 +12,7 @@ use crate::tree::{BlobLength, BlobStore, EmptyParents, Tree};
 use crate::{FsClientError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use storage_primitives::{BucketId, Commitment, MmrLeaf, MmrProof};
+use storage_primitives::{BucketId, CommitLeaf, Commitment, MmrLeaf, MmrProof};
 use tsify_next::Tsify;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -25,8 +25,8 @@ export interface BlobStore {
   putBlob(bytes: Uint8Array): Promise<Uint8Array>;
   /** Read the blob `cid`: exactly `length` bytes, or at most `length` bytes when `exact` is false. */
   getBlob(cid: Uint8Array, length: bigint, exact: boolean): Promise<Uint8Array>;
-  /** Append CIDs to the bucket's MMR, in order. */
-  commit(cids: Uint8Array[]): Promise<void>;
+  /** Append blobs to the bucket's MMR, in order: `sizes[i]` is the length in bytes of the blob `cids[i]`. */
+  commit(cids: Uint8Array[], sizes: BigUint64Array): Promise<void>;
   /** The bucket's current MMR commitment, or `null` when it has none. */
   commitment(): Promise<StoreCommitment | null>;
   /** MMR leaf `leafIndex`, counted from `commitment.startSeq`, of `commitment` and its inclusion proof. */
@@ -68,6 +68,7 @@ extern "C" {
     fn commit_js(
         this: &JsBlobStore,
         cids: js_sys::Array,
+        sizes: Vec<u64>,
     ) -> std::result::Result<js_sys::Promise, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = commitment)]
@@ -210,12 +211,13 @@ impl BlobStore for JsBlobStore {
         Ok(js_sys::Uint8Array::new(&bytes).to_vec())
     }
 
-    async fn commit(&self, _bucket_id: BucketId, data_roots: Vec<Cid>) -> Result<()> {
-        let cids: js_sys::Array = data_roots
+    async fn commit(&self, _bucket_id: BucketId, blobs: Vec<CommitLeaf>) -> Result<()> {
+        let cids: js_sys::Array = blobs
             .iter()
-            .map(|cid| JsValue::from(js_sys::Uint8Array::from(cid.as_bytes())))
+            .map(|blob| JsValue::from(js_sys::Uint8Array::from(blob.data_root.as_bytes())))
             .collect();
-        settle(self.commit_js(cids)).await.map(drop)
+        let sizes = blobs.iter().map(|blob| blob.data_size).collect();
+        settle(self.commit_js(cids, sizes)).await.map(drop)
     }
 
     async fn commitment(&self, _bucket_id: BucketId) -> Result<Option<Commitment>> {

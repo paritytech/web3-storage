@@ -9,9 +9,8 @@
 
 use super::types::{NodeKind, RefcountEntry, FORMAT_VERSION};
 use super::{
-    canonical_size, BucketInfo, BucketState, ChunkTreeNode, CommitOutcome, DeletionReceipt,
-    EraseOutcome, NodeShape, PrunedRange, PrunedRangeInfo, StatsTotals, StorageBackend,
-    StorageStats,
+    BucketInfo, BucketState, ChunkTreeNode, DeletionReceipt, EraseOutcome, NodeShape, PrunedRange,
+    PrunedRangeInfo, StatsTotals, StorageBackend, StorageStats,
 };
 use crate::error::Error;
 use codec::{DecodeAll, Encode};
@@ -162,12 +161,12 @@ impl DiskStorage {
     }
 
     /// Read a CF_NODE_REFS entry outside a transaction:
-    /// `(count, charged_bucket, size)`.
+    /// `(count, charged_bucket, charge)`.
     #[cfg(test)]
     fn refcount_entry(&self, hash: &H256) -> Result<Option<(u64, u64, u64)>, Error> {
         Ok(self
             .refcount_row(hash)?
-            .map(|e| (e.count, e.charged_bucket, e.size)))
+            .map(|e| (e.count, e.charged_bucket, e.charge())))
     }
 
     /// Read a CF_NODE_REFS entry outside a transaction.
@@ -248,8 +247,10 @@ impl DiskStorage {
     /// A database with no recorded version is compatible only if every
     /// column family is empty; otherwise it predates format versioning and
     /// this build's decoders cannot be trusted to read it. A recorded version
-    /// that disagrees with [`FORMAT_VERSION`] always fails - silently reading
-    /// its buckets as missing would look like data loss, not a format error.
+    /// that disagrees with [`FORMAT_VERSION`] fails - silently reading its
+    /// buckets as missing would look like data loss, not a format error. The
+    /// exception is a version 1 store without nodes, which is rewritten to
+    /// version 2.
     fn check_format_version(db: &TransactionDB) -> Result<(), Error> {
         let cf = db
             .cf_handle(CF_METADATA)
@@ -257,13 +258,20 @@ impl DiskStorage {
 
         match db.get_cf(&cf, KEY_FORMAT_VERSION)? {
             Some(raw) => {
-                let stored = u32::from_le_bytes(raw.as_slice().try_into().map_err(|_| {
+                let mut stored = u32::from_le_bytes(raw.as_slice().try_into().map_err(|_| {
                     Error::IncompatibleFormat("corrupt format_version value".to_string())
                 })?);
+                // Version 2 changed only the refcount rows, so a version 1
+                // store without nodes is a version 2 store.
+                if stored == 1 && Self::cf_is_empty(db, CF_NODE_REFS)? {
+                    stored = 2;
+                    db.put_cf(&cf, KEY_FORMAT_VERSION, stored.to_le_bytes())?;
+                }
                 if stored != FORMAT_VERSION {
                     return Err(Error::IncompatibleFormat(format!(
                         "database format version {stored} is incompatible with this build \
-                         (expects {FORMAT_VERSION}); a migration is required"
+                         (expects {FORMAT_VERSION}) and no migration exists: open the store \
+                         with the build that wrote it, or start with an empty storage path"
                     )));
                 }
                 Ok(())
@@ -282,19 +290,23 @@ impl DiskStorage {
     /// Whether every column family this engine uses is empty.
     fn is_empty(db: &TransactionDB) -> Result<bool, Error> {
         for cf_name in COLUMN_FAMILIES {
-            let cf = db
-                .cf_handle(cf_name)
-                .ok_or(Error::ColumnFamilyMissing(cf_name))?;
-            if db
-                .iterator_cf(&cf, rocksdb::IteratorMode::Start)
-                .next()
-                .transpose()?
-                .is_some()
-            {
+            if !Self::cf_is_empty(db, cf_name)? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// Whether the column family `cf_name` has no rows.
+    fn cf_is_empty(db: &TransactionDB, cf_name: &'static str) -> Result<bool, Error> {
+        let cf = db
+            .cf_handle(cf_name)
+            .ok_or(Error::ColumnFamilyMissing(cf_name))?;
+        Ok(db
+            .iterator_cf(&cf, rocksdb::IteratorMode::Start)
+            .next()
+            .transpose()?
+            .is_none())
     }
 
     /// Initialize a bucket with the given quota.
@@ -420,7 +432,46 @@ impl DiskStorage {
         totals
     }
 
-    /// Store a node under the hash the caller claims for it.
+    /// Chunk bytes under `node`, if `node` is the root of a canonical chunk
+    /// tree. A chunk has 1 to `DEFAULT_CHUNK_SIZE` bytes. The left child of
+    /// an internal node is a complete binary tree over full chunks, and the
+    /// right child has at most the left child's bytes. Both children are
+    /// stored, so each of them passed this check.
+    fn accepted_bytes(&self, node: &ChunkTreeNode) -> Result<u64, Error> {
+        let chunk_size = u64::from(DEFAULT_CHUNK_SIZE);
+        match node {
+            ChunkTreeNode::Chunk(data) => match data.len() as u64 {
+                0 => Err(Error::EmptyChunk),
+                size if size > chunk_size => Err(Error::ChunkTooLarge { size }),
+                size => Ok(size),
+            },
+            ChunkTreeNode::Internal { left, right } => {
+                let rows = [self.refcount_row(left)?, self.refcount_row(right)?];
+                let [Some(left_row), Some(right_row)] = rows else {
+                    let missing = [left, right]
+                        .into_iter()
+                        .zip(rows)
+                        .filter(|(_, row)| row.is_none())
+                        .map(|(child, _)| *child)
+                        .collect();
+                    return Err(Error::ChildrenMissing(missing));
+                };
+                let left_is_perfect = left_row.bytes % chunk_size == 0
+                    && (left_row.bytes / chunk_size).is_power_of_two();
+                if !left_is_perfect || right_row.bytes > left_row.bytes {
+                    return Err(Error::NonCanonicalNode);
+                }
+                left_row
+                    .bytes
+                    .checked_add(right_row.bytes)
+                    .ok_or(Error::NonCanonicalNode)
+            }
+        }
+    }
+
+    /// Store a node under the hash the caller claims for it. Fails unless
+    /// the node is the root of a canonical chunk tree, so every stored node
+    /// is one.
     pub fn store_node(
         &self,
         bucket_id: BucketId,
@@ -437,24 +488,12 @@ impl DiskStorage {
                 actual: actual_hash,
             });
         }
+        let bytes = self.accepted_bytes(&node)?;
 
         let cf_nodes = self
             .db
             .cf_handle(CF_NODES)
             .ok_or(Error::ColumnFamilyMissing(CF_NODES))?;
-
-        // If internal node, verify children exist
-        if let ChunkTreeNode::Internal { left, right } = &node {
-            let mut missing = Vec::new();
-            for child in [*left, *right] {
-                if !self.has_node(&child)? {
-                    missing.push(child);
-                }
-            }
-            if !missing.is_empty() {
-                return Err(Error::ChildrenMissing(missing));
-            }
-        }
 
         let txn = self.transaction();
         let mut bucket = self
@@ -489,7 +528,7 @@ impl DiskStorage {
             let entry = RefcountEntry {
                 count: 0,
                 charged_bucket: bucket_id,
-                size: charge,
+                bytes,
                 kind: match node {
                     ChunkTreeNode::Chunk(_) => NodeKind::Chunk,
                     ChunkTreeNode::Internal { .. } => NodeKind::Internal,
@@ -522,7 +561,7 @@ impl DiskStorage {
             return Ok(None);
         };
         match entry.kind {
-            NodeKind::Chunk => Ok(Some(NodeShape::Chunk { size: entry.size })),
+            NodeKind::Chunk => Ok(Some(NodeShape::Chunk { size: entry.bytes })),
             NodeKind::Internal => match self.get_node(hash)? {
                 Some(ChunkTreeNode::Internal { left, right }) => {
                     Ok(Some(NodeShape::Internal { left, right }))
@@ -560,40 +599,54 @@ impl DiskStorage {
         Ok((exists, missing))
     }
 
-    /// Commit data roots to the bucket's MMR.
+    /// Append `data_roots`, in order, to the bucket's MMR as leaves of
+    /// `leaf_version`. Fails with [`Error::UnknownBase`] unless `base` is the
+    /// bucket's current commitment, and with [`Error::RootsNotFound`] unless
+    /// every root is stored. Returns the resulting commitment.
     pub fn commit(
         &self,
         bucket_id: BucketId,
+        base: &Commitment,
+        leaf_version: u8,
         data_roots: Vec<H256>,
-    ) -> Result<CommitOutcome, Error> {
+    ) -> Result<Commitment, Error> {
+        // `apply_commit` checks the base again under the bucket lock. This
+        // check rejects a stale base before the tree walks.
+        let bucket = self
+            .get_bucket(bucket_id)?
+            .ok_or(Error::BucketNotFound(bucket_id))?;
+        if commitment_of(&bucket) != *base {
+            return Err(Error::UnknownBase);
+        }
         let walk = self.walk_commit_roots(data_roots)?;
-        self.apply_commit(bucket_id, walk)
+        self.apply_commit(bucket_id, base, leaf_version, walk)
     }
 
-    /// Check the trees under `data_roots` outside any transaction. All walks
-    /// share one visit budget.
+    /// Read the data size of each root and walk the trees under
+    /// `data_roots` outside any transaction. All walks share one visit
+    /// budget.
     fn walk_commit_roots(&self, data_roots: Vec<H256>) -> Result<CommitWalk, Error> {
+        // Every stored node is the root of a canonical tree (`store_node`),
+        // so a stored root needs no other check.
+        let mut data_sizes = Vec::with_capacity(data_roots.len());
+        let mut missing = Vec::new();
         for root in &data_roots {
-            if !self.has_node(root)? {
-                return Err(Error::RootNotFound(*root));
+            match self.refcount_row(root)? {
+                Some(row) => data_sizes.push(row.bytes),
+                None => missing.push(*root),
             }
         }
+        if !missing.is_empty() {
+            return Err(Error::RootsNotFound(missing));
+        }
 
-        // Reject a missing node or a non-canonical tree before the MMR
-        // changes, measure the data size, and gather the refcount increments
-        // this commit adds.
+        // The refcount increments this commit adds.
         let mut visited = 0u64;
         let mut increments: HashMap<H256, u64> = HashMap::new();
-        let mut data_sizes = Vec::with_capacity(data_roots.len());
         for root in &data_roots {
-            let mut leaves = Vec::new();
-            self.walk_tree(*root, &mut visited, &mut |hash, shape| {
+            self.walk_tree(*root, &mut visited, &mut |hash, _| {
                 *increments.entry(hash).or_default() += 1;
-                if let NodeShape::Chunk { size } = shape {
-                    leaves.push((hash, *size as usize));
-                }
             })?;
-            data_sizes.push(canonical_size(*root, &leaves)?);
         }
 
         Ok(CommitWalk {
@@ -605,7 +658,13 @@ impl DiskStorage {
 
     /// Append the walked roots as leaves and add their refcounts in one
     /// transaction.
-    fn apply_commit(&self, bucket_id: BucketId, walk: CommitWalk) -> Result<CommitOutcome, Error> {
+    fn apply_commit(
+        &self,
+        bucket_id: BucketId,
+        base: &Commitment,
+        leaf_version: u8,
+        walk: CommitWalk,
+    ) -> Result<Commitment, Error> {
         let CommitWalk {
             data_roots,
             data_sizes,
@@ -615,18 +674,14 @@ impl DiskStorage {
         let mut bucket = self
             .bucket_for_update(&txn, bucket_id)?
             .ok_or(Error::BucketNotFound(bucket_id))?;
+        if commitment_of(&bucket) != *base {
+            return Err(Error::UnknownBase);
+        }
 
-        let start_seq = bucket.start_seq;
-        let mut leaf_indices = Vec::new();
-
-        // Add new leaves
-        let start_index = bucket.leaves.len() as u64;
-        for (i, (data_root, data_size)) in data_roots.iter().zip(data_sizes).enumerate() {
-            leaf_indices.push(start_index + i as u64);
-
+        for (data_root, data_size) in data_roots.into_iter().zip(data_sizes) {
             let leaf = MmrLeaf {
-                leaf_version: storage_primitives::LEAF_VERSION,
-                data_root: *data_root,
+                leaf_version,
+                data_root,
                 data_size,
             };
             mmr::append(&mut bucket.peaks, bucket.leaves.len() as u64, &leaf)?;
@@ -661,14 +716,7 @@ impl DiskStorage {
         self.put_bucket(&txn, bucket_id, &bucket)?;
         txn.commit()?;
 
-        // leaf_count is derived from the same in-scope `bucket` as mmr_root, so the
-        // returned (mmr_root, leaf_count) pair is self-consistent.
-        Ok(CommitOutcome {
-            mmr_root: bucket.mmr_root,
-            start_seq,
-            leaf_count: bucket.leaf_count(),
-            leaf_indices,
-        })
+        Ok(commitment_of(&bucket))
     }
 
     /// Delete data before a given sequence number.
@@ -970,7 +1018,7 @@ impl DiskStorage {
                 nodes_deleted += 1;
                 let credit = credits_by_bucket.entry(entry.charged_bucket).or_default();
                 credit.0 += 1;
-                credit.1 += entry.size;
+                credit.1 += entry.charge();
             } else {
                 let updated = RefcountEntry {
                     count: new_count,
@@ -1151,8 +1199,14 @@ impl StorageBackend for DiskStorage {
         self.check_exists(bucket_id, hashes)
     }
 
-    fn commit(&self, bucket_id: BucketId, data_roots: Vec<H256>) -> Result<CommitOutcome, Error> {
-        self.commit(bucket_id, data_roots)
+    fn commit(
+        &self,
+        bucket_id: BucketId,
+        base: &Commitment,
+        leaf_version: u8,
+        data_roots: Vec<H256>,
+    ) -> Result<Commitment, Error> {
+        self.commit(bucket_id, base, leaf_version, data_roots)
     }
 
     fn delete_before(&self, bucket_id: BucketId, new_start_seq: u64) -> Result<Commitment, Error> {
@@ -1216,7 +1270,7 @@ impl StorageBackend for DiskStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::{build_merkle_tree, MAX_TREE_DEPTH};
+    use crate::backend::{build_merkle_tree, commit_roots, MAX_TREE_DEPTH};
     use rocksdb::DB;
     use std::sync::atomic::{AtomicU64, Ordering};
     use storage_primitives::{hash_leaf, verify_merkle_proof, MmrProof};
@@ -1276,7 +1330,13 @@ mod tests {
         fn check_exists(&self, _: BucketId, _: &[H256]) -> Result<(Vec<H256>, Vec<H256>), Error> {
             unreachable!("read-only")
         }
-        fn commit(&self, _: BucketId, _: Vec<H256>) -> Result<CommitOutcome, Error> {
+        fn commit(
+            &self,
+            _: BucketId,
+            _: &Commitment,
+            _: u8,
+            _: Vec<H256>,
+        ) -> Result<Commitment, Error> {
             unreachable!("read-only")
         }
         fn delete_before(&self, _: BucketId, _: u64) -> Result<Commitment, Error> {
@@ -1376,7 +1436,7 @@ mod tests {
 
         // CF_BUCKETS: key = bucket_id as u64 little-endian, value = SCALE(BucketState).
         let bucket_id: BucketId = 0x0102030405060708;
-        storage.init_bucket(bucket_id, 1_000).unwrap();
+        storage.init_bucket(bucket_id, 1_000_000).unwrap();
         let cf = storage.db.cf_handle(CF_BUCKETS).unwrap();
         let key = [8u8, 7, 6, 5, 4, 3, 2, 1];
         let raw = storage
@@ -1386,8 +1446,8 @@ mod tests {
             .expect("bucket must be stored under the little-endian bucket_id key");
         assert_eq!(
             array_bytes::bytes2hex("", &raw),
-            // BucketState::new(1_000): zero root, no peaks, no leaves, no nodes,
-            // max_bytes = 1_000, then empty pruned stash, empty receipts map,
+            // BucketState::new(1_000_000): zero root, no peaks, no leaves, no
+            // nodes, max_bytes = 1_000_000, then empty pruned stash, empty receipts map,
             // condemned = false
             "0000000000000000000000000000000000000000000000000000000000000000\
              00\
@@ -1395,7 +1455,7 @@ mod tests {
              00\
              0000000000000000\
              0000000000000000\
-             e803000000000000\
+             40420f0000000000\
              000000"
         );
 
@@ -1415,20 +1475,21 @@ mod tests {
         assert_eq!(array_bytes::bytes2hex("", &raw), "00140102030405");
 
         // CF_NODES: an internal node's value is 65 B: the variant tag plus
-        // the two child hashes.
-        let other_hash = hash_leaf(&[9u8]);
-        storage
-            .store_node(bucket_id, other_hash, ChunkTreeNode::Chunk(vec![9]))
-            .unwrap();
-        let internal_hash = storage_primitives::hash_children(chunk_hash, other_hash);
+        // the two child hashes. Its children here are two full chunks.
+        let [left, right] = [7u8, 9].map(|byte| {
+            let data = vec![byte; DEFAULT_CHUNK_SIZE as usize];
+            let hash = hash_leaf(&data);
+            storage
+                .store_node(bucket_id, hash, ChunkTreeNode::Chunk(data))
+                .unwrap();
+            hash
+        });
+        let internal_hash = storage_primitives::hash_children(left, right);
         storage
             .store_node(
                 bucket_id,
                 internal_hash,
-                ChunkTreeNode::Internal {
-                    left: chunk_hash,
-                    right: other_hash,
-                },
+                ChunkTreeNode::Internal { left, right },
             )
             .unwrap();
         let raw = storage
@@ -1440,14 +1501,15 @@ mod tests {
             array_bytes::bytes2hex("", &raw),
             format!(
                 "01{}{}",
-                array_bytes::bytes2hex("", chunk_hash),
-                array_bytes::bytes2hex("", other_hash)
+                array_bytes::bytes2hex("", left),
+                array_bytes::bytes2hex("", right)
             )
         );
 
         // CF_NODE_REFS: key = node hash, value = SCALE(count, charged bucket,
-        // size) as three LE u64s, then the kind: 0 for a chunk, 1 for an
-        // internal node.
+        // bytes) as three LE u64s, then the kind: 0 for a chunk, 1 for an
+        // internal node. An internal node's bytes are the chunk bytes under
+        // it: 2 * 256 KiB here.
         let cf = storage.db.cf_handle(CF_NODE_REFS).unwrap();
         let raw = storage
             .db
@@ -1470,7 +1532,7 @@ mod tests {
             array_bytes::bytes2hex("", &raw),
             "0000000000000000\
              0807060504030201\
-             4000000000000000\
+             0000080000000000\
              01"
         );
     }
@@ -1490,33 +1552,58 @@ mod tests {
         store_chunk_of_len(storage, byte, DEFAULT_CHUNK_SIZE as usize)
     }
 
-    fn store_parent(storage: &DiskStorage, left: H256, right: H256) -> H256 {
+    fn try_store_parent(storage: &DiskStorage, left: H256, right: H256) -> Result<H256, Error> {
         let hash = storage_primitives::hash_children(left, right);
-        storage
-            .store_node(BUCKET, hash, ChunkTreeNode::Internal { left, right })
-            .unwrap();
+        storage.store_node(BUCKET, hash, ChunkTreeNode::Internal { left, right })?;
+        Ok(hash)
+    }
+
+    fn store_parent(storage: &DiskStorage, left: H256, right: H256) -> H256 {
+        try_store_parent(storage, left, right).unwrap()
+    }
+
+    /// Write an internal node's rows without `store_node`'s acceptance
+    /// check, standing in for a corrupt store.
+    fn put_parent_unchecked(storage: &DiskStorage, left: H256, right: H256) -> H256 {
+        let hash = storage_primitives::hash_children(left, right);
+        let node = ChunkTreeNode::Internal { left, right };
+        let entry = RefcountEntry {
+            count: 0,
+            charged_bucket: BUCKET,
+            bytes: 0,
+            kind: NodeKind::Internal,
+        };
+        for (cf, value) in [(CF_NODES, node.encode()), (CF_NODE_REFS, entry.encode())] {
+            let cf = storage.db.cf_handle(cf).unwrap();
+            storage.db.put_cf(&cf, hash.as_bytes(), value).unwrap();
+        }
         hash
     }
 
-    fn assert_rejected_and_bucket_unchanged(storage: &DiskStorage, root: H256) {
+    fn assert_non_canonical(storage: &DiskStorage, left: H256, right: H256) {
         let before = storage.get_bucket(BUCKET).unwrap().unwrap();
-        let err = storage.commit(BUCKET, vec![root]).unwrap_err();
-        assert!(matches!(err, Error::NonCanonicalTree(_)), "got {err:?}");
-        let after = storage.get_bucket(BUCKET).unwrap().unwrap();
-        assert_eq!(after.leaves, before.leaves);
-        assert_eq!(after.mmr_root, before.mmr_root);
+        let err = try_store_parent(storage, left, right).unwrap_err();
+        assert!(matches!(err, Error::NonCanonicalNode), "got {err:?}");
+        assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap(), before);
     }
 
     /// Room for a few chunks of `DEFAULT_CHUNK_SIZE`.
     const COMMIT_QUOTA: u64 = 1_000_000;
 
     #[test]
-    fn commit_rejects_right_leaning_tree() {
+    fn store_node_rejects_a_right_child_with_more_bytes_than_the_left() {
         let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
         let [c0, c1, c2] = [1, 2, 3].map(|b| store_chunk(&storage, b));
         let right = store_parent(&storage, c1, c2);
-        let root = store_parent(&storage, c0, right);
-        assert_rejected_and_bucket_unchanged(&storage, root);
+        assert_non_canonical(&storage, c0, right);
+    }
+
+    #[test]
+    fn store_node_rejects_a_left_child_over_three_chunks() {
+        let (storage, _dir) = storage_with_bucket(u64::MAX);
+        let [c0, c1, c2] = [1, 2, 3].map(|b| store_chunk(&storage, b));
+        let left = build_merkle_tree(&storage, BUCKET, &[c0, c1, c2]).unwrap();
+        assert_non_canonical(&storage, left, c0);
     }
 
     #[test]
@@ -1528,7 +1615,7 @@ mod tests {
             root,
             storage_primitives::hash_children(storage_primitives::hash_children(c0, c1), c2)
         );
-        storage.commit(BUCKET, vec![root, c0]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root, c0]).unwrap();
         let leaves = storage.get_bucket(BUCKET).unwrap().unwrap().leaves;
         assert_eq!(leaves.len(), 2);
         assert_eq!(leaves[0].data_size, 3 * DEFAULT_CHUNK_SIZE as u64);
@@ -1540,34 +1627,38 @@ mod tests {
         let [c0, c1] = [1, 2].map(|b| store_chunk(&storage, b));
         let c2 = store_chunk_of_len(&storage, 3, 10);
         let root = build_merkle_tree(&storage, BUCKET, &[c0, c1, c2]).unwrap();
-        storage.commit(BUCKET, vec![root]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root]).unwrap();
         let leaves = storage.get_bucket(BUCKET).unwrap().unwrap().leaves;
         assert_eq!(leaves[0].data_size, 2 * DEFAULT_CHUNK_SIZE as u64 + 10);
     }
 
     #[test]
-    fn commit_rejects_a_single_empty_chunk() {
+    fn store_node_rejects_an_empty_chunk() {
         let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
-        let root = store_chunk_of_len(&storage, 0, 0);
-        assert_rejected_and_bucket_unchanged(&storage, root);
+        let before = storage.get_bucket(BUCKET).unwrap().unwrap();
+        let err = storage
+            .store_node(BUCKET, hash_leaf(&[]), ChunkTreeNode::Chunk(vec![]))
+            .unwrap_err();
+        assert!(matches!(err, Error::EmptyChunk), "got {err:?}");
+        assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap(), before);
     }
 
     #[test]
-    fn commit_rejects_a_short_chunk_that_is_not_last() {
+    fn store_node_rejects_a_chunk_above_the_chunk_size() {
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let data = vec![1u8; DEFAULT_CHUNK_SIZE as usize + 1];
+        let err = storage
+            .store_node(BUCKET, hash_leaf(&data), ChunkTreeNode::Chunk(data))
+            .unwrap_err();
+        assert!(matches!(err, Error::ChunkTooLarge { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn store_node_rejects_a_short_left_chunk() {
         let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
         let c0 = store_chunk_of_len(&storage, 1, 10);
-        let c1 = store_chunk(&storage, 2);
-        let root = store_parent(&storage, c0, c1);
-        assert_rejected_and_bucket_unchanged(&storage, root);
-    }
-
-    #[test]
-    fn commit_rejects_an_empty_last_chunk_of_several() {
-        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
-        let c0 = store_chunk(&storage, 1);
-        let c1 = store_chunk_of_len(&storage, 2, 0);
-        let root = store_parent(&storage, c0, c1);
-        assert_rejected_and_bucket_unchanged(&storage, root);
+        let c1 = store_chunk_of_len(&storage, 2, 10);
+        assert_non_canonical(&storage, c0, c1);
     }
 
     #[test]
@@ -1613,7 +1704,7 @@ mod tests {
     #[test]
     fn internal_node_charges_64_bytes() {
         let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
-        let [left, right] = [1, 2].map(|b| store_chunk_of_len(&storage, b, 10));
+        let [left, right] = [1, 2].map(|b| store_chunk(&storage, b));
         let used = storage.get_bucket(BUCKET).unwrap().unwrap().used_bytes;
         assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap().node_count, 2);
 
@@ -1703,10 +1794,10 @@ mod tests {
     fn stats_sum_the_bucket_counters_and_match_the_stored_nodes() {
         let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
         storage.init_bucket(2, COMMIT_QUOTA).unwrap();
-        let [a, b] = [1, 2].map(|byte| store_chunk_of_len(&storage, byte, 10));
+        let [a, b] = [1, 2].map(|byte| store_chunk(&storage, byte));
         store_parent(&storage, a, b);
         // Bucket 2 repeats a node bucket 1 stored, and adds one of its own.
-        let shared = vec![1u8; 10];
+        let shared = vec![1u8; DEFAULT_CHUNK_SIZE as usize];
         let own = vec![9u8; 20];
         for data in [shared, own] {
             storage
@@ -1728,7 +1819,7 @@ mod tests {
             StorageStats {
                 buckets: 2,
                 nodes: 4,
-                bytes: 10 + 10 + 64 + 20,
+                bytes: 2 * DEFAULT_CHUNK_SIZE as u64 + 64 + 20,
             }
         );
         assert_eq!(stats.nodes, stored_keys);
@@ -1774,8 +1865,8 @@ mod tests {
         storage.store_node(3, uncommitted, node).unwrap();
         check(&storage, "store_node");
 
-        storage.commit(1, vec![shared]).unwrap();
-        storage.commit(2, vec![shared, own]).unwrap();
+        commit_roots(&storage, 1, vec![shared]).unwrap();
+        commit_roots(&storage, 2, vec![shared, own]).unwrap();
         storage.delete_before(1, 1).unwrap();
         check(&storage, "commit and delete_before");
 
@@ -1829,7 +1920,7 @@ mod tests {
         storage
             .store_node(2, hash, ChunkTreeNode::Chunk(data))
             .unwrap();
-        storage.commit(2, vec![hash]).unwrap();
+        commit_roots(&storage, 2, vec![hash]).unwrap();
 
         // Bucket 1's row goes with the charge.
         storage.condemn_bucket(1).unwrap();
@@ -1884,9 +1975,8 @@ mod tests {
 
     #[test]
     fn node_shape_reads_the_children_of_an_internal_node() {
-        let (storage, _dir) = storage_with_bucket(1_000);
-        let left = store_chunk_of_len(&storage, 1, 5);
-        let right = store_chunk_of_len(&storage, 2, 6);
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let [left, right] = [1, 2].map(|b| store_chunk(&storage, b));
         let parent = store_parent(&storage, left, right);
 
         assert_eq!(
@@ -1903,9 +1993,8 @@ mod tests {
 
     #[test]
     fn node_shape_reports_a_corrupt_row_and_a_missing_internal_body() {
-        let (storage, _dir) = storage_with_bucket(1_000);
-        let left = store_chunk_of_len(&storage, 1, 5);
-        let right = store_chunk_of_len(&storage, 2, 6);
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let [left, right] = [1, 2].map(|b| store_chunk(&storage, b));
         let parent = store_parent(&storage, left, right);
 
         delete_node_row(&storage, parent);
@@ -1923,7 +2012,7 @@ mod tests {
 
     #[test]
     fn get_node_round_trips_both_variants() {
-        let (storage, _dir) = storage_with_bucket(1_000);
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
         let bucket_id: BucketId = 1;
 
         let chunk_data = vec![7u8, 8, 9];
@@ -1940,16 +2029,7 @@ mod tests {
             Some(ChunkTreeNode::Chunk(chunk_data))
         );
 
-        let left_data = vec![1u8];
-        let left = hash_leaf(&left_data);
-        storage
-            .store_node(bucket_id, left, ChunkTreeNode::Chunk(left_data))
-            .unwrap();
-        let right_data = vec![2u8];
-        let right = hash_leaf(&right_data);
-        storage
-            .store_node(bucket_id, right, ChunkTreeNode::Chunk(right_data))
-            .unwrap();
+        let [left, right] = [1, 2].map(|b| store_chunk(&storage, b));
 
         let internal_hash = storage_primitives::hash_children(left, right);
         storage
@@ -2001,6 +2081,47 @@ mod tests {
         db.put_cf(&cf, KEY_FORMAT_VERSION, 9999u32.to_le_bytes())
             .unwrap();
         drop(db);
+
+        assert!(matches!(
+            DiskStorage::open(dir.path(), None),
+            Err(Error::IncompatibleFormat(_))
+        ));
+    }
+
+    /// Sets the recorded format version to 1 in the database at `path`.
+    fn record_format_version_1(path: &Path) {
+        let db = open_raw(path);
+        let cf = db.cf_handle(CF_METADATA).unwrap();
+        db.put_cf(&cf, KEY_FORMAT_VERSION, 1u32.to_le_bytes())
+            .unwrap();
+    }
+
+    #[test]
+    fn opening_a_version_1_database_without_nodes_records_the_current_version() {
+        let dir = TempDir::new().unwrap();
+        DiskStorage::open(dir.path(), None)
+            .unwrap()
+            .init_bucket(BUCKET, COMMIT_QUOTA)
+            .unwrap();
+        record_format_version_1(dir.path());
+
+        let storage = DiskStorage::open(dir.path(), None).unwrap();
+
+        assert!(storage.get_bucket(BUCKET).unwrap().is_some());
+        let cf = storage.db.cf_handle(CF_METADATA).unwrap();
+        let raw = storage.db.get_cf(&cf, KEY_FORMAT_VERSION).unwrap().unwrap();
+        assert_eq!(raw, FORMAT_VERSION.to_le_bytes());
+    }
+
+    #[test]
+    fn opening_a_version_1_database_with_nodes_fails() {
+        let dir = TempDir::new().unwrap();
+        {
+            let storage = DiskStorage::open(dir.path(), None).unwrap();
+            storage.init_bucket(BUCKET, COMMIT_QUOTA).unwrap();
+            store_chunk_of_len(&storage, 1, 10);
+        }
+        record_format_version_1(dir.path());
 
         assert!(matches!(
             DiskStorage::open(dir.path(), None),
@@ -2067,39 +2188,20 @@ mod tests {
         ));
     }
 
-    /// Roots built by the provider equal the values the primitives and the
-    /// TypeScript package assert for the same chunks.
+    /// The MMR root the provider computes for the single chunk `abc` equals
+    /// the value the primitives and the TypeScript package assert.
     #[test]
-    fn provider_roots_match_the_shared_hash_vectors() {
+    fn provider_mmr_root_matches_the_shared_hash_vector() {
         let dir = TempDir::new().unwrap();
         let storage = DiskStorage::open(dir.path(), None).unwrap();
         storage.init_bucket(1, 1_000_000).unwrap();
 
-        let mut leaves = Vec::new();
-        for chunk in [b"a", b"b", b"c"] {
-            let hash = hash_leaf(chunk);
-            storage
-                .store_node(1, hash, ChunkTreeNode::Chunk(chunk.to_vec()))
-                .unwrap();
-            leaves.push(hash);
-        }
-
-        let data_root = crate::backend::build_merkle_tree(&storage, 1, &leaves).unwrap();
-        assert_eq!(
-            data_root,
-            "17321db51c1ef3ec1f77e271aa300b4e5c6091708bcba37e46025774a26142ee"
-                .parse::<H256>()
-                .unwrap()
-        );
-
-        // `commit` accepts only canonical chunk sizes, so the MMR vector
-        // commits the single chunk `abc`.
         let abc = hash_leaf(b"abc");
         storage
             .store_node(1, abc, ChunkTreeNode::Chunk(b"abc".to_vec()))
             .unwrap();
-        let outcome = storage.commit(1, vec![abc]).unwrap();
-        assert_eq!(outcome.leaf_indices, vec![0]);
+        let outcome = commit_roots(&storage, 1, vec![abc]).unwrap();
+        assert_eq!(outcome.leaf_count, 1);
         assert_eq!(
             outcome.mmr_root,
             "0dcbee62aebae35b1006ba2bf2a436c05cc84ed0b93a6e0fcf38d1b0ef4fb0b2"
@@ -2138,7 +2240,7 @@ mod tests {
                 storage
                     .store_node(bucket_id, hash, ChunkTreeNode::Chunk(data))
                     .unwrap();
-                storage.commit(bucket_id, vec![hash]).unwrap();
+                commit_roots(storage, bucket_id, vec![hash]).unwrap();
                 hash
             })
             .collect()
@@ -2211,8 +2313,7 @@ mod tests {
     /// the first chunk's hash.
     fn two_chunk_tree() -> (DiskStorage, TempDir, H256, H256) {
         let (storage, dir) = storage_with_bucket(COMMIT_QUOTA);
-        let c0 = store_chunk_of_len(&storage, 0, 7);
-        let c1 = store_chunk_of_len(&storage, 1, 7);
+        let [c0, c1] = [0, 1].map(|b| store_chunk(&storage, b));
         let root = store_parent(&storage, c0, c1);
         (storage, dir, root, c0)
     }
@@ -2320,7 +2421,7 @@ mod tests {
             storage
                 .store_node(1, hash, ChunkTreeNode::Chunk(data))
                 .unwrap();
-            let root = storage.commit(1, vec![hash]).unwrap().mmr_root;
+            let root = commit_roots(&storage, 1, vec![hash]).unwrap().mmr_root;
             roots.push(root);
         }
 
@@ -2485,7 +2586,7 @@ mod tests {
             Some((0, 1, FULL_CHUNK))
         );
 
-        storage.commit(BUCKET, vec![root]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root]).unwrap();
         assert_eq!(storage.refcount_entry(&root).unwrap(), Some((1, 1, 64)));
         assert_eq!(
             storage.refcount_entry(&hash_a).unwrap(),
@@ -2494,7 +2595,7 @@ mod tests {
         assert_eq!(storage.refcount_entry(&hash_b).unwrap(), Some((1, 1, 4)));
 
         // Committing the same root as a second leaf counts again.
-        storage.commit(BUCKET, vec![root]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root]).unwrap();
         assert_eq!(storage.refcount_entry(&root).unwrap(), Some((2, 1, 64)));
         assert_eq!(
             storage.refcount_entry(&hash_a).unwrap(),
@@ -2513,8 +2614,8 @@ mod tests {
 
         assert_eq!(kinds(&storage), expected);
 
-        storage.commit(BUCKET, vec![root]).unwrap();
-        storage.commit(BUCKET, vec![root]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root]).unwrap();
         assert_eq!(storage.refcount_entry(&root).unwrap(), Some((2, 1, 64)));
         assert_eq!(kinds(&storage), expected);
 
@@ -2543,8 +2644,8 @@ mod tests {
             .unwrap();
         assert_eq!(storage.get_bucket(2).unwrap().unwrap().used_bytes, 0);
 
-        storage.commit(1, vec![hash]).unwrap();
-        storage.commit(2, vec![hash]).unwrap();
+        commit_roots(&storage, 1, vec![hash]).unwrap();
+        commit_roots(&storage, 2, vec![hash]).unwrap();
         // Two references, still charged to the first storer.
         assert_eq!(storage.refcount_entry(&hash).unwrap(), Some((2, 1, 16)));
     }
@@ -2571,13 +2672,9 @@ mod tests {
             .map(|(hash, size)| (*hash, size as usize))
             .collect();
         assert_eq!(storage.collect_leaves(root).unwrap(), expected);
-        assert_eq!(
-            storage.canonical_data_size(root).unwrap(),
-            sizes.iter().sum::<u64>()
-        );
 
-        let outcome = storage.commit(BUCKET, vec![root]).unwrap();
-        assert_eq!(outcome.leaf_indices, vec![0]);
+        let outcome = commit_roots(&storage, BUCKET, vec![root]).unwrap();
+        assert_eq!(outcome.leaf_count, 1);
         let bucket = storage.get_bucket(BUCKET).unwrap().unwrap();
         assert_eq!(bucket.leaves[0].data_size, sizes.iter().sum::<u64>());
         assert_eq!(storage.refcount_entry(&root).unwrap(), Some((1, 1, 64)));
@@ -2602,9 +2699,12 @@ mod tests {
 
         let mut committed = 0;
         for batch in [1, 2, 5] {
-            storage
-                .commit(BUCKET, roots[committed..committed + batch].to_vec())
-                .unwrap();
+            commit_roots(
+                &storage,
+                BUCKET,
+                roots[committed..committed + batch].to_vec(),
+            )
+            .unwrap();
             committed += batch;
             let (leaves, root, peaks) = rebuilt_peaks(&storage);
             let bucket = storage.get_bucket(BUCKET).unwrap().unwrap();
@@ -2620,7 +2720,7 @@ mod tests {
         let roots: Vec<H256> = (1..=5)
             .map(|b| store_chunk_of_len(&storage, b, 10))
             .collect();
-        storage.commit(BUCKET, roots).unwrap();
+        commit_roots(&storage, BUCKET, roots).unwrap();
 
         storage.delete_before(BUCKET, 2).unwrap();
         let (leaves, root, peaks) = rebuilt_peaks(&storage);
@@ -2636,6 +2736,47 @@ mod tests {
     }
 
     #[test]
+    fn commit_rejects_a_base_that_is_not_the_current_commitment() {
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let [first, second] = [1, 2].map(|b| store_chunk_of_len(&storage, b, 10));
+        let empty = Commitment::default();
+        let version = storage_primitives::LEAF_VERSION;
+        let after_first = storage
+            .commit(BUCKET, &empty, version, vec![first])
+            .unwrap();
+        let before = storage.get_bucket(BUCKET).unwrap().unwrap();
+        assert_eq!(before.leaves[0].leaf_version, version);
+
+        // The bucket has one leaf; the empty commitment is not its state.
+        let err = storage
+            .commit(BUCKET, &empty, version, vec![second])
+            .unwrap_err();
+        assert!(matches!(err, Error::UnknownBase), "got {err:?}");
+        assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap(), before);
+
+        let after_second = storage
+            .commit(BUCKET, &after_first, version, vec![second])
+            .unwrap();
+        assert_eq!(after_second.leaf_count, 2);
+    }
+
+    #[test]
+    fn commit_lists_every_root_that_is_not_stored() {
+        let (storage, _dir) = storage_with_bucket(COMMIT_QUOTA);
+        let stored = store_chunk_of_len(&storage, 1, 10);
+        let [missing_a, missing_b] = [0xaa, 0xbb].map(H256::repeat_byte);
+        let before = storage.get_bucket(BUCKET).unwrap().unwrap();
+
+        let err = commit_roots(&storage, BUCKET, vec![missing_a, stored, missing_b]).unwrap_err();
+
+        assert!(
+            matches!(&err, Error::RootsNotFound(missing) if *missing == [missing_a, missing_b]),
+            "got {err:?}"
+        );
+        assert_eq!(storage.get_bucket(BUCKET).unwrap().unwrap(), before);
+    }
+
+    #[test]
     fn commit_fails_on_missing_subtree_node() {
         let (storage, _dir) = storage_with_bucket(u64::MAX);
         let (root, [hash_a, _]) = store_two_chunk_tree(&storage, BUCKET, 0);
@@ -2643,7 +2784,7 @@ mod tests {
         // Simulate a vanished child (e.g. erased between upload and commit).
         delete_node(&storage, hash_a);
 
-        let err = storage.commit(BUCKET, vec![root]).unwrap_err();
+        let err = commit_roots(&storage, BUCKET, vec![root]).unwrap_err();
         assert!(matches!(err, Error::NodeNotFound(_)), "got {err:?}");
         // Nothing was committed: no refcount increments applied.
         assert_eq!(storage.refcount_entry(&root).unwrap(), Some((0, 1, 64)));
@@ -2653,7 +2794,7 @@ mod tests {
     fn delete_before_keeps_used_bytes_until_erasure() {
         let (storage, _dir) = storage_with_bucket(u64::MAX);
         let (root, _) = store_two_chunk_tree(&storage, BUCKET, 0);
-        storage.commit(BUCKET, vec![root]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root]).unwrap();
         let used = storage.get_bucket(BUCKET).unwrap().unwrap().used_bytes;
         assert_eq!(used, FULL_CHUNK + 4 + 64);
 
@@ -2689,8 +2830,8 @@ mod tests {
         storage
             .store_node(2, hash, ChunkTreeNode::Chunk(data))
             .unwrap();
-        storage.commit(1, vec![hash]).unwrap();
-        storage.commit(2, vec![hash]).unwrap();
+        commit_roots(&storage, 1, vec![hash]).unwrap();
+        commit_roots(&storage, 2, vec![hash]).unwrap();
         assert_eq!(storage.get_bucket(1).unwrap().unwrap().used_bytes, 16);
         assert_eq!(storage.get_bucket(2).unwrap().unwrap().used_bytes, 0);
 
@@ -2721,7 +2862,7 @@ mod tests {
         storage
             .store_node(1, hash, ChunkTreeNode::Chunk(data.clone()))
             .unwrap();
-        storage.commit(1, vec![hash]).unwrap();
+        commit_roots(storage, 1, vec![hash]).unwrap();
         storage.delete_before(1, 1).unwrap();
         storage
             .store_node(1, hash, ChunkTreeNode::Chunk(data))
@@ -2741,7 +2882,12 @@ mod tests {
         let walk = storage.walk_commit_roots(vec![hash]).unwrap();
         let erased = storage.erase_pruned_range(1, 0).unwrap();
         assert_eq!(erased.nodes_deleted, 1);
-        let result = storage.apply_commit(1, walk);
+        let result = storage.apply_commit(
+            1,
+            &commitment_of(&before),
+            storage_primitives::LEAF_VERSION,
+            walk,
+        );
 
         assert!(matches!(result, Err(Error::NodeNotFound(h)) if h == hash));
         let after = storage.get_bucket(1).unwrap().unwrap();
@@ -2757,7 +2903,7 @@ mod tests {
         storage.init_bucket(1, u64::MAX).unwrap();
         let hash = stash_and_reupload(&storage);
 
-        storage.commit(1, vec![hash]).unwrap();
+        commit_roots(&storage, 1, vec![hash]).unwrap();
         let erased = storage.erase_pruned_range(1, 0).unwrap();
 
         assert_eq!(erased, EraseOutcome::default());
@@ -2834,7 +2980,7 @@ mod tests {
     fn erase_walk_counts_every_path() {
         let (storage, _dir) = storage_with_bucket(u64::MAX);
         let root = diamond_tree(&storage, BUCKET, 4);
-        storage.commit(BUCKET, vec![root]).unwrap();
+        commit_roots(&storage, BUCKET, vec![root]).unwrap();
         storage.delete_before(BUCKET, 1).unwrap();
         let range = storage.get_bucket(BUCKET).unwrap().unwrap().pruned[0].clone();
         let chunk = hash_leaf(&vec![0u8; DEFAULT_CHUNK_SIZE as usize]);
@@ -2853,7 +2999,7 @@ mod tests {
         let [c0, c1] = [1, 2].map(|b| store_chunk(storage, b));
         let c2 = store_chunk_of_len(storage, 3, 10);
         let root = build_merkle_tree(storage, BUCKET, &[c0, c1, c2]).unwrap();
-        storage.commit(BUCKET, vec![root]).unwrap();
+        commit_roots(storage, BUCKET, vec![root]).unwrap();
         storage.delete_before(BUCKET, 1).unwrap();
         (root, [c0, c1, c2])
     }
@@ -2910,7 +3056,7 @@ mod tests {
         let range = storage.get_bucket(1).unwrap().unwrap().pruned[0].clone();
         let walk = storage.walk_erase_range(&range.leaves);
 
-        storage.commit(1, vec![roots[0]]).unwrap();
+        commit_roots(&storage, 1, vec![roots[0]]).unwrap();
         let outcome = storage.apply_erase(1, &range, walk).unwrap();
 
         assert_eq!(outcome, EraseOutcome::default());
@@ -2935,7 +3081,7 @@ mod tests {
         storage
             .store_node(1, hash, ChunkTreeNode::Chunk(data))
             .unwrap();
-        storage.commit(1, vec![hash]).unwrap();
+        commit_roots(&storage, 1, vec![hash]).unwrap();
         let outcome = storage.apply_erase(1, &range, walk).unwrap();
 
         assert_eq!(outcome.nodes_deleted, 1);
@@ -3104,22 +3250,26 @@ mod tests {
         let storage = storage.with_max_tree_walk_visits(40);
 
         assert!(matches!(
-            storage.commit(BUCKET, vec![large, small]),
+            commit_roots(&storage, BUCKET, vec![large, small]),
             Err(Error::TreeTooLarge { max_nodes: 40 })
         ));
         // A repeated root is walked again and uses budget again.
         assert!(matches!(
-            storage.commit(BUCKET, vec![large, large]),
+            commit_roots(&storage, BUCKET, vec![large, large]),
             Err(Error::TreeTooLarge { max_nodes: 40 })
         ));
-        assert_eq!(storage.commit(BUCKET, vec![large]).unwrap().leaf_count, 1);
+        assert_eq!(
+            commit_roots(&storage, BUCKET, vec![large])
+                .unwrap()
+                .leaf_count,
+            1
+        );
 
         // A repeated root within the budget (2 × 15 visits) adds one leaf and
         // one reference per occurrence.
         let refs_before = storage.refcount_entry(&small).unwrap().unwrap().0;
         assert_eq!(
-            storage
-                .commit(BUCKET, vec![small, small])
+            commit_roots(&storage, BUCKET, vec![small, small])
                 .unwrap()
                 .leaf_count,
             3
@@ -3136,7 +3286,7 @@ mod tests {
         let (storage, _dir) = storage_with_bucket(u64::MAX);
         let root = diamond_tree(&storage, BUCKET, 6);
 
-        let outcome = storage.commit(BUCKET, vec![root]).unwrap();
+        let outcome = commit_roots(&storage, BUCKET, vec![root]).unwrap();
 
         let bucket = storage.get_bucket(BUCKET).unwrap().unwrap();
         assert_eq!(outcome.leaf_count, 1);
@@ -3159,7 +3309,7 @@ mod tests {
         let root = diamond_tree(&storage, BUCKET, 6);
 
         assert!(matches!(
-            storage.commit(BUCKET, vec![root]),
+            commit_roots(&storage, BUCKET, vec![root]),
             Err(Error::TreeTooLarge { max_nodes: 100 })
         ));
         assert!(matches!(
@@ -3224,7 +3374,8 @@ mod tests {
         }
     }
 
-    /// A chain of 70 nodes is deeper than any chunk tree. A read rejects it
+    /// A chain of 70 nodes is deeper than any chunk tree. `store_node` rejects
+    /// such a chain, so the test writes the rows directly. A read rejects it
     /// after about one pass down the chain.
     #[test]
     fn read_of_a_chain_deeper_than_the_limit_is_rejected() {
@@ -3234,9 +3385,9 @@ mod tests {
             let mut root = leaf;
             for _ in 0..70 {
                 root = if left_deep {
-                    store_parent(&storage, root, leaf)
+                    put_parent_unchecked(&storage, root, leaf)
                 } else {
-                    store_parent(&storage, leaf, root)
+                    put_parent_unchecked(&storage, leaf, root)
                 };
             }
 
@@ -3367,7 +3518,15 @@ mod tests {
                         storage
                             .store_node(bucket_id, hash, ChunkTreeNode::Chunk(data))
                             .unwrap();
-                        storage.commit(bucket_id, vec![hash]).unwrap();
+                        // Another writer's commit between the read of the
+                        // base and this commit gives `UnknownBase`.
+                        loop {
+                            match commit_roots(storage, bucket_id, vec![hash]) {
+                                Ok(_) => break,
+                                Err(Error::UnknownBase) => continue,
+                                Err(err) => panic!("{err:?}"),
+                            }
+                        }
                     }
                 });
             }

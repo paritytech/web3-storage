@@ -7,7 +7,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use provider_storage::ChunkTreeNode;
 use serde::{Deserialize, Serialize};
 use sp_core::H256;
-use storage_primitives::{AgreementId, BucketId};
+use storage_primitives::{AgreementId, BucketId, Commitment};
 
 pub use provider_types::ProviderInfo;
 
@@ -30,9 +30,6 @@ pub(crate) fn decode_hash(hash: &str) -> Result<H256, Error> {
 pub struct UploadNodeRequest {
     /// Bucket this node belongs to
     pub bucket_id: BucketId,
-    /// Expected hash of the node: the chunk hash for a chunk, the hash of
-    /// the two children for an internal node
-    pub hash: String,
     /// Base64-encoded chunk bytes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
@@ -44,7 +41,10 @@ pub struct UploadNodeRequest {
 /// Response from uploading a node.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadNodeResponse {
-    pub stored: bool,
+    /// Hash the provider computed for the stored node: the chunk hash for a
+    /// chunk, the hash of the two children for an internal node. The client
+    /// compares it with its own.
+    pub hash: H256,
 }
 
 /// Response from downloading a node: a chunk has `data`, an internal node has
@@ -95,29 +95,40 @@ pub struct ExistsResponse {
 // Commit Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Request to commit data roots to MMR.
+/// One provider signature, as every signing endpoint returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderSignature {
+    /// SS58 account of the provider that signed.
+    pub signer: String,
+    /// `0x`-prefixed hex of the SCALE-encoded `MultiSignature`.
+    pub signature: String,
+}
+
+/// Request to append data roots to the commitment `base`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitRequest {
     pub bucket_id: BucketId,
-    /// Data roots to add to the MMR
+    /// This provider's primary agreement on the bucket. The provider signs
+    /// the resulting commitment under this id.
+    pub agreement_id: AgreementId,
+    /// `MmrLeaf::leaf_version` of the new leaves.
+    pub leaf_version: u8,
+    /// Commitment the roots are appended to. The provider accepts only its
+    /// current commitment for the bucket.
+    pub base: Commitment,
+    /// Data roots to append, in this order. Root `i` gets leaf index
+    /// `base.leaf_count + i`.
     pub data_roots: Vec<String>,
 }
 
-/// Response from commit operation.
+/// Response from commit operation. It contains no commitment: the client
+/// computes the commitment from `base` and its roots, and verifies the
+/// signatures against it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitResponse {
-    /// Id of this provider's agreement on the bucket. `provider_signature`
-    /// is over the commitment under this id; pass both to
-    /// `challenge_offchain` unchanged.
-    pub agreement_id: AgreementId,
-    pub mmr_root: H256,
-    pub start_seq: u64,
-    /// Leaf count of the MMR after this commit (signed into the commitment).
-    pub leaf_count: u64,
-    /// Leaf indices assigned to each data root
-    pub leaf_indices: Vec<u64>,
-    /// Provider signature over the commitment
-    pub provider_signature: String,
+    /// Signatures over the resulting commitment under the request's
+    /// `agreement_id`.
+    pub provider_signatures: Vec<ProviderSignature>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -163,34 +174,34 @@ pub struct ReadResponse {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CommitmentQuery {
     pub bucket_id: BucketId,
+    /// This provider's primary agreement on the bucket.
+    pub agreement_id: AgreementId,
 }
 
 /// Response with current commitment.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitmentResponse {
     pub bucket_id: BucketId,
-    /// Id of this provider's agreement on the bucket. `provider_signature`
-    /// is over the commitment under this id; pass both to
-    /// `challenge_offchain` unchanged.
+    /// The agreement named in the request. `provider_signatures` are over the
+    /// commitment under this id.
     pub agreement_id: AgreementId,
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,
-    pub provider_signature: String,
+    pub provider_signatures: Vec<ProviderSignature>,
 }
 
 /// Response with checkpoint-compatible signature (signs with real leaf_count).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckpointSignatureResponse {
     pub bucket_id: BucketId,
-    /// Id of this provider's agreement on the bucket. `provider_signature`
-    /// is over the commitment under this id; pass both to
-    /// `challenge_offchain` unchanged.
+    /// The agreement named in the request. `provider_signatures` are over the
+    /// commitment under this id.
     pub agreement_id: AgreementId,
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,
-    pub provider_signature: String,
+    pub provider_signatures: Vec<ProviderSignature>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -239,20 +250,21 @@ pub struct ChunkProofResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteRequest {
     pub bucket_id: BucketId,
+    /// This provider's primary agreement on the bucket. The provider signs
+    /// the resulting commitment under this id.
+    pub agreement_id: AgreementId,
     pub new_start_seq: u64,
 }
 
 /// Response from delete operation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteResponse {
-    /// Id of this provider's agreement on the bucket. `provider_signature`
-    /// is over the commitment under this id; pass both to
-    /// `challenge_offchain` unchanged.
-    pub agreement_id: AgreementId,
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,
-    pub provider_signature: String,
+    /// Signatures over the resulting commitment under the request's
+    /// `agreement_id`.
+    pub provider_signatures: Vec<ProviderSignature>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -266,8 +278,7 @@ pub struct InfoResponse {
     pub status: String,
     /// Release version and commit of the node binary.
     pub version: String,
-    /// `MmrLeaf::leaf_version` values `/commit` accepts. `/commit` takes no
-    /// version yet and writes `storage_primitives::LEAF_VERSION`.
+    /// `MmrLeaf::leaf_version` values `/commit` accepts.
     pub leaf_versions: Vec<u8>,
     pub provider_id: String,
     pub provider_registration_info: Option<ProviderInfo>,

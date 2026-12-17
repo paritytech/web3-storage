@@ -61,6 +61,40 @@ impl SubstrateClient {
             .map_err(|e| ClientError::Chain(format!("Failed to get storage: {e}")))
     }
 
+    /// `provider`'s agreement on `bucket_id` at the current block, as
+    /// [`StorageUserClient::with_agreement`](crate::StorageUserClient::with_agreement)
+    /// takes it. `None` when the provider has no agreement on the bucket or
+    /// is not registered.
+    pub async fn provider_agreement(
+        &self,
+        bucket_id: storage_primitives::BucketId,
+        provider: &AccountId32,
+    ) -> Result<Option<crate::ProviderAgreement>, ClientError> {
+        let at = self.at_current_block().await?;
+        let Some(agreement_id) = fetch_agreement_id(&at, bucket_id, provider).await? else {
+            return Ok(None);
+        };
+        let registration = at
+            .storage()
+            .try_fetch(
+                storage_subxt::api::storage().storage_provider().providers(),
+                (crate::convert::to_subxt_account(provider),),
+            )
+            .await
+            .map_err(|e| ClientError::Chain(format!("Failed to fetch provider: {e}")))?;
+        let Some(registration) = registration else {
+            return Ok(None);
+        };
+        let registration = registration
+            .decode()
+            .map_err(|e| ClientError::Chain(format!("Failed to decode provider: {e}")))?;
+        Ok(Some(crate::ProviderAgreement {
+            agreement_id,
+            genesis_hash: H256(self.api.genesis_hash().0),
+            provider_public_key: crate::convert::unbounded(registration.public_key),
+        }))
+    }
+
     /// Sign `tx`, submit it and wait for finalized success. Returns the
     /// extrinsic's events.
     pub async fn submit(
@@ -519,6 +553,35 @@ where
         .map(|v| {
             v.decode()
                 .map_err(|e| ClientError::Chain(format!("Failed to decode bucket: {e}")))
+        })
+        .transpose()
+}
+
+/// The id of `provider`'s agreement on `bucket_id` at `at`, or `None` when the
+/// provider has no agreement on the bucket.
+pub async fn fetch_agreement_id<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+    provider: &AccountId32,
+) -> Result<Option<AgreementId>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let value = at
+        .storage()
+        .try_fetch(
+            storage_subxt::api::storage()
+                .storage_provider()
+                .storage_agreements(),
+            (bucket_id, crate::convert::to_subxt_account(provider)),
+        )
+        .await
+        .map_err(|e| ClientError::Chain(format!("Failed to fetch agreement: {e}")))?;
+    value
+        .map(|v| {
+            v.decode()
+                .map(|agreement| agreement.agreement_id.into())
+                .map_err(|e| ClientError::Chain(format!("Failed to decode agreement: {e}")))
         })
         .transpose()
 }

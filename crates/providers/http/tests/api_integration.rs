@@ -16,9 +16,80 @@ use reqwest::Method;
 use serde_json::{json, Value};
 use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair, H256};
-use storage_primitives::{AgreementId, Commitment, CommitmentPayload};
+use storage_primitives::mmr::{append, bag_peaks, MmrLeaf, LEAF_VERSION};
+use storage_primitives::{AgreementId, Commitment, CommitmentPayload, DEFAULT_CHUNK_SIZE};
 
 use server::TestServer;
+
+/// The test node's agreement id on every bucket.
+const AGREEMENT_ID: u32 = 0;
+
+/// Body of `POST /commit` of `data_roots` on `base`.
+fn commit_body(bucket_id: u64, base: &Commitment, data_roots: &[&str]) -> Value {
+    json!({
+        "bucket_id": bucket_id,
+        "agreement_id": AGREEMENT_ID,
+        "leaf_version": LEAF_VERSION,
+        "base": base,
+        "data_roots": data_roots,
+    })
+}
+
+/// Commit `leaves` (data root, data size) as a writer does: read the bucket's
+/// commitment and its peaks, append the leaves, post the commit on that
+/// commitment. Returns the commitment the writer computed and the response.
+async fn commit(
+    server: &TestServer,
+    bucket_id: u64,
+    leaves: &[(H256, u64)],
+) -> (Commitment, reqwest::Response) {
+    let get = |path: String| server.client.get(server.url(&path)).send();
+    let base: Commitment = get(format!(
+        "/commitment?bucket_id={bucket_id}&agreement_id={AGREEMENT_ID}"
+    ))
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let peaks: Value = get(format!("/mmr_peaks?bucket_id={bucket_id}"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut peaks: Vec<H256> = serde_json::from_value(peaks["peaks"].clone()).unwrap();
+
+    let mut leaf_count = base.leaf_count;
+    for &(data_root, data_size) in leaves {
+        let leaf = MmrLeaf {
+            leaf_version: LEAF_VERSION,
+            data_root,
+            data_size,
+        };
+        append(&mut peaks, leaf_count, &leaf).unwrap();
+        leaf_count += 1;
+    }
+    let commitment = Commitment {
+        mmr_root: bag_peaks(&peaks),
+        start_seq: base.start_seq,
+        leaf_count,
+    };
+
+    let roots: Vec<String> = leaves
+        .iter()
+        .map(|(root, _)| format!("{root:#x}"))
+        .collect();
+    let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+    let response = server
+        .client
+        .request_bucket(Method::POST, server.url("/commit"), bucket_id)
+        .json(&commit_body(bucket_id, &base, &roots))
+        .send()
+        .await
+        .unwrap();
+    (commitment, response)
+}
 
 impl TestServer {
     /// Signing provider (`//Alice`): endpoints that sign commitments work.
@@ -116,7 +187,6 @@ async fn test_upload_and_download_node() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null
         }))
@@ -126,8 +196,9 @@ async fn test_upload_and_download_node() {
 
     assert_eq!(upload_response.status(), StatusCode::OK);
 
+    // The provider returns the hash it computed for the node.
     let body: Value = upload_response.json().await.unwrap();
-    assert_eq!(body["stored"], true);
+    assert_eq!(body, json!({ "hash": hash_hex }));
 
     // Download node
     let download_response = server
@@ -172,7 +243,6 @@ async fn test_check_exists() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null
         }))
@@ -213,14 +283,12 @@ async fn test_commit_and_get_commitment() {
     // Upload a data root (leaf chunk)
     let data = b"Chunk data for commit test";
     let hash = storage_primitives::hash_leaf(data);
-    let hash_hex = format!("{hash:#x}");
 
     server
         .client
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null
         }))
@@ -229,108 +297,145 @@ async fn test_commit_and_get_commitment() {
         .unwrap();
 
     // Commit
-    let commit_response = server
-        .client
-        .post(server.url("/commit"))
-        .json(&json!({
-            "bucket_id": 1,
-            "data_roots": [hash_hex],
-        }))
-        .send()
-        .await
-        .unwrap();
+    let (commitment, commit_response) = commit(&server, 1, &[(hash, data.len() as u64)]).await;
 
     assert_eq!(commit_response.status(), StatusCode::OK);
 
+    // The response contains the signatures and no commitment.
     let body: Value = commit_response.json().await.unwrap();
-    assert!(body["mmr_root"].is_string());
-    assert_eq!(body["start_seq"], 0);
-    assert_eq!(body["leaf_indices"], json!([0]));
-    assert!(body["provider_signature"].is_string());
+    assert_eq!(body.as_object().unwrap().len(), 1);
+    assert_eq!(body["provider_signatures"].as_array().unwrap().len(), 1);
 
     // Get commitment
     let commitment_response = server
         .client
-        .get(server.url("/commitment?bucket_id=1"))
+        .get(server.url("/commitment?bucket_id=1&agreement_id=0"))
         .send()
         .await
         .unwrap();
 
     assert_eq!(commitment_response.status(), StatusCode::OK);
 
+    // The provider's commitment is the one the writer computed.
     let body: Value = commitment_response.json().await.unwrap();
     assert_eq!(body["bucket_id"], 1);
+    assert_eq!(body["agreement_id"], 0);
     assert_eq!(body["leaf_count"], 1);
+    assert_eq!(commitment_of(&body), commitment);
 }
 
+/// `POST /commit` rejects a request before it changes the bucket: an agreement
+/// id that is not the node's, a leaf version the node does not write, a base
+/// that is not the bucket's current commitment, and roots that are not stored.
 #[tokio::test]
-async fn test_upload_with_invalid_hash_fails() {
+async fn test_commit_rejects_invalid_requests() {
     let server = TestServer::new().await;
+    let (root, current, _) = upload_and_commit(&server, 1).await;
+    let missing = [H256::repeat_byte(0xaa), H256::repeat_byte(0xbb)].map(|h| format!("{h:#x}"));
 
-    let data = b"Some data";
-    let wrong_hash = "0x0000000000000000000000000000000000000000000000000000000000000001";
+    let mut unknown_agreement = commit_body(1, &current, &[&root]);
+    unknown_agreement["agreement_id"] = json!(9);
+    let mut unsupported_version = commit_body(1, &current, &[&root]);
+    unsupported_version["leaf_version"] = json!(2);
+
+    for (body, error, details) in [
+        (
+            unknown_agreement,
+            "unknown_agreement",
+            json!({ "bucket_id": 1, "agreement_id": 9 }),
+        ),
+        (
+            unsupported_version,
+            "unsupported_leaf_version",
+            json!({ "supported": [1] }),
+        ),
+        (
+            commit_body(1, &Commitment::default(), &[&root]),
+            "unknown_base",
+            Value::Null,
+        ),
+        (
+            commit_body(1, &current, &[&missing[0], &root, &missing[1]]),
+            "root_not_found",
+            json!({ "missing": missing }),
+        ),
+    ] {
+        let response = server
+            .client
+            .post(server.url("/commit"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{error}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["error"], error);
+        assert_eq!(body["details"], details, "{error}");
+    }
 
     let response = server
         .client
-        .put(server.url("/node"))
-        .json(&json!({
-            "bucket_id": 1,
-            "hash": wrong_hash,
-            "data": BASE64.encode(data),
-            "children": null
-        }))
+        .get(server.url("/commitment?bucket_id=1&agreement_id=0"))
         .send()
         .await
         .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_hash");
+    assert_eq!(commitment_of(&body), current);
 }
 
-// Chunks and internal nodes are hashed with different prefixes, so a hash
-// computed without the prefix for the node's kind is never accepted.
+/// The endpoints that take an `agreement_id` reject one that is not the
+/// node's agreement on the bucket.
 #[tokio::test]
-async fn test_upload_rejects_untagged_chunk_and_node_hashes() {
+async fn test_signing_endpoints_reject_an_unknown_agreement() {
     let server = TestServer::new().await;
+    upload_and_commit(&server, 1).await;
 
-    let data = b"untagged chunk";
-    let response = server
-        .client
-        .put(server.url("/node"))
-        .json(&json!({
-            "bucket_id": 1,
-            "hash": format!("{:#x}", storage_primitives::blake2_256(data)),
-            "data": BASE64.encode(data),
-            "children": null
-        }))
-        .send()
+    for request in [
+        server
+            .client
+            .get(server.url("/commitment?bucket_id=1&agreement_id=9")),
+        server
+            .client
+            .get(server.url("/checkpoint-signature?bucket_id=1&agreement_id=9")),
+        server
+            .client
+            .post(server.url("/delete"))
+            .json(&json!({ "bucket_id": 1, "agreement_id": 9, "new_start_seq": 1 })),
+    ] {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["error"], "unknown_agreement");
+    }
+}
+
+/// `PUT /node` accepts only a node that is the root of a canonical chunk
+/// tree: no empty chunk, and no internal node whose left child is a short
+/// chunk.
+#[tokio::test]
+async fn test_upload_rejects_an_empty_chunk_and_a_non_canonical_node() {
+    let server = TestServer::new().await;
+    let put = |body: Value| server.client.put(server.url("/node")).json(&body).send();
+
+    let response = put(json!({ "bucket_id": 1, "data": "" })).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"], "empty_chunk");
+
+    let mut children = Vec::new();
+    for chunk in [b"short-left", b"shortright"] {
+        let response = put(json!({ "bucket_id": 1, "data": BASE64.encode(chunk) }))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        children.push(format!("{:#x}", storage_primitives::hash_leaf(chunk)));
+    }
+    let response = put(json!({ "bucket_id": 1, "children": children }))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_hash");
-
-    let left = storage_primitives::hash_leaf(b"left");
-    let right = storage_primitives::hash_leaf(b"right");
-    let response = server
-        .client
-        .put(server.url("/node"))
-        .json(&json!({
-            "bucket_id": 1,
-            "hash": format!("{:#x}", H256::zero()),
-            "children": [
-                format!("{left:#x}"),
-                format!("{right:#x}"),
-            ]
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["error"], "invalid_hash");
+    assert_eq!(body["error"], "non_canonical_node");
 }
 
 #[tokio::test]
@@ -340,18 +445,11 @@ async fn test_upload_internal_node_with_missing_children_fails() {
     let child1 = "0x0000000000000000000000000000000000000000000000000000000000000001";
     let child2 = "0x0000000000000000000000000000000000000000000000000000000000000002";
 
-    let hash = storage_primitives::hash_children(
-        child1.parse::<sp_core::H256>().unwrap(),
-        child2.parse::<sp_core::H256>().unwrap(),
-    );
-    let hash_hex = format!("{hash:#x}");
-
     let response = server
         .client
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "children": [child1, child2]
         }))
         .send()
@@ -362,6 +460,7 @@ async fn test_upload_internal_node_with_missing_children_fails() {
 
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"], "children_missing");
+    assert_eq!(body["details"]["missing"], json!([child1, child2]));
 }
 
 #[tokio::test]
@@ -373,13 +472,11 @@ async fn test_upload_internal_node_rejects_children_that_are_not_a_pair() {
     let child_hash = H256::repeat_byte(0x11);
     let child_hex = format!("{child_hash:#x}");
 
-    let hash = storage_primitives::hash_children(child_hash, child_hash);
     let response = server
         .client
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": format!("{hash:#x}"),
             "children": [child_hex],
         }))
         .send()
@@ -400,10 +497,8 @@ async fn test_upload_node_rejects_oversized_leaf_and_body() {
     let max = storage_primitives::DEFAULT_CHUNK_SIZE as usize;
 
     let put = |data: Vec<u8>| {
-        let hash = storage_primitives::hash_leaf(&data);
         let request = server.client.put(server.url("/node")).json(&json!({
             "bucket_id": 1,
-            "hash": format!("{hash:#x}"),
             "data": BASE64.encode(&data),
             "children": null,
         }));
@@ -431,15 +526,13 @@ async fn test_upload_node_rejects_both_or_neither_of_data_and_children() {
     let server = TestServer::new().await;
 
     let (left, right) = (H256::from_low_u64_be(1), H256::from_low_u64_be(2));
-    let hash = storage_primitives::hash_children(left, right);
     for request in [
         json!({
             "bucket_id": 1,
-            "hash": format!("{hash:#x}"),
             "data": BASE64.encode(b"unrelated bytes"),
             "children": [format!("{left:#x}"), format!("{right:#x}")],
         }),
-        json!({ "bucket_id": 1, "hash": format!("{hash:#x}") }),
+        json!({ "bucket_id": 1 }),
     ] {
         let response = server
             .client
@@ -460,8 +553,10 @@ async fn test_upload_node_rejects_both_or_neither_of_data_and_children() {
 async fn test_download_internal_node_returns_its_children() {
     let server = TestServer::new().await;
 
+    // The left child of an internal node is a full chunk.
+    let chunks = [b'l', b'r'].map(|byte| vec![byte; DEFAULT_CHUNK_SIZE as usize]);
     let mut child_hexes = Vec::new();
-    for chunk in [b"left-chunk".as_slice(), b"right-chunk".as_slice()] {
+    for chunk in &chunks {
         let chunk_hash = storage_primitives::hash_leaf(chunk);
         child_hexes.push(format!("{chunk_hash:#x}"));
         server
@@ -469,7 +564,6 @@ async fn test_download_internal_node_returns_its_children() {
             .put(server.url("/node"))
             .json(&json!({
                 "bucket_id": 1,
-                "hash": format!("{chunk_hash:#x}"),
                 "data": BASE64.encode(chunk),
             }))
             .send()
@@ -478,8 +572,8 @@ async fn test_download_internal_node_returns_its_children() {
     }
 
     let hash = storage_primitives::hash_children(
-        storage_primitives::hash_leaf(b"left-chunk"),
-        storage_primitives::hash_leaf(b"right-chunk"),
+        storage_primitives::hash_leaf(&chunks[0]),
+        storage_primitives::hash_leaf(&chunks[1]),
     );
     let hash_hex = format!("{hash:#x}");
 
@@ -488,13 +582,14 @@ async fn test_download_internal_node_returns_its_children() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "children": child_hexes,
         }))
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["hash"], hash_hex);
 
     let response = server
         .client
@@ -534,15 +629,13 @@ async fn test_full_upload_commit_read_flow() {
 
     for chunk in &chunks {
         let hash = storage_primitives::hash_leaf(chunk);
-        let hash_hex = format!("{hash:#x}");
-        chunk_hashes.push(hash_hex.clone());
+        chunk_hashes.push(hash);
 
         let response = server
             .client
             .put(server.url("/node"))
             .json(&json!({
                 "bucket_id": 1,
-                "hash": hash_hex,
                 "data": BASE64.encode(chunk),
                 "children": null
             }))
@@ -554,30 +647,18 @@ async fn test_full_upload_commit_read_flow() {
     }
 
     // Step 2: Build a simple internal node (just use first chunk as root for simplicity)
-    let data_root = &chunk_hashes[0];
+    let data_root = chunk_hashes[0];
 
     // Step 3: Commit
-    let commit_response = server
-        .client
-        .post(server.url("/commit"))
-        .json(&json!({
-            "bucket_id": 1,
-            "data_roots": [data_root],
-        }))
-        .send()
-        .await
-        .unwrap();
+    let (_, commit_response) = commit(&server, 1, &[(data_root, chunks[0].len() as u64)]).await;
 
     assert_eq!(commit_response.status(), StatusCode::OK);
-
-    let commit_body: Value = commit_response.json().await.unwrap();
-    assert!(commit_body["mmr_root"].is_string());
 
     // Step 4: Read back
     let read_response = server
         .client
         .get(server.url(&format!(
-            "/read?bucket_id=1&data_root={data_root}&offset=0&length=100"
+            "/read?bucket_id=1&data_root={data_root:#x}&offset=0&length=100"
         )))
         .send()
         .await
@@ -595,9 +676,9 @@ async fn test_full_upload_commit_read_flow() {
 // They must refuse with 503 Service Unavailable instead.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Upload a single chunk and commit it. Returns the chunk hash hex and
-/// the parsed commit-response body.
-async fn upload_and_commit(server: &TestServer, bucket_id: u64) -> (String, Value) {
+/// Upload a single chunk and commit it. Returns the chunk hash hex, the
+/// commitment the writer computed and the parsed commit-response body.
+async fn upload_and_commit(server: &TestServer, bucket_id: u64) -> (String, Commitment, Value) {
     let data = b"chunk-for-signature-tests";
     let hash = storage_primitives::hash_leaf(data);
     let hash_hex = format!("{hash:#x}");
@@ -607,7 +688,6 @@ async fn upload_and_commit(server: &TestServer, bucket_id: u64) -> (String, Valu
         .request_bucket(Method::PUT, server.url("/node"), bucket_id)
         .json(&json!({
             "bucket_id": bucket_id,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null,
         }))
@@ -616,21 +696,12 @@ async fn upload_and_commit(server: &TestServer, bucket_id: u64) -> (String, Valu
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let commit_resp = server
-        .client
-        .request_bucket(Method::POST, server.url("/commit"), bucket_id)
-        .json(&json!({
-            "bucket_id": bucket_id,
-            "data_roots": [hash_hex],
-        }))
-        .send()
-        .await
-        .unwrap();
+    let (commitment, commit_resp) = commit(server, bucket_id, &[(hash, data.len() as u64)]).await;
 
     let status = commit_resp.status();
     let body: Value = commit_resp.json().await.unwrap();
     assert_eq!(status, StatusCode::OK, "commit failed: {body:?}");
-    (hash_hex, body)
+    (hash_hex, commitment, body)
 }
 
 /// `//Alice`'s sr25519 public key, used to verify signatures from the server.
@@ -638,10 +709,14 @@ fn alice_public() -> sr25519::Public {
     common::test_member_pair().public()
 }
 
-/// Decode a `provider_signature` field: 0x-prefixed hex of a SCALE-encoded
-/// `MultiSignature`, as emitted by `ProviderState::sign`.
-fn decode_provider_signature(sig_hex: &str) -> sp_runtime::MultiSignature {
+/// The one entry of a response's `provider_signatures`, from the test
+/// provider: 0x-prefixed hex of a SCALE-encoded `MultiSignature`.
+fn provider_signature(body: &Value) -> sp_runtime::MultiSignature {
     use codec::Decode;
+    let signatures = body["provider_signatures"].as_array().unwrap();
+    assert_eq!(signatures.len(), 1);
+    assert_eq!(signatures[0]["signer"], alice_public().to_ss58check());
+    let sig_hex = signatures[0]["signature"].as_str().unwrap();
     let bytes = array_bytes::hex2bytes(sig_hex).expect("signature hex parses");
     sp_runtime::MultiSignature::decode(&mut &bytes[..]).expect("valid SCALE MultiSignature")
 }
@@ -662,37 +737,18 @@ async fn commit_returns_valid_sr25519_signature_over_commitment_payload() {
     let server = TestServer::new().await;
     let bucket_id = 7;
 
-    let (_chunk_hash, body) = upload_and_commit(&server, bucket_id).await;
-
-    let mmr_root_hex = body["mmr_root"].as_str().expect("mmr_root present");
-    let start_seq = body["start_seq"].as_u64().expect("start_seq present");
-    let sig_hex = body["provider_signature"]
-        .as_str()
-        .expect("provider_signature present");
+    let (_chunk_hash, commitment, body) = upload_and_commit(&server, bucket_id).await;
 
     // Defensive: if the zero-byte placeholder ever returns, this catches it.
-    let sig = expect_sr25519(decode_provider_signature(sig_hex));
+    let sig = expect_sr25519(provider_signature(&body));
     assert_ne!(
         sig.0, [0u8; 64],
         "server returned zero-byte placeholder instead of a real signature"
     );
 
-    // Reconstruct exactly what the handler signed: CommitmentPayload with
-    // the real post-commit leaf_count (no longer hardcoded 0).
-    let mmr_root: H256 = mmr_root_hex.parse().unwrap();
-    let leaf_count = body["leaf_count"]
-        .as_u64()
-        .expect("leaf_count present in /commit response");
-    let payload = CommitmentPayload::new(
-        server::GENESIS_HASH,
-        bucket_id,
-        AgreementId(0),
-        Commitment {
-            mmr_root,
-            start_seq,
-            leaf_count,
-        },
-    );
+    // The payload a writer builds from the commitment it computed.
+    let payload =
+        CommitmentPayload::new(server::GENESIS_HASH, bucket_id, AgreementId(0), commitment);
     let encoded = payload.encode();
 
     assert!(
@@ -713,7 +769,9 @@ async fn checkpoint_signature_verifies_with_real_leaf_count() {
 
     let resp = server
         .client
-        .get(server.url(&format!("/checkpoint-signature?bucket_id={bucket_id}")))
+        .get(server.url(&format!(
+            "/checkpoint-signature?bucket_id={bucket_id}&agreement_id=0"
+        )))
         .send()
         .await
         .unwrap();
@@ -725,9 +783,7 @@ async fn checkpoint_signature_verifies_with_real_leaf_count() {
     let leaf_count = body["leaf_count"].as_u64().unwrap();
     assert!(leaf_count > 0, "leaf_count must be the real on-disk value");
 
-    let sig = expect_sr25519(decode_provider_signature(
-        body["provider_signature"].as_str().unwrap(),
-    ));
+    let sig = expect_sr25519(provider_signature(&body));
     assert_ne!(sig.0, [0u8; 64]);
 
     let payload = CommitmentPayload::new(
@@ -754,23 +810,11 @@ async fn commitment_signature_does_not_verify_under_a_different_key() {
     let server = TestServer::new().await;
     let bucket_id = 9;
 
-    let (_h, body) = upload_and_commit(&server, bucket_id).await;
-    let mmr_root = body["mmr_root"].as_str().unwrap().parse::<H256>().unwrap();
-    let start_seq = body["start_seq"].as_u64().unwrap();
-    let sig = expect_sr25519(decode_provider_signature(
-        body["provider_signature"].as_str().unwrap(),
-    ));
-    let encoded = CommitmentPayload::new(
-        server::GENESIS_HASH,
-        bucket_id,
-        AgreementId(0),
-        Commitment {
-            mmr_root,
-            start_seq,
-            leaf_count: 0,
-        },
-    )
-    .encode();
+    let (_h, commitment, body) = upload_and_commit(&server, bucket_id).await;
+    let sig = expect_sr25519(provider_signature(&body));
+    let encoded =
+        CommitmentPayload::new(server::GENESIS_HASH, bucket_id, AgreementId(0), commitment)
+            .encode();
 
     let bob = sr25519::Pair::from_string("//Bob", None).unwrap().public();
     assert!(
@@ -789,26 +833,15 @@ async fn commit_signs_with_configured_ed25519_scheme() {
     let server = TestServer::new_with_scheme(KeyScheme::Ed25519).await;
     let bucket_id = 11;
 
-    let (_h, body) = upload_and_commit(&server, bucket_id).await;
-    let mmr_root = body["mmr_root"].as_str().unwrap().parse::<H256>().unwrap();
-    let start_seq = body["start_seq"].as_u64().unwrap();
-    let leaf_count = body["leaf_count"].as_u64().unwrap();
+    let (_h, commitment, body) = upload_and_commit(&server, bucket_id).await;
 
-    let sig = match decode_provider_signature(body["provider_signature"].as_str().unwrap()) {
+    let sig = match provider_signature(&body) {
         sp_runtime::MultiSignature::Ed25519(sig) => sig,
         other => panic!("expected an Ed25519 signature, got {other:?}"),
     };
 
-    let payload = CommitmentPayload::new(
-        server::GENESIS_HASH,
-        bucket_id,
-        AgreementId(0),
-        Commitment {
-            mmr_root,
-            start_seq,
-            leaf_count,
-        },
-    );
+    let payload =
+        CommitmentPayload::new(server::GENESIS_HASH, bucket_id, AgreementId(0), commitment);
     let alice_ed = ed25519::Pair::from_string(server::PROVIDER_SEED, None)
         .unwrap()
         .public();
@@ -834,7 +867,6 @@ async fn commit_returns_503_when_no_signing_key_configured() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null,
         }))
@@ -845,7 +877,7 @@ async fn commit_returns_503_when_no_signing_key_configured() {
     let resp = server
         .client
         .post(server.url("/commit"))
-        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .json(&commit_body(1, &Commitment::default(), &[&hash_hex]))
         .send()
         .await
         .unwrap();
@@ -872,7 +904,6 @@ async fn commitment_endpoint_returns_503_when_no_signing_key() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null,
         }))
@@ -882,14 +913,14 @@ async fn commitment_endpoint_returns_503_when_no_signing_key() {
     server
         .client
         .post(server.url("/commit"))
-        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .json(&commit_body(1, &Commitment::default(), &[&hash_hex]))
         .send()
         .await
         .unwrap();
 
     let resp = server
         .client
-        .get(server.url("/commitment?bucket_id=1"))
+        .get(server.url("/commitment?bucket_id=1&agreement_id=0"))
         .send()
         .await
         .unwrap();
@@ -917,7 +948,6 @@ async fn commitment_endpoint_returns_503_when_registration_not_published() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null,
         }))
@@ -927,14 +957,14 @@ async fn commitment_endpoint_returns_503_when_registration_not_published() {
     server
         .client
         .post(server.url("/commit"))
-        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .json(&commit_body(1, &Commitment::default(), &[&hash_hex]))
         .send()
         .await
         .unwrap();
 
     let resp = server
         .client
-        .get(server.url("/commitment?bucket_id=1"))
+        .get(server.url("/commitment?bucket_id=1&agreement_id=0"))
         .send()
         .await
         .unwrap();
@@ -956,7 +986,6 @@ async fn delete_endpoint_returns_503_when_no_signing_key() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null,
         }))
@@ -966,7 +995,7 @@ async fn delete_endpoint_returns_503_when_no_signing_key() {
     server
         .client
         .post(server.url("/commit"))
-        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .json(&commit_body(1, &Commitment::default(), &[&hash_hex]))
         .send()
         .await
         .unwrap();
@@ -976,8 +1005,8 @@ async fn delete_endpoint_returns_503_when_no_signing_key() {
         .post(server.url("/delete"))
         .json(&json!({
             "bucket_id": 1,
+            "agreement_id": 0,
             "new_start_seq": 1,
-            "admin_signature": "0x00",
         }))
         .send()
         .await
@@ -994,7 +1023,7 @@ async fn delete_endpoint_returns_503_when_no_signing_key() {
 #[tokio::test]
 async fn test_chunk_proof_endpoint() {
     let server = TestServer::new().await;
-    let (hash_hex, _body) = upload_and_commit(&server, 1).await;
+    let (hash_hex, ..) = upload_and_commit(&server, 1).await;
 
     let resp = server
         .client
@@ -1015,7 +1044,7 @@ async fn test_chunk_proof_endpoint() {
 #[tokio::test]
 async fn test_chunk_proof_past_the_last_chunk_is_out_of_range() {
     let server = TestServer::new().await;
-    let (hash_hex, _body) = upload_and_commit(&server, 1).await;
+    let (hash_hex, ..) = upload_and_commit(&server, 1).await;
 
     let resp = server
         .client
@@ -1053,7 +1082,7 @@ async fn test_chunk_proof_invalid_root() {
 // Uploads a tree over three chunks and checks every chunk proof against the
 // data root. A three-chunk tree is not a power of two, so the left/right split
 // at the root is uneven. The first two chunks are full and the last is
-// partial, the only shape `commit` accepts.
+// partial, the only shape `PUT /node` accepts.
 #[tokio::test]
 async fn test_chunk_proofs_verify_for_every_chunk_of_an_uneven_tree() {
     let server = TestServer::new().await;
@@ -1068,14 +1097,9 @@ async fn test_chunk_proofs_verify_for_every_chunk_of_an_uneven_tree() {
     let (root, leaves) = upload_chunk_tree(&server, &chunk_refs).await;
 
     let root_hex = format!("{root:#x}");
-    let commit = server
-        .client
-        .request_bucket(Method::POST, server.url("/commit"), 1)
-        .json(&json!({ "bucket_id": 1, "data_roots": [root_hex] }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(commit.status(), StatusCode::OK);
+    let data_size = chunks.iter().map(|chunk| chunk.len() as u64).sum();
+    let (_, response) = commit(&server, 1, &[(root, data_size)]).await;
+    assert_eq!(response.status(), StatusCode::OK);
 
     for (index, chunk) in chunks.iter().enumerate() {
         let resp = server
@@ -1116,13 +1140,9 @@ async fn test_chunk_proofs_verify_for_every_chunk_of_an_uneven_tree() {
 // MMR peaks and subtree
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The signed commitment from a `/commit` response.
-fn commitment_of(commit: &Value) -> Commitment {
-    Commitment {
-        mmr_root: commit["mmr_root"].as_str().unwrap().parse().unwrap(),
-        start_seq: commit["start_seq"].as_u64().unwrap(),
-        leaf_count: commit["leaf_count"].as_u64().unwrap(),
-    }
+/// The commitment in a `/commitment` response.
+fn commitment_of(body: &Value) -> Commitment {
+    serde_json::from_value(body.clone()).unwrap()
 }
 
 /// `/mmr_proof` query for `leaf_index` in `commitment`.
@@ -1137,8 +1157,7 @@ fn mmr_proof_url(server: &TestServer, leaf_index: u64, commitment: &Commitment) 
 async fn test_mmr_proof_endpoint() {
     let server = TestServer::new().await;
     upload_and_commit(&server, 1).await;
-    let (_, commit) = upload_and_commit(&server, 1).await;
-    let commitment = commitment_of(&commit);
+    let (_, commitment, _) = upload_and_commit(&server, 1).await;
 
     let resp = server
         .client
@@ -1155,8 +1174,7 @@ async fn test_mmr_proof_endpoint() {
 #[tokio::test]
 async fn test_mmr_proof_for_an_older_commitment() {
     let server = TestServer::new().await;
-    let (_, first) = upload_and_commit(&server, 1).await;
-    let older = commitment_of(&first);
+    let (_, older, _) = upload_and_commit(&server, 1).await;
     // A later commit moves the bucket's MMR past the older commitment.
     upload_and_commit(&server, 1).await;
 
@@ -1194,8 +1212,7 @@ async fn test_mmr_proof_rejects_a_missing_or_malformed_commitment() {
 #[tokio::test]
 async fn test_mmr_proof_for_a_commitment_the_node_cannot_rebuild() {
     let server = TestServer::new().await;
-    let (_, commit) = upload_and_commit(&server, 1).await;
-    let commitment = commitment_of(&commit);
+    let (_, commitment, _) = upload_and_commit(&server, 1).await;
 
     let wrong_root = Commitment {
         mmr_root: H256::repeat_byte(0x11),
@@ -1286,7 +1303,6 @@ async fn test_fetch_nodes_endpoint() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null,
         }))
@@ -1341,7 +1357,7 @@ async fn test_fetch_nodes_unknown_hashes() {
 #[tokio::test]
 async fn test_hash_keyed_reads_reject_a_bucket_the_provider_does_not_store() {
     let server = TestServer::new().await;
-    let (hash_hex, _body) = upload_and_commit(&server, 1).await;
+    let (hash_hex, ..) = upload_and_commit(&server, 1).await;
 
     for request in [
         server
@@ -1430,19 +1446,16 @@ async fn test_delete_happy_path() {
     // Commit two data roots
     let data1 = b"chunk-for-delete-1";
     let hash1 = storage_primitives::hash_leaf(data1);
-    let hash1_hex = format!("{hash1:#x}");
 
     let data2 = b"chunk-for-delete-2";
     let hash2 = storage_primitives::hash_leaf(data2);
-    let hash2_hex = format!("{hash2:#x}");
 
-    for (hash_hex, data) in [(&hash1_hex, &data1[..]), (&hash2_hex, &data2[..])] {
+    for data in [&data1[..], &data2[..]] {
         server
             .client
             .put(server.url("/node"))
             .json(&json!({
                 "bucket_id": 1,
-                "hash": hash_hex,
                 "data": BASE64.encode(data),
                 "children": null,
             }))
@@ -1451,16 +1464,13 @@ async fn test_delete_happy_path() {
             .unwrap();
     }
 
-    server
-        .client
-        .post(server.url("/commit"))
-        .json(&json!({
-            "bucket_id": 1,
-            "data_roots": [hash1_hex, hash2_hex],
-        }))
-        .send()
-        .await
-        .unwrap();
+    let (_, response) = commit(
+        &server,
+        1,
+        &[(hash1, data1.len() as u64), (hash2, data2.len() as u64)],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
 
     // Delete with new_start_seq=1 (removes first leaf)
     let resp = server
@@ -1468,8 +1478,8 @@ async fn test_delete_happy_path() {
         .post(server.url("/delete"))
         .json(&json!({
             "bucket_id": 1,
+            "agreement_id": 0,
             "new_start_seq": 1,
-            "admin_signature": "0x00",
         }))
         .send()
         .await
@@ -1486,9 +1496,7 @@ async fn test_delete_happy_path() {
     // format, over the *post-delete* commitment. A zero placeholder or a
     // raw untagged signature both pass a `starts_with("0x")` check.
     let mmr_root = body["mmr_root"].as_str().unwrap().parse::<H256>().unwrap();
-    let sig = expect_sr25519(decode_provider_signature(
-        body["provider_signature"].as_str().unwrap(),
-    ));
+    let sig = expect_sr25519(provider_signature(&body));
     assert_ne!(sig.0, [0u8; 64], "delete returned a zeroed placeholder");
 
     let payload = CommitmentPayload::new(
@@ -1565,13 +1573,11 @@ async fn test_get_node_not_found() {
 async fn test_upload_node_invalid_base64() {
     let server = TestServer::new().await;
 
-    let hash = "0x0000000000000000000000000000000000000000000000000000000000000001";
     let resp = server
         .client
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash,
             "data": "!!!not_base64!!!",
             "children": null
         }))
@@ -1593,7 +1599,6 @@ async fn test_upload_node_invalid_hex_children() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": format!("{:#x}", H256::zero()),
             "children": ["zzz_invalid_hex"]
         }))
         .send()
@@ -1612,10 +1617,7 @@ async fn test_commit_invalid_hex_data_root() {
     let resp = server
         .client
         .post(server.url("/commit"))
-        .json(&json!({
-            "bucket_id": 1,
-            "data_roots": ["not_hex"],
-        }))
+        .json(&commit_body(1, &Commitment::default(), &["not_hex"]))
         .send()
         .await
         .unwrap();
@@ -1639,7 +1641,6 @@ async fn test_commit_without_signing_key() {
         .put(server.url("/node"))
         .json(&json!({
             "bucket_id": 1,
-            "hash": hash_hex,
             "data": BASE64.encode(data),
             "children": null,
         }))
@@ -1650,10 +1651,7 @@ async fn test_commit_without_signing_key() {
     let resp = server
         .client
         .post(server.url("/commit"))
-        .json(&json!({
-            "bucket_id": 1,
-            "data_roots": [hash_hex],
-        }))
+        .json(&commit_body(1, &Commitment::default(), &[&hash_hex]))
         .send()
         .await
         .unwrap();
@@ -1679,11 +1677,14 @@ async fn test_read_chunks_invalid_hex() {
     assert_eq!(body["error"], "invalid_hash");
 }
 
-/// Upload a data root of two 8-byte chunks and a shorter last one to bucket
-/// 1. Returns the root and the chunk hashes.
+/// Bytes in a full chunk.
+const CHUNK: u64 = DEFAULT_CHUNK_SIZE as u64;
+
+/// Upload a data root of two full chunks and a shorter last one to bucket 1.
+/// Returns the root and the chunk hashes.
 async fn upload_three_chunks(server: &TestServer) -> (H256, Vec<H256>) {
-    // Two 8-byte chunks and a shorter last one.
-    upload_chunk_tree(server, &[&b"chunk-01"[..], &b"chunk-02"[..], &b"end"[..]]).await
+    let full = [1u8, 2].map(|byte| vec![byte; CHUNK as usize]);
+    upload_chunk_tree(server, &[&full[0], &full[1], &b"end"[..]]).await
 }
 
 /// Upload `chunks` and the internal nodes of their canonical tree to bucket
@@ -1698,6 +1699,7 @@ async fn upload_chunk_tree(server: &TestServer, chunks: &[&[u8]]) -> (H256, Vec<
         .iter()
         .zip(&leaves)
         .map(|(chunk, hash)| (*hash, json!(BASE64.encode(chunk)), Value::Null));
+    // The provider returns each node's hash.
     let internal_nodes = internal.iter().map(|n| {
         (
             n.hash,
@@ -1711,7 +1713,6 @@ async fn upload_chunk_tree(server: &TestServer, chunks: &[&[u8]]) -> (H256, Vec<
             .request_bucket(Method::PUT, server.url("/node"), 1)
             .json(&json!({
                 "bucket_id": 1,
-                "hash": format!("{hash:#x}"),
                 "data": data,
                 "children": children,
             }))
@@ -1719,6 +1720,8 @@ async fn upload_chunk_tree(server: &TestServer, chunks: &[&[u8]]) -> (H256, Vec<
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["hash"], format!("{hash:#x}"));
     }
     (root, leaves)
 }
@@ -1733,12 +1736,20 @@ async fn test_read_chunks_maps_bytes_to_chunks() {
     let (root, leaves) = upload_three_chunks(&server).await;
 
     for (query, start, expected) in [
-        ("offset=8&length=8", 1, vec![leaves[1]]),
-        ("offset=9&length=100", 1, vec![leaves[1], leaves[2]]),
+        (
+            &*format!("offset={CHUNK}&length={CHUNK}"),
+            1,
+            vec![leaves[1]],
+        ),
+        (
+            &*format!("offset={}&length={}", CHUNK + 1, 2 * CHUNK),
+            1,
+            vec![leaves[1], leaves[2]],
+        ),
         ("offset=0&length=0", 0, vec![]),
         (
             &*format!("offset={}&length={}", u64::MAX, u64::MAX),
-            u64::MAX / 8,
+            u64::MAX / CHUNK,
             vec![],
         ),
     ] {
@@ -1766,7 +1777,7 @@ async fn test_read_chunks_maps_bytes_to_chunks() {
 /// bytes before the chunk that would pass them.
 #[tokio::test]
 async fn test_read_chunks_respects_configured_limits() {
-    for (limits, expected) in [((u64::MAX, 2), 2), ((12, u64::MAX), 1)] {
+    for (limits, expected) in [((u64::MAX, 2), 2), ((CHUNK + 4, u64::MAX), 1)] {
         let server = TestServer::start(|deps| {
             ProviderState::with_seed(deps, server::PROVIDER_SEED)
                 .unwrap()
@@ -1780,7 +1791,8 @@ async fn test_read_chunks_respects_configured_limits() {
         let resp = server
             .client
             .get(server.url(&format!(
-                "/read?bucket_id=1&data_root={root:#x}&offset=0&length=100"
+                "/read?bucket_id=1&data_root={root:#x}&offset=0&length={}",
+                3 * CHUNK
             )))
             .send()
             .await
@@ -1794,54 +1806,6 @@ async fn test_read_chunks_respects_configured_limits() {
         );
         assert_eq!(body["chunk_count"], 3);
     }
-}
-
-/// A tree of 1-byte chunks gets no help from the byte limit: `/read` stops
-/// at the default chunk limit.
-#[tokio::test]
-async fn test_read_chunks_stops_at_the_chunk_limit() {
-    let server = TestServer::new().await;
-    let put = |body: Value| server.client.put(server.url("/node")).json(&body).send();
-    let byte = storage_primitives::hash_leaf(&[7]);
-    let resp = put(json!({
-        "bucket_id": 1,
-        "hash": format!("{byte:#x}"),
-        "data": BASE64.encode([7u8]),
-        "children": null
-    }))
-    .await
-    .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    // Each level repeats the node below as both children: 2^11 chunks.
-    let mut root = byte;
-    for _ in 0..11 {
-        let parent = storage_primitives::hash_children(root, root);
-        let resp = put(json!({
-            "bucket_id": 1,
-            "hash": format!("{parent:#x}"),
-            "children": [format!("{root:#x}"), format!("{root:#x}")]
-        }))
-        .await
-        .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        root = parent;
-    }
-
-    let resp = server
-        .client
-        .get(server.url(&format!(
-            "/read?bucket_id=1&data_root={root:#x}&offset=0&length=2048"
-        )))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["chunk_count"], 2048);
-    assert_eq!(
-        body["chunks"].as_array().unwrap().len() as u64,
-        provider_http::ReadLimits::DEFAULT_MAX_CHUNKS
-    );
 }
 
 #[tokio::test]
@@ -1900,7 +1864,7 @@ async fn metrics_record_requests_and_client_traffic() {
     .await;
 
     // Upload one chunk, commit it, then read it back through `/node` and `/read`.
-    let (hash_hex, _) = upload_and_commit(&server, 1).await;
+    let (hash_hex, ..) = upload_and_commit(&server, 1).await;
     let chunk_len = b"chunk-for-signature-tests".len();
     let absent = format!("{:#x}", H256::repeat_byte(0x99));
     for (path, status) in [

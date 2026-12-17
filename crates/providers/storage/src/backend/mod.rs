@@ -17,7 +17,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use storage_primitives::{merkle_root, BucketId, Commitment, DEFAULT_CHUNK_SIZE};
+use storage_primitives::{BucketId, Commitment};
 
 /// A chunk's hash, its data and its Merkle proof (sibling hashes up to the
 /// data root).
@@ -86,24 +86,6 @@ impl fmt::Display for StorageBackendSpec {
     }
 }
 
-/// Result of committing data roots to a bucket's MMR.
-///
-/// `mmr_root` and `leaf_count` come from the same bucket state, so they are
-/// consistent with each other; a separate read could see a later commit or
-/// delete.
-#[derive(Debug, Clone)]
-pub struct CommitOutcome {
-    /// MMR root after the commit.
-    pub mmr_root: H256,
-    /// First live sequence number of the bucket's window.
-    pub start_seq: u64,
-    /// Leaf count backing `mmr_root`.
-    pub leaf_count: u64,
-    /// Leaf indices of the committed leaves within this commitment (relative to
-    /// `start_seq`).
-    pub leaf_indices: Vec<u64>,
-}
-
 /// Bucket information returned by the storage backend.
 #[derive(Debug, Clone)]
 pub struct BucketInfo {
@@ -113,6 +95,17 @@ pub struct BucketInfo {
     pub start_seq: u64,
     /// Number of leaves in the MMR
     pub leaf_count: u64,
+}
+
+impl BucketInfo {
+    /// The bucket's current commitment.
+    pub fn commitment(&self) -> Commitment {
+        Commitment {
+            mmr_root: self.mmr_root,
+            start_seq: self.start_seq,
+            leaf_count: self.leaf_count,
+        }
+    }
 }
 
 /// Totals across every bucket a backend holds.
@@ -211,7 +204,10 @@ pub trait StorageBackend: Send + Sync {
     /// enough to call on every metrics scrape.
     fn stats(&self) -> StorageStats;
 
-    /// Store a node under the hash the caller claims for it.
+    /// Store a node under the hash the caller claims for it. Fails with
+    /// [`Error::EmptyChunk`], [`Error::ChunkTooLarge`],
+    /// [`Error::ChildrenMissing`] or [`Error::NonCanonicalNode`] unless the
+    /// node is the root of a canonical chunk tree.
     fn store_node(
         &self,
         bucket_id: BucketId,
@@ -239,8 +235,18 @@ pub trait StorageBackend: Send + Sync {
         hashes: &[H256],
     ) -> Result<(Vec<H256>, Vec<H256>), Error>;
 
-    /// Commit data roots to the bucket's MMR.
-    fn commit(&self, bucket_id: BucketId, data_roots: Vec<H256>) -> Result<CommitOutcome, Error>;
+    /// Append `data_roots`, in order, to the bucket's MMR as leaves of
+    /// `leaf_version`, and return the resulting commitment. Fails with
+    /// [`Error::UnknownBase`] unless `base` is the bucket's current
+    /// commitment, and with [`Error::RootsNotFound`] unless every root is
+    /// stored.
+    fn commit(
+        &self,
+        bucket_id: BucketId,
+        base: &Commitment,
+        leaf_version: u8,
+        data_roots: Vec<H256>,
+    ) -> Result<Commitment, Error>;
 
     /// Node budget for one tree walk, or for all tree walks of one commit; see
     /// [`MAX_TREE_WALK_VISITS`].
@@ -330,11 +336,6 @@ pub trait StorageBackend: Send + Sync {
         Ok(leaves)
     }
 
-    /// Byte size of the data under `root`; see [`canonical_size`].
-    fn canonical_data_size(&self, root: H256) -> Result<u64, Error> {
-        canonical_size(root, &self.collect_leaves(root)?)
-    }
-
     /// Chunk data and Merkle proof at `chunk_index` under `data_root`.
     /// `ChunkIndexOutOfRange` when the tree has no chunk at that index.
     fn get_chunk_at_index(
@@ -379,11 +380,8 @@ pub trait StorageBackend: Send + Sync {
         max_bytes: u64,
     ) -> Result<ChunkRead, Error> {
         let chunk_count = chunk_count(self, data_root)?;
-        let chunk_size = first_chunk_size(self, data_root)?;
-        if chunk_size == 0 && chunk_count > 1 {
-            return Err(Error::NonCanonicalTree(format!("{:#x}", data_root)));
-        }
-        let chunk_size = chunk_size.max(1);
+        // A stored chunk has at least one byte (`store_node`).
+        let chunk_size = first_chunk_size(self, data_root)?.max(1);
         let start = offset / chunk_size;
         let end = match length {
             0 => start,
@@ -473,25 +471,6 @@ pub trait StorageBackend: Send + Sync {
 
     /// Get MMR peaks.
     fn get_mmr_peaks(&self, bucket_id: BucketId) -> Result<(H256, Vec<H256>), Error>;
-}
-
-/// Byte size of the chunks `leaves` (hash and byte size, in leaf order) under
-/// `root`. Fails with `NonCanonicalTree` unless `root` is `merkle_root` over
-/// chunks of `DEFAULT_CHUNK_SIZE` bytes, except the last, which has 1 to
-/// `DEFAULT_CHUNK_SIZE` bytes.
-pub(crate) fn canonical_size(root: H256, leaves: &[(H256, usize)]) -> Result<u64, Error> {
-    let (chunk_hashes, chunk_sizes): (Vec<H256>, Vec<usize>) = leaves.iter().copied().unzip();
-    let chunk_size = DEFAULT_CHUNK_SIZE as usize;
-    let fixed_sizes = match chunk_sizes.split_last() {
-        None => false,
-        Some((last, rest)) => {
-            rest.iter().all(|size| *size == chunk_size) && (1..=chunk_size).contains(last)
-        }
-    };
-    if !fixed_sizes || merkle_root(&chunk_hashes) != root {
-        return Err(Error::NonCanonicalTree(format!("{:#x}", root)));
-    }
-    Ok(chunk_sizes.iter().map(|size| *size as u64).sum())
 }
 
 fn node_at<B: StorageBackend + ?Sized>(backend: &B, hash: &H256) -> Result<ChunkTreeNode, Error> {
@@ -710,11 +689,37 @@ pub fn build_merkle_tree(
     Ok(root)
 }
 
+/// Append `data_roots` to the bucket's current commitment as leaves of
+/// `storage_primitives::LEAF_VERSION`. Test helper: clients name the base and
+/// the leaf version in `POST /commit`.
+#[cfg(any(test, feature = "test-helpers"))]
+pub fn commit_roots(
+    storage: &dyn StorageBackend,
+    bucket_id: BucketId,
+    data_roots: Vec<H256>,
+) -> Result<Commitment, Error> {
+    let base = storage
+        .get_bucket(bucket_id)?
+        .ok_or(Error::BucketNotFound(bucket_id))?
+        .commitment();
+    storage.commit(
+        bucket_id,
+        &base,
+        storage_primitives::LEAF_VERSION,
+        data_roots,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use storage_primitives::{build_merkle_proofs, hash_leaf, verify_merkle_proof};
+    use storage_primitives::{
+        build_merkle_proofs, hash_leaf, verify_merkle_proof, DEFAULT_CHUNK_SIZE,
+    };
     use tempfile::TempDir;
+
+    /// Bytes of a full chunk.
+    const FULL: u64 = DEFAULT_CHUNK_SIZE as u64;
 
     #[test]
     fn totals_do_not_depend_on_the_order_changes_arrive_in() {
@@ -747,14 +752,16 @@ mod tests {
         (dir, storage, hashes)
     }
 
+    /// `n` full chunks: the store accepts an internal node only over full
+    /// chunks, except for the last chunk of the tree.
     fn chunks(n: u8) -> Vec<Vec<u8>> {
-        (1..=n).map(|i| vec![i; 32]).collect()
+        (1..=n).map(|i| vec![i; FULL as usize]).collect()
     }
 
     #[test]
     fn stored_tree_root_matches_merkle_root() {
         for n in [1, 2, 3, 5, 8] {
-            let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks(n));
+            let (_dir, storage, leaves) = storage_with_chunks(u64::MAX, &chunks(n));
             assert_eq!(
                 build_merkle_tree(&storage, 1, &leaves).unwrap(),
                 storage_primitives::merkle_root(&leaves),
@@ -767,12 +774,11 @@ mod tests {
     /// the root's first chunk.
     #[test]
     fn read_range_returns_the_chunks_that_cover_the_bytes() {
-        // Five chunks of 32 bytes.
-        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks(5));
+        let (_dir, storage, leaves) = storage_with_chunks(u64::MAX, &chunks(5));
         let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
 
         let read = storage
-            .read_range(root, 40, 30, u64::MAX, u64::MAX)
+            .read_range(root, FULL + 8, FULL - 2, u64::MAX, u64::MAX)
             .unwrap();
         assert_eq!((read.start_chunk, read.chunk_count), (1, 5));
         let hashes: Vec<H256> = read.chunks.iter().map(|c| c.0).collect();
@@ -786,11 +792,11 @@ mod tests {
         assert!(read.chunks.is_empty());
     }
 
-    /// A root of one chunk: a short chunk, and an empty one, are read whole
-    /// from offset 0 and give nothing past their end.
+    /// A root of one short chunk is read whole from offset 0 and gives
+    /// nothing past its end or for a length of 0.
     #[test]
     fn read_range_of_a_single_chunk_root() {
-        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &[vec![9u8; 100], vec![]]);
+        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &[vec![9u8; 100]]);
         let short = leaves[0];
         let read = storage.read_range(short, 0, 1 << 20, 10, u64::MAX).unwrap();
         assert_eq!((read.chunk_count, read.chunks.len()), (1, 1));
@@ -799,27 +805,11 @@ mod tests {
             .unwrap()
             .chunks
             .is_empty());
-
-        let empty = leaves[1];
-        let read = storage.read_range(empty, 0, 1, 10, u64::MAX).unwrap();
-        assert_eq!((read.chunk_count, read.chunks.len()), (1, 1));
         assert!(storage
-            .read_range(empty, 0, 0, 10, u64::MAX)
+            .read_range(short, 0, 0, 10, u64::MAX)
             .unwrap()
             .chunks
             .is_empty());
-    }
-
-    /// A tree whose first chunk is empty but has more chunks is not a chunk
-    /// tree: only the last chunk can be shorter.
-    #[test]
-    fn read_range_rejects_an_empty_first_chunk() {
-        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &[vec![], vec![1u8; 32]]);
-        let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
-        assert!(matches!(
-            storage.read_range(root, 0, 64, 10, u64::MAX),
-            Err(Error::NonCanonicalTree(_))
-        ));
     }
 
     /// `max_bytes` stops the read before the chunk that would pass it, but
@@ -827,16 +817,15 @@ mod tests {
     /// is the count of the whole data root.
     #[test]
     fn read_chunks_stops_at_max_bytes_and_reports_the_chunk_count() {
-        // Five chunks of 32 bytes.
-        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks(5));
+        let (_dir, storage, leaves) = storage_with_chunks(u64::MAX, &chunks(5));
         let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
 
-        let read = storage.read_chunks(root, 1, 10, 64).unwrap();
+        let read = storage.read_chunks(root, 1, 10, 2 * FULL).unwrap();
         assert_eq!(read.chunk_count, 5);
         assert_eq!(read.chunks.len(), 2);
         assert_eq!(read.chunks[0].0, leaves[1]);
 
-        let read = storage.read_chunks(root, 1, 10, 63).unwrap();
+        let read = storage.read_chunks(root, 1, 10, 2 * FULL - 1).unwrap();
         assert_eq!(read.chunks.len(), 1, "one chunk even above max_bytes");
 
         let read = storage.read_chunks(root, 5, 10, u64::MAX).unwrap();
@@ -847,7 +836,7 @@ mod tests {
     #[test]
     fn read_chunks_match_single_chunks_and_clip_to_the_last_chunk() {
         let chunks = chunks(5);
-        let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks);
+        let (_dir, storage, leaves) = storage_with_chunks(u64::MAX, &chunks);
         let root = build_merkle_tree(&storage, 1, &leaves).unwrap();
 
         let range = storage.read_chunks(root, 1, 3, u64::MAX).unwrap().chunks;
@@ -891,13 +880,14 @@ mod tests {
     }
 
     /// Reads return the chunks and the proofs `build_merkle_proofs` builds
-    /// for every chunk count up to 70, for every index and for ranges that
-    /// reach past the end or run backwards.
+    /// for every chunk count up to 33 and for 64 and 65 (a perfect tree and
+    /// one chunk more), for every index and for ranges that reach past the
+    /// end or run backwards.
     #[test]
     fn reads_match_build_merkle_proofs_for_every_chunk_count() {
-        let chunks = chunks(70);
+        let chunks = chunks(65);
         let (_dir, storage, all_leaves) = storage_with_chunks(u64::MAX, &chunks);
-        for n in 1..=70usize {
+        for n in (1..=33usize).chain(64..=65) {
             let leaves = &all_leaves[..n];
             let root = build_merkle_tree(&storage, 1, leaves).unwrap();
 
@@ -957,8 +947,8 @@ mod tests {
 
     #[test]
     fn build_merkle_tree_returns_store_error() {
-        // Room for the two 32-byte leaves but not for their 64-byte parent.
-        let (_dir, storage, leaves) = storage_with_chunks(64, &chunks(2));
+        // Room for the two leaves but not for their 64-byte parent.
+        let (_dir, storage, leaves) = storage_with_chunks(2 * FULL, &chunks(2));
         let err = build_merkle_tree(&storage, 1, &leaves).unwrap_err();
         assert!(matches!(err, Error::QuotaExceeded { .. }), "got {err:?}");
     }

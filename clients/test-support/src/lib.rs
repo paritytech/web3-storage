@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use storage_client::substrate::{fetch_current_anchor_block, SubstrateClient};
 use storage_client::{
     sign_terms, AdminClient, AgreementTermsOf, ChallengerClient, ClientConfig, DiscoveryClient,
-    ProviderClient, ProviderSettings, Signer, StorageUserClient,
+    ProviderAgreement, ProviderClient, ProviderSettings, Signer, StorageUserClient,
 };
 use storage_primitives::{AgreementTerms, Role};
 use tokio::net::TcpListener;
@@ -361,13 +361,17 @@ pub async fn start_providers(n: usize) -> Vec<String> {
     urls
 }
 
+/// Buckets [`make_client`] sets the test provider's agreement for.
+pub const TEST_BUCKETS: std::ops::RangeInclusive<u64> = 1..=8;
+
 /// Build a `StorageUserClient` pointed at the given provider URL.
 /// The chain WS URL is a placeholder — these integration tests never touch the chain.
 ///
 /// Signs provider requests as `//Alice`, matching the `Admin` member granted by
-/// [`start_test_provider`], so uploads/commits are authorized.
+/// [`start_test_provider`], so uploads/commits are authorized. Sets the
+/// agreement of [`start_test_provider`] for every bucket in [`TEST_BUCKETS`].
 pub fn make_client(provider_url: String) -> StorageUserClient {
-    StorageUserClient::new(
+    let client = StorageUserClient::new(
         ClientConfig {
             chain_ws_url: CHAIN_WS.to_string(),
             provider_urls: vec![provider_url],
@@ -376,5 +380,15 @@ pub fn make_client(provider_url: String) -> StorageUserClient {
         },
         subxt_signer::sr25519::dev::alice().into(),
     )
-    .expect("ClientConfig should be valid")
+    .expect("ClientConfig should be valid");
+    TEST_BUCKETS.fold(client, |client, bucket_id| {
+        client.with_agreement(
+            bucket_id,
+            ProviderAgreement {
+                agreement_id: Default::default(),
+                genesis_hash: Default::default(),
+                provider_public_key: subxt_signer::sr25519::dev::alice().public_key().0.to_vec(),
+            },
+        )
+    })
 }

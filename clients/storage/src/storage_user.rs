@@ -15,12 +15,34 @@ use crate::substrate::parse_h256;
 use crate::verification::{ClientVerifier, ProviderReadAccess};
 use crate::Signer;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use codec::Encode;
 use sp_core::H256;
+use std::collections::HashMap;
 use std::num::NonZeroU64;
+use storage_primitives::mmr::{append, bag_peaks, CommitLeaf, LEAF_VERSION};
 use storage_primitives::{
-    hash_children, hash_leaf, merkle_root, verify_merkle_proof, AgreementId, BucketId,
-    DEFAULT_CHUNK_SIZE,
+    hash_children, hash_leaf, merkle_root, verify_merkle_proof, AgreementId, BucketId, Commitment,
+    CommitmentPayload, DEFAULT_CHUNK_SIZE,
 };
+
+/// How many times [`StorageUserClient::commit`] reads the provider's
+/// commitment and commits on it before it gives up. Another writer's commit
+/// between the read and the commit costs one attempt.
+const COMMIT_ATTEMPTS: u32 = 3;
+
+/// What a client reads from the chain to commit to its provider on one bucket
+/// and to verify the provider's signatures.
+#[derive(Debug, Clone)]
+pub struct ProviderAgreement {
+    /// `agreement_id` of the provider's primary agreement on the bucket
+    /// (`StorageAgreements`).
+    pub agreement_id: AgreementId,
+    /// Genesis hash of the chain. The provider signs it into every
+    /// commitment.
+    pub genesis_hash: H256,
+    /// The provider's registered `public_key` (`Providers`).
+    pub provider_public_key: Vec<u8>,
+}
 
 /// Client for storage users (end users who store/retrieve data).
 pub struct StorageUserClient {
@@ -28,6 +50,8 @@ pub struct StorageUserClient {
     verifier: ClientVerifier,
     cipher: Option<Box<dyn Cipher>>,
     auth_signer: Signer,
+    /// The provider's agreement on each bucket this client commits to.
+    agreements: HashMap<BucketId, ProviderAgreement>,
 }
 
 impl StorageUserClient {
@@ -41,6 +65,24 @@ impl StorageUserClient {
             verifier: ClientVerifier::new(),
             cipher: None,
             auth_signer,
+            agreements: HashMap::new(),
+        })
+    }
+
+    /// Set the provider's agreement on `bucket_id` (builder pattern).
+    /// [`Self::commit`], [`Self::get_commitment`] and
+    /// [`Self::get_checkpoint_signature`] need it for the bucket they name.
+    pub fn with_agreement(mut self, bucket_id: BucketId, agreement: ProviderAgreement) -> Self {
+        self.agreements.insert(bucket_id, agreement);
+        self
+    }
+
+    /// The agreement set for `bucket_id` with [`Self::with_agreement`].
+    fn agreement(&self, bucket_id: BucketId) -> ClientResult<&ProviderAgreement> {
+        self.agreements.get(&bucket_id).ok_or_else(|| {
+            ClientError::Config(format!(
+                "no provider agreement set for bucket {bucket_id}: call with_agreement"
+            ))
         })
     }
 
@@ -522,33 +564,88 @@ impl StorageUserClient {
     // On-Chain Operations
     // ═════════════════════════════════════════════════════════════════════════
 
-    /// Commit data roots to the bucket's MMR on-chain.
+    /// Append `leaves` to the bucket's MMR on the provider. Each leaf is a
+    /// stored data root and the bytes of data under it: for an upload, the
+    /// length of the uploaded data (with encryption, plus
+    /// [`ENCRYPTION_OVERHEAD`](crate::ENCRYPTION_OVERHEAD)).
     ///
-    /// This makes the data "official" and starts the accountability period.
+    /// The client reads the provider's commitment and its MMR peaks, checks
+    /// the peaks against the commitment, appends the leaves and computes
+    /// the resulting commitment. The provider returns only a
+    /// signature. The client verifies it over its own commitment with the
+    /// provider's registered key, and fails with
+    /// [`ClientError::VerificationFailed`] if it does not verify.
+    ///
+    /// The client reads the commitment again when another writer commits
+    /// first, and fails with [`ClientError::CommitAttemptsExhausted`] when
+    /// that occurs in every attempt.
+    ///
+    /// Needs the bucket's agreement ([`Self::with_agreement`]).
     ///
     /// # Example
     /// ```no_run
-    /// # use storage_client::{ClientConfig, Signer, StorageUserClient};
+    /// # use storage_client::{ClientConfig, CommitLeaf, ProviderAgreement, Signer, StorageUserClient};
     /// # use sp_core::H256;
-    /// # async fn example(data_root: H256) -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = StorageUserClient::new(ClientConfig::default(), Signer::from_seed("//Alice")?)?;
-    /// let commitment = client.commit(1, vec![data_root]).await?;
-    /// println!("Committed with MMR root: {}", commitment.mmr_root);
+    /// # async fn example(agreement: ProviderAgreement, data_root: H256, data_size: u64) -> Result<(), Box<dyn std::error::Error>> {
+    /// let client = StorageUserClient::new(ClientConfig::default(), Signer::from_seed("//Alice")?)?
+    ///     .with_agreement(1, agreement);
+    /// let commit = client.commit(1, &[CommitLeaf { data_root, data_size }]).await?;
+    /// println!("Committed with MMR root: {}", commit.mmr_root);
     /// # Ok(())
     /// # }
     /// ```
     pub async fn commit(
         &self,
         bucket_id: BucketId,
-        data_roots: Vec<H256>,
+        leaves: &[CommitLeaf],
     ) -> ClientResult<CommitResponse> {
+        for _ in 0..COMMIT_ATTEMPTS {
+            if let Some(committed) = self.commit_on_provider_base(bucket_id, leaves).await? {
+                return Ok(committed);
+            }
+        }
+        Err(ClientError::CommitAttemptsExhausted)
+    }
+
+    /// One commit attempt with the provider's current commitment as `base`;
+    /// the provider accepts no other base. `None` when the provider's
+    /// commitment changed after the client read it.
+    async fn commit_on_provider_base(
+        &self,
+        bucket_id: BucketId,
+        leaves: &[CommitLeaf],
+    ) -> ClientResult<Option<CommitResponse>> {
         let provider_url = self.base.get_provider_url()?;
+        let agreement = self.agreement(bucket_id)?;
+        let Some((base, mut peaks)) = self.base_with_peaks(bucket_id).await? else {
+            return Ok(None);
+        };
+
+        let mut leaf_count = base.leaf_count;
+        for leaf in leaves {
+            append(&mut peaks, leaf_count, &leaf.with_version(LEAF_VERSION))
+                .map_err(|_| ClientError::VerificationFailed)?;
+            // `leaf_count` starts at a value the provider reports.
+            leaf_count = leaf_count
+                .checked_add(1)
+                .ok_or(ClientError::VerificationFailed)?;
+        }
+        let commitment = Commitment {
+            mmr_root: bag_peaks(&peaks),
+            start_seq: base.start_seq,
+            leaf_count,
+        };
 
         let request = CommitRequest {
             bucket_id,
-            data_roots: data_roots.iter().map(|h| format!("{:#x}", h)).collect(),
+            agreement_id: agreement.agreement_id,
+            leaf_version: LEAF_VERSION,
+            base,
+            data_roots: leaves
+                .iter()
+                .map(|leaf| format!("{:#x}", leaf.data_root))
+                .collect(),
         };
-
         let req = self
             .base
             .http
@@ -556,34 +653,106 @@ impl StorageUserClient {
             .json(&request);
         let response = self.sign(req, "POST", bucket_id).send().await?;
 
-        if !response.status().is_success() {
+        let status = response.status();
+        if !status.is_success() {
+            let body: serde_json::Value = response.json().await.unwrap_or_default();
+            // Another writer committed after this client read the base.
+            if body["error"] == "unknown_base" {
+                return Ok(None);
+            }
             return Err(ClientError::HttpStatus {
                 request: "POST /commit",
-                status: response.status().as_u16(),
+                status: status.as_u16(),
             });
         }
 
-        response
+        let SignedResponse {
+            provider_signatures: [signed],
+        } = response
             .json()
             .await
-            .map_err(|e| ClientError::Serialization(e.to_string()))
+            .map_err(|e| ClientError::Serialization(e.to_string()))?;
+        let payload = CommitmentPayload::new(
+            agreement.genesis_hash,
+            bucket_id,
+            agreement.agreement_id,
+            commitment,
+        );
+        if !provider_signature_verifies(
+            &agreement.provider_public_key,
+            &signed.signature,
+            &payload.encode(),
+        ) {
+            return Err(ClientError::VerificationFailed);
+        }
+
+        Ok(Some(CommitResponse {
+            agreement_id: agreement.agreement_id,
+            mmr_root: commitment.mmr_root,
+            start_seq: commitment.start_seq,
+            leaf_count,
+            leaf_indices: (base.leaf_count..leaf_count).collect(),
+            provider_signature: signed.signature,
+        }))
+    }
+
+    /// The provider's commitment for the bucket and the peaks of its MMR.
+    /// `None` when the peaks are not the peaks of that commitment: the
+    /// provider committed between the two reads.
+    async fn base_with_peaks(
+        &self,
+        bucket_id: BucketId,
+    ) -> ClientResult<Option<(Commitment, Vec<H256>)>> {
+        // A provider without data for the bucket has the empty MMR.
+        let Some(base) = self.get_commitment_if_exists(bucket_id).await? else {
+            return Ok(Some((Commitment::default(), Vec::new())));
+        };
+        let base = base.commitment();
+
+        let provider_url = self.base.get_provider_url()?;
+        let req = self
+            .base
+            .http
+            .get(format!("{provider_url}/mmr_peaks"))
+            .query(&[("bucket_id", bucket_id.to_string())]);
+        let response = self.sign(req, "GET", bucket_id).send().await?;
+        if !response.status().is_success() {
+            return Err(ClientError::HttpStatus {
+                request: "GET /mmr_peaks",
+                status: response.status().as_u16(),
+            });
+        }
+        let peaks = response
+            .json::<MmrPeaksResponse>()
+            .await
+            .map_err(|e| ClientError::Serialization(e.to_string()))?
+            .peaks;
+
+        let matches_base = peaks.len() as u32 == base.leaf_count.count_ones()
+            && bag_peaks(&peaks) == base.mmr_root;
+        Ok(matches_base.then_some((base, peaks)))
     }
 
     /// Get a checkpoint-compatible signature from the provider.
     ///
     /// Returns a signature over the commitment with the real `leaf_count`,
-    /// suitable for the on-chain `checkpoint` extrinsic.
+    /// suitable for the on-chain `checkpoint` extrinsic. Needs the bucket's
+    /// agreement ([`Self::with_agreement`]).
     pub async fn get_checkpoint_signature(
         &self,
         bucket_id: BucketId,
     ) -> ClientResult<CheckpointSignatureResponse> {
         let provider_url = self.base.get_provider_url()?;
+        let agreement_id = self.agreement(bucket_id)?.agreement_id;
 
         let req = self
             .base
             .http
             .get(format!("{provider_url}/checkpoint-signature"))
-            .query(&[("bucket_id", bucket_id.to_string())]);
+            .query(&[
+                ("bucket_id", bucket_id.to_string()),
+                ("agreement_id", agreement_id.0.to_string()),
+            ]);
         let response = self.sign(req, "GET", bucket_id).send().await?;
 
         if !response.status().is_success() {
@@ -684,7 +853,9 @@ impl StorageUserClient {
         }
     }
 
-    /// Upload `node` and return its hash.
+    /// Upload `node` and return its hash. Fails with
+    /// [`ClientError::VerificationFailed`] if the provider reports another
+    /// hash: it did not store the node the client built.
     async fn upload_node(
         &self,
         provider_url: &str,
@@ -698,10 +869,8 @@ impl StorageUserClient {
                 Some(vec![format!("{:#x}", left), format!("{:#x}", right)]),
             ),
         };
-        let hash = node.hash();
         let request = UploadNodeRequest {
             bucket_id,
-            hash: format!("{:#x}", hash),
             data,
             children,
         };
@@ -720,7 +889,14 @@ impl StorageUserClient {
             });
         }
 
-        Ok(hash)
+        let stored: UploadNodeResponse = response
+            .json()
+            .await
+            .map_err(|e| ClientError::Serialization(e.to_string()))?;
+        if stored.hash != node.hash() {
+            return Err(ClientError::VerificationFailed);
+        }
+        Ok(stored.hash)
     }
 
     async fn build_merkle_tree(
@@ -764,7 +940,8 @@ impl StorageUserClient {
             .map_err(|e| ClientError::Serialization(e.to_string()))
     }
 
-    /// Get the current MMR commitment for a bucket from the provider.
+    /// Get the current MMR commitment for a bucket from the provider. Needs
+    /// the bucket's agreement ([`Self::with_agreement`]).
     pub async fn get_commitment(&self, bucket_id: BucketId) -> ClientResult<CommitmentResponse> {
         self.get_commitment_if_exists(bucket_id)
             .await?
@@ -783,11 +960,15 @@ impl StorageUserClient {
         bucket_id: BucketId,
     ) -> ClientResult<Option<CommitmentResponse>> {
         let provider_url = self.base.get_provider_url()?;
+        let agreement_id = self.agreement(bucket_id)?.agreement_id;
         let req = self
             .base
             .http
             .get(format!("{provider_url}/commitment"))
-            .query(&[("bucket_id", bucket_id.to_string())]);
+            .query(&[
+                ("bucket_id", bucket_id.to_string()),
+                ("agreement_id", agreement_id.0.to_string()),
+            ]);
         let response = self.sign(req, "GET", bucket_id).send().await?;
 
         let status = response.status();
@@ -952,17 +1133,48 @@ impl Node {
 #[derive(serde::Serialize)]
 struct UploadNodeRequest {
     bucket_id: u64,
-    hash: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     children: Option<Vec<String>>,
 }
 
+#[derive(serde::Deserialize)]
+struct UploadNodeResponse {
+    hash: H256,
+}
+
 #[derive(serde::Serialize)]
 struct CommitRequest {
     bucket_id: u64,
+    agreement_id: AgreementId,
+    leaf_version: u8,
+    base: Commitment,
     data_roots: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct MmrPeaksResponse {
+    peaks: Vec<H256>,
+}
+
+/// One entry of a `provider_signatures` list. A physical provider returns
+/// one entry. The responses contain `[ProviderSignature; 1]`, so a list of
+/// another length fails to deserialize: this client does not support virtual
+/// providers.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct ProviderSignature {
+    /// SS58 account of the provider that signed.
+    pub signer: String,
+    /// The signature over the `CommitmentPayload` of the commitment.
+    #[serde(deserialize_with = "multi_signature_from_hex")]
+    pub signature: sp_runtime::MultiSignature,
+}
+
+/// A response that contains only `provider_signatures`.
+#[derive(serde::Deserialize)]
+struct SignedResponse {
+    provider_signatures: [ProviderSignature; 1],
 }
 
 /// Deserialize the provider node's signature wire format — `0x`-prefixed hex
@@ -977,6 +1189,32 @@ where
     crate::substrate::decode_multi_signature(&hex_str).map_err(serde::de::Error::custom)
 }
 
+/// Whether `signature` over `message` verifies with a provider's registered
+/// raw `public_key`. The signature's scheme selects how the key maps to the
+/// account `MultiSignature::verify` compares against, as in the pallet's
+/// `expected_signer_account`.
+pub fn provider_signature_verifies(
+    public_key: &[u8],
+    signature: &sp_runtime::MultiSignature,
+    message: &[u8],
+) -> bool {
+    use sp_core::{ecdsa, ed25519, sr25519};
+    use sp_runtime::traits::{IdentifyAccount, Verify};
+    use sp_runtime::{MultiSignature, MultiSigner};
+
+    let signer = match signature {
+        MultiSignature::Sr25519(_) => {
+            sr25519::Public::try_from(public_key).map(MultiSigner::Sr25519)
+        }
+        MultiSignature::Ed25519(_) => {
+            ed25519::Public::try_from(public_key).map(MultiSigner::Ed25519)
+        }
+        MultiSignature::Ecdsa(_) => ecdsa::Public::try_from(public_key).map(MultiSigner::Ecdsa),
+        MultiSignature::Eth(_) => ecdsa::KeccakPublic::try_from(public_key).map(MultiSigner::Eth),
+    };
+    signer.is_ok_and(|signer| signature.verify(message, &signer.into_account()))
+}
+
 /// Deserialize a `0x`-prefixed 32-byte hex string into an `H256`, failing the
 /// request at the HTTP boundary like [`multi_signature_from_hex`].
 fn h256_from_hex<'de, D>(de: D) -> Result<H256, D::Error>
@@ -987,19 +1225,19 @@ where
     crate::substrate::parse_h256(&hex_str).map_err(serde::de::Error::custom)
 }
 
-#[derive(serde::Deserialize)]
+/// Result of [`StorageUserClient::commit`]: the commitment the client
+/// computed and the provider's signature over it, which the client verified.
 pub struct CommitResponse {
     /// Id of the provider's agreement that `provider_signature` is under.
     /// `challenge_offchain` takes it with the signature.
     pub agreement_id: AgreementId,
-    #[serde(deserialize_with = "h256_from_hex")]
     pub mmr_root: H256,
     pub start_seq: u64,
     /// Leaf count signed into the commitment; `challenge_offchain` binds the
     /// challenged leaf to it.
     pub leaf_count: u64,
+    /// Leaf index of each committed root, in request order.
     pub leaf_indices: Vec<u64>,
-    #[serde(deserialize_with = "multi_signature_from_hex")]
     pub provider_signature: sp_runtime::MultiSignature,
 }
 
@@ -1054,15 +1292,15 @@ struct NodeResponse {
 #[derive(serde::Deserialize)]
 pub struct CheckpointSignatureResponse {
     pub bucket_id: u64,
-    /// Id of the provider's agreement that `provider_signature` is under.
+    /// Id of the provider's agreement that the signature is under.
     /// `challenge_offchain` takes it with the signature.
     pub agreement_id: AgreementId,
     #[serde(deserialize_with = "h256_from_hex")]
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,
-    #[serde(deserialize_with = "multi_signature_from_hex")]
-    pub provider_signature: sp_runtime::MultiSignature,
+    /// The provider's signature over this commitment.
+    pub provider_signatures: [ProviderSignature; 1],
 }
 
 #[derive(serde::Deserialize)]
@@ -1074,15 +1312,15 @@ pub struct HealthResponse {
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct CommitmentResponse {
     pub bucket_id: BucketId,
-    /// Id of the provider's agreement that `provider_signature` is under.
+    /// Id of the provider's agreement that the signature is under.
     /// `challenge_offchain` takes it with the signature.
     pub agreement_id: AgreementId,
     #[serde(deserialize_with = "h256_from_hex")]
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,
-    #[serde(deserialize_with = "multi_signature_from_hex")]
-    pub provider_signature: sp_runtime::MultiSignature,
+    /// The provider's signature over this commitment.
+    pub provider_signatures: [ProviderSignature; 1],
 }
 
 impl CommitmentResponse {
@@ -1109,7 +1347,10 @@ impl CommitmentResponse {
             mmr_root,
             start_seq,
             leaf_count,
-            provider_signature,
+            provider_signatures: [ProviderSignature {
+                signer: String::new(),
+                signature: provider_signature,
+            }],
         }
     }
 }
@@ -1117,6 +1358,46 @@ impl CommitmentResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `provider_signature_verifies` accepts, for every scheme, a signature
+    /// by the registered key over the message. It rejects another message,
+    /// a key of another length and another provider's key.
+    #[test]
+    fn provider_signature_verifies_for_every_scheme() {
+        use sp_core::{ecdsa, ed25519, sr25519, ByteArray, Pair};
+        use sp_runtime::MultiSignature;
+
+        const MSG: &[u8] = b"commitment payload";
+        let sr = sr25519::Pair::from_seed(&[1; 32]);
+        let ed = ed25519::Pair::from_seed(&[2; 32]);
+        let ec = ecdsa::Pair::from_seed(&[3; 32]);
+        let eth = ecdsa::KeccakPair::from_seed(&[4; 32]);
+        let cases = [
+            (
+                sr.public().to_raw_vec(),
+                MultiSignature::Sr25519(sr.sign(MSG)),
+            ),
+            (
+                ed.public().to_raw_vec(),
+                MultiSignature::Ed25519(ed.sign(MSG)),
+            ),
+            (
+                ec.public().to_raw_vec(),
+                MultiSignature::Ecdsa(ec.sign(MSG)),
+            ),
+            (
+                eth.public().to_raw_vec(),
+                MultiSignature::Eth(eth.sign(MSG)),
+            ),
+        ];
+        for (key, signature) in &cases {
+            assert!(provider_signature_verifies(key, signature, MSG));
+            assert!(!provider_signature_verifies(key, signature, b"other"));
+            assert!(!provider_signature_verifies(&key[1..], signature, MSG));
+        }
+        let other = sr25519::Pair::from_seed(&[9; 32]).public().to_raw_vec();
+        assert!(!provider_signature_verifies(&other, &cases[0].1, MSG));
+    }
 
     /// Chunks of the test tree: two 5-byte chunks and a shorter last one.
     const CHUNKS: [&[u8]; 3] = [b"aaaaa", b"bbbbb", b"cc"];
@@ -1178,10 +1459,165 @@ mod tests {
                 ([("content-type", "application/json")], body(offset / 5))
             }),
         );
+        serve(app).await
+    }
+
+    /// Serve `app` on a free local port and return the provider URL.
+    async fn serve(app: axum::Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         url
+    }
+
+    /// A client of the provider at `url` with an agreement on bucket 1.
+    fn committing_client(url: &str) -> StorageUserClient {
+        StorageUserClient::for_provider(url, Signer::from_seed("//Alice").unwrap())
+            .unwrap()
+            .with_agreement(
+                1,
+                ProviderAgreement {
+                    agreement_id: AgreementId(7),
+                    genesis_hash: H256::zero(),
+                    provider_public_key: vec![0; 32],
+                },
+            )
+    }
+
+    type Json = ([(&'static str, &'static str); 1], String);
+
+    fn json(body: String) -> Json {
+        ([("content-type", "application/json")], body)
+    }
+
+    /// The client rejects an upload when the provider reports another hash
+    /// than the one the client computed for the node.
+    #[tokio::test]
+    async fn upload_rejects_another_node_hash_from_the_provider() {
+        use axum::{routing::put, Router};
+        let app = Router::new().route(
+            "/node",
+            put(|| async { json(format!(r#"{{"hash":"{:#x}"}}"#, H256::repeat_byte(9))) }),
+        );
+        let client = committing_client(&serve(app).await);
+
+        let err = client
+            .upload(1, b"data", ChunkingStrategy::default())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ClientError::VerificationFailed),
+            "got {err:?}"
+        );
+    }
+
+    /// A leaf with one byte of data that no provider stores.
+    fn one_byte_leaf() -> CommitLeaf {
+        CommitLeaf {
+            data_root: H256::repeat_byte(1),
+            data_size: 1,
+        }
+    }
+
+    /// Peaks that are not the peaks of the provider's commitment are not
+    /// used as a base. The client reads both again and fails after
+    /// `COMMIT_ATTEMPTS` reads without posting a commit.
+    #[tokio::test]
+    async fn commit_rejects_peaks_that_do_not_match_the_base() {
+        use axum::{routing::get, Router};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+
+        let reads = Arc::new(AtomicU32::new(0));
+        let counter = reads.clone();
+        // The commitment has 10 leaves, so its MMR has two peaks.
+        let app = Router::new()
+            .route(
+                "/commitment",
+                get(move || {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let root = array_bytes::bytes2hex("0x", [7u8; 32]);
+                    async move { json(commitment_json(&root, &sr25519_signature_hex())) }
+                }),
+            )
+            .route(
+                "/mmr_peaks",
+                get(|| async { json(r#"{"peaks":[]}"#.to_string()) }),
+            );
+        let client = committing_client(&serve(app).await);
+
+        let err = client.commit(1, &[one_byte_leaf()]).await.err().unwrap();
+        assert!(
+            matches!(err, ClientError::CommitAttemptsExhausted),
+            "got {err:?}"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), COMMIT_ATTEMPTS);
+    }
+
+    /// Serve an empty bucket whose `/commit` answers 400 with `error`.
+    /// Returns the provider URL and the number of commit requests.
+    async fn serve_commit_error(
+        error: &'static str,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        use axum::http::StatusCode;
+        use axum::{routing::get, routing::post, Router};
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let commits = std::sync::Arc::new(AtomicU32::new(0));
+        let counter = commits.clone();
+        let app = Router::new()
+            .route("/commitment", get(|| async { StatusCode::NOT_FOUND }))
+            .route(
+                "/commit",
+                post(move || {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            json(format!(r#"{{"error":"{error}"}}"#)),
+                        )
+                    }
+                }),
+            );
+        (serve(app).await, commits)
+    }
+
+    /// `unknown_base` means another writer committed first: the client reads
+    /// the base again, `COMMIT_ATTEMPTS` times in total. Any other rejection
+    /// fails the commit at once.
+    #[tokio::test]
+    async fn commit_retries_only_on_unknown_base() {
+        use std::sync::atomic::Ordering;
+
+        let commit = |url: String| async move {
+            committing_client(&url)
+                .commit(1, &[one_byte_leaf()])
+                .await
+                .err()
+                .unwrap()
+        };
+
+        let (url, commits) = serve_commit_error("unknown_base").await;
+        let err = commit(url).await;
+        assert!(
+            matches!(err, ClientError::CommitAttemptsExhausted),
+            "got {err:?}"
+        );
+        assert_eq!(commits.load(Ordering::SeqCst), COMMIT_ATTEMPTS);
+
+        let (url, commits) = serve_commit_error("root_not_found").await;
+        let err = commit(url).await;
+        assert!(
+            matches!(
+                err,
+                ClientError::HttpStatus {
+                    request: "POST /commit",
+                    status: 400
+                }
+            ),
+            "got {err:?}"
+        );
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
     }
 
     async fn download_full(body: fn(u64) -> String) -> ClientResult<Vec<u8>> {
@@ -1432,9 +1868,34 @@ mod tests {
     }
 
     fn commitment_json(mmr_root: &str, signature: &str) -> String {
-        format!(
-            r#"{{"bucket_id":1,"agreement_id":7,"mmr_root":"{mmr_root}","start_seq":5,"leaf_count":10,"provider_signature":"{signature}"}}"#
+        commitment_json_with_signatures(
+            mmr_root,
+            &format!(r#"{{"signer":"5Provider","signature":"{signature}"}}"#),
         )
+    }
+
+    fn commitment_json_with_signatures(mmr_root: &str, signatures: &str) -> String {
+        format!(
+            r#"{{"bucket_id":1,"agreement_id":7,"mmr_root":"{mmr_root}","start_seq":5,"leaf_count":10,"provider_signatures":[{signatures}]}}"#
+        )
+    }
+
+    #[test]
+    fn commitment_response_rejects_a_signature_list_without_exactly_one_entry() {
+        let root_hex = array_bytes::bytes2hex("0x", [7u8; 32]);
+        let entry = format!(
+            r#"{{"signer":"5Provider","signature":"{}"}}"#,
+            sr25519_signature_hex()
+        );
+        for signatures in [String::new(), format!("{entry},{entry}")] {
+            assert!(
+                serde_json::from_str::<CommitmentResponse>(&commitment_json_with_signatures(
+                    &root_hex,
+                    &signatures
+                ))
+                .is_err()
+            );
+        }
     }
 
     fn sr25519_signature_hex() -> String {
@@ -1450,8 +1911,10 @@ mod tests {
             serde_json::from_str(&commitment_json(&root_hex, &sr25519_signature_hex())).unwrap();
         assert_eq!(resp.agreement_id, AgreementId(7));
         assert_eq!(resp.mmr_root, H256::from([7u8; 32]));
+        let [signed] = resp.provider_signatures;
+        assert_eq!(signed.signer, "5Provider");
         assert_eq!(
-            resp.provider_signature,
+            signed.signature,
             sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from([9u8; 64]))
         );
     }

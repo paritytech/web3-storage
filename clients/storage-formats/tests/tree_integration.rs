@@ -6,6 +6,7 @@
 use client_test_support::{make_client, start_test_provider};
 use storage_formats::format::{compute_cid, DirectoryNode, DEFAULT_MIME_TYPE};
 use storage_formats::{EmptyParents, FsClientError, Tree};
+use storage_primitives::CommitLeaf;
 
 const BUCKET: u64 = 1;
 
@@ -192,45 +193,18 @@ async fn raw_commit_is_not_a_file_system_root() {
         .upload(BUCKET, b"not a directory", Default::default())
         .await
         .unwrap();
-    client.commit(BUCKET, vec![raw]).await.unwrap();
+    client
+        .commit(
+            BUCKET,
+            &[CommitLeaf {
+                data_root: raw,
+                data_size: 15,
+            }],
+        )
+        .await
+        .unwrap();
     assert!(matches!(
         Tree::new(&client, BUCKET).load_root().await,
         Err(FsClientError::NotAFileSystemBucket { .. })
     ));
-}
-
-/// With an unknown size, the 64 bytes under an internal Merkle node do not
-/// have its CID (leaves and nodes hash with different prefixes), so the CID
-/// check rejects them; a 64-byte leaf blob still reads.
-#[tokio::test]
-async fn sizeless_read_of_internal_node_fails_the_cid_check() {
-    use storage_client::ChunkingStrategy;
-    use storage_formats::{BlobLength, BlobStore};
-
-    // Over 256 KiB, so that the client, which converts bytes to 256 KiB
-    // chunk indices, reads both 32-byte chunks below.
-    const MAX: u64 = 1 << 20;
-
-    let url = start_test_provider().await;
-    let client = make_client(url);
-
-    // Two 32-byte chunks: `/read` of the root returns 64 bytes.
-    let data = [7u8; 64];
-    let root = client
-        .upload(BUCKET, &data, ChunkingStrategy::Fixed(32))
-        .await
-        .unwrap();
-    if let Ok(bytes) = client.get_blob(BUCKET, root, BlobLength::AtMost(MAX)).await {
-        assert_ne!(compute_cid(&bytes), root);
-    }
-
-    let leaf = client.put_blob(BUCKET, &data).await.unwrap();
-    assert_eq!(leaf, compute_cid(&data));
-    assert_eq!(
-        client
-            .get_blob(BUCKET, leaf, BlobLength::AtMost(MAX))
-            .await
-            .unwrap(),
-        data
-    );
 }
