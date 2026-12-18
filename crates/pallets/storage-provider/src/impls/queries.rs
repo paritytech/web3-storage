@@ -186,19 +186,17 @@ impl<T: Config> Pallet<T> {
         limit: u32,
     ) -> Vec<(T::AccountId, storage_primitives::Role)> {
         let limit = limit.min(crate::runtime_api::MAX_BUCKET_MEMBERS_PAGE) as usize;
-        match start_after {
+        let members = match start_after {
             Some(account) => BucketMembers::<T>::iter_prefix_from(
                 bucket_id,
                 BucketMembers::<T>::hashed_key_for(bucket_id, account),
-            )
+            ),
+            None => BucketMembers::<T>::iter_prefix(bucket_id),
+        };
+        members
             .take(limit)
             .map(|(account, member)| (account, member.role))
-            .collect(),
-            None => BucketMembers::<T>::iter_prefix(bucket_id)
-                .take(limit)
-                .map(|(account, member)| (account, member.role))
-                .collect(),
-        }
+            .collect()
     }
 
     /// Query bucket providers.
