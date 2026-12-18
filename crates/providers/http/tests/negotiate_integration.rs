@@ -611,6 +611,41 @@ async fn negotiate_rate_limits_each_client_of_a_trusted_proxy() {
     assert_eq!(other_clients, vec![StatusCode::OK; 10]);
 }
 
+/// The rate limit applies to `/negotiate` only: requests to a path no route
+/// matches get 404 and do not use the client's `/negotiate` capacity.
+#[tokio::test]
+async fn unmatched_paths_do_not_use_the_negotiate_rate_limit() {
+    let server = TestServer::ready(provider_info()).await;
+
+    for _ in 0..40 {
+        let response = server
+            .client
+            .get(server.url("/not-a-route"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    // The body limit applies on such a path too.
+    let response = server
+        .client
+        .post(server.url("/not-a-route"))
+        .body(vec![0u8; 8 * 1024 * 1024])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let response = server
+        .client
+        .post(server.url("/negotiate"))
+        .json(&primary_request())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 /// A client that connects to the node directly chooses its own
 /// `X-Forwarded-For`. It must not get a new bucket for each header value.
 #[tokio::test]

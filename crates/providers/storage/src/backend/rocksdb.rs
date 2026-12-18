@@ -58,8 +58,9 @@ const BUCKET_LOCK_TIMEOUT_MS: i64 = 30_000;
 
 /// Most files RocksDB keeps open. Its default keeps every table file open, so
 /// a large store could use all of the process's file descriptors. A store
-/// with more table files than this reopens them when it reads them.
-pub const MAX_OPEN_FILES: i32 = 256;
+/// with more table files than this reopens them when it reads them. The
+/// value is the `kvdb-rocksdb` default, which Polkadot SDK nodes use.
+pub(crate) const MAX_OPEN_FILES: i32 = 512;
 
 /// Disk-based storage backend using RocksDB.
 ///
