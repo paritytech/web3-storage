@@ -16,10 +16,10 @@
     "@web3-storage/core": "workspace:*",
     "@web3-storage/storage-formats": "workspace:*",
     "@web3-storage/storage": "workspace:*",
-    "polkadot-api": "^3.3.0"
+    "polkadot-api": "^3.3.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "~7.0.2"
   }
 }

@@ -13,16 +13,16 @@
   },
   "dependencies": {
     "@polkadot-api/descriptors": "workspace:*",
-    "@polkadot-labs/hdkd": "^0.0.32",
-    "@polkadot-labs/hdkd-helpers": "^0.0.34",
+    "@polkadot-labs/hdkd": "^0.0.33",
+    "@polkadot-labs/hdkd-helpers": "^0.0.35",
     "@web3-storage/sdk": "workspace:*",
     "@web3-storage/test-helpers": "workspace:*",
-    "polkadot-api": "^3.3.0",
-    "viem": "^2.58.8",
-    "ws": "^8.23.1"
+    "polkadot-api": "^3.3.1",
+    "viem": "^2.58.11",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "c8": "^12.0.0",
     "tsx": "^4.23.15",
     "typescript": "~7.0.2"
