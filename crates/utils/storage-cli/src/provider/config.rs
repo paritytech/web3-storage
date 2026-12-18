@@ -341,10 +341,16 @@ pub fn find_node(
         })
 }
 
-/// `value` as a path: a leading `~/` is `home`, and a relative path is
-/// relative to `base`, the directory the node runs in.
-pub fn resolve_path(value: &str, base: &Path, home: &Path) -> PathBuf {
-    base.join(expand_tilde(value, home))
+/// `value` as a path, expanded as `run` expands it: `{{VAR}}`, then a leading
+/// `~/`. A relative path is relative to `base`, the directory the node runs
+/// in.
+pub fn resolve_path(
+    value: &str,
+    base: &Path,
+    home: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<PathBuf> {
+    Ok(base.join(expand_tilde(&expand_vars(value, env)?, home)))
 }
 
 /// The directory that contains `file`, which `run` uses as the node's working
@@ -380,12 +386,18 @@ fn create_dir(dir: &Path, root: &Path) -> Result<()> {
 /// The checks and directories `generate-config` needs before it writes:
 /// fails when `file` exists, creates the missing directories of `file` and of
 /// the keyfile, and returns the keyfile's path when it does not exist yet.
-pub fn prepare_generate(file: &Path, keyfile: &str, home: &Path) -> Result<Option<PathBuf>> {
+pub fn prepare_generate(
+    file: &Path,
+    keyfile: &str,
+    home: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Option<PathBuf>> {
     if file.symlink_metadata().is_ok() {
         bail!("{} exists; it is not overwritten", file.display());
     }
     let dir = config_dir(file)?;
-    let keyfile = resolve_path(keyfile, &dir, home);
+    let keyfile = resolve_path(keyfile, &dir, home, env)
+        .with_context(|| format!("in the keyfile path {keyfile}"))?;
     let root = root_dir(home);
     create_dir(&dir, &root)?;
     if let Some(parent) = keyfile.parent() {
@@ -459,7 +471,10 @@ impl Fill {
 fn line_key(line: &str) -> Option<&str> {
     let line = line.strip_prefix("# ").unwrap_or(line);
     let (key, _) = line.split_once(" = ")?;
-    let valid = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    let valid = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     valid.then_some(key)
 }
 
@@ -815,7 +830,7 @@ no_prometheus = false
         let home = tempfile::tempdir().unwrap();
         let file = default_config_path(home.path());
 
-        let keyfile = prepare_generate(&file, DEFAULT_KEYFILE, home.path()).unwrap();
+        let keyfile = prepare_generate(&file, DEFAULT_KEYFILE, home.path(), &env).unwrap();
         assert_eq!(
             keyfile,
             Some(root_dir(home.path()).join("provider-key.json"))
@@ -831,7 +846,7 @@ no_prometheus = false
         }
         write_new(&file, "first").unwrap();
 
-        let err = prepare_generate(&file, DEFAULT_KEYFILE, home.path()).unwrap_err();
+        let err = prepare_generate(&file, DEFAULT_KEYFILE, home.path(), &env).unwrap_err();
         assert!(err.to_string().contains("exists"), "{err}");
         let err = write_new(&file, "second").unwrap_err();
         assert!(err.to_string().contains("not overwritten"), "{err}");
@@ -848,7 +863,7 @@ no_prometheus = false
         std::fs::write(dir.path().join("key.json"), "secret").unwrap();
 
         assert_eq!(
-            prepare_generate(&file, "../key.json", home.path()).unwrap(),
+            prepare_generate(&file, "../key.json", home.path(), &env).unwrap(),
             None
         );
         assert!(file.parent().unwrap().is_dir());
@@ -857,8 +872,33 @@ no_prometheus = false
             "the root is for its own files only"
         );
         assert_eq!(
-            prepare_generate(&dir.path().join("other.toml"), "new.json", home.path()).unwrap(),
+            prepare_generate(
+                &dir.path().join("other.toml"),
+                "new.json",
+                home.path(),
+                &env
+            )
+            .unwrap(),
             Some(dir.path().join("new.json"))
+        );
+    }
+
+    /// The keyfile path of `generate-config` expands like the one `run` reads,
+    /// so both name the same file; an unset variable stops it before it
+    /// creates anything.
+    #[test]
+    fn generate_expands_variables_in_the_keyfile_path() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("provider.toml");
+
+        let err = prepare_generate(&file, "{{NO_SUCH_DIR}}/k.json", home.path(), &env).unwrap_err();
+        assert!(format!("{err:#}").contains("`NO_SUCH_DIR`"), "{err:#}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        assert_eq!(
+            prepare_generate(&file, "{{RPC_HOST}}.json", home.path(), &env).unwrap(),
+            Some(dir.path().join("rpc.example.org.json"))
         );
     }
 }

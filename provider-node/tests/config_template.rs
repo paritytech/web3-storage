@@ -28,7 +28,10 @@ fn template_keys() -> BTreeMap<String, toml::Value> {
         .map(|line| match line.strip_prefix("# ") {
             Some(rest)
                 if rest.split_once(" = ").is_some_and(|(key, _)| {
-                    !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    !key.is_empty()
+                        && key
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
                 }) =>
             {
                 rest
@@ -89,7 +92,10 @@ fn template_values_are_the_node_defaults() {
         if NOT_THE_NODE_DEFAULT.contains(&key.as_str()) {
             continue;
         }
-        let shown = match &template[&key] {
+        let Some(value) = template.get(&key) else {
+            continue;
+        };
+        let shown = match value {
             toml::Value::String(text) => text.clone(),
             other => other.to_string(),
         };

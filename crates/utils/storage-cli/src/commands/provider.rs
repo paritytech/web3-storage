@@ -252,16 +252,9 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
                 .file
                 .clone()
                 .unwrap_or_else(|| config::default_config_path(&home));
-            let keyfile = config::prepare_generate(&file, &args.keyfile, &home)?;
-            if let Some(path) = keyfile {
-                let ss58_prefix = ss58_prefix_or_generic(global).await?;
-                let output = generate_key(&path, args.key_scheme, args.words, ss58_prefix)?;
-                println!("Created keyfile {}", path.display());
-                println!("{}", serde_json::to_string_pretty(&output)?);
-            }
             let fill = config::Fill {
                 chain_rpc: global.chain_rpc.clone(),
-                keyfile: args.keyfile,
+                keyfile: args.keyfile.clone(),
                 storage_path: args.storage_path,
                 bind_addr: args.bind_addr,
                 public_multiaddr: args.public_multiaddr,
@@ -270,6 +263,15 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
                 config::Format::Toml => config::render_toml(&fill),
                 config::Format::Json => config::render_json(&fill)?,
             };
+            let keyfile = config::prepare_generate(&file, &args.keyfile, &home, &|name| {
+                std::env::var(name).ok()
+            })?;
+            if let Some(path) = keyfile {
+                let ss58_prefix = ss58_prefix_or_generic(global).await?;
+                let output = generate_key(&path, args.key_scheme, args.words, ss58_prefix)?;
+                println!("Created keyfile {}", path.display());
+                println!("{}", serde_json::to_string_pretty(&output)?);
+            }
             config::write_new(&file, &contents)?;
             println!("Wrote {}", file.display());
             println!(

@@ -104,7 +104,7 @@ If the keyfile does not exist, it creates it the way `generate-key` does (`--key
 `run [FILE]` reads the file, prints the node command, and replaces itself with the node (on Windows it waits for the node and exits with its status).
 The node's working directory is the file's directory.
 
-- **Keys.** The file follows the zombienet layout: tables only group keys. Each key outside `[settings]` is the snake_case name of a node flag, and `run` passes it as that flag: `chain_rpc = "ws://..."` becomes `--chain-rpc=ws://...`. A `true` value passes the bare flag, `false` passes nothing, and a list passes comma-separated values. A key set in the file takes precedence over the node's environment variable for that flag; a key left out falls back to it. The node checks every value and rejects an unknown flag.
+- **Keys.** The file follows the zombienet layout: tables only group keys. Each key outside `[settings]` is the snake_case name of a node flag, and `run` passes it as that flag: `chain_rpc = "ws://..."` becomes `--chain-rpc=ws://...`. A `true` value passes the bare flag, `false` passes nothing, and a list passes comma-separated values. A key set in the file takes precedence over the node's environment variable for that flag; a key left out falls back to it, and so does a `false` value, which passes nothing. The node checks every value and rejects an unknown flag.
 - **Duplicates.** A key that appears twice, in one table or in two, stops `run` and names the key.
 - **Variables.** `{{VAR}}` in a value is the environment variable `VAR`. An unset `VAR` stops `run` and names it.
 - **Paths.** A leading `~/` in a value is the home directory. Other relative paths are relative to the file's directory.

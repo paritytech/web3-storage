@@ -11,7 +11,8 @@
 # {{VAR}} is replaced with the environment variable VAR, as in zombienet,
 # and a leading ~/ with your home directory.
 # The node runs in this file's directory, so relative paths resolve here.
-# A key set here overrides the node's environment variable for that flag.
+# A key set here overrides the node's environment variable for that flag;
+# false on an on/off flag passes nothing, so the variable still applies.
 # Commented lines show the node's default.
 
 [settings]
