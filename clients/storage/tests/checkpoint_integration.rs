@@ -7,7 +7,7 @@
 //! setups). Unit tests for the checkpoint types live in `src/checkpoint.rs`.
 
 use client_test_support::{make_client, start_providers, start_test_provider};
-use storage_client::ChunkingStrategy;
+use storage_client::{ChunkingStrategy, CommitLeaf};
 
 // ============================================================================
 // Provider health
@@ -42,7 +42,16 @@ async fn test_checkpoint_signature_available_after_commit() {
         )
         .await
         .unwrap();
-    client.commit(bucket_id, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            bucket_id,
+            &[CommitLeaf {
+                data_root,
+                data_size: 18,
+            }],
+        )
+        .await
+        .unwrap();
 
     let sig = client.get_checkpoint_signature(bucket_id).await.unwrap();
 
@@ -51,7 +60,7 @@ async fn test_checkpoint_signature_available_after_commit() {
     assert_ne!(sig.mmr_root, sp_core::H256::zero());
     // Deserialization already proves the signature decodes; pin the scheme.
     assert!(matches!(
-        sig.provider_signature,
+        sig.provider_signatures[0].signature,
         sp_runtime::MultiSignature::Sr25519(_)
     ));
 }
@@ -74,7 +83,16 @@ async fn test_multiple_providers_track_commitments_independently() {
             .upload(bucket_id, data.as_bytes(), ChunkingStrategy::default())
             .await
             .unwrap();
-        client.commit(bucket_id, vec![root]).await.unwrap();
+        client
+            .commit(
+                bucket_id,
+                &[CommitLeaf {
+                    data_root: root,
+                    data_size: data.len() as u64,
+                }],
+            )
+            .await
+            .unwrap();
 
         let commitment = client.get_commitment(bucket_id).await.unwrap();
         assert_eq!(commitment.bucket_id, bucket_id);

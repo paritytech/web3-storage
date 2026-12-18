@@ -12,7 +12,7 @@ import {
   type NegotiateRequest,
   type SignedTerms,
 } from "@web3-storage/core";
-import { parseMultiaddrToUrl, resolveProviderEndpoint, toSs58, type ParachainApi } from "./address.js";
+import { parseMultiaddrToUrl, resolvePrimaryProvider, toSs58, type ParachainApi } from "./address.js";
 import { getAgreementNonce } from "./pallets/storage-provider.js";
 import { ALL_PROVIDERS, NO_PRICE_CAP } from "./providers.js";
 import { waitForPrimaryProvider, type WaitOpts } from "./waits.js";
@@ -96,7 +96,7 @@ export async function negotiateProviderTerms(
 }
 
 export class ProviderUrlResolver {
-  private cache = new Map<string, string>();
+  private cache = new Map<string, { account: string; url: string }>();
 
   constructor(
     private readonly api: ParachainApi,
@@ -107,13 +107,21 @@ export class ProviderUrlResolver {
   ) {}
 
   async get(bucketId: bigint): Promise<string> {
-    if (this.override) return this.override;
+    return (await this.getProvider(bucketId)).url;
+  }
+
+  /**
+   * The bucket's primary provider: its HTTP endpoint and its chain account.
+   * With the override there is no chain lookup and no account.
+   */
+  async getProvider(bucketId: bigint): Promise<{ url: string; account?: string }> {
+    if (this.override) return { url: this.override };
     const key = bucketId.toString();
     const cached = this.cache.get(key);
     if (cached) return cached;
-    const url = await resolveProviderEndpoint(this.api, bucketId, this.readOpts);
-    this.cache.set(key, url);
-    return url;
+    const provider = await resolvePrimaryProvider(this.api, bucketId, this.readOpts);
+    this.cache.set(key, provider);
+    return provider;
   }
 
   invalidate(bucketId?: bigint): void {
@@ -131,9 +139,9 @@ export class ProviderUrlResolver {
     await waitForPrimaryProvider(this.api, bucketId, { timeoutMs: 150_000, ...opts });
     // The acceptance was just observed at the best head — resolve there too,
     // or a finalized read could lag the very event that unblocked us.
-    const url = await resolveProviderEndpoint(this.api, bucketId, { at: "best" });
-    this.cache.set(bucketId.toString(), url);
-    return url;
+    const provider = await resolvePrimaryProvider(this.api, bucketId, { at: "best" });
+    this.cache.set(bucketId.toString(), provider);
+    return provider.url;
   }
 }
 

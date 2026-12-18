@@ -3,10 +3,13 @@
 /**
  * In-memory provider node for unit tests. Implements the Layer 0 routes the
  * blob helpers and the file-system tree use (`PUT/GET /node`, `POST
- * /commit`, `GET /read`, `GET /commitment`, `GET /mmr_proof`) with the same
- * checks and JSON shapes as `crates/providers/http/src/api.rs`. Signatures are not
- * verified; a write and a Reader-gated read (`GET /commitment`, `GET
+ * /commit`, `GET /read`, `GET /commitment`, `GET /mmr_peaks`, `GET
+ * /mmr_proof`) with the same checks and JSON shapes as
+ * `crates/providers/http/src/api.rs`. Request signatures are not verified; a
+ * write and a Reader-gated read (`GET /commitment`, `GET /mmr_peaks`, `GET
  * /mmr_proof`) only need an `Authorization` header, as on a private bucket.
+ * The provider signs commitments with {@link FakeProvider.keypair} under
+ * {@link FakeProvider.agreement}.
  * Exported for tests as `@web3-storage/storage/testing`, not from the package
  * root.
  */
@@ -14,6 +17,7 @@
 import {
   bagPeaks,
   bytesToBase64,
+  DEFAULT_CHUNK_SIZE,
   hashChildren,
   hashLeaf,
   hexToBytes,
@@ -23,6 +27,10 @@ import {
   parseNode,
   toHex,
 } from "@web3-storage/core";
+
+import { commitmentPayload, type ProviderAgreement } from "./provider-http.js";
+import { toSs58 } from "./address.js";
+import { seedToKeypair, type Keypair } from "./signers.js";
 
 /** The provider's default read limits (`ReadLimits` in `crates/providers/http/src/lib.rs`). */
 const MAX_READ_BYTES = 4 * 1024 * 1024;
@@ -91,6 +99,17 @@ export class FakeProvider {
   readonly buckets = new Map<string, Leaf[]>();
   readonly calls: FakeCall[] = [];
   private readonly endedAgreements = new Set<string>();
+  /** Signs the commitments. Replace it to return signatures that do not verify with {@link agreement}. */
+  keypair: Keypair = seedToKeypair("//Bob");
+  /** The account the provider reports in `GET /info`. */
+  readonly account = toSs58(this.keypair.publicKey);
+  /** This provider's agreement, the same on every bucket. It has no chain: its `checkCommit` accepts every commit. */
+  readonly agreement: ProviderAgreement = {
+    agreementId: 0,
+    genesisHash: new Uint8Array(32),
+    providerPublicKey: this.keypair.publicKey,
+    checkCommit: async () => {},
+  };
 
   /** End this provider's agreement on a bucket: from then on every request to it answers 403 `no_agreement`. */
   endAgreement(bucketId: bigint | number): void {
@@ -119,6 +138,8 @@ export class FakeProvider {
     const authed = (headers.get("authorization") ?? "").startsWith("Web3Storage ");
     const route = `${method} ${url.pathname}`;
     switch (route) {
+      case "GET /info":
+        return json(200, { provider_id: this.account, readiness: {}, provider_registration_info: null });
       case "PUT /node":
         return authed ? this.putNode(body) : json(401, { error: "unauthorized" });
       case "POST /commit":
@@ -128,7 +149,9 @@ export class FakeProvider {
       case "GET /read":
         return this.read(query);
       case "GET /commitment":
-        return authed ? this.commitment(query.bucket_id) : json(401, { error: "unauthorized" });
+        return authed ? this.commitment(query) : json(401, { error: "unauthorized" });
+      case "GET /mmr_peaks":
+        return authed ? this.peaks(query.bucket_id) : json(401, { error: "unauthorized" });
       case "GET /mmr_proof":
         return authed ? this.mmrProof(query) : json(401, { error: "unauthorized" });
       default:
@@ -136,19 +159,29 @@ export class FakeProvider {
     }
   }) as typeof fetch;
 
-  private putNode(body: { bucket_id: number; hash: string; data?: string | null; children?: string[] | null }): Response {
+  private putNode(body: { bucket_id: number; data?: string | null; children?: string[] | null }): Response {
     const agreementError = this.requireAgreement(String(body.bucket_id));
     if (agreementError) return agreementError;
-    const hash = body.hash.toLowerCase();
     const parsed = parseNode(body);
     if (!parsed) return json(400, { error: "invalid_node" });
-    if (toHex(nodeHash(parsed)) !== hash) return json(400, { error: "invalid_hash" });
+    const hash = toHex(nodeHash(parsed));
     const children = "children" in parsed ? parsed.children.map(toHex) : null;
-    const missing = (children ?? []).filter((c) => !this.nodes.has(c));
-    if (missing.length) return json(400, { error: "children_missing", details: { missing } });
+    if (children) {
+      const missing = children.filter((c) => !this.nodes.has(c));
+      if (missing.length) return json(400, { error: "children_missing", details: { missing } });
+      // Canonical tree: the left subtree is full, of 2^k chunks, and the right has no more bytes.
+      const [left, right] = children.map((c) => this.treeSize(c));
+      const chunk = BigInt(DEFAULT_CHUNK_SIZE);
+      const leftChunks = left / chunk;
+      const leftFull = left % chunk === 0n && (leftChunks & (leftChunks - 1n)) === 0n;
+      if (!leftFull || right > left) return json(400, { error: "non_canonical_node" });
+    } else if ("data" in parsed) {
+      if (parsed.data.length === 0) return json(400, { error: "empty_chunk" });
+      if (parsed.data.length > DEFAULT_CHUNK_SIZE) return json(400, { error: "chunk_too_large" });
+    }
     if (!this.buckets.has(String(body.bucket_id))) this.buckets.set(String(body.bucket_id), []);
     if (!this.nodes.has(hash)) this.nodes.set(hash, { data: "data" in parsed ? parsed.data : new Uint8Array(0), children });
-    return json(200, { stored: true });
+    return json(200, { hash });
   }
 
   private treeSize(root: string): bigint {
@@ -163,39 +196,67 @@ export class FakeProvider {
     return size;
   }
 
-  private commit(body: { bucket_id: number; data_roots: string[] }): Response {
-    const agreementError = this.requireAgreement(String(body.bucket_id));
+  private commit(body: {
+    bucket_id: number;
+    agreement_id: number;
+    leaf_version: number;
+    base: { mmr_root: string; start_seq: number; leaf_count: number };
+    data_roots: string[];
+  }): Response {
+    const agreementError = this.requireAgreement(String(body.bucket_id), body.agreement_id);
     if (agreementError) return agreementError;
+    if (body.leaf_version !== LEAF_VERSION) {
+      return json(400, { error: "unsupported_leaf_version", details: { supported: [LEAF_VERSION] } });
+    }
+    const leaves = this.buckets.get(String(body.bucket_id)) ?? [];
+    // Without forks, the only known base is the current commitment.
+    const { mmr_root, start_seq, leaf_count } = body.base;
+    if (mmr_root.toLowerCase() !== toHex(this.mmrRoot(leaves)) || start_seq !== 0 || leaf_count !== leaves.length) {
+      return json(400, { error: "unknown_base" });
+    }
     const roots = body.data_roots.map((r) => r.toLowerCase());
-    const missing = roots.find((r) => !this.nodes.has(r));
-    if (missing) return json(404, { error: "root_not_found", details: { data_root: missing } });
-    // Empty data has no chunk tree: a root whose last chunk is empty is rejected.
-    const emptyRoot = roots.find((r) => this.nodes.get(this.chunkHashes(r).at(-1)!)!.data.length === 0);
-    if (emptyRoot) return json(400, { error: "non_canonical_tree", details: { data_root: emptyRoot } });
-    const leaves = this.buckets.get(String(body.bucket_id));
-    if (!leaves) return json(404, { error: "bucket_not_found" });
-    const start = leaves.length;
+    const missing = roots.filter((r) => !this.nodes.has(r));
+    if (missing.length) return json(400, { error: "root_not_found", details: { missing } });
     for (const dataRoot of roots) {
       leaves.push({ dataRoot, dataSize: this.treeSize(dataRoot) });
     }
-    return json(200, {
-      agreement_id: 0,
-      mmr_root: toHex(this.mmrRoot(leaves)),
-      start_seq: 0,
-      leaf_count: leaves.length,
-      leaf_indices: roots.map((_, i) => start + i),
-      provider_signature: "0x00",
+    this.buckets.set(String(body.bucket_id), leaves);
+    return json(200, { provider_signatures: this.sign(body.bucket_id, leaves) });
+  }
+
+  /** `provider_signatures` over the commitment to `leaves`: SCALE `MultiSignature::Sr25519`. */
+  private sign(bucketId: number, leaves: Leaf[]): { signer: string; signature: string }[] {
+    const payload = commitmentPayload(this.agreement, bucketId, {
+      mmrRoot: this.mmrRoot(leaves),
+      startSeq: 0n,
+      leafCount: BigInt(leaves.length),
     });
+    return [{ signer: this.account, signature: toHex(new Uint8Array([1, ...this.keypair.sign(payload)])) }];
+  }
+
+  private peakRoots(leaves: Leaf[]): Uint8Array[] {
+    return mmrPeaks(leaves.map(leafHash)).map((p) => p.levels[p.levels.length - 1][0]);
   }
 
   private mmrRoot(leaves: Leaf[]): Uint8Array {
-    return bagPeaks(mmrPeaks(leaves.map(leafHash)).map((p) => p.levels[p.levels.length - 1][0]));
+    return bagPeaks(this.peakRoots(leaves));
   }
 
-  /** `require_agreement`: the provider has an agreement on the bucket. */
-  private requireAgreement(bucketId: string): Response | null {
-    if (!this.endedAgreements.has(bucketId)) return null;
-    return json(403, { error: "no_agreement", details: { bucket_id: Number(bucketId) } });
+  /**
+   * `require_agreement`: the provider has an agreement on the bucket. With
+   * `agreementId`, `require_primary_agreement`: it is that agreement.
+   */
+  private requireAgreement(bucketId: string, agreementId?: number): Response | null {
+    if (this.endedAgreements.has(bucketId)) {
+      return json(403, { error: "no_agreement", details: { bucket_id: Number(bucketId) } });
+    }
+    if (agreementId !== undefined && agreementId !== this.agreement.agreementId) {
+      return json(400, {
+        error: "unknown_agreement",
+        details: { bucket_id: Number(bucketId), agreement_id: agreementId },
+      });
+    }
+    return null;
   }
 
   /** `require_bucket`: the query names a bucket the provider has an agreement on and data for. */
@@ -264,17 +325,30 @@ export class FakeProvider {
     return json(200, { start_chunk: start, chunk_count: hashes.length, chunks });
   }
 
-  private commitment(bucketId: string): Response {
+  private commitment(query: Record<string, string>): Response {
+    const bucketId = query.bucket_id;
+    if (!/^\d+$/.test(query.agreement_id ?? "")) return json(400, { error: "invalid_query" });
+    const bucketError = this.requireBucket(bucketId) ?? this.requireAgreement(bucketId, Number(query.agreement_id));
+    if (bucketError) return bucketError;
+    const leaves = this.buckets.get(bucketId)!;
+    return json(200, {
+      bucket_id: Number(bucketId),
+      agreement_id: this.agreement.agreementId,
+      mmr_root: toHex(this.mmrRoot(leaves)),
+      start_seq: 0,
+      leaf_count: leaves.length,
+      provider_signatures: this.sign(Number(bucketId), leaves),
+    });
+  }
+
+  private peaks(bucketId: string): Response {
     const bucketError = this.requireBucket(bucketId);
     if (bucketError) return bucketError;
     const leaves = this.buckets.get(bucketId)!;
     return json(200, {
       bucket_id: Number(bucketId),
-      agreement_id: 0,
       mmr_root: toHex(this.mmrRoot(leaves)),
-      start_seq: 0,
-      leaf_count: leaves.length,
-      provider_signature: "0x00",
+      peaks: this.peakRoots(leaves).map(toHex),
     });
   }
 

@@ -18,6 +18,8 @@ export { signedTermsBucketId };
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
   getProviderNodeInfo,
+  parseMultiSignature,
+  type ProviderAgreement,
   type ProviderCommit,
 } from "../provider-http.js";
 import type { ChainSigner } from "../signers.js";
@@ -122,15 +124,6 @@ export async function ensureProviderRegistered(
   );
 }
 
-// SCALE variant ordering of sp_runtime::MultiSignature, with the inner
-// signature length per scheme.
-const MULTI_SIGNATURE_VARIANTS: Record<number, { name: string; sigLen: number }> = {
-  0: { name: "Ed25519", sigLen: 64 },
-  1: { name: "Sr25519", sigLen: 64 },
-  2: { name: "Ecdsa", sigLen: 65 },
-  3: { name: "Eth", sigLen: 65 },
-};
-
 /**
  * Decode a provider-emitted signature — 0x-hex of a SCALE-encoded
  * `MultiSignature`, the wire format of every provider-node signing endpoint
@@ -141,21 +134,75 @@ const MULTI_SIGNATURE_VARIANTS: Record<number, { name: string; sigLen: number }>
  * (asHex), not a `Uint8Array`.
  */
 export function decodeMultiSignature(sigHex: string) {
-  const sigBytes = hexToBytes(sigHex);
-  if (sigBytes.length < 1) {
-    throw new Error("signature too short to contain a MultiSignature variant byte");
+  const { scheme, signature } = parseMultiSignature(sigHex);
+  return Enum(scheme as never, asHex(signature));
+}
+
+/**
+ * `provider`'s agreement on `bucketId`, as the commit and commitment helpers
+ * of the provider HTTP API take it: the agreement id, the chain's genesis
+ * hash, the provider's registered public key, and {@link checkCommit} at
+ * `readOpts` for each commit. Throws when the provider has no agreement on
+ * the bucket or is not registered.
+ */
+export async function getProviderAgreement(
+  api: ParachainApi,
+  bucketId: bigint,
+  provider: string,
+  readOpts: { at: "best" | "finalized" } = READ_OPTS,
+): Promise<ProviderAgreement> {
+  const [agreement, registration, genesisHash] = await Promise.all([
+    api.query.StorageProvider.StorageAgreements.getValue(bucketId, provider, readOpts),
+    api.query.StorageProvider.Providers.getValue(provider, readOpts),
+    api.query.System.BlockHash.getValue(0, readOpts),
+  ]);
+  if (!agreement) throw new Error(`Provider ${provider} has no agreement on bucket ${bucketId}`);
+  if (!registration) throw new Error(`Provider ${provider} is not registered`);
+  return {
+    agreementId: agreement.agreement_id,
+    genesisHash: hexToBytes(genesisHash),
+    providerPublicKey: registration.public_key,
+    checkCommit: (commit) => checkCommit(api, bucketId, provider, commit, readOpts),
+  };
+}
+
+/**
+ * The chain checks of a commit, at the best block by default. `provider`'s
+ * agreement on the bucket must have the commit's agreement id and must not
+ * have expired, and the commitment must have the `start_seq` of the bucket's
+ * on-chain snapshot and at least its `leaf_count`. Throws otherwise: the
+ * chain gives no guarantee for such a commitment.
+ */
+export async function checkCommit(
+  api: ParachainApi,
+  bucketId: bigint,
+  provider: string,
+  commit: ProviderCommit,
+  readOpts: { at: "best" | "finalized" } = READ_OPTS,
+): Promise<void> {
+  const [agreement, now, bucket] = await Promise.all([
+    api.query.StorageProvider.StorageAgreements.getValue(bucketId, provider, readOpts),
+    api.apis.StorageProviderApi.current_anchor_block(readOpts),
+    api.query.StorageProvider.Buckets.getValue(bucketId, readOpts),
+  ]);
+  const id = commit.agreement_id;
+  const voidCommitment = (reason: string) => new Error(`Void commitment for bucket ${bucketId}: ${reason}`);
+  if (agreement?.agreement_id !== id) {
+    throw voidCommitment(`the provider has no agreement ${id} on the bucket`);
   }
-  const variant = MULTI_SIGNATURE_VARIANTS[sigBytes[0]];
-  if (!variant) {
-    throw new Error(`unknown MultiSignature variant byte: ${sigBytes[0]}`);
-  }
-  const inner = sigBytes.slice(1);
-  if (inner.length !== variant.sigLen) {
-    throw new Error(
-      `${variant.name} signature must be ${variant.sigLen} bytes, got ${inner.length}`,
+  if (now >= agreement.expires_at) {
+    throw voidCommitment(
+      `agreement ${id} expired at anchor block ${agreement.expires_at}, the current anchor block is ${now}`,
     );
   }
-  return Enum(variant.name as never, asHex(inner));
+  // A bucket without a snapshot has the empty MMR at `start_seq` 0.
+  const snapshot = bucket?.snapshot?.commitment ?? { start_seq: 0n, leaf_count: 0n };
+  if (BigInt(commit.start_seq) !== snapshot.start_seq || BigInt(commit.leaf_count) < snapshot.leaf_count) {
+    throw voidCommitment(
+      `the commitment (start_seq ${commit.start_seq}, leaf_count ${commit.leaf_count}) does not contain ` +
+        `the on-chain snapshot (start_seq ${snapshot.start_seq}, leaf_count ${snapshot.leaf_count})`,
+    );
+  }
 }
 
 /**
@@ -455,9 +502,9 @@ export async function challengeOffchain(
     /** The provider's agreement that `providerSignature` is under. */
     agreementId: number;
     mmrRoot: string;
-    startSeq: number | string;
-    leafCount: number | string;
-    leafIndex: number | string;
+    startSeq: bigint | number | string;
+    leafCount: bigint | number | string;
+    leafIndex: bigint | number | string;
     providerSignature: string;
     chunkIndex?: bigint;
   },

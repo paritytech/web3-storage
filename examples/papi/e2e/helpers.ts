@@ -15,6 +15,7 @@ import {
   createBucketWithPrimary,
   formatDispatchError,
   getAgreementNonce,
+  getProviderAgreement,
   hashChildren,
   negotiateTerms,
   putInternalNode,
@@ -25,6 +26,7 @@ import {
   type ChainConnection,
   type ChainSigner,
   type ParachainApi,
+  type ProviderAgreement,
   type SignedTerms,
   type FsTree,
   type SubmittableTx,
@@ -250,7 +252,9 @@ export async function negotiateSigned(
 
 /**
  * Negotiate signed terms and redeem them via create_bucket_with_primary.
- * Returns the new bucket id plus the signed terms (handy for replica flows).
+ * Returns the new bucket id, the signed terms (handy for replica flows) and
+ * the provider's agreement on the bucket, which commits and commitment reads
+ * take.
  */
 export async function negotiateAndEstablish(
   api: ParachainApi,
@@ -262,7 +266,7 @@ export async function negotiateAndEstablish(
   // provider reads bucket membership from finalized state, so an in-block
   // establish would race it (see tx.ts — "finalized" for cross-referenced effects).
   finalized = false,
-): Promise<{ bucketId: bigint; signed: SignedTerms }> {
+): Promise<{ bucketId: bigint; signed: SignedTerms; agreement: ProviderAgreement }> {
   const signed = await negotiateSigned(api, providerUrl, owner, provider, opts);
   const { bucketId } = await createBucketWithPrimary(
     api,
@@ -271,7 +275,8 @@ export async function negotiateAndEstablish(
     signed,
     finalized ? { mode: "finalized" } : {},
   );
-  return { bucketId, signed };
+  const agreement = await getProviderAgreement(api, bucketId, provider.address);
+  return { bucketId, signed, agreement };
 }
 
 /** Upload the internal node over `left` and `right`, check its hash and return it. */

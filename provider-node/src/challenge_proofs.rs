@@ -91,7 +91,7 @@ mod tests {
         storage
             .store_node(1, chunk_hash, ChunkTreeNode::Chunk(chunk_data.clone()))
             .unwrap();
-        storage.commit(1, vec![chunk_hash]).unwrap();
+        provider_storage::commit_roots(&*storage, 1, vec![chunk_hash]).unwrap();
 
         let source: Arc<dyn ChallengeProofSource> =
             Arc::new(StorageProofSource::new(Arc::clone(&storage)));
@@ -110,7 +110,7 @@ mod tests {
                 ChunkTreeNode::Chunk(b"mmr-proof-test-chunk".to_vec()),
             )
             .unwrap();
-        storage.commit(1, vec![chunk_hash]).unwrap();
+        provider_storage::commit_roots(&*storage, 1, vec![chunk_hash]).unwrap();
 
         let commitment = {
             let info = storage.get_bucket(1).unwrap().unwrap();
@@ -220,7 +220,7 @@ mod tests {
         storage
             .store_node(1, chunk_hash, ChunkTreeNode::Chunk(b"chunk".to_vec()))
             .unwrap();
-        storage.commit(1, vec![chunk_hash]).unwrap();
+        provider_storage::commit_roots(&*storage, 1, vec![chunk_hash]).unwrap();
         let source = StorageProofSource::new(storage);
 
         let err = source
@@ -234,34 +234,15 @@ mod tests {
     }
 
     /// A stored tree that is not canonical can never answer the challenge.
+    /// `store_node` accepts no such tree, so only a corrupt store has one.
     #[test]
     fn non_canonical_tree_is_reported_as_provably_missing() {
-        let (storage, _dir) = temp_rocksdb();
-        storage.init_bucket(1, 1024 * 1024).unwrap();
-        let store_chunk = |data: &[u8]| {
-            let hash = hash_leaf(data);
-            storage
-                .store_node(1, hash, ChunkTreeNode::Chunk(data.to_vec()))
-                .unwrap();
-            hash
+        let target = ProofTarget::Chunk {
+            data_root: sp_core::H256::zero(),
+            chunk_index: 0,
         };
-        let (a, b, c) = (store_chunk(b"a"), store_chunk(b"b"), store_chunk(b"c"));
-        // Three chunks, but the left child spans one chunk instead of two.
-        let right = storage_primitives::hash_children(b, c);
-        storage
-            .store_node(1, right, ChunkTreeNode::Internal { left: b, right: c })
-            .unwrap();
-        let root = storage_primitives::hash_children(a, right);
-        storage
-            .store_node(1, root, ChunkTreeNode::Internal { left: a, right })
-            .unwrap();
-        assert!(matches!(
-            storage.get_chunk_at_index(root, 0),
-            Err(Error::NonCanonicalTree(_))
-        ));
-        let source = StorageProofSource::new(storage);
 
-        let err = source.get_chunk_at_index(root, 0).unwrap_err();
+        let err = proof_error(Error::NonCanonicalTree("0x00".into()), target);
 
         assert!(
             matches!(err, ChallengeError::ProofDataMissing { .. }),

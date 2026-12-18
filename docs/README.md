@@ -54,7 +54,7 @@ Unratified / WIP notes. **These need triage** ([#308](https://github.com/parityt
 ## Clients
 
 - **[Storage Client SDK](../clients/storage/README.md)** — buckets, agreements, providers, checkpoints and challenges on chain; blob upload and download over the provider's HTTP API.
-- **[Storage Formats](../clients/storage-formats/README.md)** — a directory tree and S3-style objects stored as blobs in one bucket. No chain calls.
+- **[Storage Formats](../clients/storage-formats/README.md)** — a directory tree and S3-style objects stored as blobs in one bucket. No chain calls of its own; its `StorageUserClient` store checks each commit against the chain.
 - **TypeScript SDK** — `@web3-storage/sdk` at `packages/sdk` (`./revive` subpath).
 
 ## External

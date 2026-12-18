@@ -128,7 +128,7 @@ async function main() {
   tests.push({
     name: "10.5 Freeze is irreversible",
     fn: async () => {
-      const { bucketId } = await negotiateAndEstablish(
+      const { bucketId, agreement } = await negotiateAndEstablish(
         api,
         PROVIDER_URL,
         bob,
@@ -137,8 +137,8 @@ async function main() {
         true, // finalize: immediate upload reads finalized membership
       );
       // freeze_bucket requires a snapshot (checkpoint) to exist.
-      await uploadChunk(PROVIDER_URL, bucketId, "data for snapshot", bob);
-      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, bob);
+      await uploadChunk(PROVIDER_URL, bucketId, "data for snapshot", bob, agreement);
+      const ck = await fetchCheckpointSignature(PROVIDER_URL, bucketId, agreement.agreementId, bob);
       await submitClientCheckpoint(api, bob, bucketId, [{ provider, commit: ck }]);
       await freezeBucket(api, bob, bucketId);
       const bucket = (await api.query.StorageProvider.Buckets.getValue(bucketId, READ_OPTS))!;
@@ -153,7 +153,7 @@ async function main() {
   tests.push({
     name: "10.6 Checkpoint after freeze",
     fn: async () => {
-      const { bucketId } = await negotiateAndEstablish(
+      const { bucketId, agreement } = await negotiateAndEstablish(
         api,
         PROVIDER_URL,
         bob,
@@ -162,16 +162,16 @@ async function main() {
         true, // finalize: immediate upload reads finalized membership
       );
       // Upload some data.
-      await uploadChunk(PROVIDER_URL, bucketId, "pre-freeze data", bob);
+      await uploadChunk(PROVIDER_URL, bucketId, "pre-freeze data", bob, agreement);
       // Checkpoint before freeze.
-      const ck1 = await fetchCheckpointSignature(PROVIDER_URL, bucketId, bob);
+      const ck1 = await fetchCheckpointSignature(PROVIDER_URL, bucketId, agreement.agreementId, bob);
       await submitClientCheckpoint(api, bob, bucketId, [{ provider, commit: ck1 }]);
       // Freeze.
       await freezeBucket(api, bob, bucketId);
       // Upload more data.
-      await uploadChunk(PROVIDER_URL, bucketId, "post-freeze data", bob);
+      await uploadChunk(PROVIDER_URL, bucketId, "post-freeze data", bob, agreement);
       // Checkpoint after freeze — should still work (captures frozen_start_seq).
-      const ck2 = await fetchCheckpointSignature(PROVIDER_URL, bucketId, bob);
+      const ck2 = await fetchCheckpointSignature(PROVIDER_URL, bucketId, agreement.agreementId, bob);
       const result = await submitClientCheckpoint(api, bob, bucketId, [{ provider, commit: ck2 }]);
       const events = api.event.StorageProvider.BucketCheckpointed.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Checkpoint after freeze should emit event");
@@ -213,7 +213,7 @@ async function main() {
   tests.push({
     name: "10.8 Upload verify leaf hash",
     fn: async () => {
-      const { bucketId } = await negotiateAndEstablish(
+      const { bucketId, agreement } = await negotiateAndEstablish(
         api,
         PROVIDER_URL,
         bob,
@@ -224,7 +224,7 @@ async function main() {
       const data = "integrity check data for the leaf hash";
       const bytes = new TextEncoder().encode(data);
       const expectedHash = toHex(hashLeaf(bytes));
-      const { hash } = await uploadChunk(PROVIDER_URL, bucketId, data, bob);
+      const { hash } = await uploadChunk(PROVIDER_URL, bucketId, data, bob, agreement);
       assert.strictEqual(hash, expectedHash, "Provider hash should match the local leaf hash");
     },
   });
@@ -232,7 +232,7 @@ async function main() {
   tests.push({
     name: "10.9 Identical content → same hash, different MMR leaves",
     fn: async () => {
-      const { bucketId } = await negotiateAndEstablish(
+      const { bucketId, agreement } = await negotiateAndEstablish(
         api,
         PROVIDER_URL,
         bob,
@@ -241,8 +241,8 @@ async function main() {
         true, // finalize: immediate upload reads finalized membership
       );
       const data = "identical content for dedup test";
-      const r1 = await uploadChunk(PROVIDER_URL, bucketId, data, bob);
-      const r2 = await uploadChunk(PROVIDER_URL, bucketId, data, bob);
+      const r1 = await uploadChunk(PROVIDER_URL, bucketId, data, bob, agreement);
+      const r2 = await uploadChunk(PROVIDER_URL, bucketId, data, bob, agreement);
       assert.strictEqual(r1.hash, r2.hash, "Hashes should match for identical content");
       assert.notStrictEqual(
         r1.commit.leaf_indices[0],
@@ -312,7 +312,6 @@ async function main() {
       const bytes = new TextEncoder().encode("must not land");
       const body = JSON.stringify({
         bucket_id: Number(bucketId),
-        hash: toHex(hashLeaf(bytes)),
         data: Buffer.from(bytes).toString("base64"),
         children: null,
       });

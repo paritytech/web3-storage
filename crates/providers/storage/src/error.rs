@@ -53,6 +53,16 @@ pub enum Error {
     #[error("Chunk too large: {size} bytes, max {max}", max = storage_primitives::DEFAULT_CHUNK_SIZE)]
     ChunkTooLarge { size: u64 },
 
+    /// A leaf chunk of 0 bytes. Empty data has no chunks.
+    #[error("Empty chunk")]
+    EmptyChunk,
+
+    /// An internal node that is not the root of a canonical chunk tree: its
+    /// left child is not a complete tree over full chunks, or its right child
+    /// has more bytes than its left child.
+    #[error("Non-canonical node")]
+    NonCanonicalNode,
+
     /// `chunk_index` is at or beyond the chunk count of the tree under the
     /// data root: the leaf has no such chunk.
     #[error("Chunk index {chunk_index} out of range: the tree has {chunk_count} chunks")]
@@ -61,8 +71,15 @@ pub enum Error {
     #[error("Bucket not found: {0}")]
     BucketNotFound(u64),
 
-    #[error("Root not found: {0:?}")]
-    RootNotFound(H256),
+    /// A commit names data roots that are not stored. Upload them with
+    /// `PUT /node`, then commit again.
+    #[error("Roots not found: {0:?}")]
+    RootsNotFound(Vec<H256>),
+
+    /// A commit names a base that is not the bucket's current commitment.
+    /// Read the current commitment and commit on it.
+    #[error("Unknown base: the bucket's current commitment is another one")]
+    UnknownBase,
 
     /// Another writer held the bucket past the lock timeout. Retry the
     /// request.

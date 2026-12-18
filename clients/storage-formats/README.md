@@ -7,7 +7,9 @@ A drive is a bucket of `pallet-storage-provider`, identified by its
 bucket id. Directories (`DirectoryNode`), file manifests (`FileManifest`) and
 file contents are blobs in the bucket, and the root directory is the bucket's
 last MMR leaf, so any client instance can open the drive. The crate talks to
-the provider's blob routes only and makes no chain calls.
+the provider's blob routes only and makes no chain calls of its own; the
+`StorageUserClient` store checks each commit against the chain with the
+provider's agreement.
 
 - `format`: the blob types (`DirectoryNode`, `FileManifest`) and their rules.
 - `tree`: root discovery, the write order and the limits (single writer,
@@ -22,9 +24,12 @@ and checkpoint it with `storage_client::CheckpointManager`.
 
 ```rust
 use storage_formats::{s3::S3Bucket, EmptyParents, Tree};
-use storage_client::{Signer, StorageUserClient};
+use storage_client::{substrate::SubstrateClient, Signer, StorageUserClient};
 
-let store = StorageUserClient::for_provider("http://127.0.0.1:3333", Signer::from_seed("//Alice")?)?;
+let chain = SubstrateClient::connect("ws://127.0.0.1:2222").await?;
+let agreement = chain.provider_agreement(bucket_id, &provider).await?.ok_or("no agreement")?;
+let store = StorageUserClient::for_provider("http://127.0.0.1:3333", Signer::from_seed("//Alice")?)?
+    .with_agreement(bucket_id, agreement);
 
 let tree = Tree::new(&store, bucket_id);
 tree.mkdir("/documents").await?;

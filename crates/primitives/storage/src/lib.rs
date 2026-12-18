@@ -22,7 +22,7 @@ pub mod mmr;
 pub use agreement_term::*;
 pub use merkle::*;
 pub use mmr::{
-    bag_peaks, verify_mmr_proof, MmrLeaf, MmrProof, StorageMerge, LEAF_VERSION,
+    bag_peaks, verify_mmr_proof, CommitLeaf, MmrLeaf, MmrProof, StorageMerge, LEAF_VERSION,
     SUPPORTED_LEAF_VERSIONS,
 };
 

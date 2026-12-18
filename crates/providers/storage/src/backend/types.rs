@@ -10,8 +10,13 @@ use sp_core::H256;
 use std::collections::BTreeMap;
 use storage_primitives::{hash_children, MmrLeaf, DEFAULT_CHUNK_SIZE};
 
-/// Version of the on-disk encoding of the records in this module.
-pub const FORMAT_VERSION: u32 = 1;
+/// Version of the on-disk encoding of the records in this module. Version 2
+/// changed [`RefcountEntry::bytes`] of an internal node from 64 to the chunk
+/// bytes under the node.
+pub const FORMAT_VERSION: u32 = 2;
+
+/// Bytes an internal node counts against the bucket quota: two child hashes.
+pub const INTERNAL_NODE_SIZE: u64 = 2 * H256::len_bytes() as u64;
 
 /// One pruned-but-not-yet-erased leaf range: the retention stash keeping
 /// challenges over the range provable until erasure is permitted.
@@ -142,7 +147,7 @@ impl ChunkTreeNode {
     pub fn size(&self) -> u64 {
         match self {
             Self::Chunk(data) => data.len() as u64,
-            Self::Internal { .. } => 2 * H256::len_bytes() as u64,
+            Self::Internal { .. } => INTERNAL_NODE_SIZE,
         }
     }
 
@@ -173,15 +178,27 @@ pub struct RefcountEntry {
     /// one per path; at zero, erasure deletes the node and this row.
     pub count: u64,
     /// The bucket charged for the node when it was first stored. When erasure
-    /// deletes the node, it subtracts `size` from this bucket's `used_bytes`
+    /// deletes the node, it subtracts [`Self::charge`] from this bucket's `used_bytes`
     /// and 1 from its `node_count`.
     pub charged_bucket: u64,
-    /// The bytes charged for the node: the data length for a chunk, 64 (two
-    /// child hashes) for an internal node.
-    pub size: u64,
-    /// Chunk or internal node. A tree walk reads a chunk's size from this row
-    /// and does not read the chunk.
+    /// Bytes of chunk data under the node: the data length for a chunk, the
+    /// sum of the two children's `bytes` for an internal node. `store_node`
+    /// accepts an internal node from its children's `bytes`, and a commit
+    /// writes a root's `bytes` into the leaf as `data_size`.
+    pub bytes: u64,
+    /// Chunk or internal node.
     pub kind: NodeKind,
+}
+
+impl RefcountEntry {
+    /// Bytes charged against the bucket quota for the node: the data length
+    /// for a chunk, [`INTERNAL_NODE_SIZE`] for an internal node.
+    pub fn charge(&self) -> u64 {
+        match self.kind {
+            NodeKind::Chunk => self.bytes,
+            NodeKind::Internal => INTERNAL_NODE_SIZE,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -320,7 +337,7 @@ mod tests {
                 "0300000000000000",
                 // charged_bucket: u64 = 7
                 "0700000000000000",
-                // size: u64 = 1024
+                // bytes: u64 = 1024
                 "0004000000000000",
                 // kind: variant 1 (Internal)
                 "01",
@@ -329,7 +346,7 @@ mod tests {
                 RefcountEntry {
                     count: 3,
                     charged_bucket: 7,
-                    size: 1024,
+                    bytes: 1024,
                     kind: NodeKind::Internal,
                 },
                 golden,
@@ -354,7 +371,7 @@ mod tests {
             let mut encoded = RefcountEntry {
                 count: 1,
                 charged_bucket: 1,
-                size: 64,
+                bytes: 64,
                 kind: NodeKind::Chunk,
             }
             .encode();

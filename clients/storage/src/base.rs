@@ -36,14 +36,29 @@ pub enum ClientError {
     #[error("Serialization error: {0}")]
     Serialization(String),
 
-    /// Data from a provider does not match its hash or Merkle proof, or a
-    /// `/read` response is incomplete or inconsistent.
+    /// Data from a provider does not match its hash or Merkle proof, a
+    /// `/read` response is incomplete or inconsistent, or a provider
+    /// signature does not verify.
     #[error("Data verification failed")]
     VerificationFailed,
 
     /// A provider did not answer within the timeout.
     #[error("Provider unavailable: {0}")]
     ProviderUnavailable(String),
+
+    /// A commit got no signature: in every attempt the provider's commitment
+    /// changed after the client read it (another writer commits to the
+    /// bucket), or the provider's MMR peaks did not match its commitment.
+    #[error(
+        "No commit: in every attempt the provider's commitment changed or its MMR peaks did not match it"
+    )]
+    CommitAttemptsExhausted,
+
+    /// The chain gives no guarantee for a commitment: the provider's
+    /// agreement it is under has expired or does not exist, or the
+    /// commitment does not contain the bucket's on-chain snapshot.
+    #[error("Void commitment: {0}")]
+    VoidCommitment(String),
 
     /// A chain RPC call, storage read or transaction failed.
     #[error("Chain error: {0}")]
@@ -188,9 +203,10 @@ impl BaseClient {
 /// Chunking strategy for data upload.
 #[derive(Debug, Clone, Copy)]
 pub enum ChunkingStrategy {
-    /// Fixed-size chunks (default: `DEFAULT_CHUNK_SIZE`). The provider commits
-    /// only chunks of `DEFAULT_CHUNK_SIZE` bytes, except a last chunk of 1 to
-    /// `DEFAULT_CHUNK_SIZE` bytes. Use `DEFAULT_CHUNK_SIZE`.
+    /// Fixed-size chunks (default: `DEFAULT_CHUNK_SIZE`). The provider stores
+    /// an internal node only over chunks of `DEFAULT_CHUNK_SIZE` bytes, except
+    /// a last chunk of 1 to `DEFAULT_CHUNK_SIZE` bytes: an upload of several
+    /// chunks of another size fails at `PUT /node`. Use `DEFAULT_CHUNK_SIZE`.
     Fixed(usize),
     /// TODO: Content-defined chunking (not yet implemented)
     ///

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ecdsa, ed25519 } from "@polkadot-labs/hdkd-helpers";
 import {
   bytesToBase64,
   CidMismatchError,
@@ -10,7 +11,10 @@ import {
   DEFAULT_CHUNK_SIZE,
   hashChildren,
   hashLeaf,
+  hexToBytes,
   LEAF_VERSION,
+  nodeHash,
+  parseNode,
   toHex,
   verifyMmrProof,
 } from "@web3-storage/core";
@@ -19,17 +23,21 @@ import { FakeProvider } from "./fake-provider.testing.js";
 import {
   BlobVerificationError,
   commitDataRoots,
+  commitmentPayload,
   downloadChunk,
   downloadNode,
   getCommitment,
   getMmrProof,
+  parseMultiSignature,
   putChunk,
   putInternalNode,
   readBlob,
   uploadBlob,
   uploadChunk,
+  verifyProviderSignature,
+  type ProviderCommit,
 } from "./provider-http.js";
-import { makeSigner, type ChainSigner } from "./signers.js";
+import { makeSigner, seedToKeypair, type ChainSigner } from "./signers.js";
 
 const PROVIDER = "http://provider.test";
 const BUCKET = 5n;
@@ -53,8 +61,9 @@ describe("uploadBlob / readBlob", () => {
     // A node carries `data` (chunk) or `children` (internal node), never both.
     expect(puts.filter((c) => "data" in c.body && !("children" in c.body))).toHaveLength(chunks);
     expect(puts.filter((c) => "children" in c.body && !("data" in c.body))).toHaveLength(internalNodes);
-    // The root is uploaded last.
-    expect(puts[puts.length - 1].body.hash).toBe(r.dataRoot);
+    // The request has no hash, and the root is uploaded last.
+    expect(puts.every((c) => !("hash" in c.body))).toBe(true);
+    expect(toHex(nodeHash(parseNode(puts[puts.length - 1].body)!))).toBe(r.dataRoot);
 
     expect(await readBlob(PROVIDER, BUCKET, r.dataRoot, { fetch: provider.fetch })).toEqual(bytes);
     expect(await readBlob(PROVIDER, BUCKET, r.dataRoot, { fetch: provider.fetch, size })).toEqual(bytes);
@@ -150,36 +159,54 @@ describe("uploadBlob / readBlob", () => {
 describe("commitDataRoots / getCommitment / getMmrProof", () => {
   it("returns null for a bucket the provider has no data for", async () => {
     const provider = new FakeProvider();
-    expect(await getCommitment(PROVIDER, BUCKET, { fetch: provider.fetch, signer })).toBeNull();
+    expect(await getCommitment(PROVIDER, BUCKET, 0, { fetch: provider.fetch, signer })).toBeNull();
   });
 
   it("throws no_agreement once the provider's agreement on the bucket ended", async () => {
     const provider = new FakeProvider();
     const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
-    await commitDataRoots(PROVIDER, BUCKET, [r.dataRoot], signer, { fetch: provider.fetch });
+    await commitDataRoots(PROVIDER, BUCKET, [r], signer, provider.agreement, { fetch: provider.fetch });
     provider.endAgreement(BUCKET);
-    await expect(getCommitment(PROVIDER, BUCKET, { fetch: provider.fetch, signer })).rejects.toMatchObject({
+    await expect(getCommitment(PROVIDER, BUCKET, 0, { fetch: provider.fetch, signer })).rejects.toMatchObject({
       status: 403,
       message: expect.stringContaining("no_agreement"),
     });
   });
 
+  it("throws unknown_agreement for an agreement id that is not the provider's", async () => {
+    const provider = new FakeProvider();
+    const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
+    const other = { ...provider.agreement, agreementId: 9 };
+    for (const request of [
+      getCommitment(PROVIDER, BUCKET, 9, { fetch: provider.fetch, signer }),
+      commitDataRoots(PROVIDER, BUCKET, [r], signer, other, { fetch: provider.fetch }),
+    ]) {
+      await expect(request).rejects.toMatchObject({ status: 400, message: expect.stringContaining("unknown_agreement") });
+    }
+    expect(provider.committed(BUCKET)).toEqual([]);
+  });
+
   it("commits roots in order and proves the last leaf", async () => {
     const provider = new FakeProvider();
-    const roots: string[] = [];
+    const uploads = [];
     for (const size of [1, 2, 3]) {
-      roots.push((await uploadBlob(PROVIDER, BUCKET, blob(size), signer, { fetch: provider.fetch })).dataRoot);
+      uploads.push(await uploadBlob(PROVIDER, BUCKET, blob(size), signer, { fetch: provider.fetch }));
     }
-    const commit = await commitDataRoots(PROVIDER, BUCKET, roots, signer, { fetch: provider.fetch });
+    const roots = uploads.map((u) => u.dataRoot);
+    const commit = await commitDataRoots(PROVIDER, BUCKET, uploads, signer, provider.agreement, { fetch: provider.fetch });
     expect(commit.leafIndices).toEqual([0n, 1n, 2n]);
     expect(provider.committed(BUCKET)).toEqual(roots);
 
-    const commitment = (await getCommitment(PROVIDER, BUCKET, { fetch: provider.fetch, signer }))!;
+    // The client computed the commitment the provider serves.
+    const commitment = (await getCommitment(PROVIDER, BUCKET, 0, { fetch: provider.fetch, signer }))!;
     expect(commitment.leafCount).toBe(3n);
+    expect(commit.leafCount).toBe(3n);
     expect(toHex(commitment.mmrRoot)).toBe(commit.mmrRoot);
+    expect(commitment.providerSignature).toMatch(/^0x01/);
     // A later commit does not change the proofs for this commitment.
     const later = await uploadBlob(PROVIDER, BUCKET, blob(4), signer, { fetch: provider.fetch });
-    await commitDataRoots(PROVIDER, BUCKET, [later.dataRoot], signer, { fetch: provider.fetch });
+    const second = await commitDataRoots(PROVIDER, BUCKET, [later], signer, provider.agreement, { fetch: provider.fetch });
+    expect(second.leafIndices).toEqual([3n]);
     for (const index of [0n, 1n, 2n]) {
       const proof = await getMmrProof(PROVIDER, BUCKET, commitment, index, { fetch: provider.fetch, signer });
       expect(proof.leaf.leafVersion).toBe(LEAF_VERSION);
@@ -188,12 +215,103 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
     }
   });
 
+  it("throws when the provider's signature does not verify with the registered key", async () => {
+    const provider = new FakeProvider();
+    const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
+    provider.keypair = seedToKeypair("//Eve");
+    await expect(
+      commitDataRoots(PROVIDER, BUCKET, [r], signer, provider.agreement, { fetch: provider.fetch }),
+    ).rejects.toThrow(/does not verify/);
+  });
+
+  it("throws after the provider committed when the agreement's chain check throws", async () => {
+    const provider = new FakeProvider();
+    const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
+    const checked: ProviderCommit[] = [];
+    const agreement = {
+      ...provider.agreement,
+      async checkCommit(commit: ProviderCommit) {
+        checked.push(commit);
+        throw new Error("void commitment");
+      },
+    };
+    await expect(
+      commitDataRoots(PROVIDER, BUCKET, [r], signer, agreement, { fetch: provider.fetch }),
+    ).rejects.toThrow(/void commitment/);
+    expect(checked).toMatchObject([{ agreement_id: 0, start_seq: 0, leaf_count: 1 }]);
+    expect(provider.committed(BUCKET)).toEqual([r.dataRoot]);
+  });
+
+  it("throws when the committed size is not the stored size", async () => {
+    const provider = new FakeProvider();
+    const r = await uploadBlob(PROVIDER, BUCKET, blob(3), signer, { fetch: provider.fetch });
+    // The provider signs the leaf with the stored size, the client computes another commitment.
+    await expect(
+      commitDataRoots(PROVIDER, BUCKET, [{ dataRoot: r.dataRoot, size: 4 }], signer, provider.agreement, {
+        fetch: provider.fetch,
+      }),
+    ).rejects.toThrow(/does not verify/);
+  });
+
+  it("commits on the new base after the provider answers unknown_base", async () => {
+    const provider = new FakeProvider();
+    const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
+    let commits = 0;
+    const racing = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/commit") && commits++ === 0) {
+        return new Response(JSON.stringify({ error: "unknown_base" }), { status: 400 });
+      }
+      return provider.fetch(input, init);
+    }) as typeof fetch;
+    const commit = await commitDataRoots(PROVIDER, BUCKET, [r], signer, provider.agreement, { fetch: racing });
+    expect(commits).toBe(2);
+    expect(commit.leafIndices).toEqual([0n]);
+    expect(provider.committed(BUCKET)).toEqual([r.dataRoot]);
+  });
+
+  it("throws after three commits that the provider answers with unknown_base", async () => {
+    const provider = new FakeProvider();
+    const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
+    let commits = 0;
+    const racing = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/commit")) return provider.fetch(input, init);
+      commits++;
+      return new Response(JSON.stringify({ error: "unknown_base" }), { status: 400 });
+    }) as typeof fetch;
+    await expect(
+      commitDataRoots(PROVIDER, BUCKET, [r], signer, provider.agreement, { fetch: racing }),
+    ).rejects.toThrow(/No commit for bucket/);
+    expect(commits).toBe(3);
+    expect(provider.committed(BUCKET)).toEqual([]);
+  });
+
+  it("throws without a commit request when the peaks do not match the provider's commitment", async () => {
+    const provider = new FakeProvider();
+    const [first, second] = await Promise.all(
+      [blob(1), blob(2)].map((b) => uploadBlob(PROVIDER, BUCKET, b, signer, { fetch: provider.fetch })),
+    );
+    await commitDataRoots(PROVIDER, BUCKET, [first], signer, provider.agreement, { fetch: provider.fetch });
+    const requests: string[] = [];
+    const wrongPeaks = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      requests.push(path);
+      if (path === "/mmr_peaks") return new Response(JSON.stringify({ peaks: [] }));
+      return provider.fetch(input, init);
+    }) as typeof fetch;
+    await expect(
+      commitDataRoots(PROVIDER, BUCKET, [second], signer, provider.agreement, { fetch: wrongPeaks }),
+    ).rejects.toThrow(/No commit for bucket/);
+    expect(requests.filter((path) => path === "/mmr_peaks")).toHaveLength(3);
+    expect(requests).not.toContain("/commit");
+    expect(provider.committed(BUCKET)).toEqual([first.dataRoot]);
+  });
+
   it("signs the gated reads when given a signer; the provider rejects them unsigned", async () => {
     const provider = new FakeProvider();
     const r = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
-    await commitDataRoots(PROVIDER, BUCKET, [r.dataRoot], signer, { fetch: provider.fetch });
-    await expect(getCommitment(PROVIDER, BUCKET, { fetch: provider.fetch })).rejects.toMatchObject({ status: 401 });
-    const commitment = (await getCommitment(PROVIDER, BUCKET, { fetch: provider.fetch, signer }))!;
+    await commitDataRoots(PROVIDER, BUCKET, [r], signer, provider.agreement, { fetch: provider.fetch });
+    await expect(getCommitment(PROVIDER, BUCKET, 0, { fetch: provider.fetch })).rejects.toMatchObject({ status: 401 });
+    const commitment = (await getCommitment(PROVIDER, BUCKET, 0, { fetch: provider.fetch, signer }))!;
     await expect(getMmrProof(PROVIDER, BUCKET, commitment, 0, { fetch: provider.fetch })).rejects.toMatchObject({
       status: 401,
     });
@@ -225,9 +343,80 @@ describe("commitDataRoots / getCommitment / getMmrProof", () => {
     const provider = new FakeProvider();
     await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
     const root = toHex(computeCid(blob(1)));
-    await commitDataRoots(PROVIDER, BUCKET, [root], signer, { fetch: provider.fetch });
-    // The fake rejects unsigned writes with 401; both calls succeeded.
-    expect(provider.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /node", "POST /commit"]);
+    await commitDataRoots(PROVIDER, BUCKET, [{ dataRoot: root, size: 1 }], signer, provider.agreement, {
+      fetch: provider.fetch,
+    });
+    // The fake rejects unsigned writes and gated reads with 401; every call succeeded.
+    expect(provider.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "PUT /node",
+      "GET /commitment",
+      "GET /mmr_peaks",
+      "POST /commit",
+    ]);
+    const commit = provider.calls[3].body;
+    expect(commit).toMatchObject({ agreement_id: 0, leaf_version: LEAF_VERSION, data_roots: [root] });
+    expect(commit.base).toEqual({ mmr_root: toHex(new Uint8Array(32)), start_seq: 0, leaf_count: 0 });
+  });
+});
+
+describe("commitmentPayload / verifyProviderSignature", () => {
+  // The vector of `commitment_payload_encoding_is_byte_identical` in crates/primitives/storage.
+  const agreement = {
+    agreementId: 7,
+    genesisHash: new Uint8Array(32).fill(0xaa),
+    providerPublicKey: new Uint8Array(32),
+    checkCommit: async () => {},
+  };
+  const payload = commitmentPayload(agreement, 1n, { mmrRoot: new Uint8Array(32), startSeq: 10n, leafCount: 5n });
+
+  it("encodes the SCALE CommitmentPayload", () => {
+    expect(toHex(payload)).toBe(
+      "0x02" + "aa".repeat(32) + "0100000000000000" + "07000000" + "00".repeat(32) + "0a00000000000000" + "0500000000000000",
+    );
+  });
+
+  const keypair = (curve: typeof ed25519, fill: number) => {
+    const privateKey = new Uint8Array(32).fill(fill);
+    return { publicKey: curve.getPublicKey(privateKey), sign: (message: Uint8Array) => curve.sign(message, privateKey) };
+  };
+
+  it.each([
+    ["Ed25519", 0, keypair(ed25519, 1), keypair(ed25519, 9)],
+    ["Sr25519", 1, seedToKeypair("//Alice"), seedToKeypair("//Bob")],
+    ["Ecdsa", 2, keypair(ecdsa, 3), keypair(ecdsa, 9)],
+  ] as const)("verifies an %s signature with the registered key only", (_name, variant, key, other) => {
+    const signature = toHex(new Uint8Array([variant, ...key.sign(payload)]));
+    expect(verifyProviderSignature(key.publicKey, signature, payload)).toBe(true);
+    expect(verifyProviderSignature(key.publicKey, signature, payload.subarray(1))).toBe(false);
+    expect(verifyProviderSignature(other.publicKey, signature, payload)).toBe(false);
+  });
+
+  // The vector of `eth_signature_is_the_vector_of_the_typescript_test` in clients/storage.
+  it("verifies an Eth signature that the Rust side produced", () => {
+    const publicKey = hexToBytes("0x03462779ad4aad39514614751a71085f2f10e1c7a593e4e030efb5b8721ce55b0b");
+    const signature =
+      "0x03a774dfd6d82dc2932949b6e01aef0d5c084d00e24db2da7a1f2428a29b3d6d6829831437cf8cd428b0368ac4baa05236f52e68c7fb079e45bbde0fd09d4ddac700";
+    const message = new TextEncoder().encode("commitment payload");
+    expect(verifyProviderSignature(publicKey, signature, message)).toBe(true);
+    expect(verifyProviderSignature(publicKey, signature, message.subarray(1))).toBe(false);
+    expect(verifyProviderSignature(keypair(ecdsa, 9).publicKey, signature, message)).toBe(false);
+    // The same bytes under the `Ecdsa` variant: blake2b-256 instead of keccak-256.
+    expect(verifyProviderSignature(publicKey, "0x02" + signature.slice(4), message)).toBe(false);
+  });
+
+  it("parseMultiSignature throws for an empty signature, an unknown variant and a wrong length", () => {
+    expect(() => parseMultiSignature("0x")).toThrow("signature too short to contain a MultiSignature variant byte");
+    expect(() => parseMultiSignature("0x09" + "00".repeat(64))).toThrow("unknown MultiSignature variant byte: 9");
+    expect(() => parseMultiSignature("0x01" + "00".repeat(63))).toThrow("Sr25519 signature must be 64 bytes, got 63");
+    expect(parseMultiSignature("0x03" + "07".repeat(65))).toEqual({ scheme: "Eth", signature: new Uint8Array(65).fill(7) });
+  });
+
+  it("returns false for a malformed signature", () => {
+    const publicKey = new Uint8Array(32).fill(1);
+    expect(verifyProviderSignature(publicKey, "0x", payload)).toBe(false);
+    expect(verifyProviderSignature(publicKey, "0x01", payload)).toBe(false);
+    expect(verifyProviderSignature(publicKey, "0x09" + "00".repeat(64), payload)).toBe(false);
+    expect(verifyProviderSignature(publicKey, "0x03" + "00".repeat(65), payload)).toBe(false);
   });
 });
 
@@ -240,12 +429,11 @@ describe("FakeProvider", () => {
     const provider = new FakeProvider();
     const left = hashLeaf(new Uint8Array([1]));
     const right = hashLeaf(new Uint8Array([2]));
-    for (const [i, c] of [left, right].entries()) {
-      await put(provider, { bucket_id: 5, hash: toHex(c), data: bytesToBase64(new Uint8Array([i + 1])) });
+    for (const i of [1, 2]) {
+      await put(provider, { bucket_id: 5, data: bytesToBase64(new Uint8Array([i])) });
     }
     const res = await put(provider, {
       bucket_id: 5,
-      hash: toHex(hashChildren(left, right)),
       data: bytesToBase64(concatBytes(left, right)),
       children: [toHex(left), toHex(right)],
     });
@@ -262,14 +450,30 @@ describe("FakeProvider", () => {
     expect(await get("/node", `bucket_id=${BUCKET}&hash=${r.dataRoot}`)).toBe(200);
   });
 
-  it("rejects committing a root whose last chunk is empty", async () => {
+  it("rejects an empty chunk and a node over chunks below the chunk size", async () => {
     const provider = new FakeProvider();
-    const empty = toHex(hashLeaf(new Uint8Array(0)));
-    expect((await put(provider, { bucket_id: 5, hash: empty, data: "" })).status).toBe(200);
-    await expect(commitDataRoots(PROVIDER, BUCKET, [empty], signer, { fetch: provider.fetch })).rejects.toMatchObject({
-      status: 400,
-      message: expect.stringMatching(new RegExp(`non_canonical_tree.*${empty}`)),
-    });
+    const empty = await put(provider, { bucket_id: 5, data: "" });
+    expect([empty.status, (await empty.json()).error]).toEqual([400, "empty_chunk"]);
+
+    const children = [];
+    for (const i of [1, 2]) {
+      const chunk = new Uint8Array([i]);
+      expect((await put(provider, { bucket_id: 5, data: bytesToBase64(chunk) })).status).toBe(200);
+      children.push(toHex(hashLeaf(chunk)));
+    }
+    const node = await put(provider, { bucket_id: 5, children });
+    expect([node.status, (await node.json()).error]).toEqual([400, "non_canonical_node"]);
+  });
+
+  it("lists every root of a commit that is not stored", async () => {
+    const provider = new FakeProvider();
+    const stored = await uploadBlob(PROVIDER, BUCKET, blob(1), signer, { fetch: provider.fetch });
+    const missing = [toHex(new Uint8Array(32).fill(1)), toHex(new Uint8Array(32).fill(2))];
+    const leaves = [stored, ...missing.map((dataRoot) => ({ dataRoot, size: 1 }))];
+    await expect(
+      commitDataRoots(PROVIDER, BUCKET, leaves, signer, provider.agreement, { fetch: provider.fetch }),
+    ).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/root_not_found.*missing/) });
+    expect(provider.committed(BUCKET)).toEqual([]);
   });
 });
 
@@ -384,54 +588,69 @@ describe("chunk uploads", () => {
     signer: { publicKey: new Uint8Array(32), signBytes: async () => new Uint8Array(64) },
   } as unknown as ChainSigner;
 
-  it("putChunk sends the leaf hash of the bytes", async () => {
-    const fetchMock = stubFetch(() => ({}));
+  /** A provider that answers `PUT /node` with the hash of the node it received. */
+  const stubNodeStore = () =>
+    stubFetch((_url, init) => ({ hash: toHex(nodeHash(parseNode(JSON.parse(init?.body as string))!)) }));
+
+  it("putChunk sends the bytes without a hash and returns the leaf hash", async () => {
+    const fetchMock = stubNodeStore();
     const result = await putChunk(PROVIDER, 1n, "payload", signer);
-    const expected = toHex(hashLeaf(enc.encode("payload")));
-    expect(result.hash).toBe(expected);
+    expect(result.hash).toBe(toHex(hashLeaf(enc.encode("payload"))));
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
-    expect(body.hash).toBe(expected);
+    expect(body.hash).toBeUndefined();
     expect(body.data).toBe(bytesToBase64(enc.encode("payload")));
     expect(body.children).toBeUndefined();
   });
 
-  it("putInternalNode sends the node hash and the child hashes", async () => {
-    const fetchMock = stubFetch(() => ({}));
+  it("putInternalNode sends the child hashes without a hash and returns the node hash", async () => {
+    const fetchMock = stubNodeStore();
     const left = hashLeaf(enc.encode("left"));
     const right = hashLeaf(enc.encode("right"));
     const result = await putInternalNode(PROVIDER, 1n, left, right, signer);
-    const expected = toHex(hashChildren(left, right));
-    expect(result.hash).toBe(expected);
+    expect(result.hash).toBe(toHex(hashChildren(left, right)));
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
-    expect(body.hash).toBe(expected);
+    expect(body.hash).toBeUndefined();
     expect(body.children).toEqual([toHex(left), toHex(right)]);
     expect(body.data).toBeUndefined();
   });
 
-  it("uploadChunk sends the leaf hash and commits it as the data root", async () => {
-    const fetchMock = stubFetch(() => ({}));
-    const result = await uploadChunk(PROVIDER, 1n, "payload", signer);
+  it("putChunk throws CidMismatchError when the provider returns another hash", async () => {
+    stubFetch(() => ({ hash: toHex(new Uint8Array(32)) }));
+    await expect(putChunk(PROVIDER, 1n, "payload", signer)).rejects.toBeInstanceOf(CidMismatchError);
+    stubFetch(() => ({}));
+    await expect(putChunk(PROVIDER, 1n, "payload", signer)).rejects.toBeInstanceOf(CidMismatchError);
+  });
+
+  it("uploadChunk commits the chunk as one leaf and returns the verified commitment", async () => {
+    const provider = new FakeProvider();
+    vi.stubGlobal("fetch", provider.fetch);
+    const result = await uploadChunk(PROVIDER, 1n, "payload", signer, provider.agreement);
     const expected = toHex(hashLeaf(enc.encode("payload")));
     expect(result.hash).toBe(expected);
-    const [put, commit] = fetchMock.mock.calls.map((call) => JSON.parse(call[1]?.body as string));
-    expect(put.hash).toBe(expected);
-    expect(commit.data_roots).toEqual([expected]);
+    expect(provider.committed(1n)).toEqual([expected]);
+    expect(result.commit).toMatchObject({ agreement_id: 0, start_seq: 0, leaf_count: 1, leaf_indices: [0] });
+    const commitment = (await getCommitment(PROVIDER, 1n, 0, { signer }))!;
+    expect(result.commit.mmr_root).toBe(toHex(commitment.mmrRoot));
+    const payload = commitmentPayload(provider.agreement, 1n, commitment);
+    expect(
+      verifyProviderSignature(provider.agreement.providerPublicKey, result.commit.provider_signature, payload),
+    ).toBe(true);
   });
 
   it("putChunk and uploadChunk throw for a leaf above DEFAULT_CHUNK_SIZE without a request", async () => {
     const fetchMock = stubFetch(() => ({}));
     const oversized = new Uint8Array(DEFAULT_CHUNK_SIZE + 1);
     await expect(putChunk(PROVIDER, 1n, oversized, signer)).rejects.toThrow(RangeError);
-    await expect(uploadChunk(PROVIDER, 1n, oversized, signer)).rejects.toThrow(RangeError);
+    await expect(uploadChunk(PROVIDER, 1n, oversized, signer, new FakeProvider().agreement)).rejects.toThrow(RangeError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("putChunk and uploadChunk accept a leaf of DEFAULT_CHUNK_SIZE", async () => {
-    const fetchMock = stubFetch(() => ({}));
+    const provider = new FakeProvider();
+    vi.stubGlobal("fetch", provider.fetch);
     const leaf = new Uint8Array(DEFAULT_CHUNK_SIZE);
     await putChunk(PROVIDER, 1n, leaf, signer);
-    await uploadChunk(PROVIDER, 1n, leaf, signer);
-    // One PUT from putChunk, then a PUT and a commit from uploadChunk.
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await uploadChunk(PROVIDER, 1n, leaf, signer, provider.agreement);
+    expect(provider.committed(1n)).toEqual([toHex(hashLeaf(leaf))]);
   });
 });
