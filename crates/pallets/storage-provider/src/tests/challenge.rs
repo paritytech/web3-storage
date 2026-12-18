@@ -3683,6 +3683,57 @@ mod challenge_tests {
         });
     }
 
+    /// A challenge opened under an ended agreement slashes the provider at
+    /// the deadline, also after the provider joined the bucket again. The new
+    /// agreement remains.
+    #[test]
+    fn timeout_slashes_a_provider_that_joined_the_bucket_again() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
+            setup_primary_with_snapshot(mmr_root, 0, 1);
+            let ended_id = agreement_id_of(2, 0);
+
+            assert_ok!(StorageProvider::challenge_checkpoint(
+                RuntimeOrigin::signed(3),
+                0,
+                2,
+                ChunkLocation {
+                    leaf_index: 0,
+                    chunk_index: 0,
+                },
+            ));
+            assert_ok!(StorageProvider::end_agreement(
+                RuntimeOrigin::signed(1),
+                0,
+                2,
+                EndAction::Pay
+            ));
+            setup_added_primary(2, 1, 0, 50, 100);
+            let current_id = agreement_id_of(2, 0);
+            assert_ne!(current_id, ended_id);
+            assert_eq!(
+                Challenges::<Test>::get(101, 0).unwrap().agreement_id,
+                ended_id
+            );
+            assert_eq!(pending_challenges(2), 1);
+
+            System::set_block_number(102);
+            assert_ok!(StorageProvider::resolve_expired_challenge(
+                RuntimeOrigin::signed(3),
+                ChallengeId {
+                    deadline: 101,
+                    index: 0,
+                }
+            ));
+            assert_eq!(pending_challenges(2), 0);
+            assert_eq!(Providers::<Test>::get(2).unwrap().stake, 0);
+            assert_eq!(agreement_id_of(2, 0), current_id);
+            assert!(StorageAgreements::<Test>::contains_key(0, 2));
+            assert_ok!(StorageProvider::do_try_state());
+        });
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Leaf-index binding: a challenge is bound to the exact (leaf_index,
     // leaf_count), so a response must prove *that* leaf.
@@ -4107,5 +4158,59 @@ fn challenge_offchain_rejects_a_commitment_of_an_ended_agreement() {
         assert_ok!(challenge(current_id, signature));
         let (_, _, stored) = Challenges::<Test>::iter().next().unwrap();
         assert_eq!(stored.agreement_id, current_id);
+    });
+}
+
+/// `challenge_offchain` accepts only the provider's signature over the
+/// `CommitmentPayload` of this chain: a signature made for another chain and
+/// a `ReplicaSyncPayload` signature over the same root both fail.
+#[test]
+fn challenge_offchain_rejects_another_chain_and_a_replica_sync_signature() {
+    new_test_ext().execute_with(|| {
+        use codec::Encode;
+        use sp_core::Pair as _;
+
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let agreement_id = agreement_id_of(2, bucket_id);
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xAB),
+            start_seq: 0,
+            leaf_count: 10,
+        };
+        let challenge = |signature| {
+            StorageProvider::challenge_offchain(
+                RuntimeOrigin::signed(3),
+                bucket_id,
+                2,
+                agreement_id,
+                commitment,
+                ChunkLocation {
+                    leaf_index: 0,
+                    chunk_index: 0,
+                },
+                signature,
+            )
+        };
+
+        let other_chain = storage_primitives::CommitmentPayload::new(
+            H256::repeat_byte(0x01),
+            bucket_id,
+            agreement_id,
+            commitment,
+        );
+        assert_noop!(
+            challenge(sp_runtime::MultiSignature::Sr25519(
+                provider_signer(2).sign(&other_chain.encode())
+            )),
+            Error::<Test>::InvalidSignature
+        );
+
+        let mut roots = [None; 7];
+        roots[0] = Some(commitment.mmr_root);
+        let sync_signature = sign_sync_roots(2, bucket_id, &roots);
+        assert_noop!(challenge(sync_signature), Error::<Test>::InvalidSignature);
+
+        assert_ok!(challenge(sign_commitment_by(2, bucket_id, commitment)));
     });
 }
