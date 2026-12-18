@@ -24,8 +24,8 @@
     "@web3-storage/sdk": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.87.0",
-    "polkadot-api": "^3.3.0",
+    "lucide-react": "^1.89.0",
+    "polkadot-api": "^3.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
@@ -33,7 +33,7 @@
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -41,7 +41,7 @@
     "@web3-storage/test-helpers": "workspace:*",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }
 }
