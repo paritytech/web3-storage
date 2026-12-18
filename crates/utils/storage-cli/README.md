@@ -87,9 +87,9 @@ Two more actions start a provider node without a long command line. The files li
 `provider.toml`, `provider-key.json` and `provider-data/`.
 
 ```bash
-storage-cli provider generate-config   # writes ~/.capacity/provider.toml and ~/.capacity/provider-key.json
-storage-cli provider register --provider-keyfile ~/.capacity/provider-key.json --multiaddr /ip4/1.2.3.4/tcp/3333
-storage-cli provider run               # starts storage-provider-node from the file
+storage-cli provider generate-config --public-multiaddr /ip4/1.2.3.4/tcp/3333   # writes ~/.capacity/provider.toml and ~/.capacity/provider-key.json
+storage-cli provider register   # reads chain_rpc, keyfile and public_multiaddr from the file
+storage-cli provider run        # starts storage-provider-node from the file
 ```
 
 Both take a file path to use another file, for example for a second provider on one machine.
@@ -110,7 +110,28 @@ The node's working directory is the file's directory.
 - **Paths.** A leading `~/` in a value is the home directory. Other relative paths are relative to the file's directory.
 - **Node binary.** `command` in `[settings]` (a path, or a name), else `storage-provider-node` next to `storage-cli`, else in `PATH`.
 
-`register` does not read the file; it keeps its own flags.
+#### Account commands read the file too
+
+`register`, `update-settings` and `deregister` read four keys from the file, so a provider that ran `generate-config` needs no flags:
+
+| Key | Used as | Flag that overrides it |
+|---|---|---|
+| `chain_rpc` | the chain URL | `--chain-rpc`, `CHAIN_RPC` |
+| `keyfile` | the signing account | `--provider-suri`, `--provider-keyfile` |
+| `key_scheme` (`register`) | the key scheme to register | `--key-scheme` |
+| `public_multiaddr` (`register`) | the address to register | `--multiaddr`, `PUBLIC_MULTIADDR` |
+
+```bash
+storage-cli provider register                    # reads ~/.capacity/provider.toml
+storage-cli provider update-settings --price-per-byte 7
+storage-cli provider deregister --config ./second-provider.toml
+```
+
+They read `~/.capacity/provider.toml` when it exists, or the file of `--config FILE`, which must exist.
+A default file that fails to parse is ignored with a warning on stderr; a file named with `--config` that fails stops the command. `key_scheme` applies only when the file's `keyfile` is the account, not with `--provider-suri` or `--provider-keyfile`.
+Values expand like `run` expands them (`{{VAR}}`, `~/`, paths relative to the file); only these four keys are read, and the commands print the values they took from the file on stderr.
+`register` still fails when neither `--multiaddr` nor `public_multiaddr` gives an address, and a command with no account fails when neither a flag nor `keyfile` names one.
+The node never registers itself: these commands do.
 
 ## `stress-test upload`
 

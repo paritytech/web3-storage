@@ -33,9 +33,10 @@ impl ClientKey {
     }
 }
 
-/// Secret of the provider account.
+/// Secret of the provider account. One of the two is required, but not by
+/// clap: the provider config file can supply the keyfile.
 #[derive(Debug, Args)]
-#[group(required = true, multiple = false)]
+#[group(multiple = false)]
 pub struct ProviderKey {
     /// Secret URI (SURI) of the provider account, e.g. "//Alice".
     #[arg(long, value_name = "SURI")]
@@ -79,7 +80,9 @@ fn resolve_secret(suri: Option<&str>, keyfile: Option<&Path>) -> Result<String> 
             .seed
             .expose_secret()
             .clone()),
-        (None, None) => bail!("no SURI or keyfile given"),
+        (None, None) => bail!(
+            "no account: pass --provider-suri or --provider-keyfile, or set keyfile in the provider config file"
+        ),
     }
 }
 
@@ -228,8 +231,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// Each command requires exactly one of its SURI and keyfile flags, so a
-    /// run never signs as an account the operator did not pick.
+    /// A command never takes both the SURI and the keyfile flag, and without
+    /// either it has no account, unless the config file supplies the keyfile.
+    /// So a run never signs as an account the operator did not pick.
     #[test]
     fn key_flags_require_exactly_one_source() {
         use clap::Parser;
@@ -241,7 +245,13 @@ pub(crate) mod tests {
         }
 
         let parse = |args: &[&str]| Wrapper::try_parse_from([&["cmd"], args].concat());
-        assert!(parse(&[]).is_err());
+        let none = parse(&[]).unwrap();
+        assert!(none
+            .key
+            .suri()
+            .unwrap_err()
+            .to_string()
+            .contains("no account"));
         assert!(parse(&["--provider-suri", "//Alice", "--provider-keyfile", "k"]).is_err());
         let wrapper = parse(&["--provider-suri", "//Alice"]).unwrap();
         assert_eq!(wrapper.key.suri().unwrap(), "//Alice");

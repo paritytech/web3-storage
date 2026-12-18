@@ -5,7 +5,8 @@
 use crate::commands::provider::ProviderAction;
 use crate::commands::stress_test::StressTest;
 use crate::metrics::OutputFormat;
-use clap::{Args, Parser, Subcommand};
+use clap::parser::ValueSource;
+use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 /// Storage CLI for scalable Web3 storage — drive on-chain and off-chain
 /// storage operations from a single tool.
@@ -19,9 +20,32 @@ pub struct Cli {
     pub command: Command,
 }
 
+impl Cli {
+    /// Parse `args`, and record whether `--chain-rpc` came from the command
+    /// line or `CHAIN_RPC`, so a config file only replaces its default.
+    pub fn try_parse_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let matches: ArgMatches = Self::command().try_get_matches_from(args)?;
+        let mut cli = Self::from_arg_matches(&matches)?;
+        cli.global.chain_rpc_given = matches!(
+            matches.value_source("chain_rpc"),
+            Some(ValueSource::CommandLine | ValueSource::EnvVariable)
+        );
+        Ok(cli)
+    }
+
+    /// [`Self::try_parse_args`] on the process arguments; exits on an error.
+    pub fn parse_args() -> Self {
+        Self::try_parse_args(std::env::args_os()).unwrap_or_else(|e| e.exit())
+    }
+}
+
 /// Connection and output flags shared by every subcommand. Each subcommand
 /// takes the secret of the account it signs as.
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct GlobalArgs {
     /// WebSocket URL for the parachain RPC.
     #[arg(
@@ -31,6 +55,10 @@ pub struct GlobalArgs {
         env = "CHAIN_RPC"
     )]
     pub chain_rpc: String,
+
+    /// Whether `chain_rpc` was set by the flag or `CHAIN_RPC`, not the default.
+    #[arg(skip)]
+    pub chain_rpc_given: bool,
 
     /// HTTP URL of the provider node.
     #[arg(
@@ -70,7 +98,7 @@ mod tests {
     fn provider(args: &[&str]) -> Result<(GlobalArgs, ProviderAction), clap::Error> {
         let mut argv = vec!["storage-cli"];
         argv.extend_from_slice(args);
-        Cli::try_parse_from(argv).map(|cli| match cli.command {
+        Cli::try_parse_args(argv).map(|cli| match cli.command {
             Command::Provider(action) => (cli.global, action),
             other => panic!("expected the provider subcommand, got {other:?}"),
         })
@@ -102,39 +130,55 @@ mod tests {
             Some(PathBuf::from("/tmp/test-key"))
         );
         assert_eq!(args.key_scheme, Some(KeyScheme::Ecdsa));
-        assert_eq!(args.multiaddr, "/ip4/1.2.3.4/tcp/3333");
+        assert_eq!(args.multiaddr.as_deref(), Some("/ip4/1.2.3.4/tcp/3333"));
         assert_eq!(args.stake, 2_000_000_000_000_000);
     }
 
-    /// The register action needs the provider key and its multiaddr; the
-    /// stake defaults to the minimum provider stake.
+    /// The account, the multiaddr and the chain URL can come from the
+    /// provider config file, so parsing accepts their absence; `run` rejects
+    /// a command that still has none. The stake defaults to the minimum
+    /// provider stake. A SURI together with a keyfile stays an error.
     #[test]
-    fn provider_register_requires_arguments() {
-        assert!(provider(&[
-            "provider",
-            "register",
-            "--multiaddr",
-            "/ip4/1.2.3.4/tcp/3333"
-        ])
-        .is_err());
-        assert!(provider(&["provider", "register", "--provider-suri", "//Alice"]).is_err());
-        let (_, action) = provider(&[
-            "provider",
-            "register",
-            "--provider-suri",
-            "//Alice",
-            "--multiaddr",
-            "/ip4/1.2.3.4/tcp/3333",
-        ])
-        .unwrap();
+    fn provider_account_flags_are_optional_for_the_config_file() {
+        let (_, action) = provider(&["provider", "register"]).unwrap();
         let ProviderAction::Register(args) = action else {
             panic!("expected register");
         };
+        assert_eq!(args.multiaddr, None);
+        assert_eq!(args.provider.provider_suri, None);
+        assert_eq!(args.provider.provider_keyfile, None);
         assert_eq!(args.stake, MIN_PROVIDER_STAKE);
         assert_eq!(args.key_scheme, None);
 
-        assert!(provider(&["provider", "deregister"]).is_err());
-        assert!(provider(&["provider", "deregister", "--provider-suri", "//Alice"]).is_ok());
+        assert!(provider(&["provider", "deregister"]).is_ok());
+        assert!(provider(&["provider", "update-settings"]).is_ok());
+        assert!(provider(&[
+            "provider",
+            "deregister",
+            "--provider-suri",
+            "//Alice",
+            "--provider-keyfile",
+            "/tmp/key"
+        ])
+        .is_err());
+    }
+
+    /// A config file's `chain_rpc` replaces only the default: the flag and
+    /// `CHAIN_RPC` count as given, even with the default's own value.
+    #[test]
+    fn chain_rpc_given_is_false_only_for_the_default() {
+        let given = |args: &[&str]| {
+            let mut argv = vec!["storage-cli"];
+            argv.extend_from_slice(args);
+            Cli::try_parse_args(argv).unwrap().global.chain_rpc_given
+        };
+        assert!(!given(&["provider", "deregister"]));
+        assert!(given(&[
+            "--chain-rpc",
+            "ws://127.0.0.1:2222",
+            "provider",
+            "deregister"
+        ]));
     }
 
     #[test]
