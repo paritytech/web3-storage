@@ -86,7 +86,7 @@ fn priced_provider(who: u64, stake: u64) {
 fn slash_provider_stake(provider: u64) {
     Providers::<Test>::mutate(provider, |maybe_provider| {
         if let Some(info) = maybe_provider {
-            let slashed = StorageProvider::slash_stake_to_treasury(&provider, info.stake);
+            let slashed = StorageProvider::slash_stake(&provider, info.stake);
             assert_eq!(slashed, info.stake, "entire stake should have been slashed");
             info.stake = 0;
         }

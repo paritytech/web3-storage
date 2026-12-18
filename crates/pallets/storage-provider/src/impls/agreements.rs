@@ -8,7 +8,7 @@ use frame_support::{
 use sp_runtime::{
     helpers_128bit::multiply_by_rational_with_rounding,
     traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero},
-    Percent, Rounding,
+    Rounding,
 };
 use storage_primitives::{AgreementId, BucketId, BucketTarget, EndAction, Visibility};
 
@@ -78,18 +78,13 @@ impl<T: Config> Pallet<T> {
     ) -> DispatchResult {
         let (to_provider, to_burn) = match action {
             EndAction::Pay => (agreement.payment_locked, Zero::zero()),
-            EndAction::Burn { burn_percent } => {
-                let burn_amount =
-                    Percent::from_percent(burn_percent).mul_floor(agreement.payment_locked);
-                let pay_amount = agreement.payment_locked.saturating_sub(burn_amount);
-                (pay_amount, burn_amount)
-            }
+            EndAction::Burn => (Zero::zero(), agreement.payment_locked),
         };
 
-        // Both arms above split `payment_locked` exactly, so these two drain
-        // the storage-fee part of the hold.
+        // One of the two is the whole `payment_locked`, so this drains the
+        // storage-fee part of the hold.
         Self::settle_payment(&agreement.owner, provider, to_provider)?;
-        Self::settle_payment(&agreement.owner, &T::Treasury::get(), to_burn)?;
+        Self::burn_payment(&agreement.owner, to_burn)?;
 
         // A replica's unspent sync balance is escrowed alongside the fee; the
         // agreement record is about to go, so return it to the owner rather
@@ -110,6 +105,8 @@ impl<T: Config> Pallet<T> {
                 if to_burn > Zero::zero() {
                     provider_info.stats.agreements_burned =
                         provider_info.stats.agreements_burned.saturating_add(1);
+                    provider_info.stats.amount_burned =
+                        provider_info.stats.amount_burned.saturating_add(to_burn);
                 } else {
                     provider_info.stats.agreements_not_extended = provider_info
                         .stats

@@ -3,14 +3,16 @@
 //! Migrates storage version 1, written by release v0.5.3-paseo (spec 5003),
 //! to version 2, which ends two-step provider deregistration, adds `kind`
 //! to [`Challenge`], stores bucket members in [`BucketMembers`] instead of
-//! inside [`Bucket`] and gives every agreement an id that is unique within its
-//! bucket.
+//! inside [`Bucket`], gives every agreement an id that is unique within its
+//! bucket and adds `amount_burned` to the provider statistics.
 //!
 //! - `ProviderInfo.deregister_at` is dropped. A provider that announced
 //!   deregistration keeps `accepting_primary` and `accepting_extensions` as
 //!   they are, so it does not accept agreements it has not agreed to again.
 //! - The `PendingChallenges` map moves into `ProviderInfo.pending_challenges`
 //!   and the map is cleared.
+//! - Every provider gets `stats.amount_burned = 0`. Version 1 did not record
+//!   burned amounts.
 //! - Every agreement gets an `agreement_id`, counted from 0 within its bucket
 //!   in storage iteration order. Every bucket's `next_agreement_id` is the
 //!   number of its agreements. The deposit of an agreement keeps its amount;
@@ -55,6 +57,7 @@ use core::marker::PhantomData;
 use frame_support::{
     migrations::VersionedMigration, pallet_prelude::*, traits::UncheckedOnRuntimeUpgrade,
 };
+use sp_runtime::traits::Zero;
 #[cfg(feature = "try-runtime")]
 use sp_runtime::Saturating;
 use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment, Role, Visibility};
@@ -73,6 +76,21 @@ pub(crate) mod v1 {
         pub stats: ProviderStats<T>,
         pub deregister_at: Option<BlockNumberFor<T>>,
         pub deposit: TicketOf<T>,
+    }
+
+    /// `ProviderStats` of storage version 1, without `amount_burned`.
+    #[derive(Encode, Decode)]
+    pub struct ProviderStats<T: Config> {
+        pub registered_at: BlockNumberFor<T>,
+        pub agreements_total: u32,
+        pub agreements_extended: u32,
+        pub agreements_not_extended: u32,
+        pub agreements_burned: u32,
+        pub total_bytes_committed: u64,
+        pub challenges_received_authorized: u32,
+        pub challenges_received_public: u32,
+        pub challenges_failed: u32,
+        pub lifetime_revenue: BalanceOf<T>,
     }
 
     /// `StorageAgreement` of storage version 1.
@@ -176,7 +194,19 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 stake: old.stake,
                 committed_bytes: old.committed_bytes,
                 settings: old.settings,
-                stats: old.stats,
+                stats: ProviderStats {
+                    registered_at: old.stats.registered_at,
+                    agreements_total: old.stats.agreements_total,
+                    agreements_extended: old.stats.agreements_extended,
+                    agreements_not_extended: old.stats.agreements_not_extended,
+                    agreements_burned: old.stats.agreements_burned,
+                    amount_burned: Zero::zero(),
+                    total_bytes_committed: old.stats.total_bytes_committed,
+                    challenges_received_authorized: old.stats.challenges_received_authorized,
+                    challenges_received_public: old.stats.challenges_received_public,
+                    challenges_failed: old.stats.challenges_failed,
+                    lifetime_revenue: old.stats.lifetime_revenue,
+                },
                 pending_challenges: v1::PendingChallenges::<T>::get(&who),
                 deposit: old.deposit,
             })
