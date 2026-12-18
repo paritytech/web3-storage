@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::provider::ProviderManager;
+use crate::provider::{config, ProviderManager};
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use provider_types::{KeyScheme, ProviderKeypair};
@@ -49,6 +49,18 @@ pub enum ProviderAction {
         words: usize,
     },
 
+    /// Write the provider config file, and the keyfile it names when that
+    /// file is missing. Never overwrites a file.
+    GenerateConfig(GenerateConfigArgs),
+
+    /// Start `storage-provider-node` with the flags in the provider config
+    /// file. Replaces this process with the node on Unix.
+    Run {
+        /// Config file; `~/.capacity/provider.toml` when omitted.
+        #[arg(value_name = "FILE")]
+        file: Option<PathBuf>,
+    },
+
     /// Register the account as a provider.
     Register(RegisterArgs),
 
@@ -62,6 +74,49 @@ pub enum ProviderAction {
         #[command(flatten)]
         provider: ProviderKey,
     },
+}
+
+/// Arguments of `provider generate-config`. The chain RPC URL is the global
+/// `--chain-rpc`.
+#[derive(Debug, Args)]
+pub struct GenerateConfigArgs {
+    /// Config file to write: TOML, or JSON for a `.json` name. Defaults to
+    /// `~/.capacity/provider.toml`. A missing `~/.capacity` is created with
+    /// mode 0700.
+    #[arg(value_name = "FILE")]
+    pub file: Option<PathBuf>,
+
+    /// Keyfile the node signs with. Written to the file as given; a leading
+    /// `~/` is the home directory and a relative path is relative to the
+    /// config file. Created with `generate-key`'s code when it does not
+    /// exist; an existing file is not changed.
+    #[arg(long, value_name = "FILE", default_value = config::DEFAULT_KEYFILE)]
+    pub keyfile: String,
+
+    /// Directory of the node's data.
+    #[arg(long, value_name = "DIR", default_value = config::DEFAULT_STORAGE_PATH)]
+    pub storage_path: String,
+
+    /// Address the node's HTTP server binds to.
+    #[arg(long, value_name = "ADDR", default_value = config::DEFAULT_BIND_ADDR)]
+    pub bind_addr: String,
+
+    /// Public multiaddr the node advertises on chain.
+    #[arg(long, value_name = "MULTIADDR")]
+    pub public_multiaddr: Option<String>,
+
+    /// Scheme of the key in a keyfile that this command creates.
+    #[arg(long, value_enum, value_name = "SCHEME", default_value_t = KeyScheme::Sr25519)]
+    pub key_scheme: KeyScheme,
+
+    /// Mnemonic length in words of a keyfile that this command creates.
+    #[arg(
+        long,
+        value_name = "COUNT",
+        default_value_t = crate::provider::DEFAULT_MNEMONIC_WORDS,
+        value_parser = mnemonic_word_count
+    )]
+    pub words: usize,
 }
 
 /// Flags of `provider register`.
@@ -187,17 +242,45 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
             key_scheme,
             words,
         } => {
-            let ss58_prefix = match SubstrateClient::connect(&global.chain_rpc).await {
-                Ok(client) => ss58_prefix(&client).await?,
-                Err(e) => {
-                    eprintln!(
-                        "Cannot read the chain's SS58 prefix ({e}); the address uses prefix {GENERIC_SS58_PREFIX}"
-                    );
-                    GENERIC_SS58_PREFIX
-                }
-            };
+            let ss58_prefix = ss58_prefix_or_generic(global).await?;
             let output = generate_key(&provider_keyfile, key_scheme, words, ss58_prefix)?;
             println!("{}", serde_json::to_string_pretty(&output)?);
+        }
+        ProviderAction::GenerateConfig(args) => {
+            let home = config::home_dir()?;
+            let file = args
+                .file
+                .clone()
+                .unwrap_or_else(|| config::default_config_path(&home));
+            let keyfile = config::prepare_generate(&file, &args.keyfile, &home)?;
+            if let Some(path) = keyfile {
+                let ss58_prefix = ss58_prefix_or_generic(global).await?;
+                let output = generate_key(&path, args.key_scheme, args.words, ss58_prefix)?;
+                println!("Created keyfile {}", path.display());
+                println!("{}", serde_json::to_string_pretty(&output)?);
+            }
+            let fill = config::Fill {
+                chain_rpc: global.chain_rpc.clone(),
+                keyfile: args.keyfile,
+                storage_path: args.storage_path,
+                bind_addr: args.bind_addr,
+                public_multiaddr: args.public_multiaddr,
+            };
+            let contents = match config::Format::of(&file) {
+                config::Format::Toml => config::render_toml(&fill),
+                config::Format::Json => config::render_json(&fill)?,
+            };
+            config::write_new(&file, &contents)?;
+            println!("Wrote {}", file.display());
+            println!(
+                "Next: fund and register the account (`storage-cli provider register`), then run `storage-cli provider run{}`.",
+                if args.file.is_some() { " <FILE>" } else { "" }
+            );
+        }
+        ProviderAction::Run { file } => {
+            let home = config::home_dir()?;
+            let file = file.unwrap_or_else(|| config::default_config_path(&home));
+            run_node(&file, &home)?;
         }
         ProviderAction::Register(RegisterArgs {
             provider,
@@ -246,6 +329,63 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The chain's SS58 prefix, or the generic prefix with a message on stderr
+/// when the chain cannot be reached.
+async fn ss58_prefix_or_generic(global: &GlobalArgs) -> Result<u16> {
+    match SubstrateClient::connect(&global.chain_rpc).await {
+        Ok(client) => ss58_prefix(&client).await,
+        Err(e) => {
+            eprintln!(
+                "Cannot read the chain's SS58 prefix ({e}); the address uses prefix {GENERIC_SS58_PREFIX}"
+            );
+            Ok(GENERIC_SS58_PREFIX)
+        }
+    }
+}
+
+/// Start the node with the flags of the config `file`: print the command, then
+/// replace this process with the node (Unix) or wait for it and exit with its
+/// status.
+fn run_node(file: &Path, home: &Path) -> Result<()> {
+    let text = std::fs::read_to_string(file).with_context(|| {
+        format!(
+            "cannot read {}; `storage-cli provider generate-config` writes it",
+            file.display()
+        )
+    })?;
+    let settings = config::parse(&text, config::Format::of(file))
+        .with_context(|| format!("in {}", file.display()))?;
+    let node = config::node_config(settings, &|name| std::env::var(name).ok(), home)
+        .with_context(|| format!("in {}", file.display()))?;
+    let dir = config::config_dir(file)?;
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let binary = config::find_node(
+        node.command.as_deref(),
+        &dir,
+        exe_dir.as_deref(),
+        std::env::var_os("PATH").as_deref(),
+    )?;
+    println!("{}", config::command_line(&binary, &node.flags));
+
+    let mut command = std::process::Command::new(&binary);
+    command.args(&node.flags).current_dir(&dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(anyhow::Error::new(command.exec())
+            .context(format!("cannot start {}", binary.display())))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command
+            .status()
+            .with_context(|| format!("cannot start {}", binary.display()))?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }
 
 /// Connect to the chain and sign with the sr25519 account of `seed`, which

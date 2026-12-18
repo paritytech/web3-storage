@@ -1,0 +1,73 @@
+# Provider node config (zombienet-style TOML; a .json file with the same
+# tables also works).
+#
+#   storage-cli provider generate-config   # writes ~/.capacity/provider.toml
+#   storage-cli provider run               # starts the node from it
+#
+# Pass a file path to either command to use another file.
+#
+# Each key is a storage-provider-node flag in snake_case: chain_rpc is
+# --chain-rpc. Tables only group the keys; [settings] is for storage-cli.
+# {{VAR}} is replaced with the environment variable VAR, as in zombienet,
+# and a leading ~/ with your home directory.
+# The node runs in this file's directory, so relative paths resolve here.
+# A key set here overrides the node's environment variable for that flag.
+# Commented lines show the node's default.
+
+[settings]
+# Node binary: a path, or a name found next to storage-cli, then in PATH.
+# command = "storage-provider-node"
+
+[chain]
+chain_rpc = "ws://127.0.0.1:2222"
+# chain_transport = "rpc"              # "rpc" or "light"
+# chain_connect_timeout = 300          # seconds
+# relay_chain_spec = "./relay.json"    # light only: spec file or ws:// URL
+# para_chain_spec = "./para.json"      # light only
+
+[identity]
+# JSON keyfile from `storage-cli provider generate-key`, mode 0600 or
+# stricter. This file holds only its path, never the seed.
+keyfile = "~/.capacity/provider-key.json"
+# key_scheme = "sr25519"               # default: the keyfile's keyScheme
+# provider_id = "5..."                 # only without keyfile: no signing
+
+[storage]
+# storage_backend = "rocksdb"
+storage_path = "~/.capacity/provider-data"
+
+[http]
+bind_addr = "0.0.0.0:3333"
+# public_multiaddr = "/dns4/provider.example.com/tcp/443/tls/http"
+# trusted_proxies = ["10.0.0.2"]
+# http_max_connections = 512           # clients served at once
+# cors_allowed_origins = ["https://app.example.com"]   # unset allows all
+# read_max_bytes = 4194304             # 4 MiB
+# read_max_chunks = 1024
+
+[prometheus]
+# prometheus_port = 9620
+# prometheus_external = false
+# no_prometheus = false
+
+[auth]
+# auth_cache_ttl = 30                  # seconds
+# auth_max_skew = 300                  # seconds
+# auth_max_stale = 300                 # seconds
+# auth_cache_max_entries = 10000
+
+[challenge]
+# challenge_poll_interval = 300        # seconds; 0 disables
+# challenge_read_timeout = 30          # seconds
+# challenge_scan_timeout = 300         # seconds
+# challenge_proof_timeout = 30         # seconds
+# challenge_retry_interval = 60        # seconds
+
+[replica_sync]
+# enable_replica_sync = false
+# replica_poll_interval = 600          # seconds; 0 disables
+# replica_sync_timeout = 300           # seconds
+# replica_max_concurrent = 3
+
+[agreement_claims]
+# claim_interval = 43200               # seconds; 0 disables
