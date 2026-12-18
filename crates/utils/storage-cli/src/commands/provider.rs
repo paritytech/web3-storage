@@ -73,7 +73,22 @@ pub enum ProviderAction {
     Deregister {
         #[command(flatten)]
         provider: ProviderKey,
+
+        #[command(flatten)]
+        config: ConfigFile,
     },
+}
+
+/// The provider config file that `register`, `update-settings` and
+/// `deregister` read `chain_rpc`, `keyfile`, `key_scheme` and
+/// `public_multiaddr` from. A flag, or `CHAIN_RPC` or `PUBLIC_MULTIADDR`,
+/// overrides the file's value.
+#[derive(Debug, Args)]
+pub struct ConfigFile {
+    /// Provider config file to read. Defaults to `~/.capacity/provider.toml`,
+    /// which is skipped when it does not exist; a file named here must exist.
+    #[arg(long = "config", value_name = "FILE")]
+    pub config: Option<PathBuf>,
 }
 
 /// Arguments of `provider generate-config`. The chain RPC URL is the global
@@ -125,11 +140,15 @@ pub struct RegisterArgs {
     #[command(flatten)]
     pub provider: ProviderKey,
 
+    #[command(flatten)]
+    pub config: ConfigFile,
+
     /// Network address clients connect to, e.g.
     /// `/ip4/1.2.3.4/tcp/3333` or
     /// `/dns4/example.com/tcp/443/tls/http/http-path/web3-storage-provider`.
+    /// Required unless the config file sets `public_multiaddr`.
     #[arg(long, value_name = "MULTIADDR", env = "PUBLIC_MULTIADDR")]
-    pub multiaddr: String,
+    pub multiaddr: Option<String>,
 
     /// Stake to lock, in the chain's smallest unit. Must be at least the
     /// chain's minimum provider stake.
@@ -138,7 +157,8 @@ pub struct RegisterArgs {
 
     /// Scheme of the signing key to register as the on-chain `public_key`.
     /// Defaults to the `keyScheme` of a JSON keyfile, else sr25519. A value
-    /// that differs from the keyfile's `keyScheme` is an error. The provider
+    /// that differs from the keyfile's `keyScheme` is an error. The config
+    /// file's `key_scheme` applies when this flag is absent. The provider
     /// node must sign with the same scheme. The extrinsics are always signed
     /// by the sr25519 account.
     #[arg(long, value_enum, value_name = "SCHEME")]
@@ -150,6 +170,9 @@ pub struct RegisterArgs {
 pub struct UpdateSettingsArgs {
     #[command(flatten)]
     pub provider: ProviderKey,
+
+    #[command(flatten)]
+    pub config: ConfigFile,
 
     #[command(flatten)]
     pub settings: SettingsUpdateArgs,
@@ -285,13 +308,28 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
             run_node(&file, &home)?;
         }
         ProviderAction::Register(RegisterArgs {
-            provider,
+            mut provider,
+            config,
             multiaddr,
             stake,
             key_scheme,
         }) => {
+            let mut file = ConfigValues::load(config.config.as_deref(), global)?;
+            let multiaddr = file.fallback("public_multiaddr", multiaddr, |d| {
+                d.public_multiaddr.clone()
+            });
+            let key_scheme = match key_scheme {
+                Some(scheme) => Some(scheme),
+                None => file.key_scheme()?,
+            };
+            file.keyfile(&mut provider);
+            let multiaddr = multiaddr.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no multiaddr: pass --multiaddr or set public_multiaddr in the config file"
+                )
+            })?;
             let (seed, key_scheme) = provider.signing_key(key_scheme)?;
-            let manager = connect(global, &seed).await?;
+            let manager = connect(&file.global, &seed).await?;
             let public_key = ProviderKeypair::from_seed(&seed, key_scheme)
                 .map_err(anyhow::Error::msg)?
                 .public_key_bytes();
@@ -304,8 +342,10 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
                 included_in(&block_hash)
             );
         }
-        ProviderAction::UpdateSettings(args) => {
-            let manager = connect(global, &args.provider.suri()?).await?;
+        ProviderAction::UpdateSettings(mut args) => {
+            let mut file = ConfigValues::load(args.config.config.as_deref(), global)?;
+            file.keyfile(&mut args.provider);
+            let manager = connect(&file.global, &args.provider.suri()?).await?;
             let account = manager.account();
             let outcome = manager
                 .update_settings(|current| args.settings.apply(current))
@@ -319,8 +359,13 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
             }
             print_settings(&outcome.settings);
         }
-        ProviderAction::Deregister { provider } => {
-            let manager = connect(global, &provider.suri()?).await?;
+        ProviderAction::Deregister {
+            mut provider,
+            config,
+        } => {
+            let mut file = ConfigValues::load(config.config.as_deref(), global)?;
+            file.keyfile(&mut provider);
+            let manager = connect(&file.global, &provider.suri()?).await?;
             let block_hash = manager.deregister().await?;
             println!(
                 "Deregistered provider {}{}; the stake is released.",
@@ -331,6 +376,105 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The config file's values for `register`, `update-settings` and
+/// `deregister`, applied below the flags.
+struct ConfigValues {
+    /// The global flags, with `chain_rpc` from the file unless it was given.
+    global: GlobalArgs,
+    defaults: config::CliDefaults,
+    /// The file the values came from, and the keys that took effect.
+    source: Option<PathBuf>,
+    used: Vec<String>,
+}
+
+impl ConfigValues {
+    /// Read `file`, or the default config file when `file` is `None` and that
+    /// file exists.
+    fn load(file: Option<&Path>, global: &GlobalArgs) -> Result<Self> {
+        let home = config::home_dir().ok();
+        let path = match (file, &home) {
+            (Some(file), _) => Some(file.to_path_buf()),
+            (None, Some(home)) => Some(config::default_config_path(home)),
+            (None, None) => None,
+        };
+        let mut values = Self {
+            global: global.clone(),
+            defaults: config::CliDefaults::default(),
+            source: None,
+            used: Vec::new(),
+        };
+        let Some(path) = path else {
+            return Ok(values);
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && file.is_none() => {
+                return Ok(values)
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("cannot read {}", path.display()));
+            }
+        };
+        let home = home.unwrap_or_default();
+        let settings = config::parse(&text, config::Format::of(&path))
+            .with_context(|| format!("in {}", path.display()))?;
+        values.defaults =
+            config::cli_defaults(&settings, &config::config_dir(&path)?, &home, &|name| {
+                std::env::var(name).ok()
+            })
+            .with_context(|| format!("in {}", path.display()))?;
+        if !global.chain_rpc_given {
+            if let Some(chain_rpc) = &values.defaults.chain_rpc {
+                values.global.chain_rpc = chain_rpc.clone();
+                values.used.push(format!("chain_rpc={chain_rpc}"));
+            }
+        }
+        values.source = Some(path);
+        Ok(values)
+    }
+
+    /// `flag` when set, else the file's value picked by `pick`.
+    fn fallback(
+        &mut self,
+        name: &'static str,
+        flag: Option<String>,
+        pick: impl Fn(&config::CliDefaults) -> Option<String>,
+    ) -> Option<String> {
+        flag.or_else(|| {
+            let value = pick(&self.defaults);
+            if let Some(value) = &value {
+                self.used.push(format!("{name}={value}"));
+            }
+            value
+        })
+    }
+
+    /// The file's `key_scheme`, parsed as `--key-scheme` is.
+    fn key_scheme(&mut self) -> Result<Option<KeyScheme>> {
+        let Some(text) = self.defaults.key_scheme.clone() else {
+            return Ok(None);
+        };
+        let scheme = <KeyScheme as clap::ValueEnum>::from_str(&text, true)
+            .map_err(|e| anyhow::anyhow!("key `key_scheme` in the config file: {e}"))?;
+        self.used.push(format!("key_scheme={text}"));
+        Ok(Some(scheme))
+    }
+
+    /// Set `provider`'s keyfile from the file unless a flag already names the
+    /// account, then report what the file supplied.
+    fn keyfile(&mut self, provider: &mut ProviderKey) {
+        if provider.provider_suri.is_none() && provider.provider_keyfile.is_none() {
+            if let Some(path) = self.defaults.keyfile.clone() {
+                self.used.push(format!("keyfile={}", path.display()));
+                provider.provider_keyfile = Some(path);
+            }
+        }
+        if let (Some(source), false) = (&self.source, self.used.is_empty()) {
+            eprintln!("Using {} from {}", self.used.join(", "), source.display());
+        }
+    }
 }
 
 /// The chain's SS58 prefix, or the generic prefix with a message on stderr
@@ -544,6 +688,82 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("exists"), "{err}");
+    }
+
+    fn write_config(dir: &Path, text: &str) -> PathBuf {
+        let path = dir.join("provider.toml");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn global(chain_rpc: &str, given: bool) -> GlobalArgs {
+        crate::cli::Cli::try_parse_args(
+            ["storage-cli"]
+                .into_iter()
+                .chain(given.then_some("--chain-rpc"))
+                .chain(given.then_some(chain_rpc))
+                .chain(["provider", "deregister"]),
+        )
+        .unwrap()
+        .global
+    }
+
+    /// `register`, `update-settings` and `deregister` take the chain URL, the
+    /// keyfile, the key scheme and the multiaddr from the config file. A
+    /// value from a flag (or `CHAIN_RPC`) wins, and `--provider-suri` makes
+    /// the file's keyfile unused.
+    #[test]
+    fn config_file_supplies_what_flags_leave_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_config(
+            dir.path(),
+            "[chain]\nchain_rpc = \"ws://file:1\"\n[identity]\nkeyfile = \"p.json\"\nkey_scheme = \"ed25519\"\n[http]\npublic_multiaddr = \"/ip4/9.9.9.9/tcp/1\"\n",
+        );
+
+        let mut file = ConfigValues::load(Some(&path), &global("ws://flag:2", false)).unwrap();
+        assert_eq!(file.global.chain_rpc, "ws://file:1");
+        let mut key = ProviderKey {
+            provider_suri: None,
+            provider_keyfile: None,
+        };
+        file.keyfile(&mut key);
+        assert_eq!(key.provider_keyfile, Some(dir.path().join("p.json")));
+        assert_eq!(file.key_scheme().unwrap(), Some(KeyScheme::Ed25519));
+        assert_eq!(
+            file.fallback("public_multiaddr", None, |d| d.public_multiaddr.clone()),
+            Some("/ip4/9.9.9.9/tcp/1".to_string())
+        );
+        assert_eq!(
+            file.fallback("public_multiaddr", Some("/ip4/1.1.1.1/tcp/2".into()), |d| d
+                .public_multiaddr
+                .clone()),
+            Some("/ip4/1.1.1.1/tcp/2".to_string())
+        );
+
+        let mut file = ConfigValues::load(Some(&path), &global("ws://flag:2", true)).unwrap();
+        assert_eq!(file.global.chain_rpc, "ws://flag:2");
+        let mut key = ProviderKey {
+            provider_suri: Some("//Alice".into()),
+            provider_keyfile: None,
+        };
+        file.keyfile(&mut key);
+        assert_eq!(key.provider_keyfile, None);
+    }
+
+    /// A file that is named must exist and parse; a bad `key_scheme` names
+    /// its key.
+    #[test]
+    fn config_file_errors_name_the_problem() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = ConfigValues::load(Some(&dir.path().join("none.toml")), &global("x", false))
+            .err()
+            .unwrap();
+        assert!(format!("{err:#}").contains("cannot read"), "{err:#}");
+
+        let path = write_config(dir.path(), "key_scheme = \"rsa\"\n");
+        let mut file = ConfigValues::load(Some(&path), &global("x", false)).unwrap();
+        let err = file.key_scheme().unwrap_err().to_string();
+        assert!(err.contains("key_scheme"), "{err}");
     }
 
     /// `update-settings` submits the complete settings, so a setting without

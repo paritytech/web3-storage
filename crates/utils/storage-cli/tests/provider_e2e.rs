@@ -594,6 +594,134 @@ fn config_commands_without_a_chain() {
         .assert_rejected("run with an unset variable", "NOT_SET_IN_THE_TEST");
 }
 
+/// `storage-cli provider <args>` with `home` as the home directory and no
+/// `CHAIN_RPC` or `PUBLIC_MULTIADDR` in the environment, so only the flags and
+/// the config file supply values.
+fn provider_from_file(home: &Path, args: &[&str]) -> Run {
+    let output = Command::new(env!("CARGO_BIN_EXE_storage-cli"))
+        .env("HOME", home)
+        .env_remove("USERPROFILE")
+        .env_remove("CHAIN_RPC")
+        .env_remove("PUBLIC_MULTIADDR")
+        .arg("provider")
+        .args(args)
+        .output()
+        .expect("the storage-cli binary runs");
+    Run {
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// `register`, `update-settings` and `deregister` take `chain_rpc`, `keyfile`
+/// and `public_multiaddr` from `~/.capacity/provider.toml`, and a flag
+/// overrides the file. Every run stops at the connection, so the test needs
+/// no chain: the `Using ...` line shows which values the file supplied.
+#[test]
+fn account_commands_read_the_config_file() {
+    let home = tempfile::tempdir().unwrap();
+    let home_path = home.path().canonicalize().unwrap();
+    let config = home_path.join(".capacity").join("provider.toml");
+
+    let run = provider_in_home(&home_path, "ws://127.0.0.1:1", &["generate-config"]);
+    run.assert_ok("generate-config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("ws://127.0.0.1:1", "ws://127.0.0.1:11")
+            .replace(
+                "# public_multiaddr = ",
+                "public_multiaddr = \"/ip4/127.0.0.1/tcp/3399\" # was ",
+            ),
+    )
+    .unwrap();
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains("public_multiaddr = \"/ip4/127.0.0.1/tcp/3399\""),
+        "template has no commented public_multiaddr"
+    );
+
+    // Nothing but the file: the chain, the account and the multiaddr.
+    for args in [
+        &["register"][..],
+        &["update-settings", "--price-per-byte", "7"],
+        &["deregister"],
+    ] {
+        let run = provider_from_file(&home_path, args);
+        run.assert_rejected(args[0], "chain_rpc=ws://127.0.0.1:11");
+        assert!(
+            run.stderr.contains("Using chain_rpc"),
+            "{}: {}",
+            args[0],
+            run.stderr
+        );
+        assert!(
+            run.stderr.contains("keyfile=")
+                && run.stderr.contains("public_multiaddr=") == (args[0] == "register"),
+            "{}: {}",
+            args[0],
+            run.stderr
+        );
+    }
+    // Without a multiaddr in the file or a flag, register stops before it connects.
+    let without = home_path.join("without.toml");
+    std::fs::write(
+        &without,
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .replace("public_multiaddr = ", "# public_multiaddr = "),
+    )
+    .unwrap();
+    provider_from_file(
+        &home_path,
+        &["register", "--config", without.to_str().unwrap()],
+    )
+    .assert_rejected("register without a multiaddr", "no multiaddr");
+
+    // A flag, and CHAIN_RPC, win over the file.
+    provider_from_file(
+        &home_path,
+        &["register", "--multiaddr", "/ip4/1.2.3.4/tcp/1"],
+    )
+    .assert_rejected("register", "chain_rpc=ws://127.0.0.1:11");
+    let output = Command::new(env!("CARGO_BIN_EXE_storage-cli"))
+        .env("HOME", &home_path)
+        .env_remove("USERPROFILE")
+        .args(["--chain-rpc", "ws://127.0.0.1:12", "provider", "deregister"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("ws://127.0.0.1:11"), "{stderr}");
+    assert!(!stderr.contains("Using chain_rpc"), "{stderr}");
+    let output = Command::new(env!("CARGO_BIN_EXE_storage-cli"))
+        .env("HOME", &home_path)
+        .env_remove("USERPROFILE")
+        .env("CHAIN_RPC", "ws://127.0.0.1:13")
+        .args(["provider", "deregister"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("chain_rpc="));
+
+    // --provider-suri replaces the file's keyfile.
+    let run = provider_from_file(&home_path, &["deregister", "--provider-suri", "//Alice"]);
+    assert!(
+        run.stderr.contains("Using chain_rpc=ws://127.0.0.1:11")
+            && !run.stderr.contains("keyfile="),
+        "{}",
+        run.stderr
+    );
+
+    // --config names another file; a missing one is an error.
+    let missing = home_path.join("none.toml");
+    provider_from_file(
+        &home_path,
+        &["deregister", "--config", missing.to_str().unwrap()],
+    )
+    .assert_rejected("missing --config file", "cannot read");
+}
+
 /// Kills the node when the test ends, whether it passes or not.
 struct NodeProcess(Child);
 
@@ -673,8 +801,7 @@ async fn runs_a_node_from_a_generated_config() {
             .expect("accountId is 32 bytes"),
     );
     fund(&api, account, min_stake * FUNDING_FACTOR).await;
-    cli.run(&["register", "--multiaddr", &multiaddr])
-        .assert_ok("register");
+    provider_from_file(home.path(), &["register"]).assert_ok("register from the file");
 
     let log = std::fs::File::create(home.path().join("node.log")).unwrap();
     let node = NodeProcess(
@@ -704,5 +831,5 @@ async fn runs_a_node_from_a_generated_config() {
     assert!(status.contains(" 200"), "GET /health: {status}");
     drop(node);
 
-    cli.run(&["deregister"]).assert_ok("deregister");
+    provider_from_file(home.path(), &["deregister"]).assert_ok("deregister from the file");
 }
