@@ -35,10 +35,13 @@ function toRole(role: { type?: string } | string | undefined): MemberRole {
   return type === "Admin" || type === "Writer" ? type : "Reader";
 }
 
-/** Largest page the `bucket_members` runtime API returns. */
+/** Page size requested from the `bucket_members` runtime API. The runtime can return fewer. */
 const MEMBERS_PAGE_LIMIT = 256;
 
-/** Members of `bucketId` and their roles, paged through `bucket_members`. */
+/**
+ * Members of `bucketId` and their roles, paged through `bucket_members` until
+ * an empty page. Throws if a page ends at the cursor it started after.
+ */
 export async function getBucketMembers(
   api: ParachainApi,
   bucketId: bigint,
@@ -53,9 +56,13 @@ export async function getBucketMembers(
       MEMBERS_PAGE_LIMIT,
       readOpts,
     );
+    const last = page[page.length - 1];
+    if (!last) return members;
+    if (last[0] === startAfter) {
+      throw new Error(`bucket_members repeated the page after ${startAfter} for bucket ${bucketId}`);
+    }
     for (const [account, role] of page) members.push({ account, role: toRole(role) });
-    if (page.length < MEMBERS_PAGE_LIMIT) return members;
-    startAfter = page[page.length - 1]![0];
+    startAfter = last[0];
   }
 }
 

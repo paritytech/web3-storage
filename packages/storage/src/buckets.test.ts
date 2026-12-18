@@ -17,6 +17,8 @@ function makeApi(opts: {
   buckets: Record<string, Bucket>;
   agreements?: Record<string, { max_bytes: bigint; expires_at: number }>;
   memberBuckets?: bigint[];
+  /** Largest page the fake `bucket_members` returns. */
+  pageCap?: number;
 }) {
   const multiaddr = new TextEncoder().encode("/ip4/127.0.0.1/tcp/3333");
   const getBuckets = vi.fn(async (keys: [bigint][]) =>
@@ -26,7 +28,8 @@ function makeApi(opts: {
     async (bucketId: bigint, startAfter: string | undefined, limit: number) => {
       const all = opts.buckets[bucketId.toString()]?.members ?? [];
       const from = startAfter === undefined ? 0 : all.findIndex((m) => m.account === startAfter) + 1;
-      return all.slice(from, from + limit).map((m) => [m.account, m.role] as const);
+      const size = Math.min(limit, opts.pageCap ?? limit);
+      return all.slice(from, from + size).map((m) => [m.account, m.role] as const);
     },
   );
   return {
@@ -103,7 +106,7 @@ describe("getBucketInfos", () => {
     expect(info!.expiresAt).toBeNull();
   });
 
-  it("pages bucket_members until a short page", async () => {
+  it("pages bucket_members until an empty page", async () => {
     const members = Array.from({ length: 300 }, (_, i) => ({
       account: `acct${String(i).padStart(3, "0")}`,
       role: { type: i === 0 ? "Admin" : "Reader" },
@@ -112,7 +115,17 @@ describe("getBucketInfos", () => {
     const [info] = await getBucketInfos(api, [1n]);
     expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
     expect(info!.members[0]!.role).toBe("Admin");
-    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255", "acct299"]);
+  });
+
+  it("reads every member when the runtime returns pages below the requested size", async () => {
+    const members = Array.from({ length: 5 }, (_, i) => ({
+      account: `acct${i}`,
+      role: { type: "Reader" },
+    }));
+    const { api } = makeApi({ buckets: { "1": bucket({ members }) }, pageCap: 2 });
+    const [info] = await getBucketInfos(api, [1n]);
+    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
   });
 
   it("does not read members of a missing bucket", async () => {
