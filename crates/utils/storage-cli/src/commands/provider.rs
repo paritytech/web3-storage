@@ -22,7 +22,8 @@ use crate::provider::GENERIC_SS58_PREFIX;
 pub const MIN_PROVIDER_STAKE: u128 = 1_000_000_000_000_000;
 
 /// `storage-cli provider`: one signed provider management transaction, then
-/// exit. The account is `--provider-suri` or `--provider-keyfile`.
+/// exit. The account is `--provider-suri`, `--provider-keyfile` or the config
+/// file's `keyfile`.
 #[derive(Debug, Subcommand)]
 pub enum ProviderAction {
     /// Create a new secret in `--provider-keyfile` and print, as JSON, the
@@ -318,8 +319,13 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
             let multiaddr = file.fallback("public_multiaddr", multiaddr, |d| {
                 d.public_multiaddr.clone()
             });
+            // The file's scheme belongs to the file's keyfile, so a flag that
+            // names another account leaves it unused.
+            let account_by_flag =
+                provider.provider_suri.is_some() || provider.provider_keyfile.is_some();
             let key_scheme = match key_scheme {
                 Some(scheme) => Some(scheme),
+                None if account_by_flag => None,
                 None => file.key_scheme()?,
             };
             file.keyfile(&mut provider);
@@ -418,13 +424,22 @@ impl ConfigValues {
             }
         };
         let home = home.unwrap_or_default();
-        let settings = config::parse(&text, config::Format::of(&path))
-            .with_context(|| format!("in {}", path.display()))?;
-        values.defaults =
+        let read = || -> Result<config::CliDefaults> {
+            let settings = config::parse(&text, config::Format::of(&path))?;
             config::cli_defaults(&settings, &config::config_dir(&path)?, &home, &|name| {
                 std::env::var(name).ok()
             })
-            .with_context(|| format!("in {}", path.display()))?;
+        };
+        match read() {
+            Ok(defaults) => values.defaults = defaults,
+            // A broken default file must not stop commands whose flags give
+            // everything; a file named with --config is an error.
+            Err(e) if file.is_none() => {
+                eprintln!("Ignoring {}: {e:#}", path.display());
+                return Ok(values);
+            }
+            Err(e) => return Err(e.context(format!("in {}", path.display()))),
+        }
         if !global.chain_rpc_given {
             if let Some(chain_rpc) = &values.defaults.chain_rpc {
                 values.global.chain_rpc = chain_rpc.clone();
@@ -748,6 +763,15 @@ mod tests {
         };
         file.keyfile(&mut key);
         assert_eq!(key.provider_keyfile, None);
+    }
+
+    /// A broken default file is ignored with a warning, so flag-only
+    /// commands keep working; the same file named with `--config` is an error.
+    #[test]
+    fn broken_file_is_ignored_unless_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_config(dir.path(), "chain_rpc = [\n");
+        assert!(ConfigValues::load(Some(&path), &global("x", false)).is_err());
     }
 
     /// A file that is named must exist and parse; a bad `key_scheme` names

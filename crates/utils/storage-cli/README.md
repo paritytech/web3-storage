@@ -128,6 +128,7 @@ storage-cli provider deregister --config ./second-provider.toml
 ```
 
 They read `~/.capacity/provider.toml` when it exists, or the file of `--config FILE`, which must exist.
+A default file that fails to parse is ignored with a warning on stderr; a file named with `--config` that fails stops the command. `key_scheme` applies only when the file's `keyfile` is the account, not with `--provider-suri` or `--provider-keyfile`.
 Values expand like `run` expands them (`{{VAR}}`, `~/`, paths relative to the file); only these four keys are read, and the commands print the values they took from the file on stderr.
 `register` still fails when neither `--multiaddr` nor `public_multiaddr` gives an address, and a command with no account fails when neither a flag nor `keyfile` names one.
 The node never registers itself: these commands do.

@@ -702,7 +702,7 @@ fn account_commands_read_the_config_file() {
         .args(["provider", "deregister"])
         .output()
         .unwrap();
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("chain_rpc="));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("Using chain_rpc"));
 
     // --provider-suri replaces the file's keyfile.
     let run = provider_from_file(&home_path, &["deregister", "--provider-suri", "//Alice"]);
@@ -712,6 +712,16 @@ fn account_commands_read_the_config_file() {
         "{}",
         run.stderr
     );
+
+    // A broken default file is ignored with a warning; named with --config it is an error.
+    std::fs::write(&config, "chain_rpc = [\n").unwrap();
+    let run = provider_from_file(&home_path, &["deregister", "--provider-suri", "//Alice"]);
+    assert!(run.stderr.contains("Ignoring "), "{}", run.stderr);
+    provider_from_file(
+        &home_path,
+        &["deregister", "--config", config.to_str().unwrap()],
+    )
+    .assert_rejected("broken --config file", "invalid TOML");
 
     // --config names another file; a missing one is an error.
     let missing = home_path.join("none.toml");
