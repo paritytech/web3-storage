@@ -180,18 +180,20 @@ pub async fn serve(
             continue;
         };
 
-        // 4. Take a per-IP slot, or close the connection by dropping it.
-        let limit = if trusted_proxies.contains(peer.ip()) {
-            // no limitation applied, return an outbound value
-            config.max_connections
+        // 4. Take a per-IP slot, or close the connection by dropping it. A
+        //    trusted proxy has no per-IP limit and takes no slot.
+        let slot = if trusted_proxies.contains(peer.ip()) {
+            None
         } else {
-            config.max_connections_per_ip
-        };
-        let Some(slot) = PeerSlot::take(&peers, client_key(peer.ip()), limit) else {
-            if let Some(metrics) = &config.metrics {
-                metrics.count_connection_over_client_limit();
-            }
-            continue;
+            let Some(slot) =
+                PeerSlot::take(&peers, client_key(peer.ip()), config.max_connections_per_ip)
+            else {
+                if let Some(metrics) = &config.metrics {
+                    metrics.count_connection_over_client_limit();
+                }
+                continue;
+            };
+            Some(slot)
         };
 
         // 5. Serve the connection in its own task, which frees both slots when
@@ -227,7 +229,7 @@ async fn serve_connection(
     stream: TcpStream,
     service: AddExtension<Router, ConnectInfo<SocketAddr>>,
     lifetime: Duration,
-    _slots: (OwnedSemaphorePermit, PeerSlot),
+    _slots: (OwnedSemaphorePermit, Option<PeerSlot>),
 ) {
     let connection =
         builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
@@ -395,6 +397,23 @@ mod tests {
             scrape.contains("http_connections_over_client_limit_total 1\n"),
             "{scrape}"
         );
+    }
+
+    /// All clients of a proxy connect from the proxy's address.
+    #[tokio::test]
+    async fn a_trusted_proxy_has_no_per_ip_limit() {
+        let config = ServeConfig {
+            max_connections_per_ip: 1,
+            trusted_proxies: vec!["127.0.0.1".parse().unwrap()],
+            ..ServeConfig::default()
+        };
+        let addr = start(Router::new(), config).await;
+
+        let mut first = TcpStream::connect(addr).await.unwrap();
+        let mut second = TcpStream::connect(addr).await.unwrap();
+
+        assert!(!closed_within_a_second(&mut first).await);
+        assert!(!closed_within_a_second(&mut second).await);
     }
 
     #[tokio::test]

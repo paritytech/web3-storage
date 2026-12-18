@@ -20,7 +20,6 @@ use clap::Parser;
 use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
 use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
-use provider_storage::backend::rocksdb::MAX_OPEN_FILES;
 use provider_types::ChainClientError;
 use sp_core::crypto::{AccountId32, ExposeSecret, Ss58Codec};
 use sp_core::H256;
@@ -31,19 +30,29 @@ use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-/// Soft limit on open file descriptors (`RLIMIT_NOFILE`) under default
-/// systemd and shell settings.
-const DEFAULT_DESCRIPTOR_LIMIT: usize = 1024;
-
-/// Descriptors for the chain connection, replica fetches, the metrics
-/// endpoint and the standard streams.
-const DESCRIPTOR_RESERVE: usize = 128;
-
-const _: () = assert!(
-    ServeConfig::DEFAULT_MAX_CONNECTIONS + MAX_OPEN_FILES as usize + DESCRIPTOR_RESERVE
-        <= DEFAULT_DESCRIPTOR_LIMIT,
-    "HTTP connections and RocksDB files exceed the default descriptor limit"
-);
+/// Raise the soft limit on open file descriptors (`RLIMIT_NOFILE`) to the
+/// hard limit, and warn when the result is below `needed`
+/// ([`Cli::needed_fds`]).
+fn raise_fd_limit(needed: u64) {
+    let limit = match fdlimit::raise_fd_limit() {
+        Ok(fdlimit::Outcome::LimitRaised { to, .. }) => to,
+        Ok(fdlimit::Outcome::Unsupported) => return,
+        Err(fdlimit::Error::FailedToSetLimit { from, .. }) => from,
+        Err(error) => {
+            tracing::warn!(
+                "cannot raise or read the open file descriptor limit: {error}; the node needs {needed}"
+            );
+            return;
+        }
+    };
+    if limit < needed {
+        tracing::warn!(
+            "the limit on open file descriptors is {limit}; the node needs {needed}. \
+             Raise the hard limit (`LimitNOFILE=` in the systemd unit, or \
+             `/etc/security/limits.conf`) or lower `--http-max-connections`."
+        );
+    }
+}
 
 /// Parse CLI arguments, initialize the node, and run the server.
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -57,6 +66,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
+    raise_fd_limit(cli.needed_fds());
 
     // One chain connection for the whole node, published through a watch
     // channel. The chain-state coordinator owns the sender and rebuilds the
@@ -217,6 +227,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
     let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
     let serve_config = ServeConfig {
+        max_connections: cli.rpc.http_max_connections as usize,
         trusted_proxies: cli.rpc.trusted_proxies.clone(),
         metrics: http_metrics,
         ..Default::default()

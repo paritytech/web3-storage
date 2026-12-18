@@ -168,6 +168,7 @@ anyhow = { version = "1.0" }
 async-trait = "0.1"
 base64 = "0.22"
 clap = { version = "4" }
+fdlimit = "0.3"
 futures = "0.3"
 serde = { version = "1.0", default-features = false, features = ["derive"] }
 serde_json = { version = "1.0", default-features = false }
