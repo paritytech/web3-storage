@@ -24,7 +24,7 @@ use std::path::Path;
 use std::sync::Arc;
 use storage_primitives::{
     mmr::{self, MmrLeaf},
-    BucketId, Commitment, DEFAULT_CHUNK_SIZE,
+    BucketId, Commitment, MmrConsistencyProof, DEFAULT_CHUNK_SIZE,
 };
 
 /// Column families for organizing data
@@ -1147,6 +1147,19 @@ impl DiskStorage {
 
         Ok((bucket.mmr_root, bucket.peaks))
     }
+
+    /// See [`StorageBackend::commitment_with_consistency_proof`].
+    pub fn commitment_with_consistency_proof(
+        &self,
+        bucket_id: BucketId,
+        prev_leaf_count: u64,
+    ) -> Result<(Commitment, Option<MmrConsistencyProof>), Error> {
+        let bucket = self
+            .get_bucket(bucket_id)?
+            .ok_or(Error::BucketNotFound(bucket_id))?;
+        let proof = mmr::consistency_proof(&bucket.leaves, prev_leaf_count)?;
+        Ok((commitment_of(&bucket), proof))
+    }
 }
 
 impl StorageBackend for DiskStorage {
@@ -1266,6 +1279,14 @@ impl StorageBackend for DiskStorage {
     fn get_mmr_peaks(&self, bucket_id: BucketId) -> Result<(H256, Vec<H256>), Error> {
         self.get_mmr_peaks(bucket_id)
     }
+
+    fn commitment_with_consistency_proof(
+        &self,
+        bucket_id: BucketId,
+        prev_leaf_count: u64,
+    ) -> Result<(Commitment, Option<MmrConsistencyProof>), Error> {
+        self.commitment_with_consistency_proof(bucket_id, prev_leaf_count)
+    }
 }
 
 #[cfg(test)]
@@ -1377,6 +1398,13 @@ mod tests {
             unreachable!("read-only")
         }
         fn get_mmr_peaks(&self, _: BucketId) -> Result<(H256, Vec<H256>), Error> {
+            unreachable!("read-only")
+        }
+        fn commitment_with_consistency_proof(
+            &self,
+            _: BucketId,
+            _: u64,
+        ) -> Result<(Commitment, Option<MmrConsistencyProof>), Error> {
             unreachable!("read-only")
         }
     }

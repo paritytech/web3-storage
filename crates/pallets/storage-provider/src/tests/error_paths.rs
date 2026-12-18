@@ -67,6 +67,7 @@ fn freeze_bucket_fails_min_providers_not_met() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
@@ -157,15 +158,12 @@ fn frozen_bucket_pins_checkpoint_start_seq() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
-        let commitment = Commitment {
-            mmr_root: sp_core::H256::repeat_byte(0xAA),
-            start_seq: 0,
-            leaf_count: 10,
-        };
+        let commitment = mmr_commitment(0, 10);
         assert_ok!(StorageProvider::checkpoint(
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
         assert_ok!(StorageProvider::freeze_bucket(
@@ -185,21 +183,19 @@ fn frozen_bucket_pins_checkpoint_start_seq() {
                 RuntimeOrigin::signed(1),
                 bucket_id,
                 advanced,
+                None,
                 sign_commitment(bucket_id, advanced, &[2]),
             ),
             Error::<Test>::SnapshotViolatesFrozen
         );
 
         // Appending (same start_seq, more leaves) stays allowed.
-        let appended = Commitment {
-            mmr_root: sp_core::H256::repeat_byte(0xCC),
-            start_seq: 0,
-            leaf_count: 20,
-        };
+        let appended = mmr_commitment(0, 20);
         assert_ok!(StorageProvider::checkpoint(
             RuntimeOrigin::signed(1),
             bucket_id,
             appended,
+            Some(append_proof(10, 20)),
             sign_commitment(bucket_id, appended, &[2]),
         ));
     });
@@ -221,6 +217,7 @@ fn freeze_bucket_already_frozen() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 

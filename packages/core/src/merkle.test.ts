@@ -19,6 +19,7 @@ import {
   splitChunks,
   u64le,
   verifyChunkProof,
+  verifyConsistencyProof,
   verifyMmrProof,
   type MerkleEntry,
 } from "./merkle.js";
@@ -320,6 +321,38 @@ describe("verifyMmrProof", () => {
       const root = hexToBytes(v.root);
       expect(verifyMmrProof(proof, index, root, count), JSON.stringify(v)).toBe(true);
       if (count > 1n) expect(verifyMmrProof(proof, (index + 1n) % count, root, count)).toBe(false);
+    }
+  });
+
+  it.skipIf(vectorsMissing)("accepts every consistency proof from Rust, only for its own commitments", () => {
+    expect(existsSync(vectorsUrl), "MMR proof vectors missing; run `just mmr-proof-vectors`").toBe(true);
+    const fixture = JSON.parse(readFileSync(vectorsUrl, "utf8")) as {
+      consistency_vectors: {
+        prev_leaf_count: number;
+        leaf_count: number;
+        prev_root: string;
+        root: string;
+        prev_peaks: string[];
+        items: string[];
+      }[];
+    };
+    expect(fixture.consistency_vectors).toHaveLength(36);
+    for (const v of fixture.consistency_vectors) {
+      const prev = { mmrRoot: hexToBytes(v.prev_root), startSeq: 5n, leafCount: BigInt(v.prev_leaf_count) };
+      const next = { mmrRoot: hexToBytes(v.root), startSeq: 5n, leafCount: BigInt(v.leaf_count) };
+      const proof = { prevPeaks: v.prev_peaks.map(hexToBytes), items: v.items.map(hexToBytes) };
+      expect(verifyConsistencyProof(proof, prev, next), JSON.stringify(v)).toBe(true);
+      expect(verifyConsistencyProof(proof, { ...prev, startSeq: 6n }, next)).toBe(false);
+      expect(verifyConsistencyProof(proof, prev, { ...next, mmrRoot: ZERO32 })).toBe(false);
+      expect(verifyConsistencyProof({ ...proof, items: [...proof.items, ZERO32] }, prev, next)).toBe(false);
+      const short = { ...proof, prevPeaks: [proof.prevPeaks[0].slice(1), ...proof.prevPeaks.slice(1)] };
+      expect(verifyConsistencyProof(short, prev, next)).toBe(false);
+      if (proof.items.length > 0) {
+        expect(verifyConsistencyProof({ ...proof, items: proof.items.slice(1) }, prev, next)).toBe(false);
+        const changed = [...proof.items];
+        changed[0] = new Uint8Array(32).fill(0xee);
+        expect(verifyConsistencyProof({ ...proof, items: changed }, prev, next)).toBe(false);
+      }
     }
   });
 

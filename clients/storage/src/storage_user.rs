@@ -22,8 +22,8 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 use storage_primitives::mmr::{append, bag_peaks, CommitLeaf, LEAF_VERSION};
 use storage_primitives::{
-    hash_children, hash_leaf, merkle_root, verify_merkle_proof, AgreementId, BucketId, Commitment,
-    CommitmentPayload, DEFAULT_CHUNK_SIZE,
+    hash_children, hash_leaf, merkle_root, verify_consistency_proof, verify_merkle_proof,
+    AgreementId, BucketId, Commitment, CommitmentPayload, DEFAULT_CHUNK_SIZE,
 };
 
 /// How many times [`StorageUserClient::commit`] reads the provider's
@@ -758,21 +758,32 @@ impl StorageUserClient {
     /// Returns a signature over the commitment with the real `leaf_count`,
     /// suitable for the on-chain `checkpoint` extrinsic. Needs the bucket's
     /// agreement ([`Self::with_agreement`]).
+    ///
+    /// `prev` is the bucket's on-chain snapshot. When the provider's
+    /// commitment appends to it, the response contains the proof that its
+    /// MMR is a prefix of the provider's, which `checkpoint` needs. Fails
+    /// with [`ClientError::VerificationFailed`] if that proof does not verify.
     pub async fn get_checkpoint_signature(
         &self,
         bucket_id: BucketId,
+        prev: Option<&Commitment>,
     ) -> ClientResult<CheckpointSignatureResponse> {
         let provider_url = self.base.get_provider_url()?;
         let agreement_id = self.agreement(bucket_id)?.agreement_id;
 
+        let mut query = vec![
+            ("bucket_id", bucket_id.to_string()),
+            ("agreement_id", agreement_id.0.to_string()),
+        ];
+        if let Some(prev) = prev {
+            query.push(("prev_start_seq", prev.start_seq.to_string()));
+            query.push(("prev_leaf_count", prev.leaf_count.to_string()));
+        }
         let req = self
             .base
             .http
             .get(format!("{provider_url}/checkpoint-signature"))
-            .query(&[
-                ("bucket_id", bucket_id.to_string()),
-                ("agreement_id", agreement_id.0.to_string()),
-            ]);
+            .query(&query);
         let response = self.sign(req, "GET", bucket_id).send().await?;
 
         if !response.status().is_success() {
@@ -782,10 +793,16 @@ impl StorageUserClient {
             });
         }
 
-        response
+        let signed: CheckpointSignatureResponse = response
             .json()
             .await
-            .map_err(|e| ClientError::Serialization(e.to_string()))
+            .map_err(|e| ClientError::Serialization(e.to_string()))?;
+        if let (Some(prev), Some(proof)) = (prev, &signed.consistency_proof) {
+            if !verify_consistency_proof(proof, prev, &signed.commitment()) {
+                return Err(ClientError::VerificationFailed);
+            }
+        }
+        Ok(signed)
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -1309,7 +1326,7 @@ struct NodeResponse {
     children: Option<Vec<String>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct CheckpointSignatureResponse {
     pub bucket_id: u64,
     /// Id of the provider's agreement that the signature is under.
@@ -1321,6 +1338,21 @@ pub struct CheckpointSignatureResponse {
     pub leaf_count: u64,
     /// The provider's signature over this commitment.
     pub provider_signatures: [ProviderSignature; 1],
+    /// Proof that the MMR of the requested snapshot is a prefix of this
+    /// commitment's MMR, when this commitment appends to it.
+    #[serde(default)]
+    pub consistency_proof: Option<storage_primitives::MmrConsistencyProof>,
+}
+
+impl CheckpointSignatureResponse {
+    /// The `(mmr_root, start_seq, leaf_count)` the provider signed.
+    pub fn commitment(&self) -> Commitment {
+        Commitment {
+            mmr_root: self.mmr_root,
+            start_seq: self.start_seq,
+            leaf_count: self.leaf_count,
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1528,6 +1560,63 @@ mod tests {
 
     fn json(body: String) -> Json {
         ([("content-type", "application/json")], body)
+    }
+
+    /// With a snapshot, the client sends it as `prev_*` and accepts the
+    /// provider's consistency proof only if it verifies against it.
+    #[tokio::test]
+    async fn checkpoint_signature_sends_the_snapshot_and_verifies_the_proof() {
+        use axum::{extract::Query, routing::get, Router};
+        use std::collections::HashMap;
+
+        let leaves: Vec<storage_primitives::MmrLeaf> = (0..3u64)
+            .map(|i| storage_primitives::MmrLeaf {
+                leaf_version: LEAF_VERSION,
+                data_root: H256::from_low_u64_be(i + 1),
+                data_size: i + 1,
+            })
+            .collect();
+        let snapshot = Commitment {
+            mmr_root: storage_primitives::mmr::root(&leaves[..1]).unwrap(),
+            start_seq: 0,
+            leaf_count: 1,
+        };
+        let proof = storage_primitives::mmr::consistency_proof(&leaves, 1)
+            .unwrap()
+            .unwrap();
+        let root = storage_primitives::mmr::root(&leaves).unwrap();
+        let body = move |proof: &storage_primitives::MmrConsistencyProof| {
+            format!(
+                r#"{{"bucket_id":1,"agreement_id":7,"mmr_root":"{root:#x}","start_seq":0,"leaf_count":3,"provider_signatures":[{{"signer":"5Provider","signature":"{}"}}],"consistency_proof":{}}}"#,
+                sr25519_signature_hex(),
+                serde_json::to_string(proof).unwrap()
+            )
+        };
+
+        let (good, bad) = (body(&proof), {
+            let mut items = proof.items.clone().into_inner();
+            items[0] = H256::repeat_byte(0xee);
+            body(&storage_primitives::MmrConsistencyProof {
+                prev_peaks: proof.prev_peaks.clone(),
+                items: items.try_into().unwrap(),
+            })
+        });
+        for (response, verifies) in [(good, true), (bad, false)] {
+            let app = Router::new().route(
+                "/checkpoint-signature",
+                get(move |Query(q): Query<HashMap<String, String>>| async move {
+                    assert_eq!(q["prev_start_seq"], "0");
+                    assert_eq!(q["prev_leaf_count"], "1");
+                    json(response)
+                }),
+            );
+            let client = committing_client(&serve(app).await);
+            let result = client.get_checkpoint_signature(1, Some(&snapshot)).await;
+            match verifies {
+                true => assert_eq!(result.unwrap().consistency_proof, Some(proof.clone())),
+                false => assert!(matches!(result, Err(ClientError::VerificationFailed))),
+            }
+        }
     }
 
     /// The client rejects an upload when the provider reports another hash

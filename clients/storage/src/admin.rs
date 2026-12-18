@@ -437,10 +437,16 @@ impl AdminClient {
     /// enabling `challenge_checkpoint` to work against it. Signatures arrive
     /// already typed (the SDK's provider responses deserialize them), so the
     /// only thing left to parse here is the SS58 account strings.
+    ///
+    /// An append to a snapshot with leaves needs `consistency_proof`: the
+    /// proof a provider returns from
+    /// [`StorageUserClient::get_checkpoint_signature`](crate::StorageUserClient::get_checkpoint_signature)
+    /// with the snapshot as `prev`.
     pub async fn submit_checkpoint(
         &self,
         bucket_id: BucketId,
         commitment: Commitment,
+        consistency_proof: Option<&storage_primitives::MmrConsistencyProof>,
         signatures: Vec<(String, sp_runtime::MultiSignature)>, // (provider SS58, signature)
     ) -> ClientResult<()> {
         let parsed_sigs: Vec<(sp_runtime::AccountId32, sp_runtime::MultiSignature)> = signatures
@@ -451,7 +457,7 @@ impl AdminClient {
             })
             .collect::<ClientResult<Vec<_>>>()?;
 
-        let tx = extrinsics::checkpoint(bucket_id, commitment, &parsed_sigs);
+        let tx = extrinsics::checkpoint(bucket_id, commitment, consistency_proof, &parsed_sigs);
 
         self.base.chain()?.submit(&tx).await?;
 

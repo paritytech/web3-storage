@@ -35,6 +35,9 @@ import {
   splitChunks,
   u64le,
   verifyChunkProof,
+  verifyConsistencyProof,
+  type MmrCommitment,
+  type MmrConsistencyProof,
   type MmrProof,
   type ProviderRequestSigner,
   type TreeNode,
@@ -237,7 +240,21 @@ export type ProviderCommit = {
   start_seq: number | string;
   leaf_count: number | string;
   provider_signature: string;
+  /**
+   * Proof that the MMR of the snapshot named in `GET /checkpoint-signature`
+   * is a prefix of this commitment's MMR, verified. Present when this
+   * commitment appends to that snapshot and the snapshot has leaves.
+   */
+  consistency_proof?: ProviderConsistencyProof;
 };
+
+/** `storage_primitives::MmrConsistencyProof` as the provider sends it: 0x-hex hashes. */
+export type ProviderConsistencyProof = { prev_peaks: string[]; items: string[] };
+
+/** The decoded form of `proof`. */
+export function decodeConsistencyProof(proof: ProviderConsistencyProof): MmrConsistencyProof {
+  return { prevPeaks: proof.prev_peaks.map(hexToBytes), items: proof.items.map(hexToBytes) };
+}
 
 /** A commit's result: the commitment the client computed and the provider's signature over it. */
 export type CommitResponse = ProviderCommit & {
@@ -414,24 +431,46 @@ export async function downloadChunk(
  * `signer` authenticates the request — `GET /checkpoint-signature` is
  * Reader-gated on private buckets (anonymous works only while the bucket is
  * public), so pass the member fetching the signature.
+ *
+ * `prev` is the bucket's on-chain snapshot. When the provider's commitment
+ * appends to it, the result has the `consistency_proof` that `checkpoint`
+ * needs. Throws if that proof does not verify.
  */
 export async function fetchCheckpointSignature(
   providerUrl: string,
   bucketId: bigint | number,
   agreementId: number,
   signer?: ChainSigner,
+  prev?: MmrProofCommitment,
 ): Promise<ProviderCommit> {
   const res = await providerFetch(providerUrl, "/checkpoint-signature", {
-    params: { bucket_id: bucketId, agreement_id: agreementId },
+    params: {
+      bucket_id: bucketId,
+      agreement_id: agreementId,
+      ...(prev && { prev_start_seq: prev.startSeq, prev_leaf_count: prev.leafCount }),
+    },
     sign: signer ? { signer: signer.signer, bucketId } : undefined,
   });
-  return {
+  const commit: ProviderCommit = {
     agreement_id: res.agreement_id,
     mmr_root: res.mmr_root,
     start_seq: res.start_seq,
     leaf_count: res.leaf_count,
     provider_signature: soleProviderSignature(res),
   };
+  const proof: ProviderConsistencyProof | undefined = res.consistency_proof ?? undefined;
+  if (prev && proof) {
+    const next = {
+      mmrRoot: hexToBytes(res.mmr_root),
+      startSeq: BigInt(res.start_seq),
+      leafCount: BigInt(res.leaf_count),
+    };
+    if (!verifyConsistencyProof(decodeConsistencyProof(proof), prev, next)) {
+      throw new Error(`Provider consistency proof for bucket ${bucketId} does not verify against the snapshot`);
+    }
+    commit.consistency_proof = proof;
+  }
+  return commit;
 }
 
 // ── Blobs: upload, commit, read ─────────────────────────────────────────────
@@ -753,12 +792,7 @@ export async function getCommitment(
 }
 
 /** The commitment a {@link getMmrProof} proof is for. */
-export interface MmrProofCommitment {
-  mmrRoot: Uint8Array;
-  /** First sequence number in the commitment; `leafIndex` counts from it. */
-  startSeq: bigint;
-  leafCount: bigint;
-}
+export type MmrProofCommitment = MmrCommitment;
 
 /**
  * `GET /mmr_proof`: the MMR leaf at `leafIndex`, counted from

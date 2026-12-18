@@ -53,7 +53,10 @@ async fn test_checkpoint_signature_available_after_commit() {
         .await
         .unwrap();
 
-    let sig = client.get_checkpoint_signature(bucket_id).await.unwrap();
+    let sig = client
+        .get_checkpoint_signature(bucket_id, None)
+        .await
+        .unwrap();
 
     assert_eq!(sig.bucket_id, bucket_id);
     assert_eq!(sig.leaf_count, 1);

@@ -599,6 +599,7 @@ fn result_to_string(result: &CheckpointResult) -> String {
         }
         CheckpointResult::NoProviders => "NoProviders".to_string(),
         CheckpointResult::UpToDate => "UpToDate".to_string(),
+        CheckpointResult::MissingConsistencyProof => "MissingConsistencyProof".to_string(),
         CheckpointResult::TransactionFailed { error } => {
             format!("TransactionFailed({error})")
         }

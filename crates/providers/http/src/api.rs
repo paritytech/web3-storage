@@ -491,27 +491,69 @@ async fn get_commitment(
 }
 
 /// Return a signature over the bucket's current commitment, for the on-chain
-/// `checkpoint` extrinsic.
+/// `checkpoint` extrinsic. With the snapshot in `prev_*`, also the proof
+/// that the snapshot's MMR is a prefix of the commitment's MMR, when the
+/// snapshot has the same `start_seq` and fewer leaves.
 async fn get_checkpoint_signature(
     State(state): State<Arc<ProviderState>>,
     headers: axum::http::HeaderMap,
-    Query(query): Query<CommitmentQuery>,
+    Query(query): Query<CheckpointSignatureQuery>,
 ) -> Result<Json<CheckpointSignatureResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
 
-    let (bucket, agreement) =
+    let prev = match (query.prev_start_seq, query.prev_leaf_count) {
+        (Some(start_seq), Some(leaf_count)) => Some((start_seq, leaf_count)),
+        (None, None) => None,
+        _ => {
+            return Err(Error::Decode {
+                what: "GET /checkpoint-signature query",
+                reason: "prev_start_seq and prev_leaf_count must be given together".to_string(),
+            })
+        }
+    };
+
+    let (_, agreement) =
         require_bucket_and_primary_agreement(&state, query.bucket_id, query.agreement_id).await?;
 
+    // One read for the commitment and the proof, so the proof is for the
+    // commitment the node signs.
+    let bucket_id = query.bucket_id;
+    let prev_leaf_count = prev.map_or(0, |(_, leaf_count)| leaf_count);
+    let (commitment, proof) = state
+        .blocking_storage(move |storage| {
+            storage.commitment_with_consistency_proof(bucket_id, prev_leaf_count)
+        })
+        .await??;
+
+    let consistency_proof = match prev {
+        None => None,
+        Some((prev_start_seq, prev_leaf_count)) => {
+            let ahead = prev_start_seq > commitment.start_seq
+                || (prev_start_seq == commitment.start_seq
+                    && prev_leaf_count > commitment.leaf_count);
+            if ahead {
+                return Err(Error::PrevOutOfRange {
+                    prev_start_seq,
+                    prev_leaf_count,
+                    start_seq: commitment.start_seq,
+                    leaf_count: commitment.leaf_count,
+                });
+            }
+            proof.filter(|_| prev_start_seq == commitment.start_seq)
+        }
+    };
+
     let provider_signatures =
-        state.sign_commitment(query.bucket_id, agreement.agreement_id, bucket.commitment())?;
+        state.sign_commitment(query.bucket_id, agreement.agreement_id, commitment)?;
 
     Ok(Json(CheckpointSignatureResponse {
         bucket_id: query.bucket_id,
         agreement_id: agreement.agreement_id,
-        mmr_root: bucket.mmr_root,
-        start_seq: bucket.start_seq,
-        leaf_count: bucket.leaf_count,
+        mmr_root: commitment.mmr_root,
+        start_seq: commitment.start_seq,
+        leaf_count: commitment.leaf_count,
         provider_signatures,
+        consistency_proof,
     }))
 }
 

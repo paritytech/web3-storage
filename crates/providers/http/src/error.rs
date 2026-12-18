@@ -108,6 +108,20 @@ pub enum Error {
     /// /info` lists the versions it supports.
     #[error("Unsupported leaf version {0}")]
     UnsupportedLeafVersion(u8),
+
+    /// The snapshot named in `GET /checkpoint-signature` is ahead of this
+    /// node's state: a later `start_seq`, or the same `start_seq` and more
+    /// leaves.
+    #[error(
+        "Snapshot (start_seq {prev_start_seq}, leaf_count {prev_leaf_count}) is ahead of this \
+         node's commitment (start_seq {start_seq}, leaf_count {leaf_count})"
+    )]
+    PrevOutOfRange {
+        prev_start_seq: u64,
+        prev_leaf_count: u64,
+        start_seq: u64,
+        leaf_count: u64,
+    },
 }
 
 impl Error {
@@ -402,6 +416,23 @@ impl IntoResponse for Error {
                     })),
                 },
             ),
+            Error::PrevOutOfRange {
+                prev_start_seq,
+                prev_leaf_count,
+                start_seq,
+                leaf_count,
+            } => (
+                StatusCode::BAD_REQUEST,
+                ErrorResponse {
+                    error: "prev_out_of_range".to_string(),
+                    details: Some(serde_json::json!({
+                        "prev_start_seq": prev_start_seq,
+                        "prev_leaf_count": prev_leaf_count,
+                        "start_seq": start_seq,
+                        "leaf_count": leaf_count,
+                    })),
+                },
+            ),
             Error::UnsupportedLeafVersion(_) => (
                 StatusCode::BAD_REQUEST,
                 ErrorResponse {
@@ -675,6 +706,12 @@ mod tests {
             Error::from(provider_storage::Error::EmptyChunk),
             Error::from(provider_storage::Error::NonCanonicalNode),
             Error::UnsupportedLeafVersion(2),
+            Error::PrevOutOfRange {
+                prev_start_seq: 0,
+                prev_leaf_count: 5,
+                start_seq: 0,
+                leaf_count: 4,
+            },
             AuthError::UnknownAgreement {
                 bucket_id: 1,
                 agreement_id: storage_primitives::AgreementId(9),

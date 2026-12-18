@@ -19,6 +19,7 @@ fn checkpoint_fails_not_writer() {
                     start_seq: 0,
                     leaf_count: 10,
                 },
+                None,
                 Default::default(),
             ),
             Error::<Test>::NotBucketWriter
@@ -38,6 +39,7 @@ fn checkpoint_fails_no_bucket() {
                     start_seq: 0,
                     leaf_count: 10,
                 },
+                None,
                 Default::default(),
             ),
             Error::<Test>::BucketNotFound
@@ -60,6 +62,7 @@ fn checkpoint_works() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
@@ -86,6 +89,7 @@ fn checkpoint_records_the_commitment_in_historical_roots() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
@@ -124,6 +128,7 @@ fn extend_checkpoint_works_after_initial_checkpoint() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
@@ -207,6 +212,7 @@ fn checkpoint_fails_without_signatures() {
                     start_seq: 0,
                     leaf_count: 10,
                 },
+                None,
                 Default::default(),
             ),
             Error::<Test>::InsufficientSignatures
@@ -266,6 +272,7 @@ fn zero_min_providers_in_state_still_needs_one_signature() {
                     start_seq: 0,
                     leaf_count: 10,
                 },
+                None,
                 Default::default(),
             ),
             Error::<Test>::InsufficientSignatures
@@ -316,6 +323,7 @@ fn one_provider_repeating_its_signature_does_not_meet_min_providers() {
                 RuntimeOrigin::signed(1),
                 bucket_id,
                 commitment,
+                None,
                 same_provider_twice,
             ),
             Error::<Test>::InsufficientSignatures
@@ -325,6 +333,7 @@ fn one_provider_repeating_its_signature_does_not_meet_min_providers() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             both_providers,
         ));
         System::assert_last_event(
@@ -354,6 +363,7 @@ fn checkpoint_event_lists_a_repeated_signer_once() {
             RuntimeOrigin::signed(1),
             bucket_id,
             commitment,
+            None,
             sign_commitment(bucket_id, commitment, &[2, 2]),
         ));
 
@@ -381,10 +391,20 @@ fn checkpoint_range(root: u8, start_seq: u64, leaf_count: u64) -> sp_runtime::Di
         start_seq,
         leaf_count,
     };
+    checkpoint_as(1, commitment, None)
+}
+
+/// Submit `commitment` with `proof` for bucket 0 as `who`, signed by provider 2.
+fn checkpoint_as(
+    who: u64,
+    commitment: Commitment,
+    proof: Option<storage_primitives::MmrConsistencyProof>,
+) -> sp_runtime::DispatchResult {
     StorageProvider::checkpoint(
-        RuntimeOrigin::signed(1),
+        RuntimeOrigin::signed(who),
         0,
         commitment,
+        proof,
         sign_commitment(0, commitment, &[2]),
     )
 }
@@ -433,7 +453,7 @@ fn checkpoint_on_frozen_bucket_rejects_start_moving_forward() {
 }
 
 #[test]
-fn checkpoint_rejects_same_range() {
+fn checkpoint_rejects_same_range_with_another_root() {
     new_test_ext().execute_with(|| {
         setup_signed_bucket();
         assert_ok!(checkpoint_range(0xAA, 0, 20));
@@ -443,10 +463,38 @@ fn checkpoint_rejects_same_range() {
             checkpoint_range(0xBB, 0, 20),
             Error::<Test>::SnapshotNotForward
         );
-        // The same commitment again adds nothing either.
+    });
+}
+
+#[test]
+fn checkpoint_accepts_the_same_commitment_again() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        let commitment = mmr_commitment(0, 20);
+        assert_ok!(checkpoint_as(1, commitment, None));
+        assert_ok!(checkpoint_as(1, commitment, None));
+
+        // The same commitment again replaces the snapshot's signers.
+        register_provider(3, 200);
+        setup_added_primary(3, 1, 0, 50, 100);
+        assert_ok!(StorageProvider::checkpoint(
+            RuntimeOrigin::signed(1),
+            0,
+            commitment,
+            None,
+            sign_commitment(0, commitment, &[3]),
+        ));
+        let signers = Buckets::<Test>::get(0)
+            .unwrap()
+            .snapshot
+            .unwrap()
+            .primary_signers;
+        assert_eq!(signers, bitvec::bitvec![u8, bitvec::order::Lsb0; 0, 1]);
+
+        // A proof belongs only to an append.
         assert_noop!(
-            checkpoint_range(0xAA, 0, 20),
-            Error::<Test>::SnapshotNotForward
+            checkpoint_as(1, commitment, Some(append_proof(10, 20))),
+            Error::<Test>::InvalidConsistencyProof
         );
     });
 }
@@ -455,15 +503,128 @@ fn checkpoint_rejects_same_range() {
 fn checkpoint_accepts_append() {
     new_test_ext().execute_with(|| {
         setup_signed_bucket();
-        assert_ok!(checkpoint_range(0xAA, 0, 20));
-        assert_ok!(checkpoint_range(0xBB, 0, 25));
+        assert_ok!(checkpoint_as(1, mmr_commitment(0, 20), None));
+        assert_ok!(checkpoint_as(
+            1,
+            mmr_commitment(0, 25),
+            Some(append_proof(20, 25))
+        ));
 
         let commitment = Buckets::<Test>::get(0)
             .unwrap()
             .snapshot
             .unwrap()
             .commitment;
-        assert_eq!((commitment.start_seq, commitment.leaf_count), (0, 25));
+        assert_eq!(commitment, mmr_commitment(0, 25));
+    });
+}
+
+#[test]
+fn checkpoint_append_needs_a_consistency_proof_that_verifies() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        // The first append is to the empty MMR, which needs no proof.
+        assert_noop!(
+            checkpoint_as(1, mmr_commitment(0, 20), Some(append_proof(10, 20))),
+            Error::<Test>::InvalidConsistencyProof
+        );
+        assert_ok!(checkpoint_as(1, mmr_commitment(0, 20), None));
+
+        let next = mmr_commitment(0, 25);
+        assert_noop!(
+            checkpoint_as(1, next, None),
+            Error::<Test>::InvalidConsistencyProof
+        );
+        // A proof from another snapshot size.
+        assert_noop!(
+            checkpoint_as(1, next, Some(append_proof(19, 25))),
+            Error::<Test>::InvalidConsistencyProof
+        );
+        // A new MMR that does not extend the snapshot's MMR.
+        let rewritten = Commitment {
+            mmr_root: H256::repeat_byte(0xBB),
+            ..next
+        };
+        assert_noop!(
+            checkpoint_as(1, rewritten, Some(append_proof(20, 25))),
+            Error::<Test>::InvalidConsistencyProof
+        );
+        assert_ok!(checkpoint_as(1, next, Some(append_proof(20, 25))));
+    });
+}
+
+#[test]
+fn checkpoint_deletion_is_admin_only_and_takes_no_proof() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            5,
+            Role::Writer
+        ));
+        // A writer appends, also to a bucket without a snapshot.
+        assert_ok!(checkpoint_as(5, mmr_commitment(0, 15), None));
+
+        let deletion = Commitment {
+            mmr_root: H256::repeat_byte(0xBB),
+            start_seq: 10,
+            leaf_count: 5,
+        };
+        assert_noop!(
+            checkpoint_as(5, deletion, None),
+            Error::<Test>::NotBucketAdmin
+        );
+        assert_noop!(
+            checkpoint_as(1, deletion, Some(append_proof(10, 15))),
+            Error::<Test>::InvalidConsistencyProof
+        );
+        assert_ok!(checkpoint_as(1, deletion, None));
+    });
+}
+
+#[test]
+fn checkpoint_on_a_bucket_without_snapshot_counts_from_the_empty_mmr_at_zero() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            5,
+            Role::Writer
+        ));
+        // A later start is a deletion of leaves no snapshot named.
+        let later = Commitment {
+            mmr_root: H256::repeat_byte(0xAA),
+            start_seq: 4,
+            leaf_count: 2,
+        };
+        assert_noop!(checkpoint_as(5, later, None), Error::<Test>::NotBucketAdmin);
+        assert_ok!(checkpoint_as(1, later, None));
+    });
+}
+
+#[test]
+fn checkpoint_rejects_an_empty_commitment_without_the_empty_root() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_ok!(checkpoint_range(0xAA, 0, 15));
+        assert_noop!(
+            checkpoint_range(0xBB, 15, 0),
+            Error::<Test>::InvalidEmptyRoot
+        );
+        assert_ok!(checkpoint_as(1, Commitment::empty(15), None));
+    });
+}
+
+#[test]
+fn checkpoint_rejects_an_end_that_overflows() {
+    new_test_ext().execute_with(|| {
+        setup_signed_bucket();
+        assert_noop!(
+            checkpoint_range(0xAA, u64::MAX, 2),
+            Error::<Test>::SnapshotNotForward
+        );
     });
 }
 
@@ -501,10 +662,14 @@ fn checkpoint_accepts_deletion_with_append() {
 fn checkpoint_on_frozen_bucket_accepts_append_only() {
     new_test_ext().execute_with(|| {
         setup_signed_bucket();
-        assert_ok!(checkpoint_range(0xAA, 4, 16));
+        assert_ok!(checkpoint_as(1, mmr_commitment(4, 16), None));
         assert_ok!(StorageProvider::freeze_bucket(RuntimeOrigin::signed(1), 0));
 
-        assert_ok!(checkpoint_range(0xBB, 4, 21));
+        assert_ok!(checkpoint_as(
+            1,
+            mmr_commitment(4, 21),
+            Some(append_proof(16, 21))
+        ));
         // The frozen start is kept, but the end does not advance.
         assert_noop!(
             checkpoint_range(0xCC, 4, 21),
@@ -533,6 +698,7 @@ fn checkpoint_rejects_a_signature_for_another_agreement_or_chain() {
                 RuntimeOrigin::signed(1),
                 bucket_id,
                 commitment,
+                None,
                 vec![(2, signature)].try_into().unwrap(),
             )
         };

@@ -22,7 +22,8 @@ pub mod mmr;
 pub use agreement_term::*;
 pub use merkle::*;
 pub use mmr::{
-    bag_peaks, verify_mmr_proof, CommitLeaf, MmrLeaf, MmrProof, StorageMerge, LEAF_VERSION,
+    bag_peaks, verify_consistency_proof, verify_mmr_proof, CommitLeaf, MaxMmrPeaks,
+    MaxMmrProofItems, MmrConsistencyProof, MmrLeaf, MmrProof, StorageMerge, LEAF_VERSION,
     SUPPORTED_LEAF_VERSIONS,
 };
 
@@ -157,19 +158,9 @@ pub enum EndAction {
 /// `BucketSnapshot`, `ReplicaSyncRecord`, `Challenge` and
 /// `Bucket::historical_roots`. `checkpoint` and `challenge_offchain` take it
 /// as one argument.
-#[derive(
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Encode,
-    Decode,
-    DecodeWithMemTracking,
-    TypeInfo,
-    MaxEncodedLen,
-    Debug,
-    Default,
-)]
+///
+/// `Decode` rejects a `leaf_count` above [`MAX_LEAF_COUNT`].
+#[derive(Clone, Copy, PartialEq, Eq, Encode, TypeInfo, MaxEncodedLen, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Commitment {
     /// Root of the MMR containing all data_roots.
@@ -180,7 +171,78 @@ pub struct Commitment {
     pub leaf_count: u64,
 }
 
+/// Bits of the largest leaf count of an MMR: a [`Commitment`] with a
+/// `leaf_count` above `2^MAX_LEAF_COUNT_BITS` does not decode.
+///
+/// MMR proofs are extrinsic arguments, so each list in them needs a maximum
+/// length. The leaf count bound sets these lengths: an MMR of at most `2^48`
+/// leaves has at most 48 peaks ([`MaxMmrPeaks`]), and a consistency proof
+/// between two such MMRs has at most 49 items ([`MaxMmrProofItems`]).
+pub const MAX_LEAF_COUNT_BITS: u32 = 48;
+
+/// Largest `leaf_count` a [`Commitment`] decodes with.
+pub const MAX_LEAF_COUNT: u64 = 1 << MAX_LEAF_COUNT_BITS;
+
+impl Decode for Commitment {
+    fn decode<I: codec::Input>(input: &mut I) -> Result<Self, codec::Error> {
+        let mmr_root = H256::decode(input)?;
+        let start_seq = u64::decode(input)?;
+        let leaf_count = u64::decode(input)?;
+        if leaf_count > MAX_LEAF_COUNT {
+            return Err("Commitment: leaf_count above 2^48".into());
+        }
+        Ok(Self {
+            mmr_root,
+            start_seq,
+            leaf_count,
+        })
+    }
+}
+
+impl DecodeWithMemTracking for Commitment {}
+
+/// How a commitment replaces a bucket's snapshot in `checkpoint`
+/// ([`Commitment::advance_over`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Advance {
+    /// The snapshot's commitment again.
+    Identical,
+    /// The snapshot's `start_seq` and more leaves. The snapshot's MMR must be
+    /// a prefix of the new one ([`MmrConsistencyProof`]) unless the snapshot
+    /// has no leaves.
+    Append,
+    /// A later `start_seq`, and an end (`start_seq + leaf_count`) not before
+    /// the snapshot's end.
+    Deletion,
+}
+
 impl Commitment {
+    /// The empty MMR at `start_seq`. A bucket without a snapshot counts as
+    /// `Commitment::empty(0)`.
+    pub fn empty(start_seq: u64) -> Self {
+        Self {
+            mmr_root: bag_peaks(&[]),
+            start_seq,
+            leaf_count: 0,
+        }
+    }
+
+    /// How this commitment replaces `snapshot` as a bucket's snapshot.
+    /// `None` if it moves the bucket backwards, has the snapshot's range with
+    /// another root, or its end overflows `u64`.
+    pub fn advance_over(&self, snapshot: &Commitment) -> Option<Advance> {
+        let end = self.start_seq.checked_add(self.leaf_count)?;
+        if self == snapshot {
+            Some(Advance::Identical)
+        } else if self.start_seq == snapshot.start_seq && self.leaf_count > snapshot.leaf_count {
+            Some(Advance::Append)
+        } else if self.start_seq > snapshot.start_seq && end >= snapshot.range_end() {
+            Some(Advance::Deletion)
+        } else {
+            None
+        }
+    }
+
     /// Get the canonical range end (exclusive).
     pub fn range_end(&self) -> u64 {
         self.start_seq.saturating_add(self.leaf_count)
@@ -191,10 +253,11 @@ impl Commitment {
         seq >= self.start_seq && seq < self.range_end()
     }
 
-    /// Whether this commitment may replace `current` as a bucket's snapshot.
-    /// The start never moves back. With the same start, the end must move
-    /// forward. A deletion moves the start forward and keeps the end, so with
-    /// a later start the end must not move back.
+    /// Whether this commitment covers a later range than `current`: the same
+    /// start and a later end, or a later start and an end not before
+    /// `current`'s. Roots are not compared. `confirm_replica_sync` pays only
+    /// for a root newer than the last synced one by this rule; `checkpoint`
+    /// uses [`Self::advance_over`].
     pub fn moves_forward_from(&self, current: &Commitment) -> bool {
         if self.start_seq == current.start_seq {
             self.range_end() > current.range_end()
@@ -377,6 +440,58 @@ pub(crate) fn hash_pair(prefix: u8, left: H256, right: H256) -> H256 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn commitment_decodes_only_up_to_the_leaf_count_cap() {
+        let at_cap = Commitment {
+            mmr_root: H256::repeat_byte(1),
+            start_seq: 3,
+            leaf_count: MAX_LEAF_COUNT,
+        };
+        assert_eq!(Commitment::decode(&mut &at_cap.encode()[..]), Ok(at_cap));
+        let above = Commitment {
+            leaf_count: MAX_LEAF_COUNT + 1,
+            ..at_cap
+        };
+        assert!(Commitment::decode(&mut &above.encode()[..]).is_err());
+    }
+
+    #[test]
+    fn advance_over_classifies_each_replacement_of_a_snapshot() {
+        let commitment = |root: u8, start_seq, leaf_count| Commitment {
+            mmr_root: H256::repeat_byte(root),
+            start_seq,
+            leaf_count,
+        };
+        let snapshot = commitment(1, 10, 5);
+        let advance = |c: Commitment| c.advance_over(&snapshot);
+
+        assert_eq!(advance(snapshot), Some(Advance::Identical));
+        assert_eq!(advance(commitment(2, 10, 6)), Some(Advance::Append));
+        // A deletion moves the start forward and keeps or extends the end.
+        assert_eq!(advance(commitment(2, 12, 3)), Some(Advance::Deletion));
+        assert_eq!(advance(commitment(2, 15, 0)), Some(Advance::Deletion));
+        assert_eq!(advance(commitment(2, 12, 9)), Some(Advance::Deletion));
+        // The same range with another root, fewer leaves, an earlier start, or
+        // an end before the snapshot's end.
+        assert_eq!(advance(commitment(2, 10, 5)), None);
+        assert_eq!(advance(commitment(2, 10, 4)), None);
+        assert_eq!(advance(commitment(2, 9, 9)), None);
+        assert_eq!(advance(commitment(2, 12, 2)), None);
+        // An end that overflows `u64`.
+        assert_eq!(advance(commitment(2, u64::MAX, 2)), None);
+
+        // A bucket without a snapshot: any start, and appends from 0.
+        let none = Commitment::empty(0);
+        assert_eq!(
+            commitment(2, 0, 3).advance_over(&none),
+            Some(Advance::Append)
+        );
+        assert_eq!(
+            commitment(2, 4, 3).advance_over(&none),
+            Some(Advance::Deletion)
+        );
+        assert_eq!(none.advance_over(&none), Some(Advance::Identical));
+    }
 
     /// `BucketTarget` replaced `Option<BucketId>` in `AgreementTerms` without
     /// changing the SCALE encoding, so quotes signed before the change still

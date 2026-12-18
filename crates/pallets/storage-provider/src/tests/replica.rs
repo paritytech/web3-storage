@@ -1289,21 +1289,14 @@ fn bucket_with_two_checkpoints(
     register_provider(3, 200);
     setup_provider_with_replicas(2, 200);
     let bucket_id = setup_agreement(3, 1, 50, 200);
-    let first = Commitment {
-        mmr_root: H256::repeat_byte(0x01),
-        start_seq: 0,
-        leaf_count: 5,
-    };
-    let second = Commitment {
-        mmr_root: H256::repeat_byte(0x02),
-        start_seq: 0,
-        leaf_count: 10,
-    };
+    let first = mmr_commitment(0, 5);
+    let second = mmr_commitment(0, 10);
     System::set_block_number(first_block);
     assert_ok!(StorageProvider::checkpoint(
         RuntimeOrigin::signed(1),
         bucket_id,
         first,
+        None,
         sign_commitment(bucket_id, first, &[3]),
     ));
     System::set_block_number(second_block);
@@ -1311,6 +1304,7 @@ fn bucket_with_two_checkpoints(
         RuntimeOrigin::signed(1),
         bucket_id,
         second,
+        Some(append_proof(5, 10)),
         sign_commitment(bucket_id, second, &[3]),
     ));
     setup_replica_agreement(
@@ -1427,6 +1421,7 @@ fn confirm_replica_sync_pays_for_a_deletion_that_keeps_the_end() {
             RuntimeOrigin::signed(1),
             bucket_id,
             deleted,
+            None,
             sign_commitment(bucket_id, deleted, &[3]),
         ));
 

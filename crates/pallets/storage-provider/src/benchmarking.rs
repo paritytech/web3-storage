@@ -307,16 +307,17 @@ fn insert_challenge<T: Config>(
     ChallengeId { deadline, index: 0 }
 }
 
-/// The largest MMR proof `verify_mmr_proof` accepts, for `leaf` at index 0 of
-/// an MMR with `u64::MAX / 2` leaves: 63 peaks, the leaf in the height-62
-/// peak, so 62 siblings and one item for the bagged peaks to its right. The
-/// proof is synthetic: the returned commitment's root is computed from it, so
-/// verification succeeds without 2^63 leaves.
+/// The largest MMR proof of a commitment that decodes, for `leaf` at index 0
+/// of an MMR with `MAX_LEAF_COUNT - 1` leaves: 48 peaks, the leaf in the
+/// height-47 peak, so 47 siblings and one item for the bagged peaks to its
+/// right. The proof is synthetic: the returned commitment's root is computed
+/// from it, so verification succeeds without 2^48 leaves.
 fn worst_case_mmr_proof(
     leaf: storage_primitives::MmrLeaf,
 ) -> (Commitment, storage_primitives::MmrProof) {
     let leaf_hash = storage_primitives::hash_leaf(&codec::Encode::encode(&leaf));
-    let mut items: alloc::vec::Vec<H256> = (1..=62u8).map(H256::repeat_byte).collect();
+    let height = storage_primitives::MAX_LEAF_COUNT_BITS as u8 - 1;
+    let mut items: alloc::vec::Vec<H256> = (1..=height).map(H256::repeat_byte).collect();
     let mut peak = leaf_hash;
     for sibling in &items {
         peak = storage_primitives::hash_children(peak, *sibling);
@@ -326,7 +327,7 @@ fn worst_case_mmr_proof(
     let commitment = Commitment {
         mmr_root: storage_primitives::bag_peaks(&[peak, right_peaks]),
         start_seq: 0,
-        leaf_count: u64::MAX / 2,
+        leaf_count: storage_primitives::MAX_LEAF_COUNT - 1,
     };
     (commitment, storage_primitives::MmrProof { leaf, items })
 }
@@ -370,6 +371,7 @@ fn checkpoint_signed_by<T: Config>(
         RawOrigin::Signed(admin.clone()).into(),
         bucket_id,
         commitment,
+        None,
         signatures,
     )
     .expect("checkpoint succeeds");
@@ -805,13 +807,16 @@ mod benchmarks {
     // Checkpoints
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Worst case: MaxPrimaryProviders all sign — every signature is verified.
+    /// Worst case: MaxPrimaryProviders all sign — every signature is verified
+    /// — and the checkpoint appends one leaf to a snapshot of
+    /// `MAX_LEAF_COUNT - 1` leaves, so verifying its consistency proof hashes
+    /// the most: 47 hashes bag the snapshot's 48 peaks, and 48 hashes grow
+    /// its lowest peak into the one peak of `MAX_LEAF_COUNT` leaves.
     #[benchmark]
     fn checkpoint() {
         let admin = funded_account::<T>("admin", 0);
         let bucket_id = setup_bucket::<T>(&admin);
         let n = T::MaxPrimaryProviders::get();
-        let mmr_root = H256::repeat_byte(0xAB);
 
         // Create n providers, each with an sr25519 keypair, and set up primary agreements.
         let mut provider_keys: alloc::vec::Vec<(T::AccountId, sp_core::sr25519::Public)> =
@@ -823,14 +828,40 @@ mod benchmarks {
             provider_keys.push((provider, key));
         }
 
+        // The snapshot: one peak per height below MAX_LEAF_COUNT_BITS,
+        // highest first.
+        let prev_peaks: alloc::vec::Vec<H256> = (0..storage_primitives::MAX_LEAF_COUNT_BITS)
+            .map(|i| H256::repeat_byte(i as u8 + 1))
+            .collect();
+        let prev = Commitment {
+            mmr_root: storage_primitives::bag_peaks(&prev_peaks),
+            start_seq: 0,
+            leaf_count: storage_primitives::MAX_LEAF_COUNT - 1,
+        };
+        checkpoint_signed_by::<T>(&admin, bucket_id, &provider_keys[0].0, 0, prev);
+
         // Require all n providers to sign (worst case — maximum signature verifications).
         let _ =
             Pallet::<T>::set_min_providers(RawOrigin::Signed(admin.clone()).into(), bucket_id, n);
 
+        // The one item is the new leaf, the right sibling of the lowest peak.
+        // Every higher level takes the snapshot's peak of that height as the
+        // left sibling, and the grown peak is the only peak of the new MMR.
+        let new_leaf = H256::repeat_byte(0xEE);
+        let mmr_root = prev_peaks.iter().rev().skip(1).fold(
+            storage_primitives::hash_children(prev_peaks[prev_peaks.len() - 1], new_leaf),
+            |node, peak| storage_primitives::hash_children(*peak, node),
+        );
+        let consistency_proof = storage_primitives::MmrConsistencyProof {
+            prev_peaks: prev_peaks
+                .try_into()
+                .expect("MAX_LEAF_COUNT_BITS peaks fit"),
+            items: alloc::vec![new_leaf].try_into().expect("one item fits"),
+        };
         let commitment = Commitment {
             mmr_root,
             start_seq: 0,
-            leaf_count: 10,
+            leaf_count: storage_primitives::MAX_LEAF_COUNT,
         };
         let mut signatures: BoundedVec<
             (T::AccountId, sp_runtime::MultiSignature),
@@ -844,7 +875,13 @@ mod benchmarks {
         }
 
         #[extrinsic_call]
-        checkpoint(RawOrigin::Signed(admin), bucket_id, commitment, signatures);
+        checkpoint(
+            RawOrigin::Signed(admin),
+            bucket_id,
+            commitment,
+            Some(consistency_proof),
+            signatures,
+        );
     }
 
     /// Worst case: MaxPrimaryProviders new signatures are each verified and bits set.

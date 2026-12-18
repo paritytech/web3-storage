@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { hashChildren, toHex } from "@web3-storage/core";
 import type { ParachainApi } from "../address.js";
 import type { ProviderCommit } from "../provider-http.js";
-import { checkCommit } from "./storage-provider.js";
+import { makeSigner } from "../signers.js";
+import { checkCommit, checkpointConsistencyProof } from "./storage-provider.js";
 
 const PROVIDER = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 
@@ -52,5 +54,96 @@ describe("checkCommit", () => {
     await expect(check(commit(5, 9), snapshot)).rejects.toThrow(/does not contain the on-chain snapshot/);
     await expect(check(commit(4, 11), snapshot)).rejects.toThrow(/does not contain the on-chain snapshot/);
     await expect(check(commit(1, 3))).rejects.toThrow(/does not contain the on-chain snapshot/);
+  });
+});
+
+describe("checkpointConsistencyProof", () => {
+  // An MMR of two leaves. The snapshot is its first leaf, whose hash is its
+  // only peak and its root; the proof's one item is the second leaf's hash.
+  const first = new Uint8Array(32).fill(1);
+  const second = new Uint8Array(32).fill(2);
+  const proof = { prev_peaks: [toHex(first)], items: [toHex(second)] };
+  const appended: ProviderCommit = {
+    agreement_id: 7,
+    mmr_root: toHex(hashChildren(first, second)),
+    start_seq: 0,
+    leaf_count: 2,
+    provider_signature: "0x",
+  };
+  const client = makeSigner("//Bob");
+  const provider = { address: PROVIDER };
+
+  function chainWithSnapshot(snapshot?: { mmr_root: string; start_seq: bigint; leaf_count: bigint }): ParachainApi {
+    return {
+      query: {
+        StorageProvider: {
+          Buckets: { getValue: async () => ({ snapshot: snapshot && { commitment: snapshot } }) },
+          Providers: {
+            getValue: async () => ({ multiaddr: new TextEncoder().encode("/ip4/127.0.0.1/tcp/3333/http") }),
+          },
+        },
+      },
+    } as unknown as ParachainApi;
+  }
+  const snapshot = { mmr_root: toHex(first), start_seq: 0n, leaf_count: 1n };
+
+  /** The provider node answers `GET /checkpoint-signature` with `commit` and `consistency_proof`. */
+  function serve(commit: ProviderCommit, consistencyProof?: typeof proof) {
+    const fetchMock = vi.fn(async (_url: string | URL) =>
+      new Response(
+        JSON.stringify({
+          ...commit,
+          provider_signatures: [{ signer: PROVIDER, signature: "0x01" }],
+          consistency_proof: consistencyProof,
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("needs no proof without a snapshot with leaves, for a deletion, or for the snapshot itself", async () => {
+    const fetchMock = serve(appended, proof);
+    const signers = (commit: ProviderCommit) => [{ provider, commit }];
+    expect(await checkpointConsistencyProof(chainWithSnapshot(), client, 1n, signers(appended))).toBeUndefined();
+    const empty = { ...snapshot, leaf_count: 0n };
+    expect(await checkpointConsistencyProof(chainWithSnapshot(empty), client, 1n, signers(appended))).toBeUndefined();
+    const deletion = { ...appended, start_seq: 1, leaf_count: 1 };
+    expect(await checkpointConsistencyProof(chainWithSnapshot(snapshot), client, 1n, signers(deletion))).toBeUndefined();
+    const same = { ...appended, mmr_root: snapshot.mmr_root, leaf_count: 1 };
+    expect(await checkpointConsistencyProof(chainWithSnapshot(snapshot), client, 1n, signers(same))).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("takes a proof a commit carries if it verifies against the snapshot", async () => {
+    const fetchMock = serve(appended);
+    const carried = { ...appended, consistency_proof: proof };
+    expect(await checkpointConsistencyProof(chainWithSnapshot(snapshot), client, 1n, [{ provider, commit: carried }])).toEqual(proof);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("requests the proof from the first signer's node when no commit carries one that verifies", async () => {
+    const fetchMock = serve(appended, proof);
+    const stale = { ...appended, consistency_proof: { prev_peaks: [toHex(second)], items: [toHex(first)] } };
+    expect(await checkpointConsistencyProof(chainWithSnapshot(snapshot), client, 1n, [{ provider, commit: stale }])).toEqual(proof);
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.origin).toBe("http://127.0.0.1:3333");
+    expect(url.searchParams.get("prev_leaf_count")).toBe("1");
+  });
+
+  it("rejects a node with another commitment or without a proof", async () => {
+    const signers = [{ provider, commit: appended }];
+    serve({ ...appended, leaf_count: 3, mmr_root: toHex(second) });
+    await expect(checkpointConsistencyProof(chainWithSnapshot(snapshot), client, 1n, signers)).rejects.toThrow(
+      /has another commitment/,
+    );
+    serve(appended);
+    await expect(checkpointConsistencyProof(chainWithSnapshot(snapshot), client, 1n, signers)).rejects.toThrow(
+      /returned no consistency proof/,
+    );
   });
 });

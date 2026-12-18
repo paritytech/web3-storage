@@ -78,8 +78,8 @@ pub mod pallet {
     #[cfg(feature = "try-runtime")]
     use sp_runtime::TryRuntimeError;
     use storage_primitives::{
-        AgreementId, BucketId, ChunkLocation, Commitment, CommitmentPayload, EndAction,
-        ReplicaSyncPayload, Role, Visibility,
+        verify_consistency_proof, Advance, AgreementId, BucketId, ChunkLocation, Commitment,
+        CommitmentPayload, EndAction, MmrConsistencyProof, ReplicaSyncPayload, Role, Visibility,
     };
 
     const STORAGE_VERSION: StorageVersion = StorageVersion::new(2);
@@ -932,12 +932,23 @@ pub mod pallet {
         /// A frozen bucket only accepts checkpoints that keep its
         /// `frozen_start_seq`.
         SnapshotViolatesFrozen,
-        /// The checkpoint moves the bucket backwards. Its start is before the
-        /// current start, or, with the same start, its end is not past the
-        /// current end, or, with a later start, its end is before the current
-        /// end. Submit a commitment that covers new or deleted leaves; to add
-        /// signers to the current commitment, use `extend_checkpoint`.
+        /// The checkpoint neither repeats nor advances the current snapshot.
+        /// Its start is before the current start; or it has the current start
+        /// and not more leaves, with another root; or it has a later start and
+        /// its end is before the current end; or its end overflows. Submit a
+        /// commitment that covers new or deleted leaves; to add signers to the
+        /// current commitment, submit it again or use `extend_checkpoint`.
         SnapshotNotForward,
+        /// The consistency proof is missing or does not verify, or the
+        /// checkpoint is not an append to a snapshot with leaves and has one.
+        /// An append to a snapshot with leaves needs the proof that the
+        /// snapshot's MMR is a prefix of the new one: a provider returns it
+        /// from `GET /checkpoint-signature` with the snapshot's
+        /// `prev_start_seq` and `prev_leaf_count`.
+        InvalidConsistencyProof,
+        /// The commitment has no leaves, and its `mmr_root` is not the root of
+        /// the empty MMR.
+        InvalidEmptyRoot,
         /// Fewer distinct primary providers signed than the bucket's
         /// `min_providers`, or none. A repeated signature counts once.
         InsufficientSignatures,
@@ -1877,16 +1888,27 @@ pub mod pallet {
         /// this chain's genesis hash, `bucket_id`, the id of its own
         /// agreement on the bucket and `commitment`.
         ///
-        /// A checkpoint never moves the bucket backwards. With the same start
-        /// as the current snapshot, its end must be past the current end. A
-        /// deletion moves the start forward and keeps the end, so with a later
-        /// start the end must not be before the current end.
+        /// The commitment replaces the current snapshot, or an empty MMR at
+        /// `start_seq` 0 for a bucket without one, in one of three ways:
+        /// - the same commitment again, which replaces the snapshot's signers;
+        /// - an append: the same `start_seq` and more leaves. When the
+        ///   snapshot has leaves, `consistency_proof` must show that its MMR
+        ///   is a prefix of the new one (`InvalidConsistencyProof`);
+        /// - a deletion, admin only (`NotBucketAdmin`): a later `start_seq`
+        ///   and an end (`start_seq + leaf_count`) not before the snapshot's
+        ///   end.
+        ///
+        /// Any other commitment fails with `SnapshotNotForward`. A proof with
+        /// any other checkpoint fails with `InvalidConsistencyProof`. A
+        /// commitment without leaves must have the empty root
+        /// (`InvalidEmptyRoot`).
         #[pallet::call_index(30)]
         #[pallet::weight(T::WeightInfo::checkpoint())]
         pub fn checkpoint(
             origin: OriginFor<T>,
             bucket_id: BucketId,
             commitment: Commitment,
+            consistency_proof: Option<MmrConsistencyProof>,
             signatures: BoundedVec<
                 (T::AccountId, sp_runtime::MultiSignature),
                 T::MaxPrimaryProviders,
@@ -1911,11 +1933,29 @@ pub mod pallet {
                     );
                 }
 
-                if let Some(current) = bucket.snapshot.as_ref() {
-                    ensure!(
-                        commitment.moves_forward_from(&current.commitment),
-                        Error::<T>::SnapshotNotForward
-                    );
+                ensure!(
+                    commitment.leaf_count > 0
+                        || commitment.mmr_root == Commitment::empty(commitment.start_seq).mmr_root,
+                    Error::<T>::InvalidEmptyRoot
+                );
+                let current = bucket
+                    .snapshot
+                    .as_ref()
+                    .map_or(Commitment::empty(0), |snapshot| snapshot.commitment);
+                let advance = commitment
+                    .advance_over(&current)
+                    .ok_or(Error::<T>::SnapshotNotForward)?;
+                let needs_proof = advance == Advance::Append && current.leaf_count > 0;
+                match (needs_proof, &consistency_proof) {
+                    (true, Some(proof)) => ensure!(
+                        verify_consistency_proof(proof, &current, &commitment),
+                        Error::<T>::InvalidConsistencyProof
+                    ),
+                    (false, None) => {}
+                    _ => return Err(Error::<T>::InvalidConsistencyProof.into()),
+                }
+                if advance == Advance::Deletion {
+                    Self::ensure_admin(&who, bucket_id)?;
                 }
 
                 // Verify signatures and build signer bitfield. Each provider
