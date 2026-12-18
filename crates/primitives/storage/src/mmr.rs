@@ -60,6 +60,27 @@ impl MmrLeaf {
     }
 }
 
+/// A leaf to commit: an [`MmrLeaf`] without its version, which the commit
+/// request states once for all its leaves.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct CommitLeaf {
+    /// Merkle root of the stored chunk tree.
+    pub data_root: H256,
+    /// Bytes of data under `data_root`.
+    pub data_size: u64,
+}
+
+impl CommitLeaf {
+    /// The MMR leaf for this data under `leaf_version`.
+    pub fn with_version(self, leaf_version: u8) -> MmrLeaf {
+        MmrLeaf {
+            leaf_version,
+            data_root: self.data_root,
+            data_size: self.data_size,
+        }
+    }
+}
+
 /// MMR proof for verifying leaf inclusion.
 ///
 /// The proof does not contain the leaf index or the MMR size: the verifier
@@ -235,6 +256,15 @@ mod tests {
             data_root: H256::repeat_byte(i as u8 + 1),
             data_size: i,
         }
+    }
+
+    #[test]
+    fn commit_leaf_with_version_is_the_mmr_leaf() {
+        let commit_leaf = CommitLeaf {
+            data_root: H256::repeat_byte(4),
+            data_size: 3,
+        };
+        assert_eq!(commit_leaf.with_version(LEAF_VERSION), leaf(3));
     }
 
     fn leaves(count: u64) -> Vec<MmrLeaf> {

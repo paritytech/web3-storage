@@ -239,18 +239,21 @@ impl ProviderState {
     }
 
     /// Sign `commitment` for `bucket_id` under this node's agreement
-    /// `agreement_id`, in the wire format of [`Self::sign`]. The pallet
-    /// verifies the same [`CommitmentPayload`] in `checkpoint` and
-    /// `challenge_offchain`.
+    /// `agreement_id`. The pallet verifies the same [`CommitmentPayload`] in
+    /// `checkpoint` and `challenge_offchain`. Returns the `provider_signatures`
+    /// list of a response: this provider's one signature.
     pub fn sign_commitment(
         &self,
         bucket_id: BucketId,
         agreement_id: AgreementId,
         commitment: Commitment,
-    ) -> Result<String, Error> {
+    ) -> Result<Vec<ProviderSignature>, Error> {
         let payload =
             CommitmentPayload::new(self.genesis_hash, bucket_id, agreement_id, commitment);
-        self.sign(&payload.encode())
+        Ok(vec![ProviderSignature {
+            signer: self.provider_id.clone(),
+            signature: self.sign(&payload.encode())?,
+        }])
     }
 
     /// Run `work` against the storage backend on the blocking thread pool.

@@ -10,9 +10,10 @@
 
 use sp_runtime::AccountId32;
 use std::collections::HashMap;
+use storage_client::substrate::SubstrateClient;
 use storage_client::{
-    AdminClient, ClientConfig, NegotiateRequest, ProviderClient, Signer, StorageUserClient,
-    Visibility,
+    AdminClient, ClientConfig, NegotiateRequest, ProviderAgreement, ProviderClient, Signer,
+    StorageUserClient, Visibility,
 };
 use storage_formats::format::DEFAULT_MIME_TYPE;
 use storage_formats::s3::{ListObjectsParams, PutObjectOptions, S3Bucket};
@@ -29,10 +30,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     };
     let signer = Signer::from_seed("//Alice")?;
-    let (admin, bucket_id) = create_bucket(chain_ws, provider_url, signer.clone()).await?;
+    let (admin, bucket_id, agreement) =
+        create_bucket(chain_ws, provider_url, signer.clone()).await?;
     assert!(admin.list_my_buckets().await?.contains(&bucket_id));
 
-    let store = StorageUserClient::for_provider(provider_url, signer.clone())?;
+    let store = StorageUserClient::for_provider(provider_url, signer.clone())?
+        .with_agreement(bucket_id, agreement.clone());
     let tree = Tree::new(&store, bucket_id);
 
     tree.mkdir("/test-dir").await?;
@@ -63,7 +66,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // A second client instance finds the root through the bucket's last MMR
     // leaf.
-    let second_store = StorageUserClient::for_provider(provider_url, signer)?;
+    let second_store =
+        StorageUserClient::for_provider(provider_url, signer)?.with_agreement(bucket_id, agreement);
     let second = Tree::new(&second_store, bucket_id);
     let file = second.get_file("/test-dir/hello.txt").await?;
     assert_eq!(file.data, hello);
@@ -153,12 +157,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Create a private bucket with the provider at `provider_url` as primary,
-/// owned by `signer`. Returns the connected admin client and the bucket id.
+/// owned by `signer`. Returns the connected admin client, the bucket id and
+/// the provider's agreement on the bucket.
 async fn create_bucket(
     chain_ws: &str,
     provider_url: &str,
     signer: Signer,
-) -> Result<(AdminClient, BucketId), Box<dyn std::error::Error>> {
+) -> Result<(AdminClient, BucketId, ProviderAgreement), Box<dyn std::error::Error>> {
     let owner = AccountId32::new(signer.keypair().public_key().0);
     let provider = ProviderClient::fetch_provider_id(provider_url).await?;
     let mut admin = AdminClient::new(
@@ -187,5 +192,10 @@ async fn create_bucket(
         .create_bucket_with_primary(provider.to_string(), signed, Visibility::Private)
         .await?;
     println!("Created bucket {bucket_id} with primary provider {provider}");
-    Ok((admin, bucket_id))
+    let agreement = SubstrateClient::connect(chain_ws)
+        .await?
+        .provider_agreement(bucket_id, &provider)
+        .await?
+        .ok_or("the provider has no agreement on the new bucket")?;
+    Ok((admin, bucket_id, agreement))
 }

@@ -45,12 +45,21 @@ See [INTEGRATION.md](INTEGRATION.md) for detailed substrate integration guide.
 Upload, download, and verify data:
 
 ```rust
-use storage_client::{ChunkingStrategy, ClientConfig, Signer, StorageUserClient};
+use storage_client::substrate::SubstrateClient;
+use storage_client::{ChunkingStrategy, ClientConfig, CommitLeaf, Signer, StorageUserClient};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Create client (default config, dev Alice signer)
-    let client = StorageUserClient::new(ClientConfig::default(), Signer::from_seed("//Alice")?)?;
+    // The provider's agreement on bucket 1. The provider signs commitments
+    // under its id; the client verifies the signatures with the provider's key.
+    let config = ClientConfig::default();
+    let provider = SubstrateClient::parse_account("5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY")?;
+    let chain = SubstrateClient::connect(&config.chain_ws_url).await?;
+    let agreement = chain.provider_agreement(1, &provider).await?.ok_or("no agreement")?;
+
+    // Create client (dev Alice signer)
+    let client = StorageUserClient::new(config, Signer::from_seed("//Alice")?)?
+        .with_agreement(1, agreement);
 
     // Upload data
     let data = b"My important data";
@@ -62,8 +71,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Uploaded with root: {data_root:#x}");
 
-    // Commit to chain (makes it official)
-    let commitment = client.commit(1, vec![data_root]).await?;
+    // Append the upload to the bucket's MMR. The client computes the new
+    // commitment, checks the provider's signature over it and checks it
+    // against the chain.
+    let leaf = CommitLeaf { data_root, data_size: data.len() as u64 };
+    let commitment = client.commit(1, &[leaf]).await?;
     println!("MMR root: {}", commitment.mmr_root);
 
     // Download and verify

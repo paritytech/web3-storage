@@ -32,7 +32,9 @@ use crate::checkpoint_persistence::{
     CheckpointPersistence, PersistedCheckpointState, PersistenceConfig, StateBuilder,
 };
 use crate::convert;
-use crate::substrate::{extrinsics, fetch_bucket, SubstrateClient};
+use crate::substrate::{
+    extrinsics, fetch_agreement_id, fetch_bucket, fetch_snapshot, SubstrateClient,
+};
 use crate::{ClientError, CommitmentResponse};
 use sp_core::H256;
 use sp_runtime::AccountId32;
@@ -40,7 +42,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use storage_primitives::{BucketId, Commitment};
+use storage_primitives::{AgreementId, BucketId, Commitment};
 use storage_subxt::api;
 use tokio::sync::{mpsc, RwLock};
 
@@ -875,12 +877,26 @@ impl CheckpointManager {
             .at_current_block()
             .await
             .map_err(|e| ClientError::Chain(format!("Failed to read chain state: {e}")))?;
-        let snapshot = Self::snapshot(&at, bucket_id).await?;
+        let snapshot = fetch_snapshot(&at, bucket_id).await?;
 
-        // Query all providers in parallel
+        // Query all providers in parallel. `GET /commitment` names the
+        // provider's agreement on the bucket; a provider without one has no
+        // commitment to sign.
+        let at_block = &at;
         let provider_commitment_futures: Vec<_> = providers
             .iter()
-            .map(|p| self.query_provider_commitment(p, bucket_id))
+            .map(|p| async move {
+                let agreement_id = fetch_agreement_id(at_block, bucket_id, &p.account_id)
+                    .await?
+                    .ok_or_else(|| {
+                        ClientError::Chain(format!(
+                            "Provider {} has no agreement on bucket {bucket_id}",
+                            p.account_id
+                        ))
+                    })?;
+                self.query_provider_commitment(p, bucket_id, agreement_id)
+                    .await
+            })
             .collect();
 
         let provider_commitment_results =
@@ -933,7 +949,10 @@ impl CheckpointManager {
 
         let signatures: Vec<_> = agreeing
             .iter()
-            .map(|(id, valid)| (id.clone(), valid.provider_signature.clone()))
+            .map(|(id, valid)| {
+                let [signed] = &valid.provider_signatures;
+                (id.clone(), signed.signature.clone())
+            })
             .collect();
 
         let (start_seq, leaf_count) = agreeing
@@ -952,23 +971,6 @@ impl CheckpointManager {
             unreachable_providers: unreachable,
             snapshot,
         })
-    }
-
-    /// The bucket's on-chain snapshot, if any.
-    async fn snapshot<C>(
-        at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
-        bucket_id: BucketId,
-    ) -> Result<Option<Commitment>, ClientError>
-    where
-        C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
-    {
-        let Some(bucket) = fetch_bucket(at, bucket_id).await? else {
-            return Ok(None);
-        };
-
-        Ok(bucket
-            .snapshot
-            .map(|s| convert::to_sp_commitment(&s.commitment)))
     }
 
     /// Whether a provider response may take part in a checkpoint: `false`
@@ -1014,13 +1016,17 @@ impl CheckpointManager {
         &self,
         provider: &ProviderInfo,
         bucket_id: BucketId,
+        agreement_id: AgreementId,
     ) -> Result<CommitmentResponse, ClientError> {
         let mut retries = 0;
         let mut delay = self.config.retry_delay;
         let start = Instant::now();
 
         loop {
-            let url = format!("{}/commitment?bucket_id={}", provider.endpoint, bucket_id);
+            let url = format!(
+                "{}/commitment?bucket_id={bucket_id}&agreement_id={}",
+                provider.endpoint, agreement_id.0
+            );
 
             // `GET /commitment` is Reader-gated on private buckets; sign when
             // a signer is configured (public buckets serve it anonymously, so
@@ -2056,7 +2062,7 @@ mod tests {
         // fields it is grouped and submitted by.
         assert_eq!(response.mmr_root, H256::from([7u8; 32]));
         assert_eq!((response.start_seq, response.leaf_count), (5, 10));
-        assert_eq!(response.provider_signature, valid_signature());
+        assert_eq!(response.provider_signatures[0].signature, valid_signature());
     }
 
     #[test]

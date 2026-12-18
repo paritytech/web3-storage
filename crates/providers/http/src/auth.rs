@@ -6,7 +6,7 @@ use crate::error::Error;
 use crate::ProviderState;
 use provider_auth::LocalBucketAgreement;
 use provider_storage::BucketInfo;
-use storage_primitives::{BucketId, Role};
+use storage_primitives::{AgreementId, BucketId, Role};
 
 /// Extract the Authorization header value from a header map.
 fn auth_header(headers: &axum::http::HeaderMap) -> Option<&str> {
@@ -52,28 +52,54 @@ pub(crate) async fn require_agreement(
         .map_err(Into::into)
 }
 
+/// This node's agreement on `bucket_id`, if `agreement_id` names it and it is
+/// a primary agreement that has not expired. Before the node has read the
+/// anchor block from the chain, fails with [`Error::ChainStateNotReady`]: the
+/// node cannot yet tell whether the agreement has expired.
+pub(crate) async fn require_primary_agreement(
+    state: &ProviderState,
+    bucket_id: BucketId,
+    agreement_id: AgreementId,
+) -> Result<LocalBucketAgreement, Error> {
+    let anchor_block = state
+        .chain_state
+        .current_anchor_block
+        .load(std::sync::atomic::Ordering::Relaxed);
+    if anchor_block == 0 {
+        return Err(Error::ChainStateNotReady);
+    }
+    state
+        .auth
+        .require_primary_agreement(bucket_id, agreement_id, anchor_block)
+        .await
+        .map_err(Into::into)
+}
+
 /// The local bucket, once this node's agreement on it allows the request.
 pub(crate) async fn require_bucket(
     state: &ProviderState,
     bucket_id: BucketId,
     required: Role,
 ) -> Result<BucketInfo, Error> {
-    Ok(require_bucket_and_agreement(state, bucket_id, required)
-        .await?
-        .0)
+    // coupling agreement validity with local bucket storage
+    require_agreement(state, bucket_id, required).await?;
+    local_bucket(state, bucket_id).await
 }
 
-/// [`require_bucket`], together with the agreement that allows the request.
-pub(crate) async fn require_bucket_and_agreement(
+/// The local bucket and the agreement `agreement_id`, under the rules of
+/// [`require_primary_agreement`].
+pub(crate) async fn require_bucket_and_primary_agreement(
     state: &ProviderState,
     bucket_id: BucketId,
-    required: Role,
+    agreement_id: AgreementId,
 ) -> Result<(BucketInfo, LocalBucketAgreement), Error> {
-    // coupling agreement validity with local bucket storage
-    let agreement = require_agreement(state, bucket_id, required).await?;
-    let bucket = state
+    let agreement = require_primary_agreement(state, bucket_id, agreement_id).await?;
+    Ok((local_bucket(state, bucket_id).await?, agreement))
+}
+
+async fn local_bucket(state: &ProviderState, bucket_id: BucketId) -> Result<BucketInfo, Error> {
+    Ok(state
         .blocking_storage(move |storage| storage.get_bucket(bucket_id))
         .await??
-        .ok_or(provider_storage::Error::BucketNotFound(bucket_id))?;
-    Ok((bucket, agreement))
+        .ok_or(provider_storage::Error::BucketNotFound(bucket_id))?)
 }

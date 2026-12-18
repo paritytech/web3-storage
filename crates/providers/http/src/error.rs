@@ -103,6 +103,11 @@ pub enum Error {
 
     #[error("Too many requests")]
     RateLimited,
+
+    /// A commit requests a `leaf_version` this node does not write. `GET
+    /// /info` lists the versions it supports.
+    #[error("Unsupported leaf version {0}")]
+    UnsupportedLeafVersion(u8),
 }
 
 impl Error {
@@ -208,11 +213,32 @@ impl IntoResponse for Error {
                         details: Some(serde_json::json!({ "bucket_id": id })),
                     },
                 ),
-                StorageError::RootNotFound(root) => (
-                    StatusCode::NOT_FOUND,
+                StorageError::RootsNotFound(missing) => (
+                    StatusCode::BAD_REQUEST,
                     ErrorResponse {
                         error: "root_not_found".to_string(),
-                        details: Some(serde_json::json!({ "data_root": root })),
+                        details: Some(serde_json::json!({ "missing": missing })),
+                    },
+                ),
+                StorageError::UnknownBase => (
+                    StatusCode::BAD_REQUEST,
+                    ErrorResponse {
+                        error: "unknown_base".to_string(),
+                        details: None,
+                    },
+                ),
+                StorageError::EmptyChunk => (
+                    StatusCode::BAD_REQUEST,
+                    ErrorResponse {
+                        error: "empty_chunk".to_string(),
+                        details: None,
+                    },
+                ),
+                StorageError::NonCanonicalNode => (
+                    StatusCode::BAD_REQUEST,
+                    ErrorResponse {
+                        error: "non_canonical_node".to_string(),
+                        details: None,
                     },
                 ),
                 StorageError::BucketBusy(bucket_id) => (
@@ -361,6 +387,28 @@ impl IntoResponse for Error {
                 ErrorResponse {
                     error: "no_agreement".to_string(),
                     details: Some(serde_json::json!({ "bucket_id": bucket_id })),
+                },
+            ),
+            Error::Auth(AuthError::UnknownAgreement {
+                bucket_id,
+                agreement_id,
+            }) => (
+                StatusCode::BAD_REQUEST,
+                ErrorResponse {
+                    error: "unknown_agreement".to_string(),
+                    details: Some(serde_json::json!({
+                        "bucket_id": bucket_id,
+                        "agreement_id": agreement_id,
+                    })),
+                },
+            ),
+            Error::UnsupportedLeafVersion(_) => (
+                StatusCode::BAD_REQUEST,
+                ErrorResponse {
+                    error: "unsupported_leaf_version".to_string(),
+                    details: Some(serde_json::json!({
+                        "supported": storage_primitives::SUPPORTED_LEAF_VERSIONS,
+                    })),
                 },
             ),
             Error::Auth(AuthError::AgreementExpired(bucket_id)) => (
@@ -621,12 +669,20 @@ mod tests {
             })),
             StatusCode::NOT_FOUND
         );
-        assert_eq!(
-            status_of(Error::from(provider_storage::Error::RootNotFound(
-                H256::zero()
-            ))),
-            StatusCode::NOT_FOUND
-        );
+        for rejected_request in [
+            Error::from(provider_storage::Error::RootsNotFound(vec![H256::zero()])),
+            Error::from(provider_storage::Error::UnknownBase),
+            Error::from(provider_storage::Error::EmptyChunk),
+            Error::from(provider_storage::Error::NonCanonicalNode),
+            Error::UnsupportedLeafVersion(2),
+            AuthError::UnknownAgreement {
+                bucket_id: 1,
+                agreement_id: storage_primitives::AgreementId(9),
+            }
+            .into(),
+        ] {
+            assert_eq!(status_of(rejected_request), StatusCode::BAD_REQUEST);
+        }
         assert_eq!(
             status_of(Error::from(provider_storage::Error::TreeTooLarge {
                 max_nodes: 1

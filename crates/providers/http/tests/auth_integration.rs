@@ -65,7 +65,7 @@ impl AuthTestServer {
             visibility: Visibility::Public,
             local_agreement: Some(LocalBucketAgreement {
                 role: AgreementRole::Primary,
-                agreement_id: AgreementId(7),
+                agreement_id: AgreementId::default(),
                 max_bytes: u64::MAX,
                 expires_at: u32::MAX,
             }),
@@ -133,14 +133,14 @@ async fn delete_admin_can_prune() {
         .client
         .post(server.url("/delete"))
         .header("Authorization", &header)
-        .json(&serde_json::json!({ "bucket_id": 1, "new_start_seq": 0 }))
+        .json(&serde_json::json!({ "bucket_id": 1, "agreement_id": 0, "new_start_seq": 0 }))
         .send()
         .await
         .unwrap();
 
     assert_eq!(resp.status(), StatusCode::OK);
     let body: Value = resp.json().await.unwrap();
-    assert!(body["provider_signature"].is_string());
+    assert!(body["provider_signatures"][0]["signature"].is_string());
 }
 
 #[tokio::test]
@@ -154,7 +154,7 @@ async fn delete_writer_blocked() {
         .client
         .post(server.url("/delete"))
         .header("Authorization", &header)
-        .json(&serde_json::json!({ "bucket_id": 1, "new_start_seq": 0 }))
+        .json(&serde_json::json!({ "bucket_id": 1, "agreement_id": 0, "new_start_seq": 0 }))
         .send()
         .await
         .unwrap();
@@ -169,7 +169,7 @@ async fn delete_missing_auth_returns_401() {
     let resp = server
         .client
         .post(server.url("/delete"))
-        .json(&serde_json::json!({ "bucket_id": 1, "new_start_seq": 0 }))
+        .json(&serde_json::json!({ "bucket_id": 1, "agreement_id": 0, "new_start_seq": 0 }))
         .send()
         .await
         .unwrap();
@@ -183,12 +183,27 @@ async fn delete_missing_auth_returns_401() {
 
 /// Build an `UploadNodeRequest` body for `bucket_id` storing `data`.
 fn node_body(bucket_id: u64, data: &[u8]) -> Value {
-    let hash = storage_primitives::hash_leaf(data);
     serde_json::json!({
         "bucket_id": bucket_id,
-        "hash": format!("{hash:#x}"),
         "data": BASE64.encode(data),
     })
+}
+
+/// Body of `POST /commit` of `data_roots` on `base`, in bucket 1 under the
+/// agreement `agreement_id`.
+fn commit_body(agreement_id: u32, base: &Commitment, data_roots: &[&str]) -> Value {
+    serde_json::json!({
+        "bucket_id": 1,
+        "agreement_id": agreement_id,
+        "leaf_version": storage_primitives::LEAF_VERSION,
+        "base": base,
+        "data_roots": data_roots,
+    })
+}
+
+/// Bucket 1's commitment in the server's storage.
+fn current_commitment(server: &AuthTestServer) -> Commitment {
+    server.storage.get_bucket(1).unwrap().unwrap().commitment()
 }
 
 /// `PUT /node` storing `data` in bucket 1, with `auth` as the
@@ -224,29 +239,34 @@ async fn upload_and_commit(
         .client
         .post(server.url("/commit"))
         .header("Authorization", &header)
-        .json(&serde_json::json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .json(&commit_body(0, &current_commitment(server), &[&hash_hex]))
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK, "commit must succeed");
     let body: Value = resp.json().await.unwrap();
-    assert!(body["provider_signature"].is_string());
-    let commitment = Commitment {
-        mmr_root: body["mmr_root"].as_str().unwrap().parse().unwrap(),
-        start_seq: body["start_seq"].as_u64().unwrap(),
-        leaf_count: body["leaf_count"].as_u64().unwrap(),
-    };
-    (hash_hex, commitment)
+    assert!(body["provider_signatures"][0]["signature"].is_string());
+    (hash_hex, current_commitment(server))
 }
 
-/// The commit response names the id of the node's agreement on the bucket,
-/// and the signature is over the commitment under that id.
+/// The commit signature is over the commitment under the agreement id the
+/// request names.
 #[tokio::test]
-async fn commit_signs_under_the_nodes_agreement_id() {
+async fn commit_signs_under_the_requests_agreement_id() {
     use codec::{Decode, Encode};
 
-    let server = AuthTestServer::public_with_role(Role::Writer).await;
     let alice = test_member_pair();
+    let server = AuthTestServer::with_resolver(StaticMembershipResolver::new(BucketAccess {
+        members: vec![(common::test_member_account(), Role::Writer).into()],
+        visibility: Visibility::Private,
+        local_agreement: Some(LocalBucketAgreement {
+            role: AgreementRole::Primary,
+            agreement_id: AgreementId(7),
+            max_bytes: u64::MAX,
+            expires_at: u32::MAX,
+        }),
+    }))
+    .await;
     let data = b"agreement id payload";
     let header = make_auth_header(&alice, "PUT", 1, current_timestamp());
     assert_eq!(
@@ -260,7 +280,7 @@ async fn commit_signs_under_the_nodes_agreement_id() {
         .client
         .post(server.url("/commit"))
         .header("Authorization", &header)
-        .json(&serde_json::json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .json(&commit_body(7, &current_commitment(&server), &[&hash_hex]))
         .send()
         .await
         .unwrap()
@@ -268,18 +288,16 @@ async fn commit_signs_under_the_nodes_agreement_id() {
         .await
         .unwrap();
 
-    assert_eq!(body["agreement_id"], 7);
     let payload = storage_primitives::CommitmentPayload::new(
         Default::default(),
         1,
         AgreementId(7),
-        Commitment {
-            mmr_root: body["mmr_root"].as_str().unwrap().parse().unwrap(),
-            start_seq: body["start_seq"].as_u64().unwrap(),
-            leaf_count: body["leaf_count"].as_u64().unwrap(),
-        },
+        current_commitment(&server),
     );
-    let signature = array_bytes::hex2bytes(body["provider_signature"].as_str().unwrap()).unwrap();
+    let signature = body["provider_signatures"][0]["signature"]
+        .as_str()
+        .unwrap();
+    let signature = array_bytes::hex2bytes(signature).unwrap();
     let sp_runtime::MultiSignature::Sr25519(signature) =
         sp_runtime::MultiSignature::decode(&mut &signature[..]).unwrap()
     else {
@@ -460,7 +478,7 @@ async fn ended_agreement_is_refused_after_the_block_event() {
     let header = make_auth_header(&alice, "GET", 1, current_timestamp());
     let resp = server
         .client
-        .get(server.url("/commitment?bucket_id=1"))
+        .get(server.url("/commitment?bucket_id=1&agreement_id=0"))
         .header("Authorization", &header)
         .send()
         .await
@@ -496,7 +514,7 @@ async fn topped_up_quota_applies_after_the_block_event() {
     let header = make_auth_header(&alice, "GET", 1, current_timestamp());
     let resp = server
         .client
-        .get(server.url("/commitment?bucket_id=1"))
+        .get(server.url("/commitment?bucket_id=1&agreement_id=0"))
         .header("Authorization", &header)
         .send()
         .await
@@ -653,7 +671,7 @@ async fn commit_reader_blocked() {
         .client
         .post(server.url("/commit"))
         .header("Authorization", &header)
-        .json(&serde_json::json!({ "bucket_id": 1, "data_roots": [] }))
+        .json(&commit_body(0, &Commitment::default(), &[]))
         .send()
         .await
         .unwrap();
@@ -735,8 +753,8 @@ fn mmr_proof_path(commitment: &Commitment) -> String {
 fn l0_gated_gets(commitment: &Commitment) -> Vec<String> {
     vec![
         "/mmr_peaks?bucket_id=1".into(),
-        "/commitment?bucket_id=1".into(),
-        "/checkpoint-signature?bucket_id=1".into(),
+        "/commitment?bucket_id=1&agreement_id=0".into(),
+        "/checkpoint-signature?bucket_id=1&agreement_id=0".into(),
         mmr_proof_path(commitment),
         "/replica/historical_roots?bucket_id=1".into(),
         "/replica/sync_status?bucket_id=1".into(),
@@ -937,7 +955,7 @@ fn seed_bucket_1(server: &AuthTestServer, data: &[u8]) {
         .storage
         .store_node(1, hash, ChunkTreeNode::Chunk(data.to_vec()))
         .unwrap();
-    server.storage.commit(1, vec![hash]).unwrap();
+    provider_storage::commit_roots(&*server.storage, 1, vec![hash]).unwrap();
 }
 
 /// A server whose node holds every bucket as a replica, with Alice as `role`.
@@ -971,22 +989,42 @@ async fn replica_rejects_node_upload_and_commit() {
     let header = make_auth_header(&alice, "PUT", 1, current_timestamp());
     assert_not_primary(put_node(&server, Some(header), data).await).await;
 
-    let header = make_auth_header(&alice, "POST", 1, current_timestamp());
+    // The replica's own agreement id and another one get the same answer.
     let hash_hex = format!("{:#x}", storage_primitives::hash_leaf(data));
-    let resp = server
-        .client
-        .post(server.url("/commit"))
-        .header("Authorization", &header)
-        .json(&serde_json::json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
-        .send()
-        .await
-        .unwrap();
-    assert_not_primary(resp).await;
+    for agreement_id in [0, 7] {
+        let header = make_auth_header(&alice, "POST", 1, current_timestamp());
+        let resp = server
+            .client
+            .post(server.url("/commit"))
+            .header("Authorization", &header)
+            .json(&commit_body(
+                agreement_id,
+                &Commitment::default(),
+                &[&hash_hex],
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_not_primary(resp).await;
+    }
 
     assert!(
         server.storage.get_bucket(1).unwrap().is_none(),
         "a rejected write must not create the bucket"
     );
+}
+
+/// A replica signs no commitment: the reads that name its agreement answer
+/// `not_primary`.
+#[tokio::test]
+async fn replica_rejects_commitment_reads() {
+    let server = replica_server(Role::Reader).await;
+    seed_bucket_1(&server, b"replicated data");
+
+    for (_, path, _) in signing_reads() {
+        let resp = server.client.get(server.url(&path)).send().await.unwrap();
+        assert_not_primary(resp).await;
+    }
 }
 
 /// A bucket admin cannot prune a bucket on a node that holds it as a replica.
@@ -996,16 +1034,23 @@ async fn replica_rejects_delete() {
     let server = replica_server(Role::Admin).await;
     seed_bucket_1(&server, b"replicated data");
 
-    let header = make_auth_header(&alice, "POST", 1, current_timestamp());
-    let resp = server
-        .client
-        .post(server.url("/delete"))
-        .header("Authorization", &header)
-        .json(&serde_json::json!({ "bucket_id": 1, "new_start_seq": 0 }))
-        .send()
-        .await
-        .unwrap();
-    assert_not_primary(resp).await;
+    // The replica's own agreement id and another one get the same answer.
+    for agreement_id in [0, 7] {
+        let header = make_auth_header(&alice, "POST", 1, current_timestamp());
+        let resp = server
+            .client
+            .post(server.url("/delete"))
+            .header("Authorization", &header)
+            .json(&serde_json::json!({
+                "bucket_id": 1,
+                "agreement_id": agreement_id,
+                "new_start_seq": 0,
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_not_primary(resp).await;
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1033,8 +1078,6 @@ fn bucket_reads(
         ),
         ("POST", "/fetch_nodes".into(), Some(hashes.clone())),
         ("POST", "/exists".into(), Some(hashes)),
-        ("GET", "/commitment?bucket_id=1".into(), None),
-        ("GET", "/checkpoint-signature?bucket_id=1".into(), None),
         (
             "GET",
             format!(
@@ -1049,19 +1092,33 @@ fn bucket_reads(
     ]
 }
 
-/// A request to bucket 1 for each endpoint that changes it.
-fn bucket_writes(data_root: &str) -> Vec<(&'static str, String, Option<Value>)> {
+/// A request to bucket 1 for each read that names the node's agreement and
+/// returns signatures under it.
+fn signing_reads() -> Vec<(&'static str, String, Option<Value>)> {
+    vec![
+        ("GET", "/commitment?bucket_id=1&agreement_id=0".into(), None),
+        (
+            "GET",
+            "/checkpoint-signature?bucket_id=1&agreement_id=0".into(),
+            None,
+        ),
+    ]
+}
+
+/// A request to bucket 1 for each endpoint that changes it. The commit is on
+/// `base`.
+fn bucket_writes(data_root: &str, base: &Commitment) -> Vec<(&'static str, String, Option<Value>)> {
     vec![
         ("PUT", "/node".into(), Some(node_body(1, b"another node"))),
         (
             "POST",
             "/commit".into(),
-            Some(serde_json::json!({ "bucket_id": 1, "data_roots": [data_root] })),
+            Some(commit_body(0, base, &[data_root])),
         ),
         (
             "POST",
             "/delete".into(),
-            Some(serde_json::json!({ "bucket_id": 1, "new_start_seq": 0 })),
+            Some(serde_json::json!({ "bucket_id": 1, "agreement_id": 0, "new_start_seq": 0 })),
         ),
     ]
 }
@@ -1111,7 +1168,8 @@ async fn ended_agreement_rejects_every_request_to_a_bucket_with_data() {
     let (data_root, commitment) = upload_and_commit(&server, &alice, b"kept after the end").await;
     let requests: Vec<_> = bucket_reads(&data_root, &commitment)
         .into_iter()
-        .chain(bucket_writes(&data_root))
+        .chain(signing_reads())
+        .chain(bucket_writes(&data_root, &commitment))
         .collect();
 
     for request in &requests {
@@ -1130,8 +1188,8 @@ async fn ended_agreement_rejects_every_request_to_a_bucket_with_data() {
     }
 }
 
-/// From the agreement's `expires_at`, writes are refused and reads keep
-/// working.
+/// From the agreement's `expires_at`, the node refuses writes and signs no
+/// commitment under the agreement. The other reads keep working.
 #[tokio::test]
 async fn expired_agreement_rejects_writes_and_serves_reads() {
     let alice = sr25519::Pair::from_string("//Alice", None).unwrap();
@@ -1147,7 +1205,11 @@ async fn expired_agreement_rejects_writes_and_serves_reads() {
 
     server.set_anchor_block(100);
 
-    for request in &bucket_writes(&data_root) {
+    let rejected: Vec<_> = bucket_writes(&data_root, &commitment)
+        .into_iter()
+        .chain(signing_reads())
+        .collect();
+    for request in &rejected {
         let response = send_to_bucket(&server, &alice, request).await;
         let what = format!("{} {} at expires_at", request.0, request.1);
         assert_error(response, StatusCode::FORBIDDEN, "agreement_expired", &what).await;
@@ -1166,8 +1228,9 @@ async fn expired_agreement_rejects_writes_and_serves_reads() {
 }
 
 /// Until the node has read the anchor block from the chain it cannot tell
-/// whether an agreement has expired, so writes answer
-/// `503 chain_state_not_ready` instead of passing, and reads keep working.
+/// whether an agreement has expired, so writes and the reads that name an
+/// agreement answer `503 chain_state_not_ready` instead of passing. The other
+/// reads keep working.
 #[tokio::test]
 async fn writes_wait_until_the_anchor_block_is_known() {
     let alice = sr25519::Pair::from_string("//Alice", None).unwrap();
@@ -1181,7 +1244,11 @@ async fn writes_wait_until_the_anchor_block_is_known() {
 
     server.set_anchor_block(0);
 
-    for request in &bucket_writes(&data_root) {
+    let rejected: Vec<_> = bucket_writes(&data_root, &commitment)
+        .into_iter()
+        .chain(signing_reads())
+        .collect();
+    for request in &rejected {
         let response = send_to_bucket(&server, &alice, request).await;
         let what = format!("{} {} with no anchor block", request.0, request.1);
         assert_error(

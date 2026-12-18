@@ -8,7 +8,7 @@ use crate::{FsClientError, Result};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use storage_primitives::{mmr, BucketId, Commitment, MmrLeaf, MmrProof, LEAF_VERSION};
+use storage_primitives::{mmr, BucketId, CommitLeaf, Commitment, MmrLeaf, MmrProof, LEAF_VERSION};
 
 pub(crate) const BUCKET: BucketId = 7;
 
@@ -85,10 +85,13 @@ impl BlobStore for MemoryStore {
             .ok_or_else(|| FsClientError::Store(format!("missing blob {cid:?}")))
     }
 
-    async fn commit(&self, _bucket_id: BucketId, data_roots: Vec<Cid>) -> Result<()> {
-        let blobs = self.blobs.lock().unwrap();
-        assert!(data_roots.iter().all(|c| blobs.contains_key(c)));
-        self.commits.lock().unwrap().push(data_roots);
+    async fn commit(&self, _bucket_id: BucketId, blobs: Vec<CommitLeaf>) -> Result<()> {
+        let stored = self.blobs.lock().unwrap();
+        assert!(blobs.iter().all(|blob| {
+            stored.get(&blob.data_root).map(|b| b.len() as u64) == Some(blob.data_size)
+        }));
+        let cids = blobs.into_iter().map(|blob| blob.data_root).collect();
+        self.commits.lock().unwrap().push(cids);
         Ok(())
     }
 

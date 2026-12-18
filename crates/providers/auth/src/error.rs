@@ -3,7 +3,7 @@
 //! Authentication error types, independent of any HTTP framework. The provider
 //! node maps these onto its HTTP error responses.
 
-use storage_primitives::BucketId;
+use storage_primitives::{AgreementId, BucketId};
 
 /// Split by what the caller should do: `Unavailable` is worth retrying,
 /// `Decode` is a bug.
@@ -39,6 +39,14 @@ pub enum AuthError {
     /// more writes. Reads work until the agreement is removed.
     #[error("This provider's agreement for bucket {0} has expired")]
     AgreementExpired(BucketId),
+
+    /// The request names an agreement that is not this provider's agreement
+    /// on the bucket. Read the provider's `agreement_id` from the chain.
+    #[error("Agreement {} is not this provider's agreement on bucket {bucket_id}", agreement_id.0)]
+    UnknownAgreement {
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+    },
 
     #[error("Membership lookup failed: {0}")]
     MembershipLookup(#[from] MembershipError),

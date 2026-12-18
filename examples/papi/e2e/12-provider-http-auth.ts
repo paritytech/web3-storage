@@ -29,7 +29,6 @@ import assert from "node:assert";
 import {
   addPrimaryProvider,
   bytesToBase64,
-  computeCid,
   createBucket,
   ensureProviderRegistered,
   makeSigner,
@@ -37,7 +36,6 @@ import {
   removeMember,
   setMember,
   signProviderRequest,
-  toHex,
   type ChainSigner,
 } from "@web3-storage/sdk";
 import { negotiateAndEstablish, negotiateSigned, runSuite, setupChain } from "./helpers.js";
@@ -127,7 +125,6 @@ function nodeBody(bucketId: bigint, text: string): string {
   const bytes = new TextEncoder().encode(text);
   return JSON.stringify({
     bucket_id: Number(bucketId),
-    hash: toHex(computeCid(bytes)),
     data: bytesToBase64(bytes),
     children: null,
   });
@@ -142,8 +139,8 @@ const writeStatus = (who: ChainSigner, bucketId: bigint, text: string) =>
  * non-admin here: a prune that got past the guard would rewrite the bucket's
  * MMR, so the authorized path stays with the storage tests.
  */
-const pruneBody = (bucketId: bigint) =>
-  JSON.stringify({ bucket_id: Number(bucketId), new_start_seq: 0, nonce: 0 });
+const pruneBody = (bucketId: bigint, agreementId: number) =>
+  JSON.stringify({ bucket_id: Number(bucketId), agreement_id: agreementId, new_start_seq: 0 });
 
 /** Poll `probe` until it returns `want`; fail if the deadline passes first. */
 async function waitForStatus(
@@ -178,6 +175,8 @@ async function main() {
   await ensureProviderRegistered(api, provider, PROVIDER_URL);
 
   let bucketId: bigint;
+  /** Id of the provider's agreement on the bucket. */
+  let agreementId: number;
 
   const tests: Array<{ name: string; fn: () => Promise<void> }> = [];
 
@@ -189,7 +188,10 @@ async function main() {
       // Finalized throughout: every assertion below is an HTTP request the
       // provider authorizes from chain state, so each membership change has to
       // be visible to it before the next probe rather than a block later.
-      ({ bucketId } = await negotiateAndEstablish(
+      ({
+        bucketId,
+        agreement: { agreementId },
+      } = await negotiateAndEstablish(
         api,
         PROVIDER_URL,
         admin,
@@ -233,7 +235,7 @@ async function main() {
     name: "12.4 Writer may not prune",
     fn: async () => {
       const status = await signedStatus(writer, "POST", "/delete", bucketId, {
-        body: pruneBody(bucketId),
+        body: pruneBody(bucketId, agreementId),
       });
       assert.strictEqual(status, 403, "a Writer must not satisfy an Admin endpoint");
     },
@@ -374,17 +376,18 @@ async function main() {
   tests.push({
     name: "12.13 Bucket-bound reads are Reader-gated",
     fn: async () => {
+      const commitment = `/commitment?bucket_id=${bucketId}&agreement_id=${agreementId}`;
       // Unsigned: refused on the (private) bucket.
-      assert.strictEqual(await statusOf("GET", `/commitment?bucket_id=${bucketId}`), 401);
+      assert.strictEqual(await statusOf("GET", commitment), 401);
       assert.strictEqual(await statusOf("GET", `/mmr_peaks?bucket_id=${bucketId}`), 401);
       // Signed by a non-member: refused.
       assert.strictEqual(
-        await signedStatus(stranger, "GET", `/commitment?bucket_id=${bucketId}`, bucketId),
+        await signedStatus(stranger, "GET", commitment, bucketId),
         403,
       );
       // A Reader member passes the same gates.
       assert.strictEqual(
-        await signedStatus(reader, "GET", `/commitment?bucket_id=${bucketId}`, bucketId),
+        await signedStatus(reader, "GET", commitment, bucketId),
         200,
       );
       assert.strictEqual(

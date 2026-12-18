@@ -61,6 +61,64 @@ impl SubstrateClient {
             .map_err(|e| ClientError::Chain(format!("Failed to get storage: {e}")))
     }
 
+    /// `provider`'s agreement on `bucket_id` at the current block, as
+    /// [`StorageUserClient::with_agreement`](crate::StorageUserClient::with_agreement)
+    /// takes it. `None` when the provider has no agreement on the bucket or
+    /// is not registered.
+    pub async fn provider_agreement(
+        &self,
+        bucket_id: storage_primitives::BucketId,
+        provider: &AccountId32,
+    ) -> Result<Option<crate::ProviderAgreement>, ClientError> {
+        let at = self.at_current_block().await?;
+        let Some(agreement_id) = fetch_agreement_id(&at, bucket_id, provider).await? else {
+            return Ok(None);
+        };
+        let registration = at
+            .storage()
+            .try_fetch(
+                storage_subxt::api::storage().storage_provider().providers(),
+                (crate::convert::to_subxt_account(provider),),
+            )
+            .await
+            .map_err(|e| ClientError::Chain(format!("Failed to fetch provider: {e}")))?;
+        let Some(registration) = registration else {
+            return Ok(None);
+        };
+        let registration = registration
+            .decode()
+            .map_err(|e| ClientError::Chain(format!("Failed to decode provider: {e}")))?;
+        Ok(Some(crate::ProviderAgreement {
+            agreement_id,
+            genesis_hash: H256(self.api.genesis_hash().0),
+            provider_public_key: crate::convert::unbounded(registration.public_key),
+            provider: provider.clone(),
+            chain: Some(self.clone()),
+        }))
+    }
+
+    /// The chain checks of a commit, at the current block. `provider`'s
+    /// agreement on the bucket must have the commit's `agreement_id` and must
+    /// not have expired, and the commitment must have the `start_seq` of the
+    /// bucket's on-chain snapshot and at least its `leaf_count`. Otherwise
+    /// the commitment is void and this fails with
+    /// [`ClientError::VoidCommitment`].
+    pub async fn check_commit(
+        &self,
+        bucket_id: storage_primitives::BucketId,
+        provider: &AccountId32,
+        commit: &crate::CommitResponse,
+    ) -> Result<(), ClientError> {
+        let at = self.at_current_block().await?;
+        let agreement = fetch_agreement_id_and_expiry(&at, bucket_id, provider).await?;
+        let now = fetch_current_anchor_block(&at).await?;
+        let snapshot = fetch_snapshot(&at, bucket_id).await?;
+        match void_reason(agreement, now, snapshot, commit) {
+            Some(reason) => Err(ClientError::VoidCommitment(reason)),
+            None => Ok(()),
+        }
+    }
+
     /// Sign `tx`, submit it and wait for finalized success. Returns the
     /// extrinsic's events.
     pub async fn submit(
@@ -523,6 +581,98 @@ where
         .transpose()
 }
 
+/// Why the chain state makes `commit` void, or `None` when it does not.
+/// `agreement` is the id and `expires_at` of the provider's agreement on the
+/// bucket, `now` the anchor block and `snapshot` the bucket's on-chain
+/// snapshot.
+fn void_reason(
+    agreement: Option<(AgreementId, u32)>,
+    now: u32,
+    snapshot: Option<storage_primitives::Commitment>,
+    commit: &crate::CommitResponse,
+) -> Option<String> {
+    let id = commit.agreement_id.0;
+    let Some((_, expires_at)) = agreement.filter(|(on_chain, _)| *on_chain == commit.agreement_id)
+    else {
+        return Some(format!("the provider has no agreement {id} on the bucket"));
+    };
+    if now >= expires_at {
+        return Some(format!(
+            "agreement {id} expired at anchor block {expires_at}, the current anchor block is {now}"
+        ));
+    }
+    // A bucket without a snapshot has the empty MMR at `start_seq` 0.
+    let snapshot = snapshot.unwrap_or_default();
+    if commit.start_seq != snapshot.start_seq || commit.leaf_count < snapshot.leaf_count {
+        return Some(format!(
+            "the commitment (start_seq {}, leaf_count {}) does not contain the on-chain snapshot \
+             (start_seq {}, leaf_count {})",
+            commit.start_seq, commit.leaf_count, snapshot.start_seq, snapshot.leaf_count
+        ));
+    }
+    None
+}
+
+/// The on-chain snapshot of `bucket_id` at `at`, or `None` when the bucket
+/// has none or does not exist.
+pub async fn fetch_snapshot<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+) -> Result<Option<storage_primitives::Commitment>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let Some(bucket) = fetch_bucket(at, bucket_id).await? else {
+        return Ok(None);
+    };
+    Ok(bucket
+        .snapshot
+        .map(|s| crate::convert::to_sp_commitment(&s.commitment)))
+}
+
+/// The id of `provider`'s agreement on `bucket_id` at `at`, or `None` when the
+/// provider has no agreement on the bucket.
+pub async fn fetch_agreement_id<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+    provider: &AccountId32,
+) -> Result<Option<AgreementId>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let agreement = fetch_agreement_id_and_expiry(at, bucket_id, provider).await?;
+    Ok(agreement.map(|(agreement_id, _)| agreement_id))
+}
+
+/// The id and `expires_at` of `provider`'s agreement on `bucket_id` at `at`,
+/// or `None` when the provider has no agreement on the bucket.
+async fn fetch_agreement_id_and_expiry<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+    provider: &AccountId32,
+) -> Result<Option<(AgreementId, u32)>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let value = at
+        .storage()
+        .try_fetch(
+            storage_subxt::api::storage()
+                .storage_provider()
+                .storage_agreements(),
+            (bucket_id, crate::convert::to_subxt_account(provider)),
+        )
+        .await
+        .map_err(|e| ClientError::Chain(format!("Failed to fetch agreement: {e}")))?;
+    value
+        .map(|v| {
+            v.decode()
+                .map(|agreement| (agreement.agreement_id.into(), agreement.expires_at))
+                .map_err(|e| ClientError::Chain(format!("Failed to decode agreement: {e}")))
+        })
+        .transpose()
+}
+
 /// Largest page the `bucket_members` runtime API returns.
 const BUCKET_MEMBERS_PAGE_LIMIT: u32 = 256;
 
@@ -618,6 +768,57 @@ pub fn h256_to_hex(hash: &H256) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A commit result under agreement 7 with the range `start_seq..`,
+    /// `leaf_count` leaves.
+    fn commit(start_seq: u64, leaf_count: u64) -> crate::CommitResponse {
+        crate::CommitResponse {
+            agreement_id: AgreementId(7),
+            mmr_root: H256::zero(),
+            start_seq,
+            leaf_count,
+            leaf_indices: Vec::new(),
+            provider_signature: sp_runtime::MultiSignature::Sr25519([0u8; 64].into()),
+        }
+    }
+
+    fn snapshot(start_seq: u64, leaf_count: u64) -> Option<storage_primitives::Commitment> {
+        Some(storage_primitives::Commitment {
+            mmr_root: H256::zero(),
+            start_seq,
+            leaf_count,
+        })
+    }
+
+    /// The agreement must have the commit's id and `now < expires_at`.
+    #[test]
+    fn void_reason_checks_the_agreement() {
+        let agreement = Some((AgreementId(7), 100));
+        assert_eq!(void_reason(agreement, 99, None, &commit(0, 1)), None);
+        let expired = void_reason(agreement, 100, None, &commit(0, 1)).unwrap();
+        assert!(expired.contains("expired at anchor block 100"), "{expired}");
+        for other in [None, Some((AgreementId(8), 100))] {
+            let reason = void_reason(other, 99, None, &commit(0, 1)).unwrap();
+            assert!(reason.contains("no agreement 7"), "{reason}");
+        }
+    }
+
+    /// The commitment must have the snapshot's `start_seq` and at least its
+    /// `leaf_count`. A bucket without a snapshot has the empty MMR at
+    /// `start_seq` 0.
+    #[test]
+    fn void_reason_checks_the_snapshot() {
+        let agreement = Some((AgreementId(7), 100));
+        let void = |snapshot, commit: crate::CommitResponse| {
+            void_reason(agreement, 0, snapshot, &commit).is_some()
+        };
+        assert!(!void(snapshot(5, 10), commit(5, 10)));
+        assert!(!void(snapshot(5, 10), commit(5, 11)));
+        assert!(void(snapshot(5, 10), commit(5, 9)));
+        assert!(void(snapshot(5, 10), commit(4, 11)));
+        assert!(!void(None, commit(0, 0)));
+        assert!(void(None, commit(1, 3)));
+    }
 
     #[test]
     fn parse_h256_rejects_a_hash_of_wrong_length() {
