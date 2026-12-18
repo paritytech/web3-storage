@@ -631,5 +631,25 @@ fn agreement_id_counter_does_not_wrap() {
             ),
             Error::<Test>::ArithmeticOverflow
         );
+
+        register_provider_with_settings(
+            4,
+            200,
+            ProviderSettings {
+                replica_sync_price: Some(10),
+                ..Default::default()
+            },
+        );
+        let (terms, sig) = signed_replica_terms(4, 1, bucket_id, 50, 100, replica_params());
+        assert_noop!(
+            StorageProvider::add_replica_provider(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                4,
+                terms,
+                sig
+            ),
+            Error::<Test>::ArithmeticOverflow
+        );
     });
 }
