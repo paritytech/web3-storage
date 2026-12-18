@@ -11,7 +11,7 @@ use crate::{BucketSnapshot, ProviderRole};
 use alloc::vec::Vec;
 use codec::{Decode, Encode};
 use scale_info::TypeInfo;
-use storage_primitives::{BucketId, ChunkLocation, Commitment, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment, Role, Visibility};
 
 /// Provider information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
@@ -45,9 +45,6 @@ pub struct ProviderInfoResponse {
     pub min_agreement_bytes: u64,
     /// Available capacity in bytes (None if unlimited).
     pub available_capacity: Option<u64>,
-    /// Anchor block at which deregistration becomes finalisable
-    /// (`None` = not deregistering).
-    pub deregister_at: Option<u32>,
     /// Historical, quality-signal statistics for this provider.
     pub stats: ProviderStatsInfo,
 }
@@ -135,24 +132,16 @@ pub struct MatchedProvider {
     pub partial_reason: Option<PartialMatchReason>,
 }
 
-/// Bucket member information.
-#[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
-#[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-pub struct BucketMemberResponse {
-    /// SCALE-encoded account id.
-    pub account: Vec<u8>,
-    /// Role held in the bucket.
-    pub role: Role,
-}
-
 /// Bucket information returned by runtime API.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub struct BucketResponse {
     /// The bucket.
     pub bucket_id: BucketId,
-    /// Members and their roles.
-    pub members: Vec<BucketMemberResponse>,
+    /// Number of members.
+    pub member_count: u32,
+    /// Number of members with role `Admin`.
+    pub admin_count: u32,
     /// Set once the bucket is frozen: the sequence it is append-only from.
     pub frozen_start_seq: Option<u64>,
     /// Primary-provider signatures a checkpoint needs.
@@ -173,6 +162,9 @@ pub struct BucketResponse {
 pub struct AgreementResponse {
     /// The bucket.
     pub bucket_id: BucketId,
+    /// Id of the agreement, unique within the bucket. Commitments and
+    /// `challenge_offchain` name it.
+    pub agreement_id: AgreementId,
     /// SCALE-encoded owner account id.
     pub owner: Vec<u8>,
     /// SCALE-encoded provider account id.
@@ -196,6 +188,15 @@ pub struct AgreementResponse {
 /// Upper bound on the number of candidates `challenge_candidates` returns, so
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
+
+/// Upper bound on the number of members `bucket_members` returns per call, so
+/// a caller-supplied `limit` cannot ask for an unbounded response.
+pub const MAX_BUCKET_MEMBERS_PAGE: u32 = 256;
+
+/// Upper bound on the agreements of the provider in one
+/// `claimable_agreements` page, so a caller-supplied `limit` cannot ask for
+/// an unbounded page.
+pub const MAX_CLAIMABLE_AGREEMENTS_PAGE: u32 = 256;
 
 /// A provider worth challenging: it holds at least one storage agreement and
 /// its reputation is below the caller's threshold.
@@ -248,7 +249,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(3)]
+    #[api_version(2)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -264,6 +265,15 @@ sp_api::decl_runtime_apis! {
         /// Get bucket information.
         fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse>;
 
+        /// A bucket's members and roles, at most `limit` (clamped to
+        /// [`MAX_BUCKET_MEMBERS_PAGE`]), in `BucketMembers` key order, starting
+        /// after `start_after`.
+        fn bucket_members(
+            bucket_id: BucketId,
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<(AccountId, Role)>;
+
         /// Get all bucket IDs (paginated).
         fn bucket_ids(offset: u32, limit: u32) -> Vec<BucketId>;
 
@@ -278,6 +288,21 @@ sp_api::decl_runtime_apis! {
 
         /// Get all agreements for a provider.
         fn provider_agreements(provider: AccountId) -> Vec<AgreementResponse>;
+
+        /// Get one page of the buckets whose agreement the provider can claim
+        /// now with `claim_expired_agreement`: the owner's settlement window
+        /// has passed.
+        ///
+        /// The call reads at most `limit` agreements of the provider, starting
+        /// after the bucket `start_after`, and returns the claimable ones. The
+        /// second value is the `start_after` of the next page, `None` after
+        /// the last page. A page can be empty before the last page. `limit`
+        /// is clamped to `1..=`[`MAX_CLAIMABLE_AGREEMENTS_PAGE`].
+        fn claimable_agreements(
+            provider: AccountId,
+            start_after: Option<BucketId>,
+            limit: u32,
+        ) -> (Vec<BucketId>, Option<BucketId>);
 
         /// Get challenges expiring at a specific deadline. `block` is an anchor
         /// block (see `current_anchor_block`), not a parachain height.

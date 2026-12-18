@@ -316,7 +316,6 @@ async fn peak_hashes_are_not_node_keys_so_every_real_sync_404s() {
             leaf_version: LEAF_VERSION,
             data_root: hash_leaf(b"chunk"),
             data_size: 5,
-            total_size: 5,
         }
         .encode(),
     );

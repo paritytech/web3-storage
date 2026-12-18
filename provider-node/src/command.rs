@@ -3,6 +3,7 @@
 //! Node startup and runtime orchestration.
 
 use crate::{
+    agreement_claims_job,
     chain_connection::{self, ChainHandle},
     chain_follower::SubxtChainFollower,
     chain_state_coordinator::ChainStateCoordinator,
@@ -18,17 +19,40 @@ use crate::{
 use clap::Parser;
 use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
-use provider_http::{create_router, ProviderDeps, ProviderState};
+use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
 use provider_types::ChainClientError;
 use sp_core::crypto::{AccountId32, Ss58Codec};
 use sp_core::H256;
-use std::net::SocketAddr;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Raise the soft limit on open file descriptors (`RLIMIT_NOFILE`) to the
+/// hard limit, and warn when the result is below `needed`
+/// ([`Cli::needed_fds`]).
+fn raise_fd_limit(needed: u64) {
+    let limit = match fdlimit::raise_fd_limit() {
+        Ok(fdlimit::Outcome::LimitRaised { to, .. }) => to,
+        Ok(fdlimit::Outcome::Unsupported) => return,
+        Err(fdlimit::Error::FailedToSetLimit { from, .. }) => from,
+        Err(error) => {
+            tracing::warn!(
+                "cannot raise or read the open file descriptor limit: {error}; the node needs {needed}"
+            );
+            return;
+        }
+    };
+    if limit < needed {
+        tracing::warn!(
+            "the limit on open file descriptors is {limit}; the node needs {needed}. \
+             Raise the hard limit (`LimitNOFILE=` in the systemd unit, or \
+             `/etc/security/limits.conf`) or lower `--http-max-connections`."
+        );
+    }
+}
 
 /// Parse CLI arguments, initialize the node, and run the server.
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -42,6 +66,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
+    raise_fd_limit(cli.needed_fds());
 
     // One chain connection for the whole node, published through a watch
     // channel. The chain-state coordinator owns the sender and rebuilds the
@@ -118,7 +143,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let deps = ProviderDeps {
         storage,
         auth,
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::VERSION,
+        genesis_hash,
     };
 
     // Resolve provider identity
@@ -141,22 +167,21 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     .with_read_limits(cli.read_limits)
-    .with_metrics(http_metrics);
+    .with_metrics(http_metrics.clone());
 
     let state = Arc::new(state);
 
     // The signing chain client shared by every coordinator: one signer (the
     // provider's own account) over the shared watch connection; coordinators
     // each get a cheap clone. Requires a signing key, so this is only
-    // available when a seed was provided.
+    // available when a seed was provided. The node stops if the client
+    // cannot sign as `provider_id`, because it could not answer challenges.
     let chain_client = match &seed {
-        Some(seed) => match SubxtChainClient::new(chain_rx.clone(), seed) {
-            Ok(client) => Some(client),
-            Err(e) => {
-                tracing::error!("Failed to create chain client: {}", e);
-                None
-            }
-        },
+        Some(seed) => Some(SubxtChainClient::new(
+            chain_rx.clone(),
+            seed,
+            state.provider_id(),
+        )?),
         None => None,
     };
 
@@ -165,7 +190,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let replica_events = events_tx.subscribe();
     let challenge_events = events_tx.subscribe();
 
-    // Optional services: a startup failure here does not stop the node.
     let follower = Arc::new(SubxtChainFollower::new(
         transport,
         connect_timeout,
@@ -173,17 +197,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         genesis_hash,
     ));
     let chain_state_handle = start_chain_state_coordinator(follower, events_tx, state.clone());
+    // Optional: replica sync that fails to start does not stop the node.
     let _replica_sync_handle =
         start_replica_sync_coordinator(&cli, chain_client.as_ref(), replica_events, state.clone())
             .await;
-    let _challenge_responder_handle =
-        start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone())
-            .await;
+    let challenge_responder_handle =
+        start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone());
 
-    // Sync the on-chain multiaddr. Reuses the chain client connected above, so
-    // this only runs when that connection succeeded (which also implies a
-    // signing key was provided). Advertise the public multiaddr when configured,
-    // otherwise derive one from the bind address.
+    // Sync the on-chain multiaddr. Runs only with a signing key. Advertise the
+    // public multiaddr when configured, otherwise derive one from the bind
+    // address.
     if let Some(chain_client) = &chain_client {
         chain_client
             .sync_multiaddr(
@@ -192,22 +215,29 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cli.rpc.public_multiaddr.as_deref(),
             )
             .await;
+        if let Some(interval) = cli.agreement_claims.interval() {
+            agreement_claims_job::start(chain_client.clone(), interval);
+        }
     }
 
     tracing::info!("Starting storage provider node on {}", cli.rpc.bind_addr);
 
     let listener = tokio::net::TcpListener::bind(&cli.rpc.bind_addr).await?;
     let app = create_router(state, cli.rpc.cors_allowed_origins.as_deref());
-    let serve = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    );
-    // The chain-state coordinator stops only on a chain mismatch or a panic;
-    // both end the node.
+    let serve_config = ServeConfig {
+        max_connections: cli.rpc.http_max_connections as usize,
+        trusted_proxies: cli.rpc.trusted_proxies.clone(),
+        metrics: http_metrics,
+        ..Default::default()
+    };
+    // The chain-state coordinator stops only on a chain mismatch or a panic,
+    // the challenge responder only on a panic; each ends the node. A node that
+    // keeps signing without answering challenges risks its stake.
     let storage_path = &cli.storage.storage_path;
     tokio::select! {
-        result = serve => result?,
+        result = provider_http::server::serve(listener, app, serve_config) => { result?; }
         error = chain_state_fatal_error(chain_state_handle, storage_path) => return Err(error),
+        error = challenge_responder_stopped(challenge_responder_handle) => return Err(error),
     }
 
     Ok(())
@@ -227,6 +257,19 @@ async fn chain_state_fatal_error(
             }) => chain_mismatch_message(expected, connected, storage_path).into(),
             Ok(e) => e.into(),
             Err(e) => e.into(),
+        },
+        None => std::future::pending().await,
+    }
+}
+
+/// Resolves when the challenge responder ends; never without a responder.
+async fn challenge_responder_stopped(
+    handle: Option<ChallengeResponderHandle>,
+) -> Box<dyn std::error::Error> {
+    match handle {
+        Some(handle) => match handle.finished().await {
+            Ok(()) => "challenge responder stopped".into(),
+            Err(e) => format!("challenge responder failed: {e}").into(),
         },
         None => std::future::pending().await,
     }
@@ -281,9 +324,7 @@ async fn start_replica_sync_coordinator(
     let chain_client = match chain_client {
         Some(c) => c.clone(),
         None => {
-            tracing::error!(
-                "Replica sync coordinator needs a chain client (--keyfile + reachable chain). Skipping."
-            );
+            tracing::error!("Replica sync coordinator needs --keyfile. Skipping.");
             return None;
         }
     };
@@ -301,6 +342,7 @@ async fn start_replica_sync_coordinator(
         state.provider_id().to_string(),
         Box::new(chain_client),
         state.signer().cloned().map(|signer| signer as _),
+        state.genesis_hash(),
     );
 
     match coordinator.start(events_rx, None).await {
@@ -315,56 +357,34 @@ async fn start_replica_sync_coordinator(
     }
 }
 
-async fn start_challenge_responder(
+/// Start the challenge responder for a node with a signing key. Without a
+/// signing key the node signs no commitments, so it has no challenges to
+/// answer.
+fn start_challenge_responder(
     cli: &Cli,
     chain_client: Option<&SubxtChainClient>,
     events_rx: BlockEventRx,
     state: Arc<ProviderState>,
 ) -> Option<ChallengeResponderHandle> {
-    if !cli.challenge_responder.enable_challenge_responder {
-        return None;
-    }
+    let chain_client = chain_client?;
 
-    let chain_client = match chain_client {
-        Some(c) => c.clone(),
-        None => {
-            tracing::error!(
-                "Challenge responder needs a chain client (--keyfile + reachable chain). Skipping."
-            );
-            return None;
-        }
-    };
-
-    let provider_account = match sp_runtime::AccountId32::from_str(state.provider_id()) {
-        Ok(a) => a,
-        Err(e) => {
-            tracing::warn!(
-                "challenge responder: invalid provider SS58 '{}': {e:?}",
-                state.provider_id()
-            );
-            return None;
-        }
-    };
-
+    let params = &cli.challenge_responder;
     let config = ChallengeResponderConfig {
-        poll_interval: Duration::from_secs(cli.challenge_responder.challenge_poll_interval),
-        ..ChallengeResponderConfig::new(provider_account)
+        poll_interval: Duration::from_secs(params.challenge_poll_interval),
+        read_timeout: Duration::from_secs(params.challenge_read_timeout),
+        scan_timeout: Duration::from_secs(params.challenge_scan_timeout),
+        proof_timeout: Duration::from_secs(params.challenge_proof_timeout),
+        retry_interval: Duration::from_secs(params.challenge_retry_interval),
+        ..ChallengeResponderConfig::new(chain_client.account())
     };
 
     let responder = ChallengeResponder::new(
         config,
         Arc::new(StorageProofSource::new(state.storage().clone())),
-        Box::new(chain_client),
+        Box::new(chain_client.clone()),
     );
 
-    match responder.start(events_rx, None).await {
-        Ok(handle) => {
-            tracing::info!("Challenge responder started — auto-responding to challenges");
-            Some(handle)
-        }
-        Err(e) => {
-            tracing::error!("Failed to start challenge responder: {}", e);
-            None
-        }
-    }
+    let handle = responder.start(events_rx, None);
+    tracing::info!("Challenge responder started for {}", state.provider_id());
+    Some(handle)
 }

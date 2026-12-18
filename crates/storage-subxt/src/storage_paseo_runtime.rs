@@ -36,7 +36,7 @@ pub mod api {
         "StorageProvider",
         "Revive",
     ];
-    pub static RUNTIME_APIS: [&str; 22usize] = [
+    pub static RUNTIME_APIS: [&str; 23usize] = [
         "Core",
         "Metadata",
         "BlockBuilder",
@@ -49,6 +49,7 @@ pub mod api {
         "CollectCollationInfo",
         "AuraUnincludedSegmentApi",
         "RelayParentOffsetApi",
+        "TargetBlockRate",
         "SchedulingV3EnabledApi",
         "GetParachainInfo",
         "GenesisBuilder",
@@ -131,6 +132,9 @@ pub mod api {
             }
             pub fn relay_parent_offset_api(&self) -> relay_parent_offset_api::RelayParentOffsetApi {
                 relay_parent_offset_api::RelayParentOffsetApi
+            }
+            pub fn target_block_rate(&self) -> target_block_rate::TargetBlockRate {
+                target_block_rate::TargetBlockRate
             }
             pub fn scheduling_v3_enabled_api(
                 &self,
@@ -1092,6 +1096,47 @@ pub mod api {
                 }
             }
         }
+        pub mod target_block_rate {
+            use super::root_mod;
+            use super::runtime_types;
+            #[doc = " API for parachain target block rate."]
+            #[doc = ""]
+            #[doc = " This runtime API allows the parachain runtime to communicate the target block rate"]
+            #[doc = " to the node side. The target block rate is always valid for the next relay chain slot."]
+            #[doc = ""]
+            #[doc = " The runtime can not enforce this target block rate. It only acts as a maximum, but not more."]
+            #[doc = " In the end it depends on the collator how many blocks will be produced. If there are no cores"]
+            #[doc = " available or the collator is offline, no blocks at all will be produced."]
+            pub struct TargetBlockRate;
+            impl TargetBlockRate {
+                #[doc = " Get the target block rate for this parachain."]
+                #[doc = ""]
+                #[doc = " Returns the target number of blocks per relay chain slot."]
+                pub fn target_block_rate(
+                    &self,
+                ) -> ::subxt::runtime_apis::StaticPayload<(), target_block_rate::output::Output>
+                {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "TargetBlockRate",
+                        "target_block_rate",
+                        (),
+                        [
+                            99u8, 233u8, 190u8, 0u8, 224u8, 85u8, 68u8, 63u8, 205u8, 90u8, 74u8,
+                            206u8, 52u8, 67u8, 144u8, 6u8, 84u8, 62u8, 37u8, 143u8, 233u8, 222u8,
+                            247u8, 117u8, 181u8, 201u8, 76u8, 242u8, 225u8, 124u8, 105u8, 229u8,
+                        ],
+                    )
+                }
+            }
+            pub mod target_block_rate {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = ::core::primitive::u32;
+                }
+            }
+        }
         pub mod scheduling_v3_enabled_api {
             use super::root_mod;
             use super::runtime_types;
@@ -1305,9 +1350,9 @@ pub mod api {
                         "provider_info",
                         (provider,),
                         [
-                            160u8, 78u8, 8u8, 175u8, 136u8, 206u8, 189u8, 83u8, 84u8, 159u8, 71u8,
-                            110u8, 241u8, 168u8, 241u8, 211u8, 195u8, 30u8, 77u8, 177u8, 86u8,
-                            94u8, 8u8, 38u8, 225u8, 124u8, 8u8, 55u8, 47u8, 24u8, 214u8, 253u8,
+                            119u8, 9u8, 99u8, 10u8, 167u8, 9u8, 189u8, 179u8, 111u8, 153u8, 134u8,
+                            7u8, 133u8, 163u8, 68u8, 79u8, 97u8, 131u8, 5u8, 96u8, 68u8, 98u8,
+                            113u8, 131u8, 196u8, 62u8, 224u8, 140u8, 117u8, 104u8, 193u8, 173u8,
                         ],
                     )
                 }
@@ -1325,10 +1370,10 @@ pub mod api {
                         "providers",
                         (offset, limit),
                         [
-                            214u8, 13u8, 46u8, 226u8, 34u8, 216u8, 148u8, 197u8, 247u8, 72u8,
-                            229u8, 88u8, 86u8, 224u8, 205u8, 28u8, 91u8, 148u8, 122u8, 234u8, 50u8,
-                            236u8, 245u8, 68u8, 176u8, 242u8, 193u8, 212u8, 105u8, 106u8, 223u8,
-                            78u8,
+                            118u8, 123u8, 90u8, 73u8, 255u8, 65u8, 58u8, 71u8, 74u8, 174u8, 122u8,
+                            62u8, 72u8, 255u8, 13u8, 127u8, 156u8, 109u8, 211u8, 192u8, 202u8,
+                            49u8, 79u8, 179u8, 34u8, 172u8, 97u8, 234u8, 246u8, 183u8, 108u8,
+                            220u8,
                         ],
                     )
                 }
@@ -1345,9 +1390,37 @@ pub mod api {
                         "bucket_info",
                         (bucket_id,),
                         [
-                            138u8, 167u8, 78u8, 223u8, 164u8, 214u8, 92u8, 21u8, 210u8, 210u8,
-                            102u8, 200u8, 2u8, 242u8, 194u8, 123u8, 23u8, 136u8, 165u8, 3u8, 13u8,
-                            52u8, 238u8, 55u8, 230u8, 100u8, 103u8, 193u8, 232u8, 5u8, 158u8, 68u8,
+                            226u8, 217u8, 159u8, 95u8, 101u8, 47u8, 68u8, 92u8, 106u8, 220u8, 15u8,
+                            217u8, 109u8, 99u8, 61u8, 242u8, 152u8, 67u8, 111u8, 191u8, 24u8,
+                            192u8, 133u8, 160u8, 76u8, 128u8, 222u8, 199u8, 108u8, 111u8, 191u8,
+                            204u8,
+                        ],
+                    )
+                }
+                #[doc = " A bucket's members and roles, at most `limit` (clamped to"]
+                #[doc = " [`MAX_BUCKET_MEMBERS_PAGE`]), in `BucketMembers` key order, starting"]
+                #[doc = " after `start_after`."]
+                pub fn bucket_members(
+                    &self,
+                    bucket_id: bucket_members::BucketId,
+                    start_after: bucket_members::StartAfter,
+                    limit: bucket_members::Limit,
+                ) -> ::subxt::runtime_apis::StaticPayload<
+                    (
+                        bucket_members::BucketId,
+                        bucket_members::StartAfter,
+                        bucket_members::Limit,
+                    ),
+                    bucket_members::output::Output,
+                > {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "StorageProviderApi",
+                        "bucket_members",
+                        (bucket_id, start_after, limit),
+                        [
+                            12u8, 14u8, 126u8, 203u8, 232u8, 220u8, 58u8, 181u8, 173u8, 129u8,
+                            74u8, 123u8, 99u8, 29u8, 45u8, 251u8, 198u8, 200u8, 231u8, 191u8, 91u8,
+                            173u8, 7u8, 5u8, 231u8, 117u8, 133u8, 7u8, 63u8, 208u8, 195u8, 20u8,
                         ],
                     )
                 }
@@ -1405,9 +1478,9 @@ pub mod api {
                         "agreement_info",
                         (bucket_id, provider),
                         [
-                            54u8, 115u8, 72u8, 52u8, 77u8, 212u8, 24u8, 77u8, 31u8, 216u8, 163u8,
-                            8u8, 223u8, 185u8, 26u8, 78u8, 110u8, 203u8, 140u8, 2u8, 11u8, 135u8,
-                            60u8, 202u8, 238u8, 132u8, 127u8, 103u8, 228u8, 217u8, 232u8, 118u8,
+                            14u8, 163u8, 137u8, 72u8, 253u8, 10u8, 35u8, 46u8, 187u8, 28u8, 146u8,
+                            40u8, 68u8, 165u8, 104u8, 9u8, 208u8, 245u8, 164u8, 218u8, 235u8, 42u8,
+                            149u8, 192u8, 171u8, 238u8, 255u8, 7u8, 202u8, 197u8, 243u8, 201u8,
                         ],
                     )
                 }
@@ -1424,9 +1497,9 @@ pub mod api {
                         "bucket_agreements",
                         (bucket_id,),
                         [
-                            39u8, 164u8, 145u8, 254u8, 45u8, 99u8, 175u8, 198u8, 122u8, 211u8, 8u8,
-                            234u8, 91u8, 215u8, 146u8, 220u8, 4u8, 65u8, 100u8, 10u8, 160u8, 58u8,
-                            139u8, 203u8, 220u8, 45u8, 184u8, 150u8, 132u8, 206u8, 195u8, 125u8,
+                            60u8, 236u8, 248u8, 171u8, 102u8, 13u8, 89u8, 136u8, 151u8, 107u8, 5u8,
+                            243u8, 76u8, 50u8, 107u8, 226u8, 63u8, 16u8, 216u8, 242u8, 49u8, 159u8,
+                            233u8, 170u8, 233u8, 109u8, 122u8, 191u8, 66u8, 200u8, 33u8, 165u8,
                         ],
                     )
                 }
@@ -1443,9 +1516,42 @@ pub mod api {
                         "provider_agreements",
                         (provider,),
                         [
-                            196u8, 169u8, 194u8, 163u8, 31u8, 208u8, 207u8, 98u8, 75u8, 88u8, 73u8,
-                            247u8, 32u8, 137u8, 47u8, 133u8, 27u8, 90u8, 189u8, 151u8, 193u8, 64u8,
-                            210u8, 154u8, 210u8, 149u8, 228u8, 25u8, 52u8, 124u8, 25u8, 222u8,
+                            66u8, 160u8, 44u8, 62u8, 5u8, 238u8, 192u8, 196u8, 226u8, 48u8, 208u8,
+                            227u8, 45u8, 124u8, 203u8, 233u8, 169u8, 93u8, 214u8, 153u8, 223u8,
+                            109u8, 210u8, 194u8, 52u8, 214u8, 32u8, 2u8, 16u8, 242u8, 63u8, 96u8,
+                        ],
+                    )
+                }
+                #[doc = " Get one page of the buckets whose agreement the provider can claim"]
+                #[doc = " now with `claim_expired_agreement`: the owner's settlement window"]
+                #[doc = " has passed."]
+                #[doc = ""]
+                #[doc = " The call reads at most `limit` agreements of the provider, starting"]
+                #[doc = " after the bucket `start_after`, and returns the claimable ones. The"]
+                #[doc = " second value is the `start_after` of the next page, `None` after"]
+                #[doc = " the last page. A page can be empty before the last page. `limit`"]
+                #[doc = " is clamped to `1..=`[`MAX_CLAIMABLE_AGREEMENTS_PAGE`]."]
+                pub fn claimable_agreements(
+                    &self,
+                    provider: claimable_agreements::Provider,
+                    start_after: claimable_agreements::StartAfter,
+                    limit: claimable_agreements::Limit,
+                ) -> ::subxt::runtime_apis::StaticPayload<
+                    (
+                        claimable_agreements::Provider,
+                        claimable_agreements::StartAfter,
+                        claimable_agreements::Limit,
+                    ),
+                    claimable_agreements::output::Output,
+                > {
+                    ::subxt::runtime_apis::StaticPayload::new_static(
+                        "StorageProviderApi",
+                        "claimable_agreements",
+                        (provider, start_after, limit),
+                        [
+                            159u8, 10u8, 14u8, 221u8, 144u8, 206u8, 254u8, 228u8, 84u8, 28u8,
+                            246u8, 23u8, 246u8, 152u8, 49u8, 1u8, 210u8, 255u8, 62u8, 61u8, 24u8,
+                            31u8, 200u8, 165u8, 217u8, 9u8, 67u8, 183u8, 233u8, 152u8, 22u8, 41u8,
                         ],
                     )
                 }
@@ -1572,9 +1678,9 @@ pub mod api {
                         "find_matching_providers",
                         (requirements, limit),
                         [
-                            139u8, 188u8, 129u8, 149u8, 63u8, 74u8, 253u8, 74u8, 208u8, 95u8, 47u8,
-                            7u8, 104u8, 189u8, 157u8, 69u8, 177u8, 182u8, 186u8, 248u8, 69u8, 37u8,
-                            147u8, 10u8, 48u8, 21u8, 62u8, 153u8, 29u8, 59u8, 150u8, 196u8,
+                            190u8, 150u8, 27u8, 122u8, 248u8, 32u8, 10u8, 91u8, 169u8, 199u8, 36u8,
+                            4u8, 186u8, 190u8, 99u8, 36u8, 194u8, 160u8, 54u8, 85u8, 163u8, 112u8,
+                            65u8, 184u8, 6u8, 64u8, 4u8, 201u8, 169u8, 123u8, 131u8, 92u8,
                         ],
                     )
                 }
@@ -1597,9 +1703,9 @@ pub mod api {
                         "providers_with_capacity",
                         (bytes_needed, offset, limit),
                         [
-                            173u8, 69u8, 64u8, 97u8, 40u8, 46u8, 86u8, 22u8, 217u8, 5u8, 253u8,
-                            183u8, 215u8, 39u8, 124u8, 83u8, 6u8, 46u8, 28u8, 194u8, 115u8, 205u8,
-                            11u8, 34u8, 199u8, 146u8, 220u8, 81u8, 108u8, 17u8, 147u8, 221u8,
+                            186u8, 24u8, 25u8, 126u8, 97u8, 190u8, 100u8, 226u8, 67u8, 5u8, 110u8,
+                            218u8, 57u8, 179u8, 113u8, 119u8, 178u8, 146u8, 50u8, 22u8, 77u8, 30u8,
+                            238u8, 86u8, 95u8, 147u8, 126u8, 253u8, 225u8, 180u8, 111u8, 102u8,
                         ],
                     )
                 }
@@ -1717,6 +1823,20 @@ pub mod api {
                     >;
                 }
             }
+            pub mod bucket_members {
+                use super::root_mod;
+                use super::runtime_types;
+                pub type BucketId = ::core::primitive::u64;
+                pub type StartAfter = ::core::option::Option<::subxt::utils::AccountId32>;
+                pub type Limit = ::core::primitive::u32;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = ::subxt::alloc::vec::Vec<(
+                        ::subxt::utils::AccountId32,
+                        runtime_types::storage_primitives::Role,
+                    )>;
+                }
+            }
             pub mod bucket_ids {
                 use super::root_mod;
                 use super::runtime_types;
@@ -1768,6 +1888,20 @@ pub mod api {
                     pub type Output = ::subxt::alloc::vec::Vec<
                         runtime_types::pallet_storage_provider::runtime_api::AgreementResponse,
                     >;
+                }
+            }
+            pub mod claimable_agreements {
+                use super::root_mod;
+                use super::runtime_types;
+                pub type Provider = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<::core::primitive::u64>;
+                pub type Limit = ::core::primitive::u32;
+                pub mod output {
+                    use super::runtime_types;
+                    pub type Output = (
+                        ::subxt::alloc::vec::Vec<::core::primitive::u64>,
+                        ::core::option::Option<::core::primitive::u64>,
+                    );
                 }
             }
             pub mod challenges_at {
@@ -2091,9 +2225,9 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            240u8, 147u8, 70u8, 13u8, 180u8, 26u8, 148u8, 163u8, 82u8, 201u8, 42u8,
-                            25u8, 114u8, 2u8, 232u8, 7u8, 218u8, 94u8, 222u8, 83u8, 149u8, 164u8,
-                            99u8, 120u8, 52u8, 101u8, 109u8, 168u8, 90u8, 228u8, 220u8, 125u8,
+                            183u8, 41u8, 58u8, 199u8, 150u8, 146u8, 63u8, 13u8, 127u8, 168u8,
+                            156u8, 84u8, 241u8, 238u8, 232u8, 55u8, 70u8, 147u8, 229u8, 56u8, 8u8,
+                            203u8, 68u8, 67u8, 218u8, 66u8, 149u8, 53u8, 44u8, 123u8, 190u8, 91u8,
                         ],
                     )
                 }
@@ -2111,9 +2245,10 @@ pub mod api {
                         "dry_run_xcm",
                         (origin_location, xcm),
                         [
-                            193u8, 53u8, 195u8, 101u8, 42u8, 126u8, 248u8, 15u8, 250u8, 62u8, 47u8,
-                            151u8, 249u8, 13u8, 240u8, 17u8, 156u8, 52u8, 175u8, 139u8, 84u8, 84u8,
-                            177u8, 76u8, 156u8, 55u8, 2u8, 215u8, 146u8, 122u8, 87u8, 100u8,
+                            184u8, 156u8, 221u8, 36u8, 137u8, 185u8, 233u8, 193u8, 35u8, 112u8,
+                            136u8, 148u8, 239u8, 59u8, 144u8, 102u8, 214u8, 226u8, 189u8, 159u8,
+                            8u8, 145u8, 43u8, 14u8, 244u8, 101u8, 94u8, 105u8, 196u8, 109u8, 250u8,
+                            211u8,
                         ],
                     )
                 }
@@ -4112,9 +4247,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                3u8, 44u8, 202u8, 116u8, 21u8, 55u8, 232u8, 109u8, 11u8, 194u8, 19u8, 202u8, 123u8,
-                55u8, 229u8, 88u8, 103u8, 149u8, 40u8, 102u8, 164u8, 53u8, 188u8, 18u8, 236u8,
-                15u8, 86u8, 87u8, 144u8, 72u8, 179u8, 235u8,
+                154u8, 57u8, 158u8, 37u8, 21u8, 140u8, 247u8, 148u8, 36u8, 222u8, 93u8, 217u8,
+                13u8, 161u8, 1u8, 208u8, 49u8, 63u8, 15u8, 36u8, 174u8, 165u8, 53u8, 184u8, 216u8,
+                120u8, 167u8, 162u8, 167u8, 141u8, 241u8, 245u8,
             ]
     }
     pub mod system {
@@ -5102,9 +5237,9 @@ pub mod api {
                         "System",
                         "Events",
                         [
-                            167u8, 91u8, 238u8, 167u8, 51u8, 7u8, 74u8, 240u8, 199u8, 217u8, 83u8,
-                            254u8, 10u8, 237u8, 46u8, 225u8, 237u8, 209u8, 36u8, 20u8, 16u8, 222u8,
-                            62u8, 202u8, 208u8, 216u8, 249u8, 216u8, 120u8, 172u8, 31u8, 111u8,
+                            84u8, 72u8, 125u8, 205u8, 55u8, 238u8, 229u8, 5u8, 171u8, 228u8, 91u8,
+                            117u8, 71u8, 231u8, 173u8, 219u8, 20u8, 140u8, 59u8, 254u8, 69u8,
+                            241u8, 158u8, 106u8, 51u8, 8u8, 252u8, 226u8, 39u8, 70u8, 172u8, 69u8,
                         ],
                     )
                 }
@@ -9159,10 +9294,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                71u8, 213u8, 173u8, 206u8, 109u8, 30u8, 178u8, 250u8, 206u8, 198u8,
-                                163u8, 28u8, 235u8, 116u8, 80u8, 235u8, 147u8, 113u8, 39u8, 154u8,
-                                181u8, 152u8, 129u8, 12u8, 162u8, 194u8, 181u8, 253u8, 171u8,
-                                215u8, 37u8, 247u8,
+                                7u8, 5u8, 94u8, 57u8, 31u8, 120u8, 181u8, 240u8, 146u8, 230u8,
+                                76u8, 212u8, 187u8, 178u8, 75u8, 128u8, 20u8, 45u8, 252u8, 30u8,
+                                233u8, 34u8, 255u8, 117u8, 85u8, 220u8, 208u8, 15u8, 46u8, 11u8,
+                                46u8, 64u8,
                             ],
                         )
                     }
@@ -9185,10 +9320,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                225u8, 232u8, 199u8, 117u8, 86u8, 21u8, 183u8, 41u8, 51u8, 45u8,
-                                94u8, 84u8, 184u8, 76u8, 250u8, 165u8, 45u8, 102u8, 250u8, 70u8,
-                                206u8, 32u8, 167u8, 134u8, 118u8, 89u8, 154u8, 26u8, 131u8, 15u8,
-                                107u8, 220u8,
+                                15u8, 88u8, 8u8, 161u8, 201u8, 37u8, 189u8, 5u8, 33u8, 204u8, 54u8,
+                                241u8, 251u8, 210u8, 154u8, 232u8, 226u8, 66u8, 67u8, 34u8, 148u8,
+                                35u8, 219u8, 147u8, 124u8, 179u8, 80u8, 171u8, 208u8, 46u8, 4u8,
+                                208u8,
                             ],
                         )
                     }
@@ -9227,10 +9362,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                75u8, 64u8, 64u8, 172u8, 186u8, 64u8, 178u8, 183u8, 29u8, 119u8,
-                                1u8, 117u8, 13u8, 123u8, 226u8, 174u8, 78u8, 195u8, 13u8, 43u8,
-                                202u8, 1u8, 179u8, 68u8, 144u8, 187u8, 65u8, 92u8, 1u8, 236u8,
-                                62u8, 78u8,
+                                161u8, 134u8, 131u8, 125u8, 94u8, 181u8, 210u8, 248u8, 215u8,
+                                198u8, 166u8, 200u8, 76u8, 135u8, 186u8, 84u8, 219u8, 118u8, 32u8,
+                                50u8, 247u8, 21u8, 189u8, 126u8, 59u8, 188u8, 35u8, 101u8, 121u8,
+                                24u8, 38u8, 230u8,
                             ],
                         )
                     }
@@ -15427,10 +15562,10 @@ pub mod api {
                             "batch",
                             super::Batch { calls },
                             [
-                                188u8, 235u8, 249u8, 128u8, 205u8, 228u8, 104u8, 252u8, 162u8,
-                                26u8, 55u8, 138u8, 185u8, 202u8, 155u8, 225u8, 159u8, 150u8, 151u8,
-                                27u8, 243u8, 198u8, 103u8, 247u8, 248u8, 208u8, 254u8, 81u8, 64u8,
-                                171u8, 118u8, 211u8,
+                                20u8, 6u8, 160u8, 60u8, 122u8, 36u8, 146u8, 185u8, 158u8, 206u8,
+                                180u8, 245u8, 201u8, 22u8, 159u8, 172u8, 247u8, 138u8, 184u8, 32u8,
+                                61u8, 173u8, 25u8, 206u8, 159u8, 83u8, 192u8, 225u8, 202u8, 185u8,
+                                0u8, 236u8,
                             ],
                         )
                     }
@@ -15461,10 +15596,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                203u8, 189u8, 174u8, 233u8, 218u8, 177u8, 211u8, 218u8, 8u8, 176u8,
-                                31u8, 128u8, 115u8, 7u8, 249u8, 112u8, 102u8, 206u8, 145u8, 240u8,
-                                168u8, 186u8, 25u8, 52u8, 85u8, 179u8, 87u8, 135u8, 125u8, 161u8,
-                                71u8, 184u8,
+                                153u8, 229u8, 230u8, 220u8, 203u8, 40u8, 33u8, 11u8, 245u8, 47u8,
+                                41u8, 198u8, 48u8, 12u8, 238u8, 210u8, 70u8, 28u8, 130u8, 227u8,
+                                26u8, 25u8, 168u8, 57u8, 190u8, 24u8, 219u8, 239u8, 117u8, 238u8,
+                                67u8, 62u8,
                             ],
                         )
                     }
@@ -15490,10 +15625,10 @@ pub mod api {
                             "batch_all",
                             super::BatchAll { calls },
                             [
-                                158u8, 63u8, 180u8, 144u8, 188u8, 42u8, 73u8, 10u8, 89u8, 103u8,
-                                218u8, 58u8, 6u8, 99u8, 13u8, 56u8, 117u8, 158u8, 96u8, 56u8,
-                                230u8, 115u8, 220u8, 142u8, 155u8, 244u8, 108u8, 24u8, 224u8,
-                                110u8, 89u8, 248u8,
+                                137u8, 179u8, 74u8, 231u8, 28u8, 216u8, 243u8, 205u8, 101u8, 125u8,
+                                179u8, 156u8, 73u8, 10u8, 197u8, 57u8, 225u8, 247u8, 49u8, 7u8,
+                                148u8, 180u8, 83u8, 177u8, 131u8, 19u8, 137u8, 186u8, 204u8, 22u8,
+                                227u8, 109u8,
                             ],
                         )
                     }
@@ -15517,10 +15652,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                65u8, 114u8, 151u8, 139u8, 53u8, 38u8, 46u8, 94u8, 203u8, 76u8,
-                                106u8, 132u8, 201u8, 220u8, 17u8, 8u8, 172u8, 192u8, 84u8, 42u8,
-                                46u8, 107u8, 154u8, 125u8, 141u8, 86u8, 182u8, 137u8, 44u8, 130u8,
-                                240u8, 49u8,
+                                251u8, 33u8, 236u8, 28u8, 71u8, 4u8, 230u8, 150u8, 161u8, 6u8,
+                                113u8, 231u8, 231u8, 104u8, 243u8, 158u8, 193u8, 131u8, 126u8,
+                                205u8, 180u8, 248u8, 87u8, 56u8, 109u8, 61u8, 78u8, 62u8, 147u8,
+                                71u8, 153u8, 171u8,
                             ],
                         )
                     }
@@ -15547,10 +15682,10 @@ pub mod api {
                             "force_batch",
                             super::ForceBatch { calls },
                             [
-                                155u8, 192u8, 122u8, 144u8, 68u8, 36u8, 243u8, 71u8, 0u8, 61u8,
-                                165u8, 46u8, 191u8, 77u8, 96u8, 211u8, 165u8, 117u8, 54u8, 216u8,
-                                252u8, 152u8, 193u8, 246u8, 107u8, 32u8, 99u8, 175u8, 140u8, 123u8,
-                                212u8, 85u8,
+                                144u8, 100u8, 99u8, 205u8, 187u8, 246u8, 59u8, 171u8, 250u8, 150u8,
+                                160u8, 15u8, 48u8, 95u8, 219u8, 255u8, 66u8, 247u8, 230u8, 195u8,
+                                215u8, 128u8, 89u8, 158u8, 154u8, 1u8, 181u8, 156u8, 113u8, 7u8,
+                                80u8, 210u8,
                             ],
                         )
                     }
@@ -15574,10 +15709,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                168u8, 100u8, 2u8, 164u8, 108u8, 48u8, 115u8, 166u8, 239u8, 124u8,
-                                22u8, 10u8, 126u8, 109u8, 40u8, 33u8, 46u8, 46u8, 81u8, 108u8,
-                                83u8, 234u8, 229u8, 137u8, 155u8, 161u8, 93u8, 10u8, 218u8, 249u8,
-                                69u8, 6u8,
+                                95u8, 70u8, 0u8, 229u8, 145u8, 102u8, 196u8, 64u8, 178u8, 112u8,
+                                139u8, 0u8, 47u8, 95u8, 111u8, 147u8, 106u8, 24u8, 128u8, 57u8,
+                                68u8, 184u8, 19u8, 163u8, 96u8, 168u8, 218u8, 1u8, 196u8, 43u8,
+                                253u8, 58u8,
                             ],
                         )
                     }
@@ -15617,10 +15752,10 @@ pub mod api {
                                 fallback: ::subxt::alloc::boxed::Box::new(fallback),
                             },
                             [
-                                20u8, 71u8, 118u8, 44u8, 242u8, 138u8, 196u8, 137u8, 216u8, 229u8,
-                                219u8, 128u8, 233u8, 171u8, 72u8, 175u8, 254u8, 15u8, 117u8, 123u8,
-                                191u8, 119u8, 156u8, 236u8, 202u8, 219u8, 135u8, 111u8, 127u8,
-                                91u8, 70u8, 123u8,
+                                35u8, 8u8, 106u8, 239u8, 232u8, 57u8, 238u8, 46u8, 205u8, 40u8,
+                                118u8, 25u8, 11u8, 184u8, 179u8, 22u8, 141u8, 166u8, 98u8, 57u8,
+                                132u8, 3u8, 143u8, 30u8, 206u8, 136u8, 175u8, 86u8, 55u8, 236u8,
+                                121u8, 116u8,
                             ],
                         )
                     }
@@ -15643,10 +15778,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                226u8, 184u8, 218u8, 192u8, 181u8, 159u8, 129u8, 218u8, 42u8,
-                                253u8, 160u8, 111u8, 148u8, 94u8, 71u8, 197u8, 172u8, 185u8, 80u8,
-                                31u8, 29u8, 50u8, 187u8, 24u8, 24u8, 35u8, 184u8, 182u8, 35u8,
-                                23u8, 142u8, 58u8,
+                                51u8, 144u8, 51u8, 18u8, 39u8, 5u8, 254u8, 56u8, 153u8, 230u8,
+                                227u8, 225u8, 170u8, 187u8, 250u8, 121u8, 123u8, 113u8, 10u8,
+                                175u8, 106u8, 203u8, 6u8, 206u8, 10u8, 19u8, 80u8, 49u8, 19u8,
+                                81u8, 39u8, 170u8,
                             ],
                         )
                     }
@@ -15970,25 +16105,14 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Announce intent to deregister."]
+            #[doc = "Remove the calling provider and return its stake and storage"]
+            #[doc = "deposit."]
             #[doc = ""]
-            #[doc = "This is the first step of a two-step exit:"]
-            #[doc = ""]
-            #[doc = "1. `deregister_provider` (this call) — marks the provider as"]
-            #[doc = "   leaving, freezes them from accepting new agreements or"]
-            #[doc = "   extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`."]
-            #[doc = "   Stake stays reserved; the provider remains on-chain and fully"]
-            #[doc = "   slashable for any pending or freshly-created challenge."]
-            #[doc = "2. `complete_deregister` — callable once `deregister_at` has"]
-            #[doc = "   elapsed (by which point any challenge created up to the"]
-            #[doc = "   announcement block has expired, because the period must be"]
-            #[doc = "   `> ChallengeTimeout`; an unanswered one still has to be"]
-            #[doc = "   resolved with `resolve_expired_challenge`, which the provider"]
-            #[doc = "   may call itself)."]
-            #[doc = ""]
-            #[doc = "The two-step flow closes the slashing race where a provider"]
-            #[doc = "could withdraw stake between the end of their last agreement"]
-            #[doc = "and the deadline of a challenge created against it."]
+            #[doc = "Fails with `ProviderHasActiveAgreements` while `committed_bytes` is"]
+            #[doc = "above 0, and with `ProviderHasPendingChallenges` while a challenge"]
+            #[doc = "against the provider is open. A challenge that its challenger never"]
+            #[doc = "resolves is cleared by `resolve_expired_challenge` after its"]
+            #[doc = "deadline, which the provider may call itself."]
             pub struct DeregisterProvider;
             impl DeregisterProvider {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -16009,70 +16133,11 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Finalise a previously-announced deregistration."]
-            #[doc = ""]
-            #[doc = "Callable by the provider once `DeregisterAnnouncementPeriod` has"]
-            #[doc = "elapsed since their `deregister_provider` call. Unreserves the"]
-            #[doc = "remaining stake and removes the provider record."]
-            #[doc = ""]
-            #[doc = "Still requires `committed_bytes == 0` — if the provider somehow"]
-            #[doc = "re-acquired commitments mid-window (they cannot today, since"]
-            #[doc = "announce forces `accepting_primary = false` and"]
-            #[doc = "`update_provider_settings` is blocked during the window) the"]
-            #[doc = "caller must wait for those agreements to end first."]
-            pub struct CompleteDeregister;
-            impl CompleteDeregister {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const CALL_NAME: &'static str = "complete_deregister";
-            }
-            impl ::subxt::extrinsics::DecodeAsExtrinsic for CompleteDeregister {
-                fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Cancel a previously-announced deregistration."]
-            #[doc = ""]
-            #[doc = "Restores `accepting_primary` / `accepting_extensions` to `true`"]
-            #[doc = "(mirroring what `deregister_provider` forced to `false` on"]
-            #[doc = "announce) and clears `deregister_at`. If the provider wants"]
-            #[doc = "different post-cancel settings they can call"]
-            #[doc = "`update_provider_settings` afterwards."]
-            pub struct CancelDeregister;
-            impl CancelDeregister {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const CALL_NAME: &'static str = "cancel_deregister";
-            }
-            impl ::subxt::extrinsics::DecodeAsExtrinsic for CancelDeregister {
-                fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Replace the calling provider's settings: accepted durations, price"]
             #[doc = "per byte, replica sync price, acceptance flags, capacity, and"]
             #[doc = "minimum agreement size."]
             #[doc = ""]
-            #[doc = "Rejected while a deregistration is announced, if"]
-            #[doc = "`min_duration > max_duration`, if capacity drops below the bytes"]
+            #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
             #[doc = "already committed, if the stake cannot back the capacity, or if"]
             #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
             pub struct UpdateProviderSettings {
@@ -16201,11 +16266,17 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)"]
-            #[doc = "and no open challenges (`BucketHasPendingChallenge`). Releases the"]
-            #[doc = "bucket deposit to its creator and each member deposit to the admin"]
-            #[doc = "that added the member, and removes the bucket from each member's"]
-            #[doc = "reverse index."]
+            #[doc = "Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)."]
+            #[doc = "Open challenges do not block the call: a challenge on a deleted"]
+            #[doc = "bucket slashes nothing (`resolve_expired_challenge`)."]
+            #[doc = ""]
+            #[doc = "The caller must be the bucket's only member. If other members"]
+            #[doc = "exist the call fails with `BucketHasMembers`; remove each of them"]
+            #[doc = "with [`Pallet::remove_member`] first."]
+            #[doc = ""]
+            #[doc = "Releases the bucket deposit to its creator and the caller's member"]
+            #[doc = "deposit to the admin that added the caller, and removes the bucket"]
+            #[doc = "from the caller's reverse index."]
             pub struct DeleteBucket {
                 pub bucket_id: delete_bucket::BucketId,
             }
@@ -16488,45 +16559,6 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Remove a slashed provider from a bucket (permissionless)."]
-            #[doc = ""]
-            #[doc = "Anyone can call this to clean up slashed providers."]
-            #[doc = "The provider must have zero stake (indicating they were slashed)."]
-            #[doc = "Returns the escrow to the agreement owner and the storage deposit"]
-            #[doc = "to its depositor, and removes the provider from the bucket. The"]
-            #[doc = "provider's own deposit is on its provider record and is released"]
-            #[doc = "by `complete_deregister`; slashing takes the stake only."]
-            #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
-            #[doc = "this provider on this bucket is open: the agreement remains until"]
-            #[doc = "every challenge on it resolves."]
-            pub struct RemoveSlashed {
-                pub bucket_id: remove_slashed::BucketId,
-                pub provider: remove_slashed::Provider,
-            }
-            pub mod remove_slashed {
-                use super::runtime_types;
-                pub type BucketId = ::core::primitive::u64;
-                pub type Provider = ::subxt::utils::AccountId32;
-            }
-            impl RemoveSlashed {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const CALL_NAME: &'static str = "remove_slashed";
-            }
-            impl ::subxt::extrinsics::DecodeAsExtrinsic for RemoveSlashed {
-                fn is_extrinsic(pallet_name: &str, call_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && call_name == Self::CALL_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Redeem provider-signed replica terms against an existing bucket."]
             #[doc = "Callable by whoever the provider quoted for, not only the bucket's"]
             #[doc = "members."]
@@ -16586,11 +16618,12 @@ pub mod api {
             #[doc = "  have to be the agreement owner."]
             #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
             #[doc = "  `SettlementTimeout`; later the call fails with"]
-            #[doc = "  `SettlementWindowPassed` and the provider calls"]
+            #[doc = "  `SettlementWindowPassed` and anyone can call"]
             #[doc = "  `claim_expired_agreement`."]
             #[doc = ""]
-            #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
-            #[doc = "the agreement is pending."]
+            #[doc = "An open challenge against the provider does not block settlement."]
+            #[doc = "The challenge stays open and keeps the provider's stake locked"]
+            #[doc = "until it is resolved."]
             pub struct EndAgreement {
                 pub bucket_id: end_agreement::BucketId,
                 pub provider: end_agreement::Provider,
@@ -16621,15 +16654,24 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Provider only. Collect the escrow of an expired agreement once the"]
-            #[doc = "owner's `SettlementTimeout` window has passed without settlement."]
-            #[doc = "Blocked while a challenge against the agreement is pending."]
+            #[doc = "Anyone. Settle the expired agreement of `provider` once the owner's"]
+            #[doc = "`SettlementTimeout` window has passed without settlement"]
+            #[doc = "(`AgreementNotExpired` before that). The prepaid fee"]
+            #[doc = "(`payment_locked`) goes to `provider`. A replica's unspent sync"]
+            #[doc = "balance returns to the owner. The storage deposit returns to its"]
+            #[doc = "depositor. The caller receives nothing. The call removes the"]
+            #[doc = "agreement and frees the slot of a primary, so the owner or a"]
+            #[doc = "bucket admin can call it when the provider does not."]
+            #[doc = "An open challenge against the provider does not block the claim;"]
+            #[doc = "it keeps the provider's stake locked until it is resolved."]
             pub struct ClaimExpiredAgreement {
                 pub bucket_id: claim_expired_agreement::BucketId,
+                pub provider: claim_expired_agreement::Provider,
             }
             pub mod claim_expired_agreement {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
+                pub type Provider = ::subxt::utils::AccountId32;
             }
             impl ClaimExpiredAgreement {
                 const PALLET_NAME: &'static str = "StorageProvider";
@@ -16798,6 +16840,10 @@ pub mod api {
             #[doc = "repeated signature counts once. A frozen bucket only accepts"]
             #[doc = "commitments that keep its `frozen_start_seq`."]
             #[doc = ""]
+            #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
+            #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
+            #[doc = "agreement on the bucket and `commitment`."]
+            #[doc = ""]
             #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
             #[doc = "as the current snapshot, its end must be past the current end. A"]
             #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -16838,7 +16884,9 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Anyone may call. Add late signatures from primary providers to the"]
             #[doc = "current snapshot; each added primary becomes challengeable for it."]
-            #[doc = "Signers already recorded are skipped without verification. Emits"]
+            #[doc = "A late signer signs the same `CommitmentPayload` as for"]
+            #[doc = "`checkpoint`, with the snapshot's commitment and its own agreement"]
+            #[doc = "id. Signers already recorded are skipped without verification. Emits"]
             #[doc = "`BucketCheckpointed` only if a signer is added."]
             pub struct ExtendCheckpoint {
                 pub bucket_id: extend_checkpoint::BucketId,
@@ -16877,8 +16925,8 @@ pub mod api {
             #[doc = "Provider must be in current snapshot's provider list."]
             #[doc = ""]
             #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-            #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-            #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+            #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+            #[doc = "with `ProviderNotInSnapshot`."]
             pub struct ChallengeCheckpoint {
                 pub bucket_id: challenge_checkpoint::BucketId,
                 pub provider: challenge_checkpoint::Provider,
@@ -16911,13 +16959,26 @@ pub mod api {
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Challenge off-chain commitment (requires provider signature)."]
             #[doc = ""]
-            #[doc = "Works regardless of current snapshot state - the signature proves"]
-            #[doc = "the provider committed to this data."]
+            #[doc = "Any account may call. On a private bucket only a bucket member or"]
+            #[doc = "the owner of a primary agreement may challenge a primary"]
+            #[doc = "(`NotAuthorizedForPrivateBucket`)."]
             #[doc = ""]
-            #[doc = "Preferred for hot buckets where snapshots change frequently."]
+            #[doc = "Pass the `agreement_id` and `commitment` the provider signed,"]
+            #[doc = "unchanged. Fails with `AgreementNotFound` if `agreement_id` is not"]
+            #[doc = "the provider's current agreement for the bucket, and with"]
+            #[doc = "`AgreementExpired` once that agreement has expired: a commitment"]
+            #[doc = "is valid only while its agreement is live."]
+            #[doc = ""]
+            #[doc = "The signature proves the provider committed to this data. The"]
+            #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+            #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+            #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+            #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+            #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
             pub struct ChallengeOffchain {
                 pub bucket_id: challenge_offchain::BucketId,
                 pub provider: challenge_offchain::Provider,
+                pub agreement_id: challenge_offchain::AgreementId,
                 pub commitment: challenge_offchain::Commitment,
                 pub target: challenge_offchain::Target,
                 pub provider_signature: challenge_offchain::ProviderSignature,
@@ -16926,6 +16987,7 @@ pub mod api {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
                 pub type Provider = ::subxt::utils::AccountId32;
+                pub type AgreementId = runtime_types::storage_primitives::AgreementId;
                 pub type Commitment = runtime_types::storage_primitives::Commitment;
                 pub type Target = runtime_types::storage_primitives::ChunkLocation;
                 pub type ProviderSignature = runtime_types::sp_runtime::MultiSignature;
@@ -16986,15 +17048,20 @@ pub mod api {
             #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
             #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
             #[doc = "proof that the data was legitimately deleted, or a note that the"]
-            #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-            #[doc = "primary providers only; a replica is liable for exactly the root"]
-            #[doc = "it confirmed)."]
+            #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+            #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+            #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+            #[doc = "root it confirmed."]
             #[doc = ""]
             #[doc = "A valid response settles the deposit between challenger and"]
             #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
             #[doc = "`InvalidDeletionClaim`, `InvalidSupersededClaim`): the fee is paid"]
             #[doc = "and the challenge stays open until the deadline. An unanswered"]
             #[doc = "challenge is slashed by `resolve_expired_challenge`."]
+            #[doc = ""]
+            #[doc = "After `delete_bucket`, only `Proof` and `ChunkOutOfRange` are"]
+            #[doc = "valid. No response is needed: `resolve_expired_challenge` slashes"]
+            #[doc = "nothing for a deleted bucket."]
             pub struct RespondToChallenge {
                 pub challenge_id: respond_to_challenge::ChallengeId,
                 pub response: respond_to_challenge::Response,
@@ -17063,9 +17130,12 @@ pub mod api {
             #[doc = ""]
             #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
             #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
-            #[doc = "clears the pending-challenge counters that block the provider's"]
-            #[doc = "exits. A provider may call it against itself to unblock"]
-            #[doc = "`complete_deregister`."]
+            #[doc = "decrements the provider's `pending_challenges`. A provider may call"]
+            #[doc = "it against itself to unblock `deregister_provider`."]
+            #[doc = ""]
+            #[doc = "If the bucket was deleted, the call slashes nothing, refunds the"]
+            #[doc = "deposit and emits `ChallengeCancelled`: nobody relies on the data"]
+            #[doc = "of a deleted bucket."]
             #[doc = ""]
             #[doc = "Errors: `ChallengeNotExpired` while the provider may still respond"]
             #[doc = "(`anchor <= deadline`); `ChallengeNotFound` once resolved."]
@@ -17097,8 +17167,10 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
-            #[doc = "the replica holds the bucket at one of them. If a root matches the"]
+            #[doc = "Replica provider only. Attest that the replica has the bucket at"]
+            #[doc = "one of `roots`. `signature` is over the SCALE-encoded"]
+            #[doc = "`ReplicaSyncPayload` with this chain's genesis hash, `bucket_id`,"]
+            #[doc = "the replica agreement's id and `roots`. If a root matches the"]
             #[doc = "current snapshot or recent history and is newer than the state of"]
             #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
             #[doc = "paid `sync_price` from its sync balance. With several matching"]
@@ -17209,25 +17281,14 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Announce intent to deregister."]
+                    #[doc = "Remove the calling provider and return its stake and storage"]
+                    #[doc = "deposit."]
                     #[doc = ""]
-                    #[doc = "This is the first step of a two-step exit:"]
-                    #[doc = ""]
-                    #[doc = "1. `deregister_provider` (this call) — marks the provider as"]
-                    #[doc = "   leaving, freezes them from accepting new agreements or"]
-                    #[doc = "   extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`."]
-                    #[doc = "   Stake stays reserved; the provider remains on-chain and fully"]
-                    #[doc = "   slashable for any pending or freshly-created challenge."]
-                    #[doc = "2. `complete_deregister` — callable once `deregister_at` has"]
-                    #[doc = "   elapsed (by which point any challenge created up to the"]
-                    #[doc = "   announcement block has expired, because the period must be"]
-                    #[doc = "   `> ChallengeTimeout`; an unanswered one still has to be"]
-                    #[doc = "   resolved with `resolve_expired_challenge`, which the provider"]
-                    #[doc = "   may call itself)."]
-                    #[doc = ""]
-                    #[doc = "The two-step flow closes the slashing race where a provider"]
-                    #[doc = "could withdraw stake between the end of their last agreement"]
-                    #[doc = "and the deadline of a challenge created against it."]
+                    #[doc = "Fails with `ProviderHasActiveAgreements` while `committed_bytes` is"]
+                    #[doc = "above 0, and with `ProviderHasPendingChallenges` while a challenge"]
+                    #[doc = "against the provider is open. A challenge that its challenger never"]
+                    #[doc = "resolves is cleared by `resolve_expired_challenge` after its"]
+                    #[doc = "deadline, which the provider may call itself."]
                     pub fn deregister_provider(
                         &self,
                     ) -> ::subxt::transactions::StaticPayload<super::DeregisterProvider>
@@ -17244,62 +17305,11 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Finalise a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Callable by the provider once `DeregisterAnnouncementPeriod` has"]
-                    #[doc = "elapsed since their `deregister_provider` call. Unreserves the"]
-                    #[doc = "remaining stake and removes the provider record."]
-                    #[doc = ""]
-                    #[doc = "Still requires `committed_bytes == 0` — if the provider somehow"]
-                    #[doc = "re-acquired commitments mid-window (they cannot today, since"]
-                    #[doc = "announce forces `accepting_primary = false` and"]
-                    #[doc = "`update_provider_settings` is blocked during the window) the"]
-                    #[doc = "caller must wait for those agreements to end first."]
-                    pub fn complete_deregister(
-                        &self,
-                    ) -> ::subxt::transactions::StaticPayload<super::CompleteDeregister>
-                    {
-                        ::subxt::transactions::StaticPayload::new_static(
-                            "StorageProvider",
-                            "complete_deregister",
-                            super::CompleteDeregister {},
-                            [
-                                242u8, 70u8, 111u8, 107u8, 124u8, 246u8, 14u8, 212u8, 44u8, 246u8,
-                                206u8, 143u8, 4u8, 166u8, 157u8, 41u8, 149u8, 14u8, 98u8, 2u8,
-                                21u8, 57u8, 104u8, 157u8, 181u8, 194u8, 46u8, 209u8, 138u8, 184u8,
-                                248u8, 131u8,
-                            ],
-                        )
-                    }
-                    #[doc = "Cancel a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Restores `accepting_primary` / `accepting_extensions` to `true`"]
-                    #[doc = "(mirroring what `deregister_provider` forced to `false` on"]
-                    #[doc = "announce) and clears `deregister_at`. If the provider wants"]
-                    #[doc = "different post-cancel settings they can call"]
-                    #[doc = "`update_provider_settings` afterwards."]
-                    pub fn cancel_deregister(
-                        &self,
-                    ) -> ::subxt::transactions::StaticPayload<super::CancelDeregister>
-                    {
-                        ::subxt::transactions::StaticPayload::new_static(
-                            "StorageProvider",
-                            "cancel_deregister",
-                            super::CancelDeregister {},
-                            [
-                                184u8, 7u8, 87u8, 58u8, 253u8, 113u8, 13u8, 89u8, 246u8, 85u8,
-                                88u8, 189u8, 235u8, 101u8, 116u8, 104u8, 175u8, 83u8, 130u8, 189u8,
-                                187u8, 40u8, 153u8, 232u8, 241u8, 77u8, 170u8, 192u8, 192u8, 191u8,
-                                156u8, 119u8,
-                            ],
-                        )
-                    }
                     #[doc = "Replace the calling provider's settings: accepted durations, price"]
                     #[doc = "per byte, replica sync price, acceptance flags, capacity, and"]
                     #[doc = "minimum agreement size."]
                     #[doc = ""]
-                    #[doc = "Rejected while a deregistration is announced, if"]
-                    #[doc = "`min_duration > max_duration`, if capacity drops below the bytes"]
+                    #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
                     #[doc = "already committed, if the stake cannot back the capacity, or if"]
                     #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
                     pub fn update_provider_settings(
@@ -17391,11 +17401,17 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)"]
-                    #[doc = "and no open challenges (`BucketHasPendingChallenge`). Releases the"]
-                    #[doc = "bucket deposit to its creator and each member deposit to the admin"]
-                    #[doc = "that added the member, and removes the bucket from each member's"]
-                    #[doc = "reverse index."]
+                    #[doc = "Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)."]
+                    #[doc = "Open challenges do not block the call: a challenge on a deleted"]
+                    #[doc = "bucket slashes nothing (`resolve_expired_challenge`)."]
+                    #[doc = ""]
+                    #[doc = "The caller must be the bucket's only member. If other members"]
+                    #[doc = "exist the call fails with `BucketHasMembers`; remove each of them"]
+                    #[doc = "with [`Pallet::remove_member`] first."]
+                    #[doc = ""]
+                    #[doc = "Releases the bucket deposit to its creator and the caller's member"]
+                    #[doc = "deposit to the admin that added the caller, and removes the bucket"]
+                    #[doc = "from the caller's reverse index."]
                     pub fn delete_bucket(
                         &self,
                         bucket_id: super::delete_bucket::BucketId,
@@ -17607,38 +17623,6 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Remove a slashed provider from a bucket (permissionless)."]
-                    #[doc = ""]
-                    #[doc = "Anyone can call this to clean up slashed providers."]
-                    #[doc = "The provider must have zero stake (indicating they were slashed)."]
-                    #[doc = "Returns the escrow to the agreement owner and the storage deposit"]
-                    #[doc = "to its depositor, and removes the provider from the bucket. The"]
-                    #[doc = "provider's own deposit is on its provider record and is released"]
-                    #[doc = "by `complete_deregister`; slashing takes the stake only."]
-                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
-                    #[doc = "this provider on this bucket is open: the agreement remains until"]
-                    #[doc = "every challenge on it resolves."]
-                    pub fn remove_slashed(
-                        &self,
-                        bucket_id: super::remove_slashed::BucketId,
-                        provider: super::remove_slashed::Provider,
-                    ) -> ::subxt::transactions::StaticPayload<super::RemoveSlashed>
-                    {
-                        ::subxt::transactions::StaticPayload::new_static(
-                            "StorageProvider",
-                            "remove_slashed",
-                            super::RemoveSlashed {
-                                bucket_id,
-                                provider,
-                            },
-                            [
-                                133u8, 58u8, 201u8, 112u8, 86u8, 244u8, 202u8, 218u8, 55u8, 191u8,
-                                26u8, 109u8, 183u8, 220u8, 100u8, 127u8, 72u8, 174u8, 180u8, 181u8,
-                                185u8, 131u8, 243u8, 216u8, 57u8, 13u8, 227u8, 37u8, 235u8, 126u8,
-                                9u8, 231u8,
-                            ],
-                        )
-                    }
                     #[doc = "Redeem provider-signed replica terms against an existing bucket."]
                     #[doc = "Callable by whoever the provider quoted for, not only the bucket's"]
                     #[doc = "members."]
@@ -17687,11 +17671,12 @@ pub mod api {
                     #[doc = "  have to be the agreement owner."]
                     #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
                     #[doc = "  `SettlementTimeout`; later the call fails with"]
-                    #[doc = "  `SettlementWindowPassed` and the provider calls"]
+                    #[doc = "  `SettlementWindowPassed` and anyone can call"]
                     #[doc = "  `claim_expired_agreement`."]
                     #[doc = ""]
-                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
-                    #[doc = "the agreement is pending."]
+                    #[doc = "An open challenge against the provider does not block settlement."]
+                    #[doc = "The challenge stays open and keeps the provider's stake locked"]
+                    #[doc = "until it is resolved."]
                     pub fn end_agreement(
                         &self,
                         bucket_id: super::end_agreement::BucketId,
@@ -17715,23 +17700,34 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Provider only. Collect the escrow of an expired agreement once the"]
-                    #[doc = "owner's `SettlementTimeout` window has passed without settlement."]
-                    #[doc = "Blocked while a challenge against the agreement is pending."]
+                    #[doc = "Anyone. Settle the expired agreement of `provider` once the owner's"]
+                    #[doc = "`SettlementTimeout` window has passed without settlement"]
+                    #[doc = "(`AgreementNotExpired` before that). The prepaid fee"]
+                    #[doc = "(`payment_locked`) goes to `provider`. A replica's unspent sync"]
+                    #[doc = "balance returns to the owner. The storage deposit returns to its"]
+                    #[doc = "depositor. The caller receives nothing. The call removes the"]
+                    #[doc = "agreement and frees the slot of a primary, so the owner or a"]
+                    #[doc = "bucket admin can call it when the provider does not."]
+                    #[doc = "An open challenge against the provider does not block the claim;"]
+                    #[doc = "it keeps the provider's stake locked until it is resolved."]
                     pub fn claim_expired_agreement(
                         &self,
                         bucket_id: super::claim_expired_agreement::BucketId,
+                        provider: super::claim_expired_agreement::Provider,
                     ) -> ::subxt::transactions::StaticPayload<super::ClaimExpiredAgreement>
                     {
                         ::subxt::transactions::StaticPayload::new_static(
                             "StorageProvider",
                             "claim_expired_agreement",
-                            super::ClaimExpiredAgreement { bucket_id },
+                            super::ClaimExpiredAgreement {
+                                bucket_id,
+                                provider,
+                            },
                             [
-                                206u8, 11u8, 134u8, 14u8, 89u8, 178u8, 53u8, 241u8, 183u8, 5u8,
-                                25u8, 39u8, 141u8, 153u8, 233u8, 21u8, 33u8, 148u8, 135u8, 175u8,
-                                118u8, 244u8, 8u8, 137u8, 134u8, 45u8, 37u8, 62u8, 70u8, 79u8,
-                                218u8, 49u8,
+                                192u8, 62u8, 125u8, 251u8, 8u8, 80u8, 15u8, 64u8, 246u8, 91u8,
+                                57u8, 130u8, 114u8, 252u8, 123u8, 167u8, 181u8, 252u8, 35u8, 99u8,
+                                69u8, 201u8, 210u8, 242u8, 206u8, 121u8, 226u8, 220u8, 232u8,
+                                243u8, 21u8, 84u8,
                             ],
                         )
                     }
@@ -17862,6 +17858,10 @@ pub mod api {
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
                     #[doc = ""]
+                    #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
+                    #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
+                    #[doc = "agreement on the bucket and `commitment`."]
+                    #[doc = ""]
                     #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
                     #[doc = "as the current snapshot, its end must be past the current end. A"]
                     #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -17891,7 +17891,9 @@ pub mod api {
                     }
                     #[doc = "Anyone may call. Add late signatures from primary providers to the"]
                     #[doc = "current snapshot; each added primary becomes challengeable for it."]
-                    #[doc = "Signers already recorded are skipped without verification. Emits"]
+                    #[doc = "A late signer signs the same `CommitmentPayload` as for"]
+                    #[doc = "`checkpoint`, with the snapshot's commitment and its own agreement"]
+                    #[doc = "id. Signers already recorded are skipped without verification. Emits"]
                     #[doc = "`BucketCheckpointed` only if a signer is added."]
                     pub fn extend_checkpoint(
                         &self,
@@ -17919,8 +17921,8 @@ pub mod api {
                     #[doc = "Provider must be in current snapshot's provider list."]
                     #[doc = ""]
                     #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-                    #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-                    #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+                    #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+                    #[doc = "with `ProviderNotInSnapshot`."]
                     pub fn challenge_checkpoint(
                         &self,
                         bucket_id: super::challenge_checkpoint::BucketId,
@@ -17946,14 +17948,27 @@ pub mod api {
                     }
                     #[doc = "Challenge off-chain commitment (requires provider signature)."]
                     #[doc = ""]
-                    #[doc = "Works regardless of current snapshot state - the signature proves"]
-                    #[doc = "the provider committed to this data."]
+                    #[doc = "Any account may call. On a private bucket only a bucket member or"]
+                    #[doc = "the owner of a primary agreement may challenge a primary"]
+                    #[doc = "(`NotAuthorizedForPrivateBucket`)."]
                     #[doc = ""]
-                    #[doc = "Preferred for hot buckets where snapshots change frequently."]
+                    #[doc = "Pass the `agreement_id` and `commitment` the provider signed,"]
+                    #[doc = "unchanged. Fails with `AgreementNotFound` if `agreement_id` is not"]
+                    #[doc = "the provider's current agreement for the bucket, and with"]
+                    #[doc = "`AgreementExpired` once that agreement has expired: a commitment"]
+                    #[doc = "is valid only while its agreement is live."]
+                    #[doc = ""]
+                    #[doc = "The signature proves the provider committed to this data. The"]
+                    #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+                    #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+                    #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+                    #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+                    #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
                     pub fn challenge_offchain(
                         &self,
                         bucket_id: super::challenge_offchain::BucketId,
                         provider: super::challenge_offchain::Provider,
+                        agreement_id: super::challenge_offchain::AgreementId,
                         commitment: super::challenge_offchain::Commitment,
                         target: super::challenge_offchain::Target,
                         provider_signature: super::challenge_offchain::ProviderSignature,
@@ -17965,15 +17980,16 @@ pub mod api {
                             super::ChallengeOffchain {
                                 bucket_id,
                                 provider,
+                                agreement_id,
                                 commitment,
                                 target,
                                 provider_signature,
                             },
                             [
-                                11u8, 203u8, 30u8, 171u8, 230u8, 222u8, 198u8, 178u8, 56u8, 157u8,
-                                66u8, 14u8, 131u8, 58u8, 157u8, 39u8, 214u8, 119u8, 113u8, 111u8,
-                                194u8, 163u8, 231u8, 15u8, 219u8, 161u8, 228u8, 113u8, 243u8,
-                                240u8, 185u8, 126u8,
+                                156u8, 54u8, 81u8, 5u8, 191u8, 98u8, 124u8, 117u8, 177u8, 180u8,
+                                84u8, 193u8, 117u8, 78u8, 122u8, 160u8, 175u8, 100u8, 148u8, 170u8,
+                                99u8, 219u8, 237u8, 1u8, 134u8, 173u8, 193u8, 15u8, 45u8, 166u8,
+                                126u8, 204u8,
                             ],
                         )
                     }
@@ -18007,15 +18023,20 @@ pub mod api {
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
                     #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
                     #[doc = "proof that the data was legitimately deleted, or a note that the"]
-                    #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-                    #[doc = "primary providers only; a replica is liable for exactly the root"]
-                    #[doc = "it confirmed)."]
+                    #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+                    #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+                    #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+                    #[doc = "root it confirmed."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
                     #[doc = "`InvalidDeletionClaim`, `InvalidSupersededClaim`): the fee is paid"]
                     #[doc = "and the challenge stays open until the deadline. An unanswered"]
                     #[doc = "challenge is slashed by `resolve_expired_challenge`."]
+                    #[doc = ""]
+                    #[doc = "After `delete_bucket`, only `Proof` and `ChunkOutOfRange` are"]
+                    #[doc = "valid. No response is needed: `resolve_expired_challenge` slashes"]
+                    #[doc = "nothing for a deleted bucket."]
                     pub fn respond_to_challenge(
                         &self,
                         challenge_id: super::respond_to_challenge::ChallengeId,
@@ -18030,10 +18051,10 @@ pub mod api {
                                 response,
                             },
                             [
-                                34u8, 122u8, 34u8, 205u8, 103u8, 233u8, 8u8, 142u8, 213u8, 71u8,
-                                237u8, 37u8, 253u8, 45u8, 202u8, 99u8, 16u8, 188u8, 156u8, 22u8,
-                                214u8, 40u8, 51u8, 187u8, 87u8, 176u8, 105u8, 251u8, 164u8, 145u8,
-                                96u8, 86u8,
+                                142u8, 184u8, 180u8, 98u8, 207u8, 212u8, 48u8, 60u8, 181u8, 21u8,
+                                76u8, 145u8, 184u8, 123u8, 237u8, 164u8, 255u8, 166u8, 223u8,
+                                222u8, 152u8, 202u8, 245u8, 174u8, 241u8, 9u8, 68u8, 132u8, 138u8,
+                                231u8, 11u8, 36u8,
                             ],
                         )
                     }
@@ -18063,9 +18084,12 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
                     #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
-                    #[doc = "clears the pending-challenge counters that block the provider's"]
-                    #[doc = "exits. A provider may call it against itself to unblock"]
-                    #[doc = "`complete_deregister`."]
+                    #[doc = "decrements the provider's `pending_challenges`. A provider may call"]
+                    #[doc = "it against itself to unblock `deregister_provider`."]
+                    #[doc = ""]
+                    #[doc = "If the bucket was deleted, the call slashes nothing, refunds the"]
+                    #[doc = "deposit and emits `ChallengeCancelled`: nobody relies on the data"]
+                    #[doc = "of a deleted bucket."]
                     #[doc = ""]
                     #[doc = "Errors: `ChallengeNotExpired` while the provider may still respond"]
                     #[doc = "(`anchor <= deadline`); `ChallengeNotFound` once resolved."]
@@ -18086,8 +18110,10 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
-                    #[doc = "the replica holds the bucket at one of them. If a root matches the"]
+                    #[doc = "Replica provider only. Attest that the replica has the bucket at"]
+                    #[doc = "one of `roots`. `signature` is over the SCALE-encoded"]
+                    #[doc = "`ReplicaSyncPayload` with this chain's genesis hash, `bucket_id`,"]
+                    #[doc = "the replica agreement's id and `roots`. If a root matches the"]
                     #[doc = "current snapshot or recent history and is newer than the state of"]
                     #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
                     #[doc = "paid `sync_price` from its sync balance. With several matching"]
@@ -18203,64 +18229,6 @@ pub mod api {
                 const EVENT_NAME: &'static str = "ProviderDeregistered";
             }
             impl ::subxt::events::DecodeAsEvent for ProviderDeregistered {
-                fn is_event(pallet_name: &str, event_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Provider has announced their intention to deregister. Stake stays"]
-            #[doc = "reserved and the provider remains on-chain (and slashable) until"]
-            #[doc = "`complete_after`, at which point they may call `complete_deregister`."]
-            pub struct DeregisterAnnounced {
-                pub provider: deregister_announced::Provider,
-                pub complete_after: deregister_announced::CompleteAfter,
-            }
-            pub mod deregister_announced {
-                use super::runtime_types;
-                pub type Provider = ::subxt::utils::AccountId32;
-                pub type CompleteAfter = ::core::primitive::u32;
-            }
-            impl DeregisterAnnounced {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const EVENT_NAME: &'static str = "DeregisterAnnounced";
-            }
-            impl ::subxt::events::DecodeAsEvent for DeregisterAnnounced {
-                fn is_event(pallet_name: &str, event_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Provider cancelled a previously-announced deregistration."]
-            pub struct DeregisterCancelled {
-                pub provider: deregister_cancelled::Provider,
-            }
-            pub mod deregister_cancelled {
-                use super::runtime_types;
-                pub type Provider = ::subxt::utils::AccountId32;
-            }
-            impl DeregisterCancelled {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const EVENT_NAME: &'static str = "DeregisterCancelled";
-            }
-            impl ::subxt::events::DecodeAsEvent for DeregisterCancelled {
                 fn is_event(pallet_name: &str, event_name: &str) -> bool {
                     pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
                 }
@@ -18667,38 +18635,6 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "A slashed provider was cleaned out of a bucket and the owner's"]
-            #[doc = "escrow released."]
-            pub struct SlashedProviderRemoved {
-                pub bucket_id: slashed_provider_removed::BucketId,
-                pub provider: slashed_provider_removed::Provider,
-                pub payment_returned_to_owner: slashed_provider_removed::PaymentReturnedToOwner,
-            }
-            pub mod slashed_provider_removed {
-                use super::runtime_types;
-                pub type BucketId = ::core::primitive::u64;
-                pub type Provider = ::subxt::utils::AccountId32;
-                pub type PaymentReturnedToOwner = ::core::primitive::u128;
-            }
-            impl SlashedProviderRemoved {
-                const PALLET_NAME: &'static str = "StorageProvider";
-                const EVENT_NAME: &'static str = "SlashedProviderRemoved";
-            }
-            impl ::subxt::events::DecodeAsEvent for SlashedProviderRemoved {
-                fn is_event(pallet_name: &str, event_name: &str) -> bool {
-                    pallet_name == Self::PALLET_NAME && event_name == Self::EVENT_NAME
-                }
-            }
-            #[derive(
-                :: subxt :: ext :: scale_decode :: DecodeAsType,
-                :: subxt :: ext :: scale_encode :: EncodeAsType,
-                Clone,
-                Debug,
-                Eq,
-                PartialEq,
-            )]
-            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "A replica confirmed it holds the bucket's data at `mmr_root` and"]
             #[doc = "was paid for the sync."]
             pub struct ReplicaSynced {
@@ -18907,14 +18843,17 @@ pub mod api {
             #[doc = "with a primary provider. Always follows `ProviderAddedToBucket`."]
             pub struct StorageAgreementEstablished {
                 pub bucket_id: storage_agreement_established::BucketId,
+                pub agreement_id: storage_agreement_established::AgreementId,
                 pub provider: storage_agreement_established::Provider,
                 pub owner: storage_agreement_established::Owner,
                 pub terms: storage_agreement_established::Terms,
+                pub payment_locked: storage_agreement_established::PaymentLocked,
                 pub expires_at: storage_agreement_established::ExpiresAt,
             }
             pub mod storage_agreement_established {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
+                pub type AgreementId = runtime_types::storage_primitives::AgreementId;
                 pub type Provider = ::subxt::utils::AccountId32;
                 pub type Owner = ::subxt::utils::AccountId32;
                 pub type Terms = runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -18922,6 +18861,7 @@ pub mod api {
                     ::core::primitive::u128,
                     ::core::primitive::u32,
                 >;
+                pub type PaymentLocked = ::core::primitive::u128;
                 pub type ExpiresAt = ::core::primitive::u32;
             }
             impl StorageAgreementEstablished {
@@ -18947,14 +18887,17 @@ pub mod api {
             #[doc = "opened against an existing bucket."]
             pub struct ReplicaAgreementEstablished {
                 pub bucket_id: replica_agreement_established::BucketId,
+                pub agreement_id: replica_agreement_established::AgreementId,
                 pub provider: replica_agreement_established::Provider,
                 pub owner: replica_agreement_established::Owner,
                 pub terms: replica_agreement_established::Terms,
+                pub payment_locked: replica_agreement_established::PaymentLocked,
                 pub expires_at: replica_agreement_established::ExpiresAt,
             }
             pub mod replica_agreement_established {
                 use super::runtime_types;
                 pub type BucketId = ::core::primitive::u64;
+                pub type AgreementId = runtime_types::storage_primitives::AgreementId;
                 pub type Provider = ::subxt::utils::AccountId32;
                 pub type Owner = ::subxt::utils::AccountId32;
                 pub type Terms = runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -18962,6 +18905,7 @@ pub mod api {
                     ::core::primitive::u128,
                     ::core::primitive::u32,
                 >;
+                pub type PaymentLocked = ::core::primitive::u128;
                 pub type ExpiresAt = ::core::primitive::u32;
             }
             impl ReplicaAgreementEstablished {
@@ -19094,9 +19038,10 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "The challenger withdrew the challenge before the provider"]
-            #[doc = "responded. The deposit was released to the challenger in full."]
-            #[doc = "The provider's stats did not change."]
+            #[doc = "The challenge ended without a response and without a slash: the"]
+            #[doc = "challenger cancelled it, or it expired on a deleted bucket. The"]
+            #[doc = "deposit was released to the challenger in full. The provider's"]
+            #[doc = "stats did not change."]
             pub struct ChallengeCancelled {
                 pub challenge_id: challenge_cancelled::ChallengeId,
                 pub bucket_id: challenge_cancelled::BucketId,
@@ -19141,9 +19086,9 @@ pub mod api {
                         "StorageProvider",
                         "Providers",
                         [
-                            84u8, 11u8, 237u8, 199u8, 216u8, 10u8, 242u8, 195u8, 36u8, 117u8, 12u8,
-                            24u8, 216u8, 79u8, 71u8, 64u8, 37u8, 7u8, 215u8, 79u8, 207u8, 208u8,
-                            98u8, 41u8, 131u8, 131u8, 204u8, 13u8, 191u8, 78u8, 80u8, 23u8,
+                            60u8, 91u8, 39u8, 74u8, 28u8, 233u8, 43u8, 228u8, 44u8, 133u8, 206u8,
+                            172u8, 186u8, 144u8, 186u8, 16u8, 119u8, 5u8, 128u8, 53u8, 211u8, 88u8,
+                            141u8, 99u8, 199u8, 15u8, 66u8, 38u8, 189u8, 129u8, 169u8, 107u8,
                         ],
                     )
                 }
@@ -19198,9 +19143,9 @@ pub mod api {
                         "StorageProvider",
                         "Buckets",
                         [
-                            132u8, 146u8, 27u8, 164u8, 233u8, 219u8, 110u8, 54u8, 93u8, 168u8,
-                            66u8, 251u8, 125u8, 6u8, 94u8, 212u8, 140u8, 183u8, 132u8, 92u8, 22u8,
-                            221u8, 69u8, 15u8, 72u8, 254u8, 99u8, 118u8, 40u8, 6u8, 186u8, 220u8,
+                            122u8, 54u8, 9u8, 190u8, 170u8, 218u8, 205u8, 67u8, 32u8, 122u8, 59u8,
+                            67u8, 140u8, 1u8, 56u8, 150u8, 159u8, 47u8, 143u8, 17u8, 191u8, 184u8,
+                            18u8, 128u8, 132u8, 70u8, 107u8, 51u8, 35u8, 166u8, 248u8, 12u8,
                         ],
                     )
                 }
@@ -19219,10 +19164,32 @@ pub mod api {
                         "StorageProvider",
                         "StorageAgreements",
                         [
-                            157u8, 211u8, 251u8, 120u8, 223u8, 153u8, 186u8, 100u8, 65u8, 142u8,
-                            199u8, 210u8, 173u8, 44u8, 200u8, 229u8, 2u8, 5u8, 117u8, 129u8, 79u8,
-                            230u8, 144u8, 35u8, 156u8, 224u8, 220u8, 208u8, 54u8, 173u8, 73u8,
-                            100u8,
+                            135u8, 139u8, 121u8, 188u8, 48u8, 182u8, 126u8, 118u8, 67u8, 227u8,
+                            113u8, 4u8, 212u8, 217u8, 238u8, 190u8, 226u8, 76u8, 36u8, 79u8, 39u8,
+                            33u8, 6u8, 128u8, 156u8, 233u8, 85u8, 156u8, 56u8, 99u8, 101u8, 34u8,
+                        ],
+                    )
+                }
+                #[doc = " Number of agreements an account owns on a bucket. An entry exists only"]
+                #[doc = " while the count is above zero. It makes the challenger tier a point"]
+                #[doc = " read."]
+                pub fn agreement_owners(
+                    &self,
+                ) -> ::subxt::storage::StaticAddress<
+                    (
+                        agreement_owners::input::Param0,
+                        agreement_owners::input::Param1,
+                    ),
+                    agreement_owners::Output,
+                    ::subxt::utils::Maybe,
+                > {
+                    ::subxt::storage::StaticAddress::new_static(
+                        "StorageProvider",
+                        "AgreementOwners",
+                        [
+                            5u8, 163u8, 111u8, 186u8, 134u8, 87u8, 38u8, 110u8, 33u8, 95u8, 42u8,
+                            223u8, 239u8, 67u8, 231u8, 33u8, 239u8, 90u8, 246u8, 35u8, 138u8,
+                            223u8, 243u8, 15u8, 114u8, 177u8, 144u8, 176u8, 86u8, 9u8, 251u8, 58u8,
                         ],
                     )
                 }
@@ -19243,10 +19210,10 @@ pub mod api {
                         "StorageProvider",
                         "Challenges",
                         [
-                            37u8, 105u8, 216u8, 252u8, 113u8, 67u8, 226u8, 250u8, 20u8, 9u8, 153u8,
-                            224u8, 236u8, 154u8, 173u8, 85u8, 68u8, 254u8, 24u8, 169u8, 205u8,
-                            172u8, 143u8, 63u8, 222u8, 169u8, 104u8, 144u8, 167u8, 142u8, 164u8,
-                            200u8,
+                            188u8, 29u8, 45u8, 210u8, 19u8, 178u8, 137u8, 0u8, 61u8, 165u8, 243u8,
+                            133u8, 156u8, 155u8, 218u8, 185u8, 40u8, 36u8, 100u8, 29u8, 33u8,
+                            114u8, 186u8, 219u8, 129u8, 159u8, 10u8, 141u8, 167u8, 201u8, 226u8,
+                            229u8,
                         ],
                     )
                 }
@@ -19273,55 +19240,22 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Number of unresolved challenges currently outstanding against a"]
-                #[doc = " provider, summed across every bucket. Incremented in `create_challenge`"]
-                #[doc = " and decremented exactly once per resolution (defended in"]
-                #[doc = " `respond_to_challenge`, withdrawn in `cancel_challenge`, or timed out"]
-                #[doc = " in `resolve_expired_challenge`). Gates `complete_deregister`: a"]
-                #[doc = " provider cannot exit while still slashable for a pending challenge. An"]
-                #[doc = " entry exists only while the count is positive."]
-                pub fn pending_challenges(
+                #[doc = " Members of a bucket, keyed by bucket and account. A bucket has at most"]
+                #[doc = " `MaxMembers` entries (`Bucket::member_count`)."]
+                pub fn bucket_members(
                     &self,
                 ) -> ::subxt::storage::StaticAddress<
-                    (pending_challenges::input::Param0,),
-                    pending_challenges::Output,
+                    (bucket_members::input::Param0, bucket_members::input::Param1),
+                    bucket_members::Output,
                     ::subxt::utils::Maybe,
                 > {
                     ::subxt::storage::StaticAddress::new_static(
                         "StorageProvider",
-                        "PendingChallenges",
+                        "BucketMembers",
                         [
-                            219u8, 222u8, 3u8, 223u8, 79u8, 157u8, 235u8, 103u8, 146u8, 159u8,
-                            59u8, 112u8, 208u8, 59u8, 38u8, 91u8, 102u8, 84u8, 6u8, 31u8, 92u8,
-                            204u8, 33u8, 37u8, 77u8, 188u8, 50u8, 71u8, 204u8, 7u8, 125u8, 210u8,
-                        ],
-                    )
-                }
-                #[doc = " Number of unresolved challenges outstanding against a specific"]
-                #[doc = " `(bucket, provider)` pair. Maintained in lockstep with"]
-                #[doc = " [`PendingChallenges`] and gates that bucket's agreement teardown"]
-                #[doc = " (`end_agreement`, `claim_expired_agreement`, `remove_slashed`) and"]
-                #[doc = " bucket removal (`delete_bucket`). An entry exists only while the count"]
-                #[doc = " is positive, so a bucket with no entry under its prefix has no open"]
-                #[doc = " challenge."]
-                pub fn pending_challenges_by_bucket(
-                    &self,
-                ) -> ::subxt::storage::StaticAddress<
-                    (
-                        pending_challenges_by_bucket::input::Param0,
-                        pending_challenges_by_bucket::input::Param1,
-                    ),
-                    pending_challenges_by_bucket::Output,
-                    ::subxt::utils::Maybe,
-                > {
-                    ::subxt::storage::StaticAddress::new_static(
-                        "StorageProvider",
-                        "PendingChallengesByBucket",
-                        [
-                            113u8, 184u8, 0u8, 61u8, 219u8, 208u8, 224u8, 128u8, 137u8, 100u8,
-                            74u8, 130u8, 92u8, 101u8, 178u8, 77u8, 136u8, 1u8, 198u8, 82u8, 67u8,
-                            114u8, 82u8, 212u8, 216u8, 217u8, 100u8, 168u8, 144u8, 92u8, 100u8,
-                            173u8,
+                            236u8, 129u8, 35u8, 17u8, 238u8, 166u8, 20u8, 94u8, 167u8, 42u8, 125u8,
+                            63u8, 103u8, 199u8, 191u8, 116u8, 52u8, 169u8, 108u8, 58u8, 8u8, 152u8,
+                            76u8, 235u8, 50u8, 6u8, 26u8, 243u8, 188u8, 139u8, 37u8, 183u8,
                         ],
                     )
                 }
@@ -19389,6 +19323,16 @@ pub mod api {
                 }
                 pub type Output = runtime_types::pallet_storage_provider::types::StorageAgreement;
             }
+            pub mod agreement_owners {
+                use super::root_mod;
+                use super::runtime_types;
+                pub mod input {
+                    use super::runtime_types;
+                    pub type Param0 = ::core::primitive::u64;
+                    pub type Param1 = ::subxt::utils::AccountId32;
+                }
+                pub type Output = ::core::primitive::u32;
+            }
             pub mod challenges {
                 use super::root_mod;
                 use super::runtime_types;
@@ -19408,16 +19352,7 @@ pub mod api {
                 }
                 pub type Output = ::core::primitive::u16;
             }
-            pub mod pending_challenges {
-                use super::root_mod;
-                use super::runtime_types;
-                pub mod input {
-                    use super::runtime_types;
-                    pub type Param0 = ::subxt::utils::AccountId32;
-                }
-                pub type Output = ::core::primitive::u32;
-            }
-            pub mod pending_challenges_by_bucket {
+            pub mod bucket_members {
                 use super::root_mod;
                 use super::runtime_types;
                 pub mod input {
@@ -19425,7 +19360,7 @@ pub mod api {
                     pub type Param0 = ::core::primitive::u64;
                     pub type Param1 = ::subxt::utils::AccountId32;
                 }
-                pub type Output = ::core::primitive::u32;
+                pub type Output = runtime_types::pallet_storage_provider::types::Member;
             }
             pub mod member_buckets {
                 use super::root_mod;
@@ -19629,25 +19564,6 @@ pub mod api {
                     ::subxt::constants::StaticAddress::new_static(
                         "StorageProvider",
                         "MaxBucketsPerMember",
-                        [
-                            98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
-                            125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
-                            178u8, 197u8, 113u8, 31u8, 79u8, 200u8, 90u8, 203u8, 100u8, 41u8,
-                            145u8,
-                        ],
-                    )
-                }
-                #[doc = " Minimum number of relay chain blocks between announcing a"]
-                #[doc = " deregistration and being allowed to complete it. Must be"]
-                #[doc = " `> ChallengeTimeout` so any"]
-                #[doc = " challenge against this provider that was created up to the"]
-                #[doc = " announcement block matures while the provider is still slashable."]
-                pub fn deregister_announcement_period(
-                    &self,
-                ) -> ::subxt::constants::StaticAddress<::core::primitive::u32> {
-                    ::subxt::constants::StaticAddress::new_static(
-                        "StorageProvider",
-                        "DeregisterAnnouncementPeriod",
                         [
                             98u8, 252u8, 116u8, 72u8, 26u8, 180u8, 225u8, 83u8, 200u8, 157u8,
                             125u8, 151u8, 53u8, 76u8, 168u8, 26u8, 10u8, 9u8, 98u8, 68u8, 9u8,
@@ -20580,10 +20496,10 @@ pub mod api {
                                 transaction_encoded,
                             },
                             [
-                                10u8, 238u8, 141u8, 229u8, 40u8, 254u8, 152u8, 11u8, 144u8, 75u8,
-                                203u8, 114u8, 231u8, 8u8, 30u8, 85u8, 138u8, 204u8, 1u8, 89u8,
-                                41u8, 13u8, 95u8, 69u8, 112u8, 180u8, 32u8, 88u8, 60u8, 23u8,
-                                208u8, 137u8,
+                                247u8, 253u8, 82u8, 37u8, 233u8, 225u8, 191u8, 236u8, 89u8, 233u8,
+                                218u8, 0u8, 232u8, 114u8, 44u8, 20u8, 29u8, 85u8, 84u8, 55u8,
+                                145u8, 21u8, 112u8, 20u8, 193u8, 188u8, 170u8, 65u8, 190u8, 45u8,
+                                65u8, 161u8,
                             ],
                         )
                     }
@@ -20751,10 +20667,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                134u8, 210u8, 27u8, 48u8, 128u8, 119u8, 231u8, 172u8, 91u8, 27u8,
-                                175u8, 82u8, 17u8, 29u8, 82u8, 58u8, 74u8, 131u8, 152u8, 221u8,
-                                23u8, 97u8, 203u8, 232u8, 155u8, 20u8, 9u8, 248u8, 213u8, 219u8,
-                                67u8, 165u8,
+                                167u8, 253u8, 120u8, 158u8, 71u8, 126u8, 126u8, 255u8, 43u8, 4u8,
+                                72u8, 250u8, 3u8, 177u8, 247u8, 75u8, 113u8, 119u8, 30u8, 253u8,
+                                252u8, 189u8, 141u8, 173u8, 26u8, 121u8, 187u8, 214u8, 104u8,
+                                201u8, 102u8, 204u8,
                             ],
                         )
                     }
@@ -21178,9 +21094,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
-                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
-                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
+                            191u8, 4u8, 102u8, 110u8, 200u8, 40u8, 49u8, 157u8, 116u8, 225u8, 59u8,
+                            64u8, 19u8, 106u8, 76u8, 129u8, 155u8, 76u8, 133u8, 26u8, 241u8, 3u8,
+                            116u8, 81u8, 152u8, 121u8, 215u8, 246u8, 170u8, 43u8, 165u8, 5u8,
                         ],
                     )
                 }
@@ -27289,55 +27205,21 @@ pub mod api {
                     #[doc = "capacity a provider may commit to."]
                     add_stake { amount: ::core::primitive::u128 },
                     #[codec(index = 2)]
-                    #[doc = "Announce intent to deregister."]
+                    #[doc = "Remove the calling provider and return its stake and storage"]
+                    #[doc = "deposit."]
                     #[doc = ""]
-                    #[doc = "This is the first step of a two-step exit:"]
-                    #[doc = ""]
-                    #[doc = "1. `deregister_provider` (this call) — marks the provider as"]
-                    #[doc = "   leaving, freezes them from accepting new agreements or"]
-                    #[doc = "   extensions, and stamps `deregister_at = now + DeregisterAnnouncementPeriod`."]
-                    #[doc = "   Stake stays reserved; the provider remains on-chain and fully"]
-                    #[doc = "   slashable for any pending or freshly-created challenge."]
-                    #[doc = "2. `complete_deregister` — callable once `deregister_at` has"]
-                    #[doc = "   elapsed (by which point any challenge created up to the"]
-                    #[doc = "   announcement block has expired, because the period must be"]
-                    #[doc = "   `> ChallengeTimeout`; an unanswered one still has to be"]
-                    #[doc = "   resolved with `resolve_expired_challenge`, which the provider"]
-                    #[doc = "   may call itself)."]
-                    #[doc = ""]
-                    #[doc = "The two-step flow closes the slashing race where a provider"]
-                    #[doc = "could withdraw stake between the end of their last agreement"]
-                    #[doc = "and the deadline of a challenge created against it."]
+                    #[doc = "Fails with `ProviderHasActiveAgreements` while `committed_bytes` is"]
+                    #[doc = "above 0, and with `ProviderHasPendingChallenges` while a challenge"]
+                    #[doc = "against the provider is open. A challenge that its challenger never"]
+                    #[doc = "resolves is cleared by `resolve_expired_challenge` after its"]
+                    #[doc = "deadline, which the provider may call itself."]
                     deregister_provider,
-                    #[codec(index = 6)]
-                    #[doc = "Finalise a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Callable by the provider once `DeregisterAnnouncementPeriod` has"]
-                    #[doc = "elapsed since their `deregister_provider` call. Unreserves the"]
-                    #[doc = "remaining stake and removes the provider record."]
-                    #[doc = ""]
-                    #[doc = "Still requires `committed_bytes == 0` — if the provider somehow"]
-                    #[doc = "re-acquired commitments mid-window (they cannot today, since"]
-                    #[doc = "announce forces `accepting_primary = false` and"]
-                    #[doc = "`update_provider_settings` is blocked during the window) the"]
-                    #[doc = "caller must wait for those agreements to end first."]
-                    complete_deregister,
-                    #[codec(index = 7)]
-                    #[doc = "Cancel a previously-announced deregistration."]
-                    #[doc = ""]
-                    #[doc = "Restores `accepting_primary` / `accepting_extensions` to `true`"]
-                    #[doc = "(mirroring what `deregister_provider` forced to `false` on"]
-                    #[doc = "announce) and clears `deregister_at`. If the provider wants"]
-                    #[doc = "different post-cancel settings they can call"]
-                    #[doc = "`update_provider_settings` afterwards."]
-                    cancel_deregister,
                     #[codec(index = 3)]
                     #[doc = "Replace the calling provider's settings: accepted durations, price"]
                     #[doc = "per byte, replica sync price, acceptance flags, capacity, and"]
                     #[doc = "minimum agreement size."]
                     #[doc = ""]
-                    #[doc = "Rejected while a deregistration is announced, if"]
-                    #[doc = "`min_duration > max_duration`, if capacity drops below the bytes"]
+                    #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
                     #[doc = "already committed, if the stake cannot back the capacity, or if"]
                     #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
                     update_provider_settings {
@@ -27376,11 +27258,17 @@ pub mod api {
                         visibility: runtime_types::storage_primitives::Visibility,
                     },
                     #[codec(index = 19)]
-                    #[doc = "Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)"]
-                    #[doc = "and no open challenges (`BucketHasPendingChallenge`). Releases the"]
-                    #[doc = "bucket deposit to its creator and each member deposit to the admin"]
-                    #[doc = "that added the member, and removes the bucket from each member's"]
-                    #[doc = "reverse index."]
+                    #[doc = "Admin only. Delete a bucket with no agreements (`BucketNotEmpty`)."]
+                    #[doc = "Open challenges do not block the call: a challenge on a deleted"]
+                    #[doc = "bucket slashes nothing (`resolve_expired_challenge`)."]
+                    #[doc = ""]
+                    #[doc = "The caller must be the bucket's only member. If other members"]
+                    #[doc = "exist the call fails with `BucketHasMembers`; remove each of them"]
+                    #[doc = "with [`Pallet::remove_member`] first."]
+                    #[doc = ""]
+                    #[doc = "Releases the bucket deposit to its creator and the caller's member"]
+                    #[doc = "deposit to the admin that added the caller, and removes the bucket"]
+                    #[doc = "from the caller's reverse index."]
                     delete_bucket { bucket_id: ::core::primitive::u64 },
                     #[codec(index = 17)]
                     #[doc = "Redeem provider-signed primary terms. Equivalent to"]
@@ -27471,22 +27359,6 @@ pub mod api {
                         bucket_id: ::core::primitive::u64,
                         member: ::subxt::utils::AccountId32,
                     },
-                    #[codec(index = 15)]
-                    #[doc = "Remove a slashed provider from a bucket (permissionless)."]
-                    #[doc = ""]
-                    #[doc = "Anyone can call this to clean up slashed providers."]
-                    #[doc = "The provider must have zero stake (indicating they were slashed)."]
-                    #[doc = "Returns the escrow to the agreement owner and the storage deposit"]
-                    #[doc = "to its depositor, and removes the provider from the bucket. The"]
-                    #[doc = "provider's own deposit is on its provider record and is released"]
-                    #[doc = "by `complete_deregister`; slashing takes the stake only."]
-                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
-                    #[doc = "this provider on this bucket is open: the agreement remains until"]
-                    #[doc = "every challenge on it resolves."]
-                    remove_slashed {
-                        bucket_id: ::core::primitive::u64,
-                        provider: ::subxt::utils::AccountId32,
-                    },
                     #[codec(index = 20)]
                     #[doc = "Redeem provider-signed replica terms against an existing bucket."]
                     #[doc = "Callable by whoever the provider quoted for, not only the bucket's"]
@@ -27522,21 +27394,32 @@ pub mod api {
                     #[doc = "  have to be the agreement owner."]
                     #[doc = "- After expiry: the agreement owner (`NotAgreementOwner`), within"]
                     #[doc = "  `SettlementTimeout`; later the call fails with"]
-                    #[doc = "  `SettlementWindowPassed` and the provider calls"]
+                    #[doc = "  `SettlementWindowPassed` and anyone can call"]
                     #[doc = "  `claim_expired_agreement`."]
                     #[doc = ""]
-                    #[doc = "Fails with `AgreementHasPendingChallenge` while a challenge against"]
-                    #[doc = "the agreement is pending."]
+                    #[doc = "An open challenge against the provider does not block settlement."]
+                    #[doc = "The challenge stays open and keeps the provider's stake locked"]
+                    #[doc = "until it is resolved."]
                     end_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
                         action: runtime_types::storage_primitives::EndAction,
                     },
                     #[codec(index = 26)]
-                    #[doc = "Provider only. Collect the escrow of an expired agreement once the"]
-                    #[doc = "owner's `SettlementTimeout` window has passed without settlement."]
-                    #[doc = "Blocked while a challenge against the agreement is pending."]
-                    claim_expired_agreement { bucket_id: ::core::primitive::u64 },
+                    #[doc = "Anyone. Settle the expired agreement of `provider` once the owner's"]
+                    #[doc = "`SettlementTimeout` window has passed without settlement"]
+                    #[doc = "(`AgreementNotExpired` before that). The prepaid fee"]
+                    #[doc = "(`payment_locked`) goes to `provider`. A replica's unspent sync"]
+                    #[doc = "balance returns to the owner. The storage deposit returns to its"]
+                    #[doc = "depositor. The caller receives nothing. The call removes the"]
+                    #[doc = "agreement and frees the slot of a primary, so the owner or a"]
+                    #[doc = "bucket admin can call it when the provider does not."]
+                    #[doc = "An open challenge against the provider does not block the claim;"]
+                    #[doc = "it keeps the provider's stake locked until it is resolved."]
+                    claim_expired_agreement {
+                        bucket_id: ::core::primitive::u64,
+                        provider: ::subxt::utils::AccountId32,
+                    },
                     #[codec(index = 28)]
                     #[doc = "Top up quota for an existing agreement (owner only)."]
                     #[doc = ""]
@@ -27612,6 +27495,10 @@ pub mod api {
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
                     #[doc = ""]
+                    #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
+                    #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
+                    #[doc = "agreement on the bucket and `commitment`."]
+                    #[doc = ""]
                     #[doc = "A checkpoint never moves the bucket backwards. With the same start"]
                     #[doc = "as the current snapshot, its end must be past the current end. A"]
                     #[doc = "deletion moves the start forward and keeps the end, so with a later"]
@@ -27627,7 +27514,9 @@ pub mod api {
                     #[codec(index = 31)]
                     #[doc = "Anyone may call. Add late signatures from primary providers to the"]
                     #[doc = "current snapshot; each added primary becomes challengeable for it."]
-                    #[doc = "Signers already recorded are skipped without verification. Emits"]
+                    #[doc = "A late signer signs the same `CommitmentPayload` as for"]
+                    #[doc = "`checkpoint`, with the snapshot's commitment and its own agreement"]
+                    #[doc = "id. Signers already recorded are skipped without verification. Emits"]
                     #[doc = "`BucketCheckpointed` only if a signer is added."]
                     extend_checkpoint {
                         bucket_id: ::core::primitive::u64,
@@ -27643,8 +27532,8 @@ pub mod api {
                     #[doc = "Provider must be in current snapshot's provider list."]
                     #[doc = ""]
                     #[doc = "NOTE: May race with new checkpoints in hot buckets. If the provider is"]
-                    #[doc = "no longer in the snapshot when the transaction executes, this fails."]
-                    #[doc = "For hot buckets, prefer challenge_offchain with the signature you have."]
+                    #[doc = "no longer in the snapshot when the transaction executes, this fails"]
+                    #[doc = "with `ProviderNotInSnapshot`."]
                     challenge_checkpoint {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27653,13 +27542,26 @@ pub mod api {
                     #[codec(index = 42)]
                     #[doc = "Challenge off-chain commitment (requires provider signature)."]
                     #[doc = ""]
-                    #[doc = "Works regardless of current snapshot state - the signature proves"]
-                    #[doc = "the provider committed to this data."]
+                    #[doc = "Any account may call. On a private bucket only a bucket member or"]
+                    #[doc = "the owner of a primary agreement may challenge a primary"]
+                    #[doc = "(`NotAuthorizedForPrivateBucket`)."]
                     #[doc = ""]
-                    #[doc = "Preferred for hot buckets where snapshots change frequently."]
+                    #[doc = "Pass the `agreement_id` and `commitment` the provider signed,"]
+                    #[doc = "unchanged. Fails with `AgreementNotFound` if `agreement_id` is not"]
+                    #[doc = "the provider's current agreement for the bucket, and with"]
+                    #[doc = "`AgreementExpired` once that agreement has expired: a commitment"]
+                    #[doc = "is valid only while its agreement is live."]
+                    #[doc = ""]
+                    #[doc = "The signature proves the provider committed to this data. The"]
+                    #[doc = "challenged leaf must be past the end of the bucket's snapshot, or"]
+                    #[doc = "the bucket must have no snapshot. For a leaf that the snapshot"]
+                    #[doc = "covers (`LeafInSnapshot`), use `challenge_checkpoint`, or"]
+                    #[doc = "`challenge_replica` for a replica. A leaf below the snapshot's"]
+                    #[doc = "`start_seq` was deleted (`ChallengedLeafDeleted`)."]
                     challenge_offchain {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
+                        agreement_id: runtime_types::storage_primitives::AgreementId,
                         commitment: runtime_types::storage_primitives::Commitment,
                         target: runtime_types::storage_primitives::ChunkLocation,
                         provider_signature: runtime_types::sp_runtime::MultiSignature,
@@ -27678,15 +27580,20 @@ pub mod api {
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
                     #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
                     #[doc = "proof that the data was legitimately deleted, or a note that the"]
-                    #[doc = "challenged state has been superseded (`Deleted` and `Superseded`:"]
-                    #[doc = "primary providers only; a replica is liable for exactly the root"]
-                    #[doc = "it confirmed)."]
+                    #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+                    #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+                    #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+                    #[doc = "root it confirmed."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
                     #[doc = "`InvalidDeletionClaim`, `InvalidSupersededClaim`): the fee is paid"]
                     #[doc = "and the challenge stays open until the deadline. An unanswered"]
                     #[doc = "challenge is slashed by `resolve_expired_challenge`."]
+                    #[doc = ""]
+                    #[doc = "After `delete_bucket`, only `Proof` and `ChunkOutOfRange` are"]
+                    #[doc = "valid. No response is needed: `resolve_expired_challenge` slashes"]
+                    #[doc = "nothing for a deleted bucket."]
                     respond_to_challenge {
                         challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
                             ::core::primitive::u32,
@@ -27709,9 +27616,12 @@ pub mod api {
                     #[doc = ""]
                     #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
                     #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
-                    #[doc = "clears the pending-challenge counters that block the provider's"]
-                    #[doc = "exits. A provider may call it against itself to unblock"]
-                    #[doc = "`complete_deregister`."]
+                    #[doc = "decrements the provider's `pending_challenges`. A provider may call"]
+                    #[doc = "it against itself to unblock `deregister_provider`."]
+                    #[doc = ""]
+                    #[doc = "If the bucket was deleted, the call slashes nothing, refunds the"]
+                    #[doc = "deposit and emits `ChallengeCancelled`: nobody relies on the data"]
+                    #[doc = "of a deleted bucket."]
                     #[doc = ""]
                     #[doc = "Errors: `ChallengeNotExpired` while the provider may still respond"]
                     #[doc = "(`anchor <= deadline`); `ChallengeNotFound` once resolved."]
@@ -27721,8 +27631,10 @@ pub mod api {
                         >,
                     },
                     #[codec(index = 50)]
-                    #[doc = "Replica provider only. Attest, with a signature over `roots`, that"]
-                    #[doc = "the replica holds the bucket at one of them. If a root matches the"]
+                    #[doc = "Replica provider only. Attest that the replica has the bucket at"]
+                    #[doc = "one of `roots`. `signature` is over the SCALE-encoded"]
+                    #[doc = "`ReplicaSyncPayload` with this chain's genesis hash, `bucket_id`,"]
+                    #[doc = "the replica agreement's id and `roots`. If a root matches the"]
                     #[doc = "current snapshot or recent history and is newer than the state of"]
                     #[doc = "the previous sync (`InvalidSyncRoot` otherwise), the replica is"]
                     #[doc = "paid `sync_price` from its sync balance. With several matching"]
@@ -27783,285 +27695,289 @@ pub mod api {
                     #[doc = "The provider is not accepting agreement extensions."]
                     ProviderNotAcceptingExtensions,
                     #[codec(index = 8)]
-                    #[doc = "`remove_slashed` only applies to a provider whose stake was slashed"]
-                    #[doc = "to zero."]
-                    ProviderNotSlashed,
-                    #[codec(index = 9)]
                     #[doc = "Cannot set max_capacity below current committed_bytes."]
                     CapacityBelowCommitted,
-                    #[codec(index = 10)]
+                    #[codec(index = 9)]
                     #[doc = "A new agreement or a top-up would raise the provider's"]
                     #[doc = "`committed_bytes` above its `max_capacity`; request fewer bytes."]
                     CapacityExceeded,
-                    #[codec(index = 11)]
+                    #[codec(index = 10)]
                     #[doc = "Stake insufficient to back declared capacity."]
                     InsufficientStakeForCapacity,
-                    #[codec(index = 12)]
+                    #[codec(index = 11)]
                     #[doc = "Provider settings specify `min_duration > max_duration`."]
                     MinDurationExceedsMaxDuration,
-                    #[codec(index = 13)]
+                    #[codec(index = 12)]
                     #[doc = "Provider settings specify `min_agreement_bytes > max_capacity` while"]
                     #[doc = "`max_capacity` is limited. Lower `min_agreement_bytes` or raise"]
                     #[doc = "`max_capacity`."]
                     MinAgreementBytesExceedsMaxCapacity,
-                    #[codec(index = 14)]
-                    #[doc = "Provider has already announced a deregistration; the action is"]
-                    #[doc = "rejected until they complete or cancel it."]
-                    DeregisterAnnounced,
-                    #[codec(index = 15)]
-                    #[doc = "Provider has no announced deregistration to complete or cancel."]
-                    DeregisterNotAnnounced,
-                    #[codec(index = 16)]
-                    #[doc = "`complete_deregister` called before `DeregisterAnnouncementPeriod`"]
-                    #[doc = "elapsed."]
-                    DeregisterPeriodNotElapsed,
-                    #[codec(index = 17)]
+                    #[codec(index = 13)]
                     #[doc = "No bucket with this id."]
                     BucketNotFound,
-                    #[codec(index = 18)]
+                    #[codec(index = 14)]
                     #[doc = "The bucket is already frozen."]
                     BucketFrozen,
-                    #[codec(index = 19)]
+                    #[codec(index = 15)]
                     #[doc = "The caller is not an admin of the bucket."]
                     NotBucketAdmin,
-                    #[codec(index = 20)]
+                    #[codec(index = 16)]
                     #[doc = "The caller is neither a writer nor an admin of the bucket."]
                     NotBucketWriter,
-                    #[codec(index = 21)]
+                    #[codec(index = 17)]
                     #[doc = "The account is not a member of the bucket."]
                     MemberNotFound,
-                    #[codec(index = 22)]
+                    #[codec(index = 18)]
                     #[doc = "An admin cannot demote or remove another admin; admins only step"]
                     #[doc = "down themselves."]
                     CannotDemoteAdmin,
-                    #[codec(index = 23)]
+                    #[codec(index = 19)]
                     #[doc = "The bucket must keep at least one admin; promote another member"]
                     #[doc = "first."]
                     LastAdminCannotBeRemoved,
-                    #[codec(index = 24)]
+                    #[codec(index = 20)]
                     #[doc = "The bucket already has `MaxMembers` members."]
-                    MaxMembersReached,
-                    #[codec(index = 25)]
+                    TooManyMembers,
+                    #[codec(index = 21)]
+                    #[doc = "`delete_bucket` needs the caller to be the bucket's only member."]
+                    #[doc = "Remove every other member with `remove_member` first."]
+                    BucketHasMembers,
+                    #[codec(index = 22)]
                     #[doc = "The bucket already has `MaxPrimaryProviders` primary providers."]
                     MaxPrimaryProvidersReached,
-                    #[codec(index = 26)]
+                    #[codec(index = 23)]
                     #[doc = "The current snapshot carries fewer provider signatures than the"]
                     #[doc = "bucket's `min_providers`, or none."]
                     MinProvidersNotMet,
-                    #[codec(index = 27)]
+                    #[codec(index = 24)]
                     #[doc = "A `min_providers` value the pallet does not accept: zero, above"]
                     #[doc = "`MaxPrimaryProviders` at creation, or above the bucket's current"]
                     #[doc = "primary count in `set_min_providers`. Pass a value from 1 to the"]
                     #[doc = "current primary count; to require more signatures, add primaries"]
                     #[doc = "first."]
                     InvalidMinProviders,
-                    #[codec(index = 28)]
+                    #[codec(index = 25)]
                     #[doc = "Only members and primary-agreement owners may challenge a primary"]
                     #[doc = "provider of a private bucket."]
                     NotAuthorizedForPrivateBucket,
-                    #[codec(index = 29)]
-                    #[doc = "No agreement between this bucket and provider."]
+                    #[codec(index = 26)]
+                    #[doc = "No agreement between this bucket and provider, or the"]
+                    #[doc = "`agreement_id` passed to `challenge_offchain` is not the id of the"]
+                    #[doc = "provider's current agreement. `StorageAgreements` and the"]
+                    #[doc = "`agreement_info` runtime API return the current id."]
                     AgreementNotFound,
-                    #[codec(index = 30)]
+                    #[codec(index = 27)]
                     #[doc = "This bucket and provider already have an agreement."]
                     AgreementAlreadyExists,
-                    #[codec(index = 31)]
+                    #[codec(index = 28)]
                     #[doc = "The agreement has expired; settle it with `end_agreement` or"]
                     #[doc = "`claim_expired_agreement`."]
                     AgreementExpired,
-                    #[codec(index = 32)]
+                    #[codec(index = 29)]
                     #[doc = "The agreement is still live, or the owner's settlement window has"]
                     #[doc = "not passed yet."]
                     AgreementNotExpired,
-                    #[codec(index = 33)]
+                    #[codec(index = 30)]
                     #[doc = "The provider blocked extensions of this agreement"]
                     #[doc = "(`set_extensions_blocked`)."]
                     AgreementExtensionsBlocked,
-                    #[codec(index = 34)]
+                    #[codec(index = 31)]
                     #[doc = "Only the agreement owner may do this."]
                     NotAgreementOwner,
-                    #[codec(index = 35)]
+                    #[codec(index = 32)]
                     #[doc = "The new owner is the current owner."]
                     TransferToSelf,
-                    #[codec(index = 36)]
+                    #[codec(index = 33)]
                     #[doc = "The duration is below the provider's `min_duration`. For an"]
                     #[doc = "extension the duration is `additional_duration`: extend by more"]
                     #[doc = "blocks."]
                     DurationTooShort,
-                    #[codec(index = 37)]
+                    #[codec(index = 34)]
                     #[doc = "The duration is above the provider's `max_duration`. For an"]
                     #[doc = "extension the duration is the term remaining after the call:"]
                     #[doc = "extend by fewer blocks, or later."]
                     DurationTooLong,
-                    #[codec(index = 38)]
+                    #[codec(index = 35)]
                     #[doc = "`price_per_byte × bytes × duration` exceeds the caller's"]
                     #[doc = "`max_payment`."]
                     PaymentExceedsMax,
-                    #[codec(index = 39)]
+                    #[codec(index = 36)]
                     #[doc = "Replica agreements cannot be ended early; they run to expiry."]
                     CannotTerminateReplica,
-                    #[codec(index = 40)]
-                    #[doc = "More than `SettlementTimeout` has passed since expiry; only the"]
-                    #[doc = "provider can settle now, via `claim_expired_agreement`."]
+                    #[codec(index = 37)]
+                    #[doc = "More than `SettlementTimeout` has passed since expiry. Settle with"]
+                    #[doc = "`claim_expired_agreement`, which anyone can call and which pays"]
+                    #[doc = "the provider."]
                     SettlementWindowPassed,
-                    #[codec(index = 41)]
+                    #[codec(index = 38)]
                     #[doc = "The agreement is not a replica agreement."]
                     NotReplica,
-                    #[codec(index = 42)]
+                    #[codec(index = 39)]
                     #[doc = "Less than `min_sync_interval` since the replica's last confirmed"]
                     #[doc = "sync."]
                     SyncTooFrequent,
-                    #[codec(index = 43)]
+                    #[codec(index = 40)]
                     #[doc = "None of the submitted roots match the bucket's current snapshot or"]
                     #[doc = "its recent root history, or none is newer than the replica's"]
                     #[doc = "previous sync; submit a published root from a newer checkpoint."]
                     #[doc = "`challenge_replica` returns it for a replica with no confirmed"]
                     #[doc = "sync."]
                     InvalidSyncRoot,
-                    #[codec(index = 44)]
+                    #[codec(index = 41)]
                     #[doc = "The sync balance cannot cover one more `sync_price`; top it up with"]
                     #[doc = "`top_up_replica_sync_balance`."]
                     InsufficientSyncBalance,
-                    #[codec(index = 45)]
+                    #[codec(index = 42)]
                     #[doc = "The challenger is the challenged provider. A self-challenge costs"]
                     #[doc = "nothing (the response refunds the challenger's own deposit) and"]
                     #[doc = "would pad the defended-challenge counters behind reputation."]
                     SelfChallenge,
-                    #[codec(index = 46)]
+                    #[codec(index = 43)]
                     #[doc = "No challenge with this id."]
                     ChallengeNotFound,
-                    #[codec(index = 47)]
+                    #[codec(index = 44)]
                     #[doc = "The response deadline has passed. Call `resolve_expired_challenge`"]
                     #[doc = "to settle the challenge."]
                     ChallengeExpired,
-                    #[codec(index = 48)]
+                    #[codec(index = 45)]
                     #[doc = "The deadline has not passed; the provider may still respond."]
                     ChallengeNotExpired,
-                    #[codec(index = 49)]
+                    #[codec(index = 46)]
                     #[doc = "Only the challenged provider may respond."]
                     NotChallengeProvider,
-                    #[codec(index = 50)]
+                    #[codec(index = 47)]
                     #[doc = "The chunk or MMR proof does not verify, the leaf's `leaf_version` is"]
                     #[doc = "unknown, or a `ChunkOutOfRange` response names a chunk the leaf has."]
                     #[doc = "The challenge stays open; respond again before the deadline."]
                     InvalidProof,
-                    #[codec(index = 51)]
+                    #[codec(index = 48)]
                     #[doc = "`new_start_seq` does not cover the challenged leaf, the admin"]
-                    #[doc = "signature does not verify, or the responder is a replica"]
-                    #[doc = "(`Deleted` is a primary-only defense). The challenge stays open."]
+                    #[doc = "signature does not verify, `challenge_replica` created the"]
+                    #[doc = "challenge, or the bucket was deleted. The challenge stays open;"]
+                    #[doc = "answer a `challenge_replica` challenge with `Proof`. A challenge on"]
+                    #[doc = "a deleted bucket needs no response: `resolve_expired_challenge`"]
+                    #[doc = "slashes nothing."]
                     InvalidDeletionClaim,
-                    #[codec(index = 52)]
-                    #[doc = "No canonical snapshot replaces the challenged root and covers the"]
-                    #[doc = "challenged leaf, or the responder is a replica (`Superseded` is a"]
-                    #[doc = "primary-only defense). The challenge stays open."]
+                    #[codec(index = 49)]
+                    #[doc = "`challenge_offchain` did not create the challenge, or no canonical"]
+                    #[doc = "snapshot replaces the challenged root and covers the challenged"]
+                    #[doc = "leaf. A deleted bucket has no snapshot. The challenge stays open;"]
+                    #[doc = "answer with `Proof`, or with `Deleted` if a deletion removed the"]
+                    #[doc = "leaf and `challenge_replica` did not create the challenge. A"]
+                    #[doc = "challenge on a deleted bucket needs no response:"]
+                    #[doc = "`resolve_expired_challenge` slashes nothing."]
                     InvalidSupersededClaim,
-                    #[codec(index = 53)]
+                    #[codec(index = 50)]
                     #[doc = "Only the account that created the challenge may cancel it."]
                     NotChallengeCreator,
-                    #[codec(index = 54)]
-                    #[doc = "The provider did not sign the bucket's current snapshot, so there"]
-                    #[doc = "is no on-chain commitment to challenge; use `challenge_offchain`"]
-                    #[doc = "with a signed commitment instead. `checkpoint` and"]
-                    #[doc = "`extend_checkpoint` return it when a signer is not a primary of"]
-                    #[doc = "the bucket."]
+                    #[codec(index = 51)]
+                    #[doc = "The provider did not sign the bucket's current snapshot, so it is"]
+                    #[doc = "not liable for the leaves the snapshot covers. If you have its"]
+                    #[doc = "signature over the snapshot's commitment, add it with"]
+                    #[doc = "`extend_checkpoint` first. `checkpoint` and `extend_checkpoint`"]
+                    #[doc = "return it when a signer is not a primary of the bucket."]
                     ProviderNotInSnapshot,
-                    #[codec(index = 55)]
+                    #[codec(index = 52)]
                     #[doc = "`target.leaf_index` is not below the commitment's `leaf_count`: the"]
                     #[doc = "leaf does not exist, so no proof could defend the challenge. Pick a"]
                     #[doc = "`leaf_index` below `leaf_count`."]
                     LeafNotInCommitment,
-                    #[codec(index = 56)]
-                    #[doc = "A provider with unresolved challenges (`PendingChallenges > 0`)"]
-                    #[doc = "cannot complete deregistration — they are still slashable."]
+                    #[codec(index = 53)]
+                    #[doc = "A provider with unresolved challenges (`pending_challenges > 0`)"]
+                    #[doc = "cannot deregister — they are still slashable. Resolve them with"]
+                    #[doc = "`resolve_expired_challenge` once their deadline passes."]
                     ProviderHasPendingChallenges,
-                    #[codec(index = 57)]
-                    #[doc = "An agreement with an unresolved challenge against this"]
-                    #[doc = "`(bucket, provider)` cannot be torn down until the challenge"]
-                    #[doc = "resolves (defended or timed out)."]
-                    AgreementHasPendingChallenge,
-                    #[codec(index = 58)]
+                    #[codec(index = 54)]
                     #[doc = "`MaxChallengesPerDeadline` challenges have already been allocated"]
                     #[doc = "for the deadline this challenge would land on."]
                     TooManyChallengesThisBlock,
-                    #[codec(index = 59)]
-                    #[doc = "A provider signature does not verify against the commitment."]
+                    #[codec(index = 55)]
+                    #[doc = "A signature does not verify against the payload the pallet"]
+                    #[doc = "rebuilt: the commitment or the replica sync roots, with this"]
+                    #[doc = "chain's genesis hash, the bucket and the signer's agreement id."]
                     InvalidSignature,
-                    #[codec(index = 60)]
+                    #[codec(index = 56)]
                     #[doc = "The bucket has no checkpoint yet."]
                     NoSnapshot,
-                    #[codec(index = 61)]
+                    #[codec(index = 57)]
                     #[doc = "A frozen bucket only accepts checkpoints that keep its"]
                     #[doc = "`frozen_start_seq`."]
                     SnapshotViolatesFrozen,
-                    #[codec(index = 62)]
+                    #[codec(index = 58)]
                     #[doc = "The checkpoint moves the bucket backwards. Its start is before the"]
                     #[doc = "current start, or, with the same start, its end is not past the"]
                     #[doc = "current end, or, with a later start, its end is before the current"]
                     #[doc = "end. Submit a commitment that covers new or deleted leaves; to add"]
                     #[doc = "signers to the current commitment, use `extend_checkpoint`."]
                     SnapshotNotForward,
-                    #[codec(index = 63)]
+                    #[codec(index = 59)]
                     #[doc = "Fewer distinct primary providers signed than the bucket's"]
                     #[doc = "`min_providers`, or none. A repeated signature counts once."]
                     InsufficientSignatures,
-                    #[codec(index = 64)]
+                    #[codec(index = 60)]
                     #[doc = "A balance or counter computation overflowed."]
                     ArithmeticOverflow,
-                    #[codec(index = 65)]
+                    #[codec(index = 61)]
                     #[doc = "The public key is not 32 bytes (sr25519/ed25519) or 33 bytes"]
                     #[doc = "(compressed ecdsa), or does not match the signature's scheme."]
                     InvalidPublicKey,
-                    #[codec(index = 66)]
+                    #[codec(index = 62)]
                     #[doc = "Account is a member of too many buckets."]
                     TooManyBucketsForMember,
-                    #[codec(index = 67)]
+                    #[codec(index = 63)]
                     #[doc = "Provider signature over the SCALE-encoded terms is invalid."]
                     InvalidProviderSignature,
-                    #[codec(index = 68)]
+                    #[codec(index = 64)]
                     #[doc = "Signed terms have passed their `valid_until` block."]
                     TermsExpired,
-                    #[codec(index = 69)]
+                    #[codec(index = 65)]
                     #[doc = "Signed terms' `valid_until` extends beyond `now + RequestTimeout` —"]
                     #[doc = "the provider-signed validity window cap enforced on-chain."]
                     TermsValidityTooLong,
-                    #[codec(index = 70)]
+                    #[codec(index = 66)]
                     #[doc = "The terms' nonce does not match the owner's next expected"]
                     #[doc = "[`AgreementNonces`] value. Read the current value and request a"]
                     #[doc = "new quote with it."]
                     NonceMismatch,
-                    #[codec(index = 71)]
+                    #[codec(index = 67)]
                     #[doc = "The terms' declared owner does not match the extrinsic origin."]
                     TermsOwnerMismatch,
-                    #[codec(index = 72)]
+                    #[codec(index = 68)]
                     #[doc = "Replica terms missing from a signed quote redeemed as a replica"]
                     #[doc = "agreement."]
                     MissingReplicaTerms,
-                    #[codec(index = 73)]
+                    #[codec(index = 69)]
                     #[doc = "Replica terms present in a signed quote redeemed as a primary"]
                     #[doc = "agreement. Negotiate the quote without `replica_params`, or"]
                     #[doc = "redeem it with `add_replica_provider`."]
                     UnexpectedReplicaTerms,
-                    #[codec(index = 74)]
+                    #[codec(index = 70)]
                     #[doc = "The terms' `bucket` does not name the bucket the call targets:"]
                     #[doc = "`New` is redeemable only by the calls that create a bucket, and"]
                     #[doc = "`Existing(id)` only against bucket `id`."]
                     TermsBucketMismatch,
-                    #[codec(index = 75)]
+                    #[codec(index = 71)]
                     #[doc = "Storage agreement requested 0 byte"]
                     InvalidMaxBytesRequest,
-                    #[codec(index = 76)]
+                    #[codec(index = 72)]
                     #[doc = "The terms' `max_bytes` is below the provider's `min_agreement_bytes`."]
                     #[doc = "Negotiate a quote with at least that many bytes."]
                     MaxBytesBelowMinimum,
-                    #[codec(index = 77)]
-                    #[doc = "A challenge against a provider on this bucket is still open."]
-                    #[doc = "Resolve it with `respond_to_challenge` or"]
-                    #[doc = "`resolve_expired_challenge`, then retry."]
-                    BucketHasPendingChallenge,
-                    #[codec(index = 78)]
+                    #[codec(index = 73)]
                     #[doc = "The bucket still has a storage agreement. End or claim every"]
                     #[doc = "agreement before deleting the bucket."]
                     BucketNotEmpty,
+                    #[codec(index = 74)]
+                    #[doc = "The bucket's snapshot covers the leaf that `challenge_offchain`"]
+                    #[doc = "targets. Use `challenge_checkpoint` for a primary and"]
+                    #[doc = "`challenge_replica` for a replica."]
+                    LeafInSnapshot,
+                    #[codec(index = 75)]
+                    #[doc = "The leaf that `challenge_offchain` targets is below the snapshot's"]
+                    #[doc = "`start_seq`: a deletion removed it, and no primary is liable for"]
+                    #[doc = "it. A replica stays liable for its last sync; use"]
+                    #[doc = "`challenge_replica`."]
+                    ChallengedLeafDeleted,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -28088,32 +28004,19 @@ pub mod api {
                         stake_returned: ::core::primitive::u128,
                     },
                     #[codec(index = 2)]
-                    #[doc = "Provider has announced their intention to deregister. Stake stays"]
-                    #[doc = "reserved and the provider remains on-chain (and slashable) until"]
-                    #[doc = "`complete_after`, at which point they may call `complete_deregister`."]
-                    DeregisterAnnounced {
-                        provider: ::subxt::utils::AccountId32,
-                        complete_after: ::core::primitive::u32,
-                    },
-                    #[codec(index = 3)]
-                    #[doc = "Provider cancelled a previously-announced deregistration."]
-                    DeregisterCancelled {
-                        provider: ::subxt::utils::AccountId32,
-                    },
-                    #[codec(index = 4)]
                     #[doc = "A provider locked more stake."]
                     ProviderStakeAdded {
                         provider: ::subxt::utils::AccountId32,
                         amount: ::core::primitive::u128,
                         total_stake: ::core::primitive::u128,
                     },
-                    #[codec(index = 5)]
+                    #[codec(index = 3)]
                     #[doc = "A provider changed its pricing, limits, or acceptance flags."]
                     ProviderSettingsUpdated {
                         provider: ::subxt::utils::AccountId32,
                         settings: runtime_types::pallet_storage_provider::types::ProviderSettings,
                     },
-                    #[codec(index = 6)]
+                    #[codec(index = 4)]
                     #[doc = "A provider changed the network address clients connect to."]
                     ProviderMultiaddrUpdated {
                         provider: ::subxt::utils::AccountId32,
@@ -28121,7 +28024,7 @@ pub mod api {
                             ::core::primitive::u8,
                         >,
                     },
-                    #[codec(index = 7)]
+                    #[codec(index = 5)]
                     #[doc = "A provider blocked or unblocked extensions of its agreement on a"]
                     #[doc = "bucket."]
                     ExtensionsBlocked {
@@ -28129,41 +28032,41 @@ pub mod api {
                         provider: ::subxt::utils::AccountId32,
                         blocked: ::core::primitive::bool,
                     },
-                    #[codec(index = 8)]
+                    #[codec(index = 6)]
                     #[doc = "A bucket was created."]
                     BucketCreated {
                         bucket_id: ::core::primitive::u64,
                         admin: ::subxt::utils::AccountId32,
                     },
-                    #[codec(index = 9)]
+                    #[codec(index = 7)]
                     #[doc = "A bucket became append-only from `frozen_start_seq` on."]
                     BucketFrozen {
                         bucket_id: ::core::primitive::u64,
                         frozen_start_seq: ::core::primitive::u64,
                     },
-                    #[codec(index = 10)]
+                    #[codec(index = 8)]
                     #[doc = "A bucket was removed, by `delete_bucket` or by deleting its drive."]
                     BucketDeleted { bucket_id: ::core::primitive::u64 },
-                    #[codec(index = 11)]
+                    #[codec(index = 9)]
                     #[doc = "An admin changed who may read the bucket."]
                     BucketVisibilityChanged {
                         bucket_id: ::core::primitive::u64,
                         visibility: runtime_types::storage_primitives::Visibility,
                     },
-                    #[codec(index = 12)]
+                    #[codec(index = 10)]
                     #[doc = "A member was added or given a different role."]
                     MemberSet {
                         bucket_id: ::core::primitive::u64,
                         member: ::subxt::utils::AccountId32,
                         role: runtime_types::storage_primitives::Role,
                     },
-                    #[codec(index = 13)]
+                    #[codec(index = 11)]
                     #[doc = "A member lost access to the bucket."]
                     MemberRemoved {
                         bucket_id: ::core::primitive::u64,
                         member: ::subxt::utils::AccountId32,
                     },
-                    #[codec(index = 14)]
+                    #[codec(index = 12)]
                     #[doc = "A commitment became the bucket's canonical state, or gained more"]
                     #[doc = "provider signatures."]
                     BucketCheckpointed {
@@ -28171,7 +28074,7 @@ pub mod api {
                         commitment: runtime_types::storage_primitives::Commitment,
                         providers: ::subxt::alloc::vec::Vec<::subxt::utils::AccountId32>,
                     },
-                    #[codec(index = 15)]
+                    #[codec(index = 13)]
                     #[doc = "A primary provider was added to the bucket's provider set, by"]
                     #[doc = "`create_bucket_with_primary`, `add_primary_provider`, or another"]
                     #[doc = "call that creates a bucket with a primary provider. Followed by"]
@@ -28180,22 +28083,14 @@ pub mod api {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
                     },
-                    #[codec(index = 16)]
+                    #[codec(index = 14)]
                     #[doc = "A primary provider left the bucket's provider set."]
                     PrimaryProviderRemoved {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
                         reason: runtime_types::pallet_storage_provider::types::RemovalReason,
                     },
-                    #[codec(index = 17)]
-                    #[doc = "A slashed provider was cleaned out of a bucket and the owner's"]
-                    #[doc = "escrow released."]
-                    SlashedProviderRemoved {
-                        bucket_id: ::core::primitive::u64,
-                        provider: ::subxt::utils::AccountId32,
-                        payment_returned_to_owner: ::core::primitive::u128,
-                    },
-                    #[codec(index = 18)]
+                    #[codec(index = 15)]
                     #[doc = "A replica confirmed it holds the bucket's data at `mmr_root` and"]
                     #[doc = "was paid for the sync."]
                     ReplicaSynced {
@@ -28205,7 +28100,7 @@ pub mod api {
                         position_matched: ::core::primitive::u8,
                         sync_payment: ::core::primitive::u128,
                     },
-                    #[codec(index = 19)]
+                    #[codec(index = 16)]
                     #[doc = "Funds were added to the balance that pays a replica per sync."]
                     ReplicaSyncBalanceToppedUp {
                         bucket_id: ::core::primitive::u64,
@@ -28213,7 +28108,7 @@ pub mod api {
                         amount: ::core::primitive::u128,
                         new_total: ::core::primitive::u128,
                     },
-                    #[codec(index = 20)]
+                    #[codec(index = 17)]
                     #[doc = "The owner bought more quota on an agreement."]
                     AgreementToppedUp {
                         bucket_id: ::core::primitive::u64,
@@ -28221,7 +28116,7 @@ pub mod api {
                         amount: ::core::primitive::u128,
                         new_max_bytes: ::core::primitive::u64,
                     },
-                    #[codec(index = 21)]
+                    #[codec(index = 18)]
                     #[doc = "An agreement's expiry was pushed out and the extension paid for."]
                     AgreementExtended {
                         bucket_id: ::core::primitive::u64,
@@ -28229,7 +28124,7 @@ pub mod api {
                         new_expires_at: ::core::primitive::u32,
                         payment: ::core::primitive::u128,
                     },
-                    #[codec(index = 22)]
+                    #[codec(index = 19)]
                     #[doc = "The agreement's owner changed."]
                     AgreementOwnershipTransferred {
                         bucket_id: ::core::primitive::u64,
@@ -28238,7 +28133,7 @@ pub mod api {
                         new_owner: ::subxt::utils::AccountId32,
                         escrow: ::core::primitive::u128,
                     },
-                    #[codec(index = 23)]
+                    #[codec(index = 20)]
                     #[doc = "An agreement was settled and closed."]
                     AgreementEnded {
                         bucket_id: ::core::primitive::u64,
@@ -28246,12 +28141,13 @@ pub mod api {
                         payment_to_provider: ::core::primitive::u128,
                         burned: ::core::primitive::u128,
                     },
-                    #[codec(index = 24)]
+                    #[codec(index = 21)]
                     #[doc = "A primary agreement was opened by `create_bucket_with_primary`,"]
                     #[doc = "`add_primary_provider`, or another call that creates a bucket"]
                     #[doc = "with a primary provider. Always follows `ProviderAddedToBucket`."]
                     StorageAgreementEstablished {
                         bucket_id: ::core::primitive::u64,
+                        agreement_id: runtime_types::storage_primitives::AgreementId,
                         provider: ::subxt::utils::AccountId32,
                         owner: ::subxt::utils::AccountId32,
                         terms: runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -28259,13 +28155,15 @@ pub mod api {
                             ::core::primitive::u128,
                             ::core::primitive::u32,
                         >,
+                        payment_locked: ::core::primitive::u128,
                         expires_at: ::core::primitive::u32,
                     },
-                    #[codec(index = 25)]
+                    #[codec(index = 22)]
                     #[doc = "Owner redeemed provider-signed replica terms; replica agreement"]
                     #[doc = "opened against an existing bucket."]
                     ReplicaAgreementEstablished {
                         bucket_id: ::core::primitive::u64,
+                        agreement_id: runtime_types::storage_primitives::AgreementId,
                         provider: ::subxt::utils::AccountId32,
                         owner: ::subxt::utils::AccountId32,
                         terms: runtime_types::storage_primitives::agreement_term::AgreementTerms<
@@ -28273,9 +28171,10 @@ pub mod api {
                             ::core::primitive::u128,
                             ::core::primitive::u32,
                         >,
+                        payment_locked: ::core::primitive::u128,
                         expires_at: ::core::primitive::u32,
                     },
-                    #[codec(index = 26)]
+                    #[codec(index = 23)]
                     #[doc = "Someone challenged a provider to prove it still holds a chunk."]
                     ChallengeCreated {
                         challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
@@ -28286,7 +28185,7 @@ pub mod api {
                         challenger: ::subxt::utils::AccountId32,
                         respond_by: ::core::primitive::u32,
                     },
-                    #[codec(index = 27)]
+                    #[codec(index = 24)]
                     #[doc = "The provider proved it holds the data. The two `*_cost` fields"]
                     #[doc = "say who pays which part of the response cost, not who receives"]
                     #[doc = "money — together they always sum to the deposit."]
@@ -28299,7 +28198,7 @@ pub mod api {
                         challenger_cost: ::core::primitive::u128,
                         provider_cost: ::core::primitive::u128,
                     },
-                    #[codec(index = 28)]
+                    #[codec(index = 25)]
                     #[doc = "A provider failed to respond before the deadline. Its whole stake"]
                     #[doc = "went to `OnSlash` and the challenger's deposit was refunded;"]
                     #[doc = "there is no reward."]
@@ -28310,10 +28209,11 @@ pub mod api {
                         provider: ::subxt::utils::AccountId32,
                         slashed_amount: ::core::primitive::u128,
                     },
-                    #[codec(index = 29)]
-                    #[doc = "The challenger withdrew the challenge before the provider"]
-                    #[doc = "responded. The deposit was released to the challenger in full."]
-                    #[doc = "The provider's stats did not change."]
+                    #[codec(index = 26)]
+                    #[doc = "The challenge ended without a response and without a slash: the"]
+                    #[doc = "challenger cancelled it, or it expired on a deleted bucket. The"]
+                    #[doc = "deposit was released to the challenger in full. The provider's"]
+                    #[doc = "stats did not change."]
                     ChallengeCancelled {
                         challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
                             ::core::primitive::u32,
@@ -28359,6 +28259,7 @@ pub mod api {
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct AgreementResponse {
                     pub bucket_id: ::core::primitive::u64,
+                    pub agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub owner: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
                     pub provider: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
                     pub max_bytes: ::core::primitive::u64,
@@ -28382,25 +28283,10 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct BucketMemberResponse {
-                    pub account: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    pub role: runtime_types::storage_primitives::Role,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct BucketResponse {
                     pub bucket_id: ::core::primitive::u64,
-                    pub members: ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::BucketMemberResponse,
-                    >,
+                    pub member_count: ::core::primitive::u32,
+                    pub admin_count: ::core::primitive::u32,
                     pub frozen_start_seq: ::core::option::Option<::core::primitive::u64>,
                     pub min_providers: ::core::primitive::u32,
                     pub primary_providers:
@@ -28519,7 +28405,6 @@ pub mod api {
                     pub max_capacity: ::core::primitive::u64,
                     pub min_agreement_bytes: ::core::primitive::u64,
                     pub available_capacity: ::core::option::Option<::core::primitive::u64>,
-                    pub deregister_at: ::core::option::Option<::core::primitive::u32>,
                     pub stats:
                         runtime_types::pallet_storage_provider::runtime_api::ProviderStatsInfo,
                 }
@@ -28577,9 +28462,9 @@ pub mod api {
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct Bucket {
-                    pub members: runtime_types::bounded_collections::bounded_vec::BoundedVec<
-                        runtime_types::pallet_storage_provider::types::Member,
-                    >,
+                    pub member_count: ::core::primitive::u32,
+                    pub admin_count: ::core::primitive::u32,
+                    pub next_agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub visibility: runtime_types::storage_primitives::Visibility,
                     pub frozen_start_seq: ::core::option::Option<::core::primitive::u64>,
                     pub min_providers: ::core::primitive::u32,
@@ -28633,7 +28518,9 @@ pub mod api {
                     pub bucket_id: ::core::primitive::u64,
                     pub provider: ::subxt::utils::AccountId32,
                     pub challenger: ::subxt::utils::AccountId32,
+                    pub agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub commitment: runtime_types::storage_primitives::Commitment,
+                    pub kind: runtime_types::pallet_storage_provider::types::ChallengeKind,
                     pub target: runtime_types::storage_primitives::ChunkLocation,
                     pub deposit: ::core::primitive::u128,
                     pub authorized: ::core::primitive::bool,
@@ -28652,6 +28539,24 @@ pub mod api {
                 pub struct ChallengeId<_0> {
                     pub deadline: _0,
                     pub index: ::core::primitive::u16,
+                }
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub enum ChallengeKind {
+                    #[codec(index = 0)]
+                    Checkpoint,
+                    #[codec(index = 1)]
+                    Offchain,
+                    #[codec(index = 2)]
+                    Replica,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -28697,7 +28602,6 @@ pub mod api {
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct Member {
-                    pub account: ::subxt::utils::AccountId32,
                     pub role: runtime_types::storage_primitives::Role,
                     pub depositor: ::subxt::utils::AccountId32,
                     pub deposit:
@@ -28726,7 +28630,7 @@ pub mod api {
                     pub committed_bytes: ::core::primitive::u64,
                     pub settings: runtime_types::pallet_storage_provider::types::ProviderSettings,
                     pub stats: runtime_types::pallet_storage_provider::types::ProviderStats,
-                    pub deregister_at: ::core::option::Option<::core::primitive::u32>,
+                    pub pending_challenges: ::core::primitive::u32,
                     pub deposit:
                         runtime_types::frame_support::traits::tokens::fungible::HoldConsideration,
                 }
@@ -28812,10 +28716,8 @@ pub mod api {
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub enum RemovalReason {
                     #[codec(index = 0)]
-                    Slashed,
-                    #[codec(index = 1)]
                     AdminTerminated,
-                    #[codec(index = 2)]
+                    #[codec(index = 1)]
                     Expired,
                 }
                 #[derive(
@@ -28843,6 +28745,7 @@ pub mod api {
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct StorageAgreement {
+                    pub agreement_id: runtime_types::storage_primitives::AgreementId,
                     pub owner: ::subxt::utils::AccountId32,
                     pub max_bytes: ::core::primitive::u64,
                     pub payment_locked: ::core::primitive::u128,
@@ -33070,7 +32973,6 @@ pub mod api {
                     pub leaf_version: ::core::primitive::u8,
                     pub data_root: ::subxt::utils::H256,
                     pub data_size: ::core::primitive::u64,
-                    pub total_size: ::core::primitive::u64,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -33087,6 +32989,17 @@ pub mod api {
                     pub items: ::subxt::alloc::vec::Vec<::subxt::utils::H256>,
                 }
             }
+            #[derive(
+                :: subxt :: ext :: scale_decode :: DecodeAsType,
+                :: subxt :: ext :: scale_encode :: EncodeAsType,
+                Clone,
+                Debug,
+                Eq,
+                PartialEq,
+            )]
+            #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+            #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+            pub struct AgreementId(pub ::core::primitive::u32);
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,
                 :: subxt :: ext :: scale_encode :: EncodeAsType,

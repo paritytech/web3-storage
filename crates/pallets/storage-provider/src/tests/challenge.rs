@@ -30,11 +30,51 @@ pub(super) fn setup_with_snapshot(provider: u64, client: u64) -> u64 {
     bucket_id
 }
 
-/// Replace a bucket's snapshot with a NEW canonical root (still covering seq
-/// 0..10) so a previously created challenge — bound to the old `0xAB` root — is
-/// genuinely superseded. Required for a `Superseded` defense to be valid under
-/// the tightened soundness rule (challenged root must differ from the live
-/// canonical root, and the challenged seq must still be in range).
+/// Setup at block 1: provider 2 with price 1 and a bucket owned by account 1
+/// with an escrow of 1000 and `expires_at` 101. Provider 2 signed the
+/// bucket's snapshot of 11 leaves.
+pub(super) fn setup_priced_with_snapshot() -> u64 {
+    frame_system::Pallet::<Test>::set_block_number(1);
+    priced_provider(2, 200);
+    let bucket_id = setup_agreement(2, 1, 10, 100);
+    advance_snapshot_root(bucket_id);
+    bucket_id
+}
+
+/// The commitment that `challenge_offchain_past_snapshot` challenges: seq
+/// 0..11 with the root of the snapshot that `setup_with_snapshot` inserts.
+const OFFCHAIN_COMMITMENT: Commitment = Commitment {
+    mmr_root: H256::repeat_byte(0xAB),
+    start_seq: 0,
+    leaf_count: 11,
+};
+
+/// Open an off-chain challenge by `challenger` on seq 10 of
+/// `OFFCHAIN_COMMITMENT`, signed by `provider`. The snapshot that
+/// `setup_with_snapshot` inserts ends at seq 10, so the leaf is past its end.
+pub(super) fn challenge_offchain_past_snapshot(
+    challenger: u64,
+    bucket_id: u64,
+    provider: u64,
+) -> sp_runtime::DispatchResult {
+    StorageProvider::challenge_offchain(
+        RuntimeOrigin::signed(challenger),
+        bucket_id,
+        provider,
+        agreement_id_of(provider, bucket_id),
+        OFFCHAIN_COMMITMENT,
+        ChunkLocation {
+            leaf_index: 10,
+            chunk_index: 0,
+        },
+        sign_commitment_by(provider, bucket_id, OFFCHAIN_COMMITMENT),
+    )
+}
+
+/// Replace a bucket's snapshot with one that has a different root and covers
+/// seq 0..11. A challenge that `challenge_offchain_past_snapshot` opened can
+/// then be answered with `Superseded`: its seq 10 is in the new snapshot's
+/// range and its root differs from the new one.
 pub(super) fn advance_snapshot_root(bucket_id: u64) {
     Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
         let bucket = maybe_bucket.as_mut().expect("bucket exists");
@@ -42,7 +82,7 @@ pub(super) fn advance_snapshot_root(bucket_id: u64) {
             commitment: Commitment {
                 mmr_root: H256::repeat_byte(0xCD),
                 start_seq: 0,
-                leaf_count: 10,
+                leaf_count: 11,
             },
             checkpoint_block: 1,
             primary_signers: bitvec::bitvec![u8, Lsb0; 1],
@@ -203,6 +243,7 @@ fn challenge_offchain_fails_no_agreement() {
                 RuntimeOrigin::signed(3),
                 0,
                 2,
+                agreement_id_of(2, 0),
                 Commitment {
                     mmr_root: H256::repeat_byte(0xAB),
                     start_seq: 0,
@@ -280,38 +321,16 @@ fn respond_to_challenge_superseded_works() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Challenge at leaf_index 0 against snapshot with leaf_count 10
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        // Off-chain challenge on seq 10, past the end of the snapshot (0..10).
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         let challenge_id = ChallengeId {
             deadline: 101,
             index: 0,
         };
 
-        // Advance the canonical snapshot to a NEW root so the challenged
-        // commitment (root 0xAB) is genuinely superseded. The challenged seq 0
-        // still sits inside the new canonical range 0..10, so `Superseded` is a
-        // valid defense.
-        Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
-            let bucket = maybe_bucket.as_mut().unwrap();
-            bucket.snapshot = Some(BucketSnapshot {
-                commitment: Commitment {
-                    mmr_root: H256::repeat_byte(0xCD),
-                    start_seq: 0,
-                    leaf_count: 10,
-                },
-                checkpoint_block: 1,
-                primary_signers: bitvec::bitvec![u8, Lsb0; 1],
-            });
-        });
+        // A later checkpoint with another root covers the challenged seq 10.
+        advance_snapshot_root(bucket_id);
 
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
@@ -397,10 +416,7 @@ fn resolve_expired_challenge_refunds_challenger_without_provider_record() {
         ));
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert!(Challenges::<Test>::get(101, 0).is_none());
-        assert!(!PendingChallenges::<Test>::contains_key(2));
-        assert!(!PendingChallengesByBucket::<Test>::contains_key(
-            bucket_id, 2
-        ));
+        assert_eq!(pending_challenges(2), 0);
         System::assert_has_event(
             Event::<Test>::ChallengeSlashed {
                 challenge_id: ChallengeId {
@@ -431,15 +447,7 @@ fn cost_split_ignores_challenge_timeout_change() {
         ));
         let challenger_balance_before = Balances::free_balance(3);
 
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
         let challenge_id = ChallengeId {
             deadline: 101,
             index: 0,
@@ -498,15 +506,7 @@ fn respond_to_challenge_superseded_cost_split_block_1() {
         let treasury_balance_before = Balances::free_balance(TREASURY);
         let total_issuance_before = Balances::total_issuance();
 
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         let challenge_id = ChallengeId {
             deadline: 101,
@@ -577,15 +577,7 @@ fn respond_to_challenge_superseded_cost_split_block_5() {
         let challenger_balance_before = Balances::free_balance(3);
         let provider_stake_before = Providers::<Test>::get(2).unwrap().stake;
 
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         let challenge_id = ChallengeId {
             deadline: 101,
@@ -631,15 +623,7 @@ fn respond_to_challenge_superseded_cost_split_block_24() {
         let challenger_balance_before = Balances::free_balance(3);
         let provider_stake_before = Providers::<Test>::get(2).unwrap().stake;
 
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         let challenge_id = ChallengeId {
             deadline: 101,
@@ -685,15 +669,7 @@ fn respond_to_challenge_superseded_cost_split_block_95() {
         let challenger_balance_before = Balances::free_balance(3);
         let provider_stake_before = Providers::<Test>::get(2).unwrap().stake;
 
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         let challenge_id = ChallengeId {
             deadline: 101,
@@ -740,15 +716,7 @@ fn respond_to_challenge_superseded_cost_split_block_96_plus() {
         let provider_balance_before = Balances::free_balance(2);
         let provider_stake_before = Providers::<Test>::get(2).unwrap().stake;
 
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         let challenge_id = ChallengeId {
             deadline: 101,
@@ -900,24 +868,8 @@ fn responding_to_sibling_preserves_other_challenge_index() {
 
         // Two challenges at the SAME deadline (101): index 0 -> provider 2,
         // index 1 -> provider 3.
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(4),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(5),
-            bucket_id,
-            3,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(4, bucket_id, 2));
+        assert_ok!(challenge_offchain_past_snapshot(5, bucket_id, 3));
         assert_eq!(NextChallengeIndex::<Test>::get(101), 2);
         assert_eq!(Challenges::<Test>::get(101, 0).unwrap().provider, 2);
         assert_eq!(Challenges::<Test>::get(101, 1).unwrap().provider, 3);
@@ -930,7 +882,7 @@ fn responding_to_sibling_preserves_other_challenge_index() {
                 commitment: Commitment {
                     mmr_root: H256::repeat_byte(0xCD),
                     start_seq: 0,
-                    leaf_count: 10,
+                    leaf_count: 11,
                 },
                 checkpoint_block: 1,
                 primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
@@ -1046,15 +998,7 @@ fn respond_to_challenge_superseded_emits_defended_event() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        assert_ok!(StorageProvider::challenge_checkpoint(
-            RuntimeOrigin::signed(3),
-            bucket_id,
-            2,
-            ChunkLocation {
-                leaf_index: 0,
-                chunk_index: 0,
-            },
-        ));
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         let challenge_id = ChallengeId {
             deadline: 101,
@@ -1064,22 +1008,8 @@ fn respond_to_challenge_superseded_emits_defended_event() {
         // Respond at block 2 → response_time = 1
         run_to_block(2);
 
-        // Advance the canonical snapshot to a NEW root so the challenged
-        // commitment (root 0xAB) is genuinely superseded — the precondition for
-        // a valid `Superseded` defense. Challenged seq 0 remains inside the new
-        // canonical range 0..10.
-        Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
-            let bucket = maybe_bucket.as_mut().unwrap();
-            bucket.snapshot = Some(BucketSnapshot {
-                commitment: Commitment {
-                    mmr_root: H256::repeat_byte(0xCD),
-                    start_seq: 0,
-                    leaf_count: 10,
-                },
-                checkpoint_block: 1,
-                primary_signers: bitvec::bitvec![u8, Lsb0; 1],
-            });
-        });
+        // A later checkpoint with another root covers the challenged seq 10.
+        advance_snapshot_root(bucket_id);
 
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
@@ -1111,11 +1041,10 @@ fn respond_to_challenge_superseded_emits_defended_event() {
 // bitfield must be re-indexed to match — otherwise `primary_signers[i]` is
 // the wrong bit for every surviving provider after the removed one.
 //
-// Both removal paths (`finalize_agreement` via admin early-termination, and
-// `remove_slashed`) build a bucket with primaries [A, B, C] = [2, 3, 4] where
-// only A and C signed (bits {0, 2}). After A is removed the ordering becomes
-// [B, C] and the bitfield must report B (now index 0) as not-signed and C (now
-// index 1) as signed.
+// The test builds a bucket with primaries [A, B, C] = [2, 3, 4] where only A
+// and C signed (bits {0, 2}). After A is removed the ordering becomes [B, C]
+// and the bitfield must report B (now index 0) as not-signed and C (now index
+// 1) as signed.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Build a bucket whose primaries are [2, 3, 4] with a snapshot in which 2 and
@@ -1209,25 +1138,6 @@ fn finalize_agreement_reindexes_snapshot_bitfield() {
     });
 }
 
-#[test]
-fn remove_slashed_reindexes_snapshot_bitfield() {
-    new_test_ext().execute_with(|| {
-        frame_system::Pallet::<Test>::set_block_number(1);
-        let bucket_id = setup_three_primaries_snapshot();
-
-        // Slash provider 2's entire held stake to zero, then remove it.
-        super::slash_provider_stake(2);
-
-        assert_ok!(StorageProvider::remove_slashed(
-            RuntimeOrigin::signed(5),
-            bucket_id,
-            2
-        ));
-
-        assert_reindexed_after_removing_lead(bucket_id);
-    });
-}
-
 /// The per-deadline challenge count is capped by `MaxChallengesPerDeadline`
 /// (5 in this mock), which bounds the per-deadline index allocator. All
 /// challenges created at the same clock reading share a deadline, so once the
@@ -1282,8 +1192,9 @@ fn challenge_count_per_deadline_is_capped() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Open a checkpoint challenge from `challenger` against provider 2 on
-/// `bucket_id`. Every call in the same block gets deadline 101
-/// (block 1 + ChallengeTimeout 100) with the next free index.
+/// `bucket_id`. The deadline is the current block + ChallengeTimeout (100):
+/// 101 for a call in block 1. Every call in the same block gets the next
+/// free index.
 fn open_challenge(challenger: u64, bucket_id: u64) {
     assert_ok!(StorageProvider::challenge_checkpoint(
         RuntimeOrigin::signed(challenger),
@@ -1296,8 +1207,50 @@ fn open_challenge(challenger: u64, bucket_id: u64) {
     ));
 }
 
+/// A challenge created one block before expiry is open for the whole
+/// settlement window (`ChallengeTimeout` 100, `SettlementTimeout` 50). The
+/// owner's burn does not wait for it, and the challenge still slashes the
+/// provider after its deadline.
 #[test]
-fn cancel_challenge_refunds_deposit_and_resolves_counters() {
+fn owner_burns_in_settlement_window_with_an_open_challenge() {
+    new_test_ext().execute_with(|| {
+        let bucket_id = setup_priced_with_snapshot();
+        run_to_block(100);
+        open_challenge(3, bucket_id);
+        let provider_free = Balances::free_balance(2);
+
+        run_to_block(120);
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            storage_primitives::EndAction::Burn,
+        ));
+        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
+        assert_eq!(Balances::free_balance(2), provider_free);
+
+        // Nothing remains for the provider to claim after the window.
+        run_to_block(152);
+        assert_noop!(
+            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), bucket_id, 2),
+            Error::<Test>::AgreementNotFound
+        );
+
+        assert_eq!(pending_challenges(2), 1);
+        run_to_block(201);
+        assert_ok!(StorageProvider::resolve_expired_challenge(
+            RuntimeOrigin::signed(3),
+            ChallengeId {
+                deadline: 200,
+                index: 0,
+            },
+        ));
+        assert_eq!(Providers::<Test>::get(2).unwrap().stake, 0);
+    });
+}
+
+#[test]
+fn cancel_challenge_refunds_deposit_and_resolves_counter() {
     new_test_ext().execute_with(|| {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
@@ -1309,8 +1262,7 @@ fn cancel_challenge_refunds_deposit_and_resolves_counters() {
             index: 0,
         };
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 100);
-        assert_eq!(PendingChallenges::<Test>::get(2), 1);
-        assert_eq!(PendingChallengesByBucket::<Test>::get(bucket_id, 2), 1);
+        assert_eq!(pending_challenges(2), 1);
 
         run_to_block(5);
         assert_ok!(StorageProvider::cancel_challenge(
@@ -1321,10 +1273,7 @@ fn cancel_challenge_refunds_deposit_and_resolves_counters() {
         assert!(Challenges::<Test>::get(101, 0).is_none());
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert_eq!(Balances::free_balance(3), free_before);
-        assert!(!PendingChallenges::<Test>::contains_key(2));
-        assert!(!PendingChallengesByBucket::<Test>::contains_key(
-            bucket_id, 2
-        ));
+        assert_eq!(pending_challenges(2), 0);
 
         // Cancellation does not change the provider's stats.
         let stats = Providers::<Test>::get(2).unwrap().stats;
@@ -1426,7 +1375,7 @@ fn cancel_challenge_fails_after_response() {
     new_test_ext().execute_with(|| {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
-        open_challenge(3, bucket_id);
+        assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
         let challenge_id = ChallengeId {
             deadline: 101,
             index: 0,
@@ -1434,18 +1383,7 @@ fn cancel_challenge_fails_after_response() {
 
         // A valid `Superseded` defense needs a newer canonical root.
         run_to_block(2);
-        Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
-            let bucket = maybe_bucket.as_mut().unwrap();
-            bucket.snapshot = Some(BucketSnapshot {
-                commitment: Commitment {
-                    mmr_root: H256::repeat_byte(0xCD),
-                    start_seq: 0,
-                    leaf_count: 10,
-                },
-                checkpoint_block: 1,
-                primary_signers: bitvec::bitvec![u8, Lsb0; 1],
-            });
-        });
+        advance_snapshot_root(bucket_id);
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
@@ -1468,7 +1406,7 @@ fn cancel_challenge_leaves_sibling_untouched() {
         let bucket_id = setup_with_snapshot(2, 1);
         open_challenge(3, bucket_id);
         open_challenge(4, bucket_id);
-        assert_eq!(PendingChallenges::<Test>::get(2), 2);
+        assert_eq!(pending_challenges(2), 2);
 
         assert_ok!(StorageProvider::cancel_challenge(
             RuntimeOrigin::signed(3),
@@ -1483,8 +1421,7 @@ fn cancel_challenge_leaves_sibling_untouched() {
         assert_eq!(sibling.challenger, 4);
         assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
         assert_eq!(held(HoldReason::ChallengeDeposit, 4), 100);
-        assert_eq!(PendingChallenges::<Test>::get(2), 1);
-        assert_eq!(PendingChallengesByBucket::<Test>::get(bucket_id, 2), 1);
+        assert_eq!(pending_challenges(2), 1);
         assert_ok!(StorageProvider::do_try_state());
     });
 }
@@ -1694,7 +1631,6 @@ mod challenge_tests {
             leaf_version,
             data_root,
             data_size,
-            total_size: data_size,
         };
         mmr::proof(&[leaf], 0).unwrap().unwrap()
     }
@@ -1733,6 +1669,46 @@ mod challenge_tests {
             bucket.snapshot = Some(snapshot);
         });
     }
+
+    /// Open an off-chain challenge by account 3 against provider 2 on bucket
+    /// 0: leaf `leaf_index` of `commitment`, which provider 2 signed.
+    fn open_offchain_challenge(commitment: Commitment, leaf_index: u64) -> ChallengeId<u64> {
+        assert_ok!(StorageProvider::challenge_offchain(
+            RuntimeOrigin::signed(3),
+            0,
+            2,
+            agreement_id_of(2, 0),
+            commitment,
+            ChunkLocation {
+                leaf_index,
+                chunk_index: 0,
+            },
+            sign_commitment_by(2, 0, commitment),
+        ));
+        ChallengeId {
+            deadline: 101,
+            index: 0,
+        }
+    }
+
+    /// Replace the snapshot of bucket 0 with `commitment`, signed by its
+    /// primary.
+    fn set_snapshot(commitment: Commitment) {
+        Buckets::<Test>::mutate(0u64, |bucket| {
+            bucket.as_mut().unwrap().snapshot = Some(BucketSnapshot {
+                commitment,
+                checkpoint_block: 1,
+                primary_signers: bitvec::bitvec![u8, Lsb0; 1],
+            });
+        });
+    }
+
+    /// A commitment over seq 0..2 that no checkpoint made canonical.
+    const OFFCHAIN_FORK: Commitment = Commitment {
+        mmr_root: H256::repeat_byte(0xEE),
+        start_seq: 0,
+        leaf_count: 2,
+    };
 
     /// The challenge at `(101, 0)` against provider 2 is still pending and
     /// nothing was slashed.
@@ -2228,7 +2204,6 @@ mod challenge_tests {
                 leaf_version: storage_primitives::LEAF_VERSION,
                 data_root: H256::repeat_byte(0xff),
                 data_size: 1,
-                total_size: 1,
             };
             let bad_mmr_proof = MmrProof {
                 leaf: bad_leaf,
@@ -2289,6 +2264,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 bucket_id,
                 2,
+                agreement_id_of(2, bucket_id),
                 Commitment {
                     mmr_root: root,
                     start_seq: 0,
@@ -2320,10 +2296,10 @@ mod challenge_tests {
     #[test]
     fn superseded_is_rejected_without_snapshot() {
         new_test_ext().execute_with(|| {
-            let id = open_challenge();
-            Buckets::<Test>::mutate(0u64, |bucket| {
-                bucket.as_mut().unwrap().snapshot = None;
-            });
+            System::set_block_number(1);
+            register_provider(2, 200);
+            assert_eq!(setup_agreement(2, 1, 100, 100), 0);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
             assert_noop!(
                 StorageProvider::respond_to_challenge(
                     RuntimeOrigin::signed(2),
@@ -2436,14 +2412,16 @@ mod challenge_tests {
         });
     }
 
+    /// A later checkpoint does not answer a checkpoint challenge. The
+    /// challenged commitment was the snapshot, the new snapshot still covers
+    /// the leaf, and the provider must still store it: only `Proof` answers.
     #[test]
-    fn respond_with_superseded_succeeds_when_canonical_advanced() {
+    fn superseded_is_rejected_for_a_checkpoint_challenge() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let chunk_data = b"chunk-0".to_vec();
             let (mmr_root, _, _) = single_chunk_proof(&chunk_data);
             setup_primary_with_snapshot(mmr_root, 0, 1);
-            // Challenge leaf 0 in a checkpoint that has been superseded.
             assert_ok!(StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(3),
                 0,
@@ -2453,9 +2431,12 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
+            assert_eq!(
+                Challenges::<Test>::get(101, 0).unwrap().kind,
+                ChallengeKind::Checkpoint
+            );
 
-            // Bump snapshot to cover seq 0..10 — the challenged seq 0 is now
-            // within the canonical window, so `Superseded` is valid.
+            // A later checkpoint with another root covers seq 0..10.
             Buckets::<Test>::mutate(0u64, |bucket| {
                 let bucket = bucket.as_mut().unwrap();
                 bucket.snapshot = Some(BucketSnapshot {
@@ -2469,42 +2450,6 @@ mod challenge_tests {
                 });
             });
 
-            assert_ok!(StorageProvider::respond_to_challenge(
-                RuntimeOrigin::signed(2),
-                ChallengeId {
-                    deadline: 101u64,
-                    index: 0u16,
-                },
-                ChallengeResponse::Superseded,
-            ));
-            assert!(Challenges::<Test>::get(101, 0).is_none());
-        });
-    }
-
-    /// A `Superseded` claim made against the CURRENT canonical snapshot (the
-    /// challenged root still equals the live snapshot root) is unsound: the
-    /// data is live and the provider must answer with a `Proof`. Even though
-    /// the challenged seq sits inside the canonical range, the matching root
-    /// means the claim is rejected and the challenge stays open.
-    #[test]
-    fn superseded_is_rejected_when_root_matches_canonical() {
-        new_test_ext().execute_with(|| {
-            System::set_block_number(1);
-            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            // Snapshot covers seq 0..1; challenge leaf 0 is in range. The
-            // snapshot root is left untouched, so the challenge's root equals
-            // the canonical root.
-            setup_primary_with_snapshot(mmr_root, 0, 1);
-
-            assert_ok!(StorageProvider::challenge_checkpoint(
-                RuntimeOrigin::signed(3),
-                0,
-                2,
-                ChunkLocation {
-                    leaf_index: 0,
-                    chunk_index: 0,
-                },
-            ));
             assert_noop!(
                 StorageProvider::respond_to_challenge(
                     RuntimeOrigin::signed(2),
@@ -2520,51 +2465,133 @@ mod challenge_tests {
         });
     }
 
-    /// Data that rolled off the front of the canonical range (challenged seq
-    /// below the advanced snapshot `start_seq`) must go through the admin-signed
-    /// `Deleted` path, not `Superseded`. Even with a freshly advanced root, a
-    /// seq below `start_seq` fails the `contains_seq` lower bound and is
-    /// rejected.
+    /// `challenge_offchain` accepts a leaf at the snapshot's end and rejects
+    /// the last leaf that the snapshot covers.
+    #[test]
+    fn challenge_offchain_rejects_a_leaf_the_snapshot_covers() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 0..3.
+            setup_primary_with_snapshot(snap_root, 0, 3);
+
+            // The signed commitment covers seq 2..4: its leaf 0 is seq 2.
+            let commitment = Commitment {
+                mmr_root: H256::repeat_byte(0xEE),
+                start_seq: 2,
+                leaf_count: 2,
+            };
+            let challenge = |leaf_index| {
+                StorageProvider::challenge_offchain(
+                    RuntimeOrigin::signed(3),
+                    0,
+                    2,
+                    agreement_id_of(2, 0),
+                    commitment,
+                    ChunkLocation {
+                        leaf_index,
+                        chunk_index: 0,
+                    },
+                    sign_commitment_by(2, 0, commitment),
+                )
+            };
+
+            assert_noop!(challenge(0), Error::<Test>::LeafInSnapshot);
+            assert_ok!(challenge(1));
+            assert_eq!(
+                Challenges::<Test>::get(101, 0).unwrap().kind,
+                ChallengeKind::Offchain
+            );
+        });
+    }
+
+    /// `challenge_offchain` rejects a leaf below the snapshot's `start_seq`:
+    /// a deletion removed it.
+    #[test]
+    fn challenge_offchain_rejects_a_deleted_leaf() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 5..8.
+            setup_primary_with_snapshot(snap_root, 5, 3);
+
+            // The signed commitment covers seq 3..10: its leaf 0 is seq 3.
+            let commitment = Commitment {
+                mmr_root: H256::repeat_byte(0xEE),
+                start_seq: 3,
+                leaf_count: 7,
+            };
+            let challenge = |leaf_index| {
+                StorageProvider::challenge_offchain(
+                    RuntimeOrigin::signed(3),
+                    0,
+                    2,
+                    agreement_id_of(2, 0),
+                    commitment,
+                    ChunkLocation {
+                        leaf_index,
+                        chunk_index: 0,
+                    },
+                    sign_commitment_by(2, 0, commitment),
+                )
+            };
+
+            assert_noop!(challenge(1), Error::<Test>::ChallengedLeafDeleted);
+            assert_noop!(challenge(2), Error::<Test>::LeafInSnapshot);
+            assert_ok!(challenge(5));
+        });
+    }
+
+    /// A `Superseded` claim on a commitment that a checkpoint made the snapshot
+    /// is rejected: the challenged root equals the snapshot's root, the data
+    /// is live, and the provider must answer with a `Proof`.
+    #[test]
+    fn superseded_is_rejected_when_root_matches_canonical() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 0..1, so seq 1 is past its end.
+            setup_primary_with_snapshot(snap_root, 0, 1);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
+
+            // A checkpoint makes the challenged commitment the snapshot.
+            set_snapshot(OFFCHAIN_FORK);
+
+            assert_noop!(
+                StorageProvider::respond_to_challenge(
+                    RuntimeOrigin::signed(2),
+                    id,
+                    ChallengeResponse::Superseded,
+                ),
+                Error::<Test>::InvalidSupersededClaim
+            );
+            assert_challenge_still_open();
+        });
+    }
+
+    /// A leaf below the snapshot's `start_seq` was deleted. The response for
+    /// it is the admin-signed `Deleted`, not `Superseded`, also when the
+    /// snapshot's root differs from the challenged one.
     #[test]
     fn superseded_is_rejected_when_seq_below_canonical_start() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
-            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            // Initial snapshot covers seq 0..1; challenge leaf 0.
-            setup_primary_with_snapshot(mmr_root, 0, 1);
-            assert_ok!(StorageProvider::challenge_checkpoint(
-                RuntimeOrigin::signed(3),
-                0,
-                2,
-                ChunkLocation {
-                    leaf_index: 0,
-                    chunk_index: 0,
-                },
-            ));
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 0..1, so seq 1 is past its end.
+            setup_primary_with_snapshot(snap_root, 0, 1);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
 
-            // Advance the snapshot: new root (so (a) passes) but start_seq
-            // rolled past the challenged seq 0, so the canonical range is
-            // 5..15 and seq 0 is below the front.
-            Buckets::<Test>::mutate(0u64, |bucket| {
-                let bucket = bucket.as_mut().unwrap();
-                bucket.snapshot = Some(BucketSnapshot {
-                    commitment: Commitment {
-                        mmr_root: H256::repeat_byte(0x77),
-                        start_seq: 5,
-                        leaf_count: 10,
-                    },
-                    checkpoint_block: 1,
-                    primary_signers: bitvec::bitvec![u8, Lsb0; 1],
-                });
+            // A deletion moves the snapshot to seq 5..15 with another root.
+            set_snapshot(Commitment {
+                mmr_root: H256::repeat_byte(0x77),
+                start_seq: 5,
+                leaf_count: 10,
             });
 
             assert_noop!(
                 StorageProvider::respond_to_challenge(
                     RuntimeOrigin::signed(2),
-                    ChallengeId {
-                        deadline: 101u64,
-                        index: 0u16,
-                    },
+                    id,
                     ChallengeResponse::Superseded,
                 ),
                 Error::<Test>::InvalidSupersededClaim
@@ -2637,7 +2664,7 @@ mod challenge_tests {
 
     /// Anyone may resolve an expired challenge; the call is free, the whole
     /// stake moves to the Treasury, the challenger gets the deposit back and
-    /// the provider's pending counters drop so its exits unblock.
+    /// the provider's pending counter drops so its exits unblock.
     #[test]
     fn resolve_expired_challenge_slashes_refunds_and_clears() {
         new_test_ext().execute_with(|| {
@@ -2656,10 +2683,11 @@ mod challenge_tests {
             assert_eq!(provider.stake, 0);
             assert_eq!(provider.stats.challenges_failed, 1);
             assert_eq!(Balances::free_balance(999), treasury_before + stake);
+            // The slash does not end the agreement.
+            assert!(StorageAgreements::<Test>::get(0, 2).is_some());
             assert_eq!(Balances::total_issuance(), issuance_before);
             assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
-            assert!(!PendingChallenges::<Test>::contains_key(2));
-            assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
+            assert_eq!(pending_challenges(2), 0);
             assert!(Challenges::<Test>::get(101, 0).is_none());
             assert_eq!(NextChallengeIndex::<Test>::get(101), 0);
             let expected = RuntimeEvent::StorageProvider(crate::Event::ChallengeSlashed {
@@ -2835,6 +2863,7 @@ mod challenge_tests {
             // unrelated to what's under test here.
             let last_root = H256::repeat_byte(0x42);
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -2860,6 +2889,7 @@ mod challenge_tests {
                 deposit: agreement_deposit(1),
             };
             StorageAgreements::<Test>::insert(0u64, 4u64, replica_agreement);
+            StorageProvider::add_agreement_owner(0u64, &1);
             // Provider 4 stats need challenges_received bump infra — bump
             // committed_bytes so the slash path doesn't underflow:
             Providers::<Test>::mutate(4u64, |p| {
@@ -2923,6 +2953,7 @@ mod challenge_tests {
             ));
             // Replica agreement without a confirmed sync.
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -2940,6 +2971,7 @@ mod challenge_tests {
                 deposit: agreement_deposit(1),
             };
             StorageAgreements::<Test>::insert(bucket_id, 4u64, replica_agreement);
+            StorageProvider::add_agreement_owner(bucket_id, &1);
 
             assert_noop!(
                 StorageProvider::challenge_replica(
@@ -2982,10 +3014,10 @@ mod challenge_tests {
 
     // Counter lifecycle ───────────────────────────────────────────────────────
 
-    /// `create_challenge` bumps both pending counters to 1, and a defended
-    /// `respond_to_challenge` (valid proof) returns both to 0.
+    /// `create_challenge` sets the pending counter to 1, and a defended
+    /// `respond_to_challenge` (valid proof) returns it to 0.
     #[test]
-    fn pending_counters_zero_after_defended_response() {
+    fn pending_counter_zero_after_defended_response() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let chunk_data = b"chunk-0".to_vec();
@@ -3001,8 +3033,7 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
-            assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
+            assert_eq!(pending_challenges(2), 1);
 
             assert_ok!(StorageProvider::respond_to_challenge(
                 RuntimeOrigin::signed(2),
@@ -3016,15 +3047,14 @@ mod challenge_tests {
                     chunk_proof,
                 },
             ));
-            assert!(!PendingChallenges::<Test>::contains_key(2));
-            assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
+            assert_eq!(pending_challenges(2), 0);
         });
     }
 
-    /// A rejected response resolves nothing: both counters stay at 1 until
-    /// the provider answers correctly or the deadline passes.
+    /// A rejected response resolves nothing: the pending counter stays at 1
+    /// until the provider answers correctly or the deadline passes.
     #[test]
-    fn pending_counters_unchanged_after_rejected_response() {
+    fn pending_counter_unchanged_after_rejected_response() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let chunk_data = b"chunk-0".to_vec();
@@ -3040,8 +3070,7 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
-            assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
+            assert_eq!(pending_challenges(2), 1);
 
             let bad_proof = vec![H256::repeat_byte(0xab)];
             assert_noop!(
@@ -3059,14 +3088,13 @@ mod challenge_tests {
                 ),
                 Error::<Test>::InvalidProof
             );
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
-            assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
+            assert_eq!(pending_challenges(2), 1);
         });
     }
 
-    /// Resolving an expired challenge returns both counters to 0.
+    /// Resolving an expired challenge returns the pending counter to 0.
     #[test]
-    fn pending_counters_zero_after_timeout_slash() {
+    fn pending_counter_zero_after_timeout_slash() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
@@ -3081,8 +3109,7 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
-            assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
+            assert_eq!(pending_challenges(2), 1);
 
             // Deadline = 1 + ChallengeTimeout(100) = 101; advance past it and
             // resolve.
@@ -3098,8 +3125,7 @@ mod challenge_tests {
                 Providers::<Test>::get(2).unwrap().stats.challenges_failed,
                 1
             );
-            assert!(!PendingChallenges::<Test>::contains_key(2));
-            assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
+            assert_eq!(pending_challenges(2), 0);
         });
     }
 
@@ -3117,19 +3143,21 @@ mod challenge_tests {
 
             // While active (block 5 < expires_at 101): a valid signature opens
             // the challenge.
+            // The snapshot covers seq 0..1; the challenged leaf is seq 1.
             System::set_block_number(5);
-            let sig = signed_offchain_commitment(2, 0, mmr_root, 0, 1);
+            let sig = signed_offchain_commitment(2, 0, mmr_root, 0, 2);
             assert_ok!(StorageProvider::challenge_offchain(
                 RuntimeOrigin::signed(3),
                 0,
                 2,
+                agreement_id_of(2, 0),
                 Commitment {
                     mmr_root,
                     start_seq: 0,
-                    leaf_count: 1,
+                    leaf_count: 2,
                 },
                 ChunkLocation {
-                    leaf_index: 0,
+                    leaf_index: 1,
                     chunk_index: 0,
                 },
                 sig,
@@ -3145,6 +3173,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     0,
                     2,
+                    agreement_id_of(2, 0),
                     Commitment {
                         mmr_root,
                         start_seq: 0,
@@ -3178,6 +3207,7 @@ mod challenge_tests {
             // Replica agreement expiring at block 50, with a confirmed sync so
             // the role carries a usable `last_sync` root.
             let replica_agreement = StorageAgreement::<Test> {
+                agreement_id: Default::default(),
                 owner: 1,
                 max_bytes: 100,
                 payment_locked: 0,
@@ -3202,6 +3232,7 @@ mod challenge_tests {
                 deposit: agreement_deposit(1),
             };
             StorageAgreements::<Test>::insert(bucket_id, 4u64, replica_agreement);
+            StorageProvider::add_agreement_owner(bucket_id, &1);
 
             // Active (block 10 < expires_at 50): challenge opens.
             System::set_block_number(10);
@@ -3232,42 +3263,229 @@ mod challenge_tests {
         });
     }
 
-    /// Every agreement removal, `remove_slashed` included, is blocked while a
-    /// challenge on it is open, so no call leaves a challenge without its
-    /// agreement. The prefix check in bucket removal guards that invariant;
-    /// this test removes the agreement from storage directly to reach it.
+    // Bucket deletion with an open challenge ──────────────────────────────────
+
+    /// The agreement on bucket 0 expires at block 101, the deadline of a
+    /// challenge opened at block 1. At block `at` (in the settlement window)
+    /// the owner settles the agreement and deletes the bucket. The challenge
+    /// stays open.
+    fn settle_and_delete_bucket(at: u64) {
+        System::set_block_number(at);
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            0,
+            2,
+            EndAction::Pay
+        ));
+        assert_ok!(StorageProvider::delete_bucket(RuntimeOrigin::signed(1), 0));
+        assert!(Buckets::<Test>::get(0).is_none());
+        assert!(Challenges::<Test>::get(101, 0).is_some());
+        assert_eq!(pending_challenges(2), 1);
+        assert_ok!(StorageProvider::do_try_state());
+    }
+
+    /// Resolve the expired challenge `id` on the deleted bucket 0 and check
+    /// that nothing is slashed: the challenger gets the whole deposit back
+    /// and the provider's pending counter drops.
+    fn resolve_and_assert_cancelled(id: ChallengeId<u64>) {
+        assert_eq!(held(HoldReason::ChallengeDeposit, 3), 100);
+        let challenger_free = Balances::free_balance(3);
+
+        assert_ok!(StorageProvider::resolve_expired_challenge(
+            RuntimeOrigin::signed(5),
+            id
+        ));
+
+        let provider = Providers::<Test>::get(2).unwrap();
+        assert_eq!(provider.stake, 200);
+        assert_eq!(provider.stats.challenges_failed, 0);
+        assert_eq!(pending_challenges(2), 0);
+        assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
+        assert_eq!(Balances::free_balance(3), challenger_free + 100);
+        assert!(Challenges::<Test>::get(101, 0).is_none());
+        System::assert_has_event(
+            Event::<Test>::ChallengeCancelled {
+                challenge_id: id,
+                bucket_id: 0,
+                provider: 2,
+                challenger: 3,
+                deposit: 100,
+            }
+            .into(),
+        );
+        assert_ok!(StorageProvider::do_try_state());
+    }
+
+    /// `delete_bucket` succeeds while a challenge on the bucket is open. After
+    /// the deadline the challenge slashes nothing.
     #[test]
-    fn delete_bucket_blocked_by_open_challenge_without_agreement() {
+    fn expired_challenge_on_a_deleted_bucket_is_cancelled() {
         new_test_ext().execute_with(|| {
             let id = open_challenge();
-            slash_provider_stake(2);
-            assert_noop!(
-                StorageProvider::remove_slashed(RuntimeOrigin::signed(5), 0, 2),
-                Error::<Test>::AgreementHasPendingChallenge
-            );
-            StorageAgreements::<Test>::remove(0, 2);
-
-            assert_noop!(
-                StorageProvider::delete_bucket(RuntimeOrigin::signed(1), 0),
-                Error::<Test>::BucketHasPendingChallenge
-            );
+            settle_and_delete_bucket(101);
 
             System::set_block_number(102);
-            assert_ok!(StorageProvider::resolve_expired_challenge(
-                RuntimeOrigin::signed(5),
-                id
-            ));
-            assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
-            assert_ok!(StorageProvider::delete_bucket(RuntimeOrigin::signed(1), 0));
+            resolve_and_assert_cancelled(id);
         });
     }
 
-    // Case A — teardown blocked while a challenge is pending ───────────────────
-
-    /// With a pending challenge, `end_agreement` is rejected; after the
-    /// challenge is defended, teardown succeeds.
+    /// The challenge also slashes nothing when the bucket is deleted after
+    /// the deadline and before `resolve_expired_challenge`.
     #[test]
-    fn end_agreement_blocked_while_challenge_pending() {
+    fn challenge_is_cancelled_when_the_bucket_is_deleted_after_the_deadline() {
+        new_test_ext().execute_with(|| {
+            let id = open_challenge();
+            settle_and_delete_bucket(120);
+
+            resolve_and_assert_cancelled(id);
+        });
+    }
+
+    /// A chunk proof defends a challenge on a deleted bucket: the pallet
+    /// checks the proof against the commitment stored in the challenge.
+    #[test]
+    fn proof_defends_a_challenge_on_a_deleted_bucket() {
+        new_test_ext().execute_with(|| {
+            let id = open_challenge();
+            let chunk_data = b"chunk-0".to_vec();
+            let (_, mmr_proof, chunk_proof) = single_chunk_proof(&chunk_data);
+            settle_and_delete_bucket(101);
+
+            assert_ok!(StorageProvider::respond_to_challenge(
+                RuntimeOrigin::signed(2),
+                id,
+                ChallengeResponse::Proof {
+                    chunk_data: make_chunk_bv(&chunk_data),
+                    mmr_proof,
+                    chunk_proof,
+                },
+            ));
+            assert!(Challenges::<Test>::get(101, 0).is_none());
+            assert_eq!(pending_challenges(2), 0);
+            assert_eq!(Providers::<Test>::get(2).unwrap().stake, 200);
+            // Challenger 3 is not a member of the bucket, so its deposit pays
+            // the whole response cost.
+            assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
+            System::assert_has_event(
+                Event::<Test>::ChallengeDefended {
+                    challenge_id: id,
+                    provider: 2,
+                    response_time_blocks: 100,
+                    challenger_cost: 100,
+                    provider_cost: 0,
+                }
+                .into(),
+            );
+            assert_ok!(StorageProvider::do_try_state());
+        });
+    }
+
+    /// `ChunkOutOfRange` defends a challenge on a deleted bucket: it reads
+    /// only the commitment stored in the challenge.
+    #[test]
+    fn chunk_out_of_range_defends_a_challenge_on_a_deleted_bucket() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (mmr_root, mmr_proof, _) = single_chunk_proof(b"chunk-0");
+            setup_primary_with_snapshot(mmr_root, 0, 1);
+            assert_ok!(StorageProvider::challenge_checkpoint(
+                RuntimeOrigin::signed(3),
+                0,
+                2,
+                ChunkLocation {
+                    leaf_index: 0,
+                    chunk_index: 1,
+                },
+            ));
+            settle_and_delete_bucket(101);
+
+            assert_ok!(StorageProvider::respond_to_challenge(
+                RuntimeOrigin::signed(2),
+                ChallengeId {
+                    deadline: 101,
+                    index: 0,
+                },
+                ChallengeResponse::ChunkOutOfRange { mmr_proof },
+            ));
+            assert!(Challenges::<Test>::get(101, 0).is_none());
+            assert_eq!(pending_challenges(2), 0);
+            assert_eq!(Providers::<Test>::get(2).unwrap().stake, 200);
+            assert_eq!(held(HoldReason::ChallengeDeposit, 3), 0);
+        });
+    }
+
+    /// `Deleted` and `Superseded` read the bucket. Claims that are valid
+    /// while the bucket exists are rejected once it is deleted, and the
+    /// challenge stays open.
+    #[test]
+    fn deleted_and_superseded_are_rejected_on_a_deleted_bucket() {
+        use frame_support::storage::{with_transaction, TransactionOutcome};
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 0..1, so seq 1 is past its end.
+            setup_primary_with_snapshot(snap_root, 0, 1);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
+            // A later checkpoint with another root covers seq 1: `Superseded`
+            // is valid.
+            set_snapshot(Commitment {
+                mmr_root: H256::repeat_byte(0x11),
+                start_seq: 0,
+                leaf_count: 2,
+            });
+            // A deletion past seq 1, signed by the admin: `Deleted` is valid.
+            // Signatures verify against a registered key, so the admin
+            // (account 1) registers one.
+            register_provider(1, 200);
+            let deletion = Commitment {
+                mmr_root: H256::repeat_byte(0x77),
+                start_seq: 2,
+                leaf_count: 0,
+            };
+            let admin_signature = sign_commitment_under(1, 0, agreement_id_of(2, 0), deletion);
+            let deleted = || ChallengeResponse::<Test>::Deleted {
+                new_mmr_root: deletion.mmr_root,
+                new_start_seq: deletion.start_seq,
+                admin: 1,
+                admin_signature: admin_signature.clone(),
+            };
+            // Run a response and discard its storage changes.
+            let dry_run = |response: ChallengeResponse<Test>| {
+                with_transaction(|| {
+                    TransactionOutcome::Rollback(StorageProvider::respond_to_challenge(
+                        RuntimeOrigin::signed(2),
+                        id,
+                        response,
+                    ))
+                })
+            };
+            assert_ok!(dry_run(deleted()));
+            assert_ok!(dry_run(ChallengeResponse::Superseded));
+
+            settle_and_delete_bucket(101);
+
+            assert_noop!(
+                StorageProvider::respond_to_challenge(RuntimeOrigin::signed(2), id, deleted()),
+                Error::<Test>::InvalidDeletionClaim
+            );
+            assert_noop!(
+                StorageProvider::respond_to_challenge(
+                    RuntimeOrigin::signed(2),
+                    id,
+                    ChallengeResponse::Superseded,
+                ),
+                Error::<Test>::InvalidSupersededClaim
+            );
+            assert_challenge_still_open();
+        });
+    }
+
+    // Settlement with an open challenge ────────────────────────────────────────
+
+    /// `end_agreement` succeeds while a challenge is open. The challenge
+    /// remains, and the provider's response settles it without the agreement.
+    #[test]
+    fn end_agreement_succeeds_with_an_open_challenge() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let chunk_data = b"chunk-0".to_vec();
@@ -3285,13 +3503,16 @@ mod challenge_tests {
                 },
             ));
 
-            // Early termination by admin while the challenge is pending: blocked.
-            assert_noop!(
-                StorageProvider::end_agreement(RuntimeOrigin::signed(1), 0, 2, EndAction::Pay),
-                Error::<Test>::AgreementHasPendingChallenge
-            );
+            // Early end by the admin while the challenge is open.
+            assert_ok!(StorageProvider::end_agreement(
+                RuntimeOrigin::signed(1),
+                0,
+                2,
+                EndAction::Pay
+            ));
+            assert!(StorageAgreements::<Test>::get(0, 2).is_none());
+            assert_ok!(StorageProvider::do_try_state());
 
-            // Defend the challenge → counter clears.
             assert_ok!(StorageProvider::respond_to_challenge(
                 RuntimeOrigin::signed(2),
                 ChallengeId {
@@ -3304,33 +3525,75 @@ mod challenge_tests {
                     chunk_proof,
                 },
             ));
-            assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
+            assert_eq!(pending_challenges(2), 0);
+        });
+    }
 
-            // Now early termination succeeds.
+    /// `Deleted` verifies the admin's signature under the agreement id stored
+    /// in the challenge, so it is still valid after the agreement ends.
+    #[test]
+    fn deleted_is_accepted_after_the_agreement_ends() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            let (snap_root, _, _) = single_chunk_proof(b"chunk-0");
+            // The snapshot covers seq 0..1, so seq 1 is past its end.
+            setup_primary_with_snapshot(snap_root, 0, 1);
+            let id = open_offchain_challenge(OFFCHAIN_FORK, 1);
+            let agreement_id = agreement_id_of(2, 0);
+
             assert_ok!(StorageProvider::end_agreement(
                 RuntimeOrigin::signed(1),
                 0,
                 2,
                 EndAction::Pay
             ));
+            assert!(StorageAgreements::<Test>::get(0, 2).is_none());
+
+            // Signatures verify against a registered key, so the admin
+            // (account 1) registers one.
+            register_provider(1, 200);
+            let deletion = Commitment {
+                mmr_root: H256::repeat_byte(0x77),
+                start_seq: 2,
+                leaf_count: 0,
+            };
+            let deleted = |agreement_id| ChallengeResponse::<Test>::Deleted {
+                new_mmr_root: deletion.mmr_root,
+                new_start_seq: deletion.start_seq,
+                admin: 1,
+                admin_signature: sign_commitment_under(1, 0, agreement_id, deletion),
+            };
+            // Signing stamps the admin's key into storage, so both responses
+            // are built before `assert_noop!`.
+            let under_other_id = deleted(storage_primitives::AgreementId(agreement_id.0 + 1));
+            let under_challenged_id = deleted(agreement_id);
+            assert_noop!(
+                StorageProvider::respond_to_challenge(RuntimeOrigin::signed(2), id, under_other_id),
+                Error::<Test>::InvalidDeletionClaim
+            );
+            assert_ok!(StorageProvider::respond_to_challenge(
+                RuntimeOrigin::signed(2),
+                id,
+                under_challenged_id
+            ));
+            assert_eq!(pending_challenges(2), 0);
         });
     }
 
-    /// With a pending challenge, `claim_expired_agreement` is rejected; after a
-    /// timeout slash resolves the challenge, the claim path is no longer gated
-    /// by the pending counter (it still requires expiry + settlement window,
-    /// which a slashed provider can satisfy).
+    /// `claim_expired_agreement` pays the provider while a challenge is
+    /// open. The challenge keeps the stake locked, and its timeout slashes
+    /// the stake after the payment.
     #[test]
-    fn claim_expired_agreement_blocked_while_challenge_pending() {
+    fn claim_expired_agreement_succeeds_with_an_open_challenge() {
         new_test_ext().execute_with(|| {
-            System::set_block_number(1);
-            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            // expires_at = 1 + 100 = 101.
-            setup_primary_with_snapshot(mmr_root, 0, 1);
+            // Escrow 1000, expires_at 101.
+            let bucket_id = setup_priced_with_snapshot();
 
+            // Deadline 200.
+            System::set_block_number(100);
             assert_ok!(StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(3),
-                0,
+                bucket_id,
                 2,
                 ChunkLocation {
                     leaf_index: 0,
@@ -3338,84 +3601,46 @@ mod challenge_tests {
                 },
             ));
 
-            // Move past expiry (101) + SettlementTimeout (50) = 151 so the
-            // claim's own gates pass. The expired challenge still blocks the
-            // claim until someone resolves it.
+            // Past expiry (101) + SettlementTimeout (50) = 151, and before the
+            // challenge deadline.
             System::set_block_number(152);
+            let provider_free = Balances::free_balance(2);
+            assert_ok!(StorageProvider::claim_expired_agreement(
+                RuntimeOrigin::signed(2),
+                bucket_id,
+                2
+            ));
+            assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
+            assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
+            assert_eq!(Balances::free_balance(2), provider_free + 1_000);
+
             assert_noop!(
-                StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), 0),
-                Error::<Test>::AgreementHasPendingChallenge
+                StorageProvider::deregister_provider(RuntimeOrigin::signed(2)),
+                Error::<Test>::ProviderHasPendingChallenges
             );
+            System::set_block_number(201);
             assert_ok!(StorageProvider::resolve_expired_challenge(
                 RuntimeOrigin::signed(3),
                 ChallengeId {
-                    deadline: 101,
+                    deadline: 200,
                     index: 0,
                 }
             ));
-            assert!(!PendingChallengesByBucket::<Test>::contains_key(0, 2));
-
-            // Provider 2 was slashed but the agreement row remains; the claim
-            // path is unblocked by the (now-zero) pending counter.
-            assert_ok!(StorageProvider::claim_expired_agreement(
-                RuntimeOrigin::signed(2),
-                0
-            ));
-        });
-    }
-
-    /// `claim_expired_agreement` surfaces `AgreementHasPendingChallenge` while
-    /// a challenge is live — the pending gate is checked before the
-    /// expiry/settlement gates, so it fires at any block while the counter is
-    /// non-zero.
-    #[test]
-    fn claim_expired_agreement_rejects_pending_challenge_error() {
-        new_test_ext().execute_with(|| {
-            System::set_block_number(1);
-            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            setup_primary_with_snapshot(mmr_root, 0, 1);
-
-            assert_ok!(StorageProvider::challenge_checkpoint(
-                RuntimeOrigin::signed(3),
-                0,
-                2,
-                ChunkLocation {
-                    leaf_index: 0,
-                    chunk_index: 0,
-                },
-            ));
-            assert_eq!(PendingChallengesByBucket::<Test>::get(0, 2), 1);
-
-            // The challenge is still pending. The pending gate precedes the
-            // expiry check, so the
-            // rejection is `AgreementHasPendingChallenge`.
-            System::set_block_number(60);
-            assert_noop!(
-                StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), 0),
-                Error::<Test>::AgreementHasPendingChallenge
-            );
+            assert_eq!(Providers::<Test>::get(2).unwrap().stake, 0);
         });
     }
 
     // Deregister race ──────────────────────────────────────────────────────────
 
-    /// With a pending challenge, `complete_deregister` is rejected with
-    /// `ProviderHasPendingChallenges`; after a timeout slash resolves it,
-    /// completion succeeds.
-    ///
-    /// `deregister_provider` (announce) itself requires `committed_bytes == 0`,
-    /// and Case A blocks ending the agreement while the challenge is pending —
-    /// so a realistic path can't even reach `complete_deregister` with a live
-    /// challenge. We therefore set up the announce preconditions by zeroing
-    /// `committed_bytes` and stamping `deregister_at` directly, isolating the
-    /// `complete_deregister` pending-challenge gate. The challenge itself is
-    /// real (so the counter is genuinely maintained by the pallet).
+    /// After its last agreement ends, a provider with an open challenge
+    /// cannot deregister: `deregister_provider` fails with
+    /// `ProviderHasPendingChallenges` and succeeds once the challenge is
+    /// resolved.
     #[test]
-    fn complete_deregister_blocked_while_challenge_pending() {
+    fn deregister_provider_blocked_while_challenge_pending() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            // Provider 2, bucket 0 owned by 1; challenge deadline = 101.
             setup_primary_with_snapshot(mmr_root, 0, 1);
 
             assert_ok!(StorageProvider::challenge_checkpoint(
@@ -3427,23 +3652,21 @@ mod challenge_tests {
                     chunk_index: 0,
                 },
             ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
+            assert_eq!(pending_challenges(2), 1);
 
-            // Stamp the announce preconditions directly (see doc comment).
-            Providers::<Test>::mutate(2, |p| {
-                let p = p.as_mut().unwrap();
-                p.committed_bytes = 0;
-                p.deregister_at = Some(101); // period elapsed at block 101
-            });
+            assert_ok!(StorageProvider::end_agreement(
+                RuntimeOrigin::signed(1),
+                0,
+                2,
+                EndAction::Pay
+            ));
 
-            // Block 102 is >= deregister_at (101) and past the challenge
-            // deadline, but the unresolved challenge still blocks completion
-            // until it is resolved — here by the provider itself.
-            System::set_block_number(102);
             assert_noop!(
-                StorageProvider::complete_deregister(RuntimeOrigin::signed(2)),
+                StorageProvider::deregister_provider(RuntimeOrigin::signed(2)),
                 Error::<Test>::ProviderHasPendingChallenges
             );
+
+            System::set_block_number(102);
             assert_ok!(StorageProvider::resolve_expired_challenge(
                 RuntimeOrigin::signed(2),
                 ChallengeId {
@@ -3451,55 +3674,12 @@ mod challenge_tests {
                     index: 0,
                 }
             ));
-            assert!(!PendingChallenges::<Test>::contains_key(2));
+            assert_eq!(pending_challenges(2), 0);
 
-            // With the challenge resolved and committed_bytes zero, completion
-            // succeeds.
-            assert_ok!(StorageProvider::complete_deregister(RuntimeOrigin::signed(
+            assert_ok!(StorageProvider::deregister_provider(RuntimeOrigin::signed(
                 2
             )));
             assert!(Providers::<Test>::get(2).is_none());
-        });
-    }
-
-    /// Directly assert the `ProviderHasPendingChallenges` rejection on
-    /// `complete_deregister` while a real challenge is live (announce
-    /// preconditions stamped directly, window elapsed, but the challenge still
-    /// pending because nobody resolved it).
-    #[test]
-    fn complete_deregister_rejects_pending_challenge_error() {
-        new_test_ext().execute_with(|| {
-            System::set_block_number(1);
-            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            setup_primary_with_snapshot(mmr_root, 0, 1);
-
-            assert_ok!(StorageProvider::challenge_checkpoint(
-                RuntimeOrigin::signed(3),
-                0,
-                2,
-                ChunkLocation {
-                    leaf_index: 0,
-                    chunk_index: 0,
-                },
-            ));
-            assert_eq!(PendingChallenges::<Test>::get(2), 1);
-
-            // Stamp announce preconditions so the only remaining gate is the
-            // pending-challenge counter.
-            Providers::<Test>::mutate(2, |p| {
-                let p = p.as_mut().unwrap();
-                p.committed_bytes = 0;
-                p.deregister_at = Some(101);
-            });
-
-            // The challenge is still pending. Period elapsed (101 >= 101),
-            // committed_bytes zero, so the
-            // rejection is `ProviderHasPendingChallenges`.
-            System::set_block_number(101);
-            assert_noop!(
-                StorageProvider::complete_deregister(RuntimeOrigin::signed(2)),
-                Error::<Test>::ProviderHasPendingChallenges
-            );
         });
     }
 
@@ -3552,13 +3732,11 @@ mod challenge_tests {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: storage_primitives::hash_leaf(&chunk0),
             data_size: 5,
-            total_size: 5,
         };
         let leaf1 = MmrLeaf {
             leaf_version: storage_primitives::LEAF_VERSION,
             data_root: storage_primitives::hash_leaf(&chunk1),
             data_size: 5,
-            total_size: 10,
         };
         let root = mmr::root(&[leaf0.clone(), leaf1.clone()]).unwrap();
         (root, [(chunk0, leaf0), (chunk1, leaf1)])
@@ -3804,6 +3982,7 @@ mod challenge_tests {
                 RuntimeOrigin::signed(3),
                 bucket_id,
                 2,
+                agreement_id_of(2, bucket_id),
                 Commitment {
                     mmr_root: root,
                     start_seq: 0,
@@ -3855,6 +4034,7 @@ mod challenge_tests {
                     RuntimeOrigin::signed(3),
                     bucket_id,
                     2,
+                    agreement_id_of(2, bucket_id),
                     Commitment {
                         mmr_root: root,
                         start_seq: 0,
@@ -3870,4 +4050,62 @@ mod challenge_tests {
             );
         });
     }
+}
+
+/// A commitment is void once its agreement ends. A provider that left and
+/// joined again cannot be challenged on a commitment it signed under the
+/// ended agreement.
+#[test]
+fn challenge_offchain_rejects_a_commitment_of_an_ended_agreement() {
+    new_test_ext().execute_with(|| {
+        register_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 50, 100);
+        let commitment = Commitment {
+            mmr_root: H256::repeat_byte(0xAB),
+            start_seq: 0,
+            leaf_count: 10,
+        };
+        let ended_id = agreement_id_of(2, bucket_id);
+        let ended_signature = sign_commitment_by(2, bucket_id, commitment);
+
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            storage_primitives::EndAction::Pay
+        ));
+        setup_added_primary(2, 1, bucket_id, 50, 100);
+        let current_id = agreement_id_of(2, bucket_id);
+        assert_ne!(current_id, ended_id);
+
+        let challenge = |agreement_id, signature| {
+            StorageProvider::challenge_offchain(
+                RuntimeOrigin::signed(3),
+                bucket_id,
+                2,
+                agreement_id,
+                commitment,
+                ChunkLocation {
+                    leaf_index: 0,
+                    chunk_index: 0,
+                },
+                signature,
+            )
+        };
+        // Named by its own id, the ended agreement is not the current one.
+        assert_noop!(
+            challenge(ended_id, ended_signature.clone()),
+            Error::<Test>::AgreementNotFound
+        );
+        // Named by the current id, the signature does not match.
+        assert_noop!(
+            challenge(current_id, ended_signature),
+            Error::<Test>::InvalidSignature
+        );
+
+        let signature = sign_commitment_by(2, bucket_id, commitment);
+        assert_ok!(challenge(current_id, signature));
+        let (_, _, stored) = Challenges::<Test>::iter().next().unwrap();
+        assert_eq!(stored.agreement_id, current_id);
+    });
 }

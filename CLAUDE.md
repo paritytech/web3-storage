@@ -79,6 +79,8 @@ design doc.
   diff, fix the blocking and should-fix findings, and repeat until it comes
   back clean. Design deviations are flagged, not fixed (see above). Report
   what the review found and what you changed.
+- DO NOT bump the api_version, spec_version, transaction_version; the engineer
+  will do it before releasing the next version.
 
 **Code review rules:**
 - NEVER post review findings (PR reviews, inline or issue comments) to

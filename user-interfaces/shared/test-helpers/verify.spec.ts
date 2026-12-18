@@ -4,7 +4,7 @@ import { test, expect } from "@playwright/test";
 import { Ferdie, cleanProviderRegistry, registerProviderViaApi } from "./src/index";
 import { getApi } from "./src/chain-api";
 
-test("forceRemoveProvider wipes via sudo kill_storage", async () => {
+test("cleanProviderRegistry deregisters a provider it does not keep", async () => {
   test.setTimeout(180_000);
   const api = getApi();
   await cleanProviderRegistry([]);

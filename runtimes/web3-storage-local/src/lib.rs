@@ -172,7 +172,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 4_020,
+    spec_version: 4_022,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -192,8 +192,9 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
     //   `Deleted` and `Superseded` to the next variant index;
     // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
-    // * 9 for `EndAction::Burn`, which lost its `burn_percent` field.
-    transaction_version: 9,
+    // * 9 for the `agreement_id` argument of `challenge_offchain`;
+    // * 10 for `EndAction::Burn`, which lost its `burn_percent` field.
+    transaction_version: 10,
     system_version: 1,
 };
 
@@ -405,6 +406,8 @@ impl cumulus_pallet_xcmp_queue::migration::v5::V5Config for Runtime {
 }
 
 parameter_types! {
+    /// In parachain blocks: 6 hours only while the chain authors at the
+    /// target block rate that `HOURS` assumes.
     pub const Period: u32 = 6 * HOURS;
     pub const Offset: u32 = 0;
 }
@@ -419,7 +422,7 @@ impl pallet_session::Config for Runtime {
     type SessionHandler = <SessionKeys as sp_runtime::traits::OpaqueKeys>::KeyTypeIdProviders;
     type Keys = SessionKeys;
     type WeightInfo = weights::pallet_session::WeightInfo<Runtime>;
-    type DisablingStrategy = pallet_session::disabling::UpToLimitDisablingStrategy;
+    type DisablingStrategy = ();
     type Currency = Balances;
     type KeyDeposit = ConstU128<0>;
 }
@@ -434,7 +437,6 @@ impl pallet_aura::Config for Runtime {
 
 parameter_types! {
     pub const PotId: PalletId = PalletId(*b"PotStake");
-    pub const SessionLength: BlockNumber = 6 * HOURS;
     /// StakingAdmin pluralistic body.
     pub const StakingAdminBodyId: xcm::v5::BodyId = xcm::v5::BodyId::Defense;
     /// Fellows pluralistic body.
@@ -747,6 +749,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
         }
     }
 
+    // A ceiling hint for the slot-based collator; the realised rate is set by
+    // the scheduled cores and the node's authoring policy.
+    impl cumulus_primitives_core::TargetBlockRate<Block> for Runtime {
+        fn target_block_rate() -> u32 {
+            BLOCK_PROCESSING_VELOCITY
+        }
+    }
+
     impl cumulus_primitives_core::SchedulingV3EnabledApi<Block> for Runtime {
         fn scheduling_v3_enabled() -> bool {
             <Runtime as cumulus_pallet_parachain_system::Config>::SchedulingSignatureVerifier::V3_SCHEDULING_ENABLED
@@ -790,6 +800,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_bucket_info(bucket_id)
         }
 
+        fn bucket_members(
+            bucket_id: storage_primitives::BucketId,
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<(AccountId, storage_primitives::Role)> {
+            StorageProvider::query_bucket_members(bucket_id, start_after, limit)
+        }
+
         fn bucket_ids(offset: u32, limit: u32) -> Vec<storage_primitives::BucketId> {
             StorageProvider::query_bucket_ids(offset, limit)
         }
@@ -808,6 +826,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
         fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
             StorageProvider::query_provider_agreements(&provider)
+        }
+
+        fn claimable_agreements(
+            provider: AccountId,
+            start_after: Option<storage_primitives::BucketId>,
+            limit: u32,
+        ) -> (Vec<storage_primitives::BucketId>, Option<storage_primitives::BucketId>) {
+            StorageProvider::query_claimable_agreements(&provider, start_after, limit)
         }
 
         fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {

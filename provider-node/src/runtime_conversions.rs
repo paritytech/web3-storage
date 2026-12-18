@@ -23,6 +23,45 @@ pub(crate) fn subxt_account(who: &sp_runtime::AccountId32) -> subxt::utils::Acco
     subxt::utils::AccountId32(*<sp_runtime::AccountId32 as AsRef<[u8; 32]>>::as_ref(who))
 }
 
+/// An unusable `--keyfile` seed. The node stops at startup with it.
+#[derive(Debug, thiserror::Error)]
+pub enum SignerSetupError {
+    /// The `--keyfile` contents are not a valid seed URI.
+    #[error("invalid seed URI: {0}")]
+    SecretUri(#[from] subxt_signer::SecretUriError),
+    /// The seed parsed but no sr25519 keypair could be derived from it.
+    #[error("cannot build keypair from seed: {0}")]
+    Keypair(#[from] subxt_signer::sr25519::Error),
+    /// The keypair signs as another account than the provider id. The node
+    /// could not answer challenges against the provider id.
+    #[error("the chain client signs as {signer}, but the provider id is {provider_id}")]
+    AccountMismatch {
+        /// The SS58 account of the seed's keypair.
+        signer: String,
+        /// The provider id the node runs as.
+        provider_id: String,
+    },
+}
+
+/// The `subxt` sr25519 keypair for a seed URI (e.g. `//Alice` or a mnemonic).
+/// Fails if the keypair does not sign as `provider_id` (SS58).
+pub(crate) fn subxt_keypair(
+    seed: &str,
+    provider_id: &str,
+) -> Result<subxt_signer::sr25519::Keypair, SignerSetupError> {
+    use sp_core::crypto::{AccountId32, Ss58Codec};
+    let uri: subxt_signer::SecretUri = seed.parse()?;
+    let keypair = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
+    let signer = AccountId32::from(keypair.public_key().0);
+    if AccountId32::from_ss58check(provider_id).ok() != Some(signer.clone()) {
+        return Err(SignerSetupError::AccountMismatch {
+            signer: signer.to_ss58check(),
+            provider_id: provider_id.to_string(),
+        });
+    }
+    Ok(keypair)
+}
+
 /// `storage-primitives` and the generated bindings carry structurally identical
 /// proof types; only the `H256` differs (`sp_core` vs `subxt::utils`).
 pub(crate) fn to_runtime_hash(hash: H256) -> subxt::utils::H256 {
@@ -35,7 +74,6 @@ pub(crate) fn to_runtime_mmr_proof(mmr_proof: storage_primitives::MmrProof) -> R
             leaf_version: mmr_proof.leaf.leaf_version,
             data_root: to_runtime_hash(mmr_proof.leaf.data_root),
             data_size: mmr_proof.leaf.data_size,
-            total_size: mmr_proof.leaf.total_size,
         },
         items: mmr_proof.items.into_iter().map(to_runtime_hash).collect(),
     }
@@ -197,6 +235,7 @@ fn replica_agreement_info(agreement: AgreementFromRuntimeApi) -> Option<ReplicaA
 
     Some(ReplicaAgreementInfo {
         bucket_id: agreement.bucket_id,
+        agreement_id: agreement.agreement_id.into(),
         sync_balance,
         sync_price,
         min_sync_interval: u64::from(min_sync_interval),
@@ -242,9 +281,55 @@ pub(crate) fn replica_agreements_for_local_buckets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use storage_subxt::api::runtime_types::storage_primitives::{
-        ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+
+    use storage_subxt::api::runtime_types::{
+        pallet_storage_provider::types::ChallengeKind,
+        storage_primitives::{
+            AgreementId, ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+        },
     };
+
+    /// The chain client and `ProviderState` parse the seed with different
+    /// libraries; the node stops if their accounts differ.
+    #[test]
+    fn subxt_keypair_account_matches_provider_id() {
+        let mnemonic = sp_core::crypto::DEV_PHRASE;
+        let seeds = [
+            "//Alice".to_string(),
+            mnemonic.to_string(),
+            format!("{mnemonic}//Alice"),
+            format!("{mnemonic}///password"),
+            format!("0x{}", "11".repeat(32)),
+        ];
+        for seed in seeds {
+            let provider_id = provider_http::ProviderState::provider_id_from_seed(&seed).unwrap();
+            assert!(subxt_keypair(&seed, &provider_id).is_ok(), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn subxt_keypair_rejects_invalid_seed() {
+        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
+        assert!(matches!(
+            subxt_keypair("bad!seed", &alice),
+            Err(SignerSetupError::SecretUri(_))
+        ));
+        assert!(matches!(
+            subxt_keypair("not a valid mnemonic", &alice),
+            Err(SignerSetupError::Keypair(_))
+        ));
+    }
+
+    #[test]
+    fn subxt_keypair_rejects_other_account() {
+        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
+        for provider_id in [alice.as_str(), "not-an-account"] {
+            assert!(matches!(
+                subxt_keypair("//Bob", provider_id),
+                Err(SignerSetupError::AccountMismatch { .. })
+            ));
+        }
+    }
 
     const OURS: [u8; 32] = [9u8; 32];
 
@@ -257,12 +342,14 @@ mod tests {
         OnChainChallenge {
             bucket_id: 42,
             provider: subxt::utils::AccountId32(provider),
+            agreement_id: AgreementId(0),
             challenger: subxt::utils::AccountId32([2u8; 32]),
             commitment: RuntimeCommitment {
                 mmr_root: subxt::utils::H256([3u8; 32]),
                 start_seq: 100,
                 leaf_count: 9,
             },
+            kind: ChallengeKind::Checkpoint,
             target: RuntimeChunkLocation {
                 leaf_index: 7,
                 chunk_index: 5,
@@ -338,6 +425,7 @@ mod tests {
     fn runtime_api_agreement(role: ProviderRole<u128, u32>) -> AgreementFromRuntimeApi {
         AgreementFromRuntimeApi {
             bucket_id: 42,
+            agreement_id: AgreementId(5),
             owner: vec![1u8; 32],
             provider: OURS.to_vec(),
             max_bytes: 1024,
@@ -529,7 +617,6 @@ mod tests {
                 leaf_version: 1,
                 data_root: H256::repeat_byte(2),
                 data_size: 3,
-                total_size: 4,
             },
             items: vec![H256::repeat_byte(5), H256::repeat_byte(6)],
         });
@@ -541,7 +628,6 @@ mod tests {
                     leaf_version: 1,
                     data_root: subxt::utils::H256([2u8; 32]),
                     data_size: 3,
-                    total_size: 4,
                 },
                 items: vec![
                     subxt::utils::H256([5u8; 32]),

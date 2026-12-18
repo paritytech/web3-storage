@@ -13,7 +13,7 @@ use crate::convert;
 use crate::substrate::{extrinsics, fetch_bucket, fetch_current_anchor_block, SubstrateClient};
 use crate::Signer;
 use sp_runtime::AccountId32;
-use storage_primitives::{BucketId, ChunkLocation, Commitment};
+use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment};
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeCandidate;
 use storage_subxt::api::storage_provider::events::ChallengeCreated;
@@ -133,10 +133,16 @@ impl ChallengerClient {
 
     /// Challenge a provider using their off-chain commitment signature.
     ///
-    /// Use this for "hot" buckets where the checkpoint changes frequently.
+    /// Use this for a leaf past the end of the bucket's snapshot, or for a
+    /// bucket without a snapshot. The chain rejects a leaf that the snapshot
+    /// covers (`LeafInSnapshot`): use the checkpoint challenge for it.
     /// You need to have obtained a signed commitment from the provider off-chain.
     ///
     /// # Parameters
+    /// - `agreement_id`: The provider's agreement the commitment was signed
+    ///   under, as returned with the signature
+    ///   ([`CommitResponse::agreement_id`](crate::CommitResponse)). The
+    ///   chain rejects the challenge once that agreement has ended.
     /// - `commitment`: The signed commitment; its `leaf_count` binds the proof
     ///   to `target.leaf_index` in `respond_to_challenge`.
     /// - `target`: Which leaf + chunk within that commitment to challenge
@@ -147,6 +153,7 @@ impl ChallengerClient {
         &self,
         bucket_id: BucketId,
         provider: String,
+        agreement_id: AgreementId,
         commitment: Commitment,
         target: ChunkLocation,
         provider_signature: sp_runtime::MultiSignature,
@@ -168,6 +175,7 @@ impl ChallengerClient {
         let tx = extrinsics::challenge_offchain(
             bucket_id,
             provider_account,
+            agreement_id,
             commitment,
             target,
             &provider_signature,

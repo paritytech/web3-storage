@@ -31,15 +31,12 @@ parameter_types! {
     // decimals = floor on spam economics. Previously hardcoded `100u32`
     // (1e-10 of a token) which made challenge spam effectively free.
     pub const ChallengeDeposit: Balance = UNIT;
-    pub const SettlementTimeout: BlockNumber = 24 * RC_HOURS;
+    // Storage-backed: sudo can change it with `System.set_storage`. The
+    // declared value is the default.
+    pub storage SettlementTimeout: BlockNumber = 24 * RC_HOURS;
     pub const RequestTimeout: BlockNumber = 6 * RC_HOURS;
     // 1 token (1e12) per 1 GB (1e9 bytes) = 1000 per byte
     pub const MinStakePerByte: Balance = 1_000;
-    /// Must be `> ChallengeTimeout` so any challenge opened up to the
-    /// announcement block matures (provider stays slashable) before the
-    /// provider can withdraw stake. Checked in `integrity_test`.
-    /// Value: the 48h challenge window plus a 6h grace.
-    pub const DeregisterAnnouncementPeriod: BlockNumber = 54 * RC_HOURS;
     /// Caps the challenges sharing one deadline (relay block); bounds the
     /// per-deadline index allocator. Generous: only challenges created while
     /// the chain sits on the same relay parent share a deadline.
@@ -92,7 +89,6 @@ impl pallet_storage_provider::Config for Runtime {
     type SettlementTimeout = SettlementTimeout;
     type RequestTimeout = RequestTimeout;
     type MaxBucketsPerMember = ConstU32<1000>;
-    type DeregisterAnnouncementPeriod = DeregisterAnnouncementPeriod;
     type MaxChallengesPerDeadline = MaxChallengesPerDeadline;
     type BlockNumberProvider = cumulus_pallet_parachain_system::RelaychainDataProvider<Runtime>;
     type AnchorBlockTimeMillis = AnchorBlockTimeMillis;

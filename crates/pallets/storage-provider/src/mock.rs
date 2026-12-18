@@ -80,6 +80,7 @@ parameter_types! {
         RuntimeHoldReason::StorageProvider(pallet_storage_provider::HoldReason::StorageDeposit);
     /// A static so a test can change it while a challenge is open.
     pub static ChallengeTimeout: u64 = 100;
+    pub static SettlementTimeout: u64 = 50;
 }
 
 impl pallet_storage_provider::Config for Test {
@@ -103,13 +104,12 @@ impl pallet_storage_provider::Config for Test {
     type MaxChunkSize = ConstU32<{ storage_primitives::DEFAULT_CHUNK_SIZE }>;
     type ChallengeTimeout = ChallengeTimeout;
     type ChallengeDeposit = ConstU64<100>; // same value as pre-fix hardcoded constant — keeps existing tests' math intact
-    type SettlementTimeout = ConstU64<50>;
+    type SettlementTimeout = SettlementTimeout;
     type RequestTimeout = ConstU64<50>;
     type MaxBucketsPerMember = ConstU32<100>;
     // Must be > ChallengeTimeout (100) per the pallet's `integrity_test`.
     // 150 gives headroom beyond that; small enough that tests can advance
     // past the period quickly.
-    type DeregisterAnnouncementPeriod = ConstU64<150>;
     // Small cap so the cap-enforcement test can hit it without creating
     // thousands of challenges.
     type MaxChallengesPerDeadline = ConstU16<5>;
@@ -255,28 +255,65 @@ pub fn sign_terms(
     sign_terms_with(pair, terms)
 }
 
+/// Helper: the id of `provider`'s agreement on `bucket_id`, or 0 if it has
+/// none.
+pub fn agreement_id_of(provider: u64, bucket_id: u64) -> storage_primitives::AgreementId {
+    crate::StorageAgreements::<Test>::get(bucket_id, provider)
+        .map(|agreement| agreement.agreement_id)
+        .unwrap_or_default()
+}
+
 /// Helper: attest sync roots the way a replica does for
-/// `confirm_replica_sync` — a signature over the SCALE-encoded array from
-/// the pair stamped as the provider's registered key.
+/// `confirm_replica_sync`: a signature over the `ReplicaSyncPayload` for the
+/// provider's agreement on `bucket_id`, from the pair stamped as the
+/// provider's registered key.
 pub fn sign_sync_roots(
     provider: u64,
+    bucket_id: u64,
     roots: &[Option<sp_core::H256>; 7],
 ) -> sp_runtime::MultiSignature {
     use codec::Encode;
     use sp_core::Pair as _;
-    let pair = provider_signer(provider);
-    pair.sign(&roots.encode()).into()
+    let payload = storage_primitives::ReplicaSyncPayload::new(
+        crate::Pallet::<Test>::genesis_hash(),
+        bucket_id,
+        agreement_id_of(provider, bucket_id),
+        *roots,
+    );
+    provider_signer(provider).sign(&payload.encode()).into()
 }
 
-/// Helper: `provider`'s signature over `commitment` for `bucket_id`.
+/// Helper: `provider`'s signature over `commitment` under its agreement on
+/// `bucket_id`.
 pub fn sign_commitment_by(
     provider: u64,
     bucket_id: u64,
     commitment: storage_primitives::Commitment,
 ) -> sp_runtime::MultiSignature {
+    sign_commitment_under(
+        provider,
+        bucket_id,
+        agreement_id_of(provider, bucket_id),
+        commitment,
+    )
+}
+
+/// Helper: `provider`'s signature over `commitment` under `agreement_id` of
+/// `bucket_id`.
+pub fn sign_commitment_under(
+    provider: u64,
+    bucket_id: u64,
+    agreement_id: storage_primitives::AgreementId,
+    commitment: storage_primitives::Commitment,
+) -> sp_runtime::MultiSignature {
     use codec::Encode;
     use sp_core::Pair as _;
-    let payload = storage_primitives::CommitmentPayload::new(bucket_id, commitment);
+    let payload = storage_primitives::CommitmentPayload::new(
+        crate::Pallet::<Test>::genesis_hash(),
+        bucket_id,
+        agreement_id,
+        commitment,
+    );
     sp_runtime::MultiSignature::Sr25519(provider_signer(provider).sign(&payload.encode()))
 }
 

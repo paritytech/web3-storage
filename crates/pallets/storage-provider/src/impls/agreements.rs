@@ -10,7 +10,7 @@ use sp_runtime::{
     traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero},
     Rounding,
 };
-use storage_primitives::{BucketId, BucketTarget, EndAction, Visibility};
+use storage_primitives::{AgreementId, BucketId, BucketTarget, EndAction, Visibility};
 
 impl<T: Config> Pallet<T> {
     pub(crate) fn validate_duration(
@@ -200,7 +200,7 @@ impl<T: Config> Pallet<T> {
         sig: &sp_runtime::MultiSignature,
     ) -> DispatchResult {
         let mut bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
-        Self::ensure_admin(admin, &bucket)?;
+        Self::ensure_admin(admin, bucket_id)?;
         bucket
             .primary_providers
             .try_push(provider.clone())
@@ -240,14 +240,16 @@ impl<T: Config> Pallet<T> {
             BucketTarget::Existing(bucket_id),
             QuoteKind::Replica,
         )?;
-        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
+        let opened = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
 
         Self::deposit_event(Event::ReplicaAgreementEstablished {
             bucket_id,
+            agreement_id: opened.agreement_id,
             provider: provider.clone(),
             owner: owner.clone(),
             terms,
-            expires_at,
+            payment_locked: opened.payment_locked,
+            expires_at: opened.expires_at,
         });
         Ok(())
     }
@@ -335,7 +337,6 @@ impl<T: Config> Pallet<T> {
             Ok(())
         })?;
 
-        Self::ensure_provider_active(&provider_info)?;
         match kind {
             QuoteKind::Primary => ensure!(
                 provider_info.settings.accepting_primary,
@@ -442,19 +443,50 @@ impl<T: Config> Pallet<T> {
         agreement: StorageAgreement<T>,
     ) -> DispatchResult {
         StorageAgreements::<T>::remove(bucket_id, provider);
+        Self::remove_agreement_owner(bucket_id, &agreement.owner);
         agreement.deposit.drop(&agreement.depositor)
     }
 
+    /// Takes the bucket's next agreement id and advances the counter. Fails
+    /// instead of wrapping: a reused id would make the commitments of the
+    /// earlier agreement valid again.
+    fn take_agreement_id(bucket_id: BucketId) -> Result<AgreementId, DispatchError> {
+        Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| {
+            let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
+            let agreement_id = bucket.next_agreement_id;
+            bucket.next_agreement_id = AgreementId(
+                agreement_id
+                    .0
+                    .checked_add(1)
+                    .ok_or(Error::<T>::ArithmeticOverflow)?,
+            );
+            Ok(agreement_id)
+        })
+    }
+
+    /// Counts one more agreement of `owner` on `bucket_id`.
+    pub(crate) fn add_agreement_owner(bucket_id: BucketId, owner: &T::AccountId) {
+        AgreementOwners::<T>::mutate(bucket_id, owner, |count| *count = count.saturating_add(1));
+    }
+
+    /// Counts one agreement less of `owner` on `bucket_id` and removes the
+    /// entry at zero.
+    pub(crate) fn remove_agreement_owner(bucket_id: BucketId, owner: &T::AccountId) {
+        AgreementOwners::<T>::mutate_exists(bucket_id, owner, |count| {
+            let remaining = count.unwrap_or(0).saturating_sub(1);
+            *count = (remaining > 0).then_some(remaining);
+        });
+    }
+
     /// Stores the agreement an accepted quote pays for, holds its storage
-    /// deposit on `owner` and updates the provider's counters. Returns the
-    /// agreement's `expires_at`.
+    /// deposit on `owner` and updates the provider's counters.
     fn insert_agreement(
         bucket_id: BucketId,
         owner: &T::AccountId,
         provider: &T::AccountId,
         terms: &AgreementTermsOf<T>,
         accepted: AcceptedQuote<T>,
-    ) -> Result<BlockNumberFor<T>, DispatchError> {
+    ) -> Result<OpenedAgreement<T>, DispatchError> {
         let AcceptedQuote {
             anchor_block,
             payment,
@@ -475,10 +507,12 @@ impl<T: Config> Pallet<T> {
             Ok(())
         })?;
 
+        let agreement_id = Self::take_agreement_id(bucket_id)?;
         StorageAgreements::<T>::insert(
             bucket_id,
             provider,
             StorageAgreement {
+                agreement_id,
                 owner: owner.clone(),
                 depositor: owner.clone(),
                 max_bytes: terms.max_bytes,
@@ -491,7 +525,12 @@ impl<T: Config> Pallet<T> {
                 deposit: T::StorageDeposit::new(owner, Self::agreement_footprint())?,
             },
         );
-        Ok(expires_at)
+        Self::add_agreement_owner(bucket_id, owner);
+        Ok(OpenedAgreement {
+            agreement_id,
+            payment_locked: payment,
+            expires_at,
+        })
     }
 
     /// [`Pallet::insert_agreement`] plus the primary events,
@@ -503,17 +542,19 @@ impl<T: Config> Pallet<T> {
         terms: AgreementTermsOf<T>,
         accepted: AcceptedQuote<T>,
     ) -> DispatchResult {
-        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
+        let opened = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
         Self::deposit_event(Event::ProviderAddedToBucket {
             bucket_id,
             provider: provider.clone(),
         });
         Self::deposit_event(Event::StorageAgreementEstablished {
             bucket_id,
+            agreement_id: opened.agreement_id,
             provider: provider.clone(),
             owner: owner.clone(),
             terms,
-            expires_at,
+            payment_locked: opened.payment_locked,
+            expires_at: opened.expires_at,
         });
         Ok(())
     }
@@ -534,6 +575,13 @@ impl QuoteKind {
             Self::Replica => storage_primitives::REPLICA_TERM_CONTEXT,
         }
     }
+}
+
+/// What `insert_agreement` stored, for the `*AgreementEstablished` events.
+struct OpenedAgreement<T: Config> {
+    agreement_id: AgreementId,
+    payment_locked: BalanceOf<T>,
+    expires_at: BlockNumberFor<T>,
 }
 
 /// Output of `accept_quote`, input to `insert_agreement`.

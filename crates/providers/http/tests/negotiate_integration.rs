@@ -2,9 +2,8 @@
 
 //! Integration tests for the off-chain term negotiation endpoint.
 //!
-//! These spin up a real HTTP server (served *with* `ConnectInfo`, matching
-//! production in `command.rs`, since the `/negotiate` rate-limit middleware
-//! extracts the peer `SocketAddr`) and drive `POST /negotiate` through its
+//! These spin up the production HTTP server (`provider_http::server::serve`)
+//! and drive `POST /negotiate` through its
 //! happy path, validation failures, the signing/info prerequisites, and the
 //! per-IP rate limiter.
 
@@ -17,15 +16,14 @@ use reqwest::Client;
 use serde_json::Value;
 use sp_core::{sr25519, Pair};
 use sp_runtime::{AccountId32, MultiSignature};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use storage_primitives::{BucketTarget, ReplicaTerms};
 use tokio::net::TcpListener;
 
 const PROVIDER_SEED: &str = "//Alice";
 
-/// Test server for the negotiate endpoint. Serves with `ConnectInfo` so the
-/// per-IP rate-limit middleware's `SocketAddr` extractor resolves.
+/// Test server for the negotiate endpoint.
 struct TestServer {
     addr: SocketAddr,
     client: Client,
@@ -41,6 +39,7 @@ fn test_deps() -> (ProviderDeps, tempfile::TempDir) {
             vec![],
         ))),
         version: "test",
+        genesis_hash: Default::default(),
     };
     (deps, dir)
 }
@@ -49,6 +48,12 @@ impl TestServer {
     /// `//Alice`-signed server whose state advertises `info` on-chain, i.e.
     /// every `/negotiate` prerequisite satisfied.
     async fn ready(info: ProviderInfo) -> Self {
+        Self::ready_trusting(info, Vec::new()).await
+    }
+
+    /// [`Self::ready`], with `trusted_proxies` as the server's reverse
+    /// proxies.
+    async fn ready_trusting(info: ProviderInfo, trusted_proxies: Vec<IpAddr>) -> Self {
         let (deps, dir) = test_deps();
         let state = ProviderState::with_seed(deps, PROVIDER_SEED).expect("//Alice is a valid SURI");
         // Simulate what the coordinator does once registration lands: publish
@@ -62,21 +67,31 @@ impl TestServer {
             request_timeout: 200,
         });
         *state.chain_state().provider_info.write() = Some(info);
-        Self::serve(Arc::new(state), dir).await
+        Self::serve_trusting(Arc::new(state), dir, trusted_proxies).await
     }
 
     async fn serve(state: Arc<ProviderState>, dir: tempfile::TempDir) -> Self {
+        Self::serve_trusting(state, dir, Vec::new()).await
+    }
+
+    async fn serve_trusting(
+        state: Arc<ProviderState>,
+        dir: tempfile::TempDir,
+        trusted_proxies: Vec<IpAddr>,
+    ) -> Self {
         let app = create_router(state, None);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-            .unwrap();
-        });
+        tokio::spawn(provider_http::server::serve(
+            listener,
+            app,
+            // The burst test opens 40 connections from loopback at once.
+            provider_http::server::ServeConfig {
+                max_connections_per_ip: 64,
+                trusted_proxies,
+                ..Default::default()
+            },
+        ));
         tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
         Self {
             addr,
@@ -132,7 +147,6 @@ fn provider_info() -> ProviderInfo {
             min_agreement_bytes: 0,
         },
         stats: ProviderStats::default(),
-        deregister_at: None,
     }
 }
 
@@ -373,20 +387,6 @@ async fn negotiate_503_when_provider_info_unavailable() {
 }
 
 #[tokio::test]
-async fn negotiate_503_when_provider_deregistering() {
-    // Every prerequisite satisfied, but the provider has announced deregistration:
-    // it is winding down and must refuse to sign new terms.
-    let mut info = provider_info();
-    info.deregister_at = Some(150);
-    let server = TestServer::ready(info).await;
-
-    let resp = server.negotiate(&primary_request()).await;
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "provider_deregistering");
-}
-
-#[tokio::test]
 async fn negotiate_503_when_registered_key_differs_from_local() {
     // Every prerequisite satisfied, but the on-chain public_key is not the
     // node's signing key: signed terms could never be redeemed, so the node
@@ -404,46 +404,7 @@ async fn negotiate_503_when_registered_key_differs_from_local() {
 // ─── /info readiness flag tests ──────────────────────────────────────────────
 
 #[tokio::test]
-async fn info_deregistering_false_for_active_provider() {
-    // A fully-ready provider with no pending deregistration shows
-    // `readiness.deregistering: false`.
-    let server = TestServer::ready(provider_info()).await;
-    let body = server.info().await;
-
-    assert_eq!(body["readiness"]["deregistering"], false);
-    assert_eq!(body["readiness"]["provider_info_loaded"], true);
-    assert_eq!(body["readiness"]["signing_configured"], true);
-    // deregister_at absent from provider_registration_info.
-    assert!(body["provider_registration_info"]["deregister_at"].is_null());
-}
-
-#[tokio::test]
-async fn info_deregistering_true_and_block_surfaced_when_announced() {
-    // After DeregisterAnnounced, the coordinator re-fetches and publishes an
-    // info where deregister_at = Some(150). The /info response must reflect
-    // this in both the readiness flag and the raw provider_registration_info.
-    let mut info = provider_info();
-    info.deregister_at = Some(150);
-    let server = TestServer::ready(info).await;
-
-    let body = server.info().await;
-
-    assert_eq!(body["readiness"]["deregistering"], true);
-    // Every other readiness flag is still true — the node is still up.
-    assert_eq!(body["readiness"]["provider_info_loaded"], true);
-    assert_eq!(body["readiness"]["signing_configured"], true);
-    // The raw block number surfaces so operators can see when deregistration
-    // becomes finalisable.
-    assert_eq!(body["provider_registration_info"]["deregister_at"], 150);
-}
-
-#[tokio::test]
-async fn negotiate_transitions_to_info_unavailable_after_complete_deregister() {
-    // Lifecycle: announced → negotiate is blocked → complete_deregister fires
-    // → coordinator gets ProviderDeregistered → re-fetches storage which now
-    // returns None → clears provider_info. Subsequent negotiate calls should
-    // return provider_info_unavailable, not provider_deregistering (the info is
-    // just gone at that point).
+async fn negotiate_transitions_to_info_unavailable_after_deregistration() {
     let (deps, dir) = test_deps();
     let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
     state
@@ -453,22 +414,13 @@ async fn negotiate_transitions_to_info_unavailable_after_complete_deregister() {
     *state.chain_state().constants.write() = Some(PalletConstants {
         request_timeout: 200,
     });
-    // Phase 1: deregistration announced.
-    let mut deregistering = provider_info();
-    deregistering.deregister_at = Some(150);
-    *state.chain_state().provider_info.write() = Some(deregistering);
+    *state.chain_state().provider_info.write() = Some(provider_info());
     let state = Arc::new(state);
     let server = TestServer::serve(state.clone(), dir).await;
 
     let resp = server.negotiate(&primary_request()).await;
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        resp.json::<Value>().await.unwrap()["error"],
-        "provider_deregistering"
-    );
+    assert_eq!(resp.status(), StatusCode::OK);
 
-    // Phase 2: complete_deregister — coordinator clears provider_info
-    // (same as when the storage query returns None).
     *state.chain_state().provider_info.write() = None;
 
     let resp = server.negotiate(&primary_request()).await;
@@ -478,53 +430,9 @@ async fn negotiate_transitions_to_info_unavailable_after_complete_deregister() {
         "provider_info_unavailable"
     );
 
-    // /info reflects both cleared flags.
     let body = server.info().await;
-    assert_eq!(body["readiness"]["deregistering"], false);
     assert_eq!(body["readiness"]["provider_info_loaded"], false);
     assert!(body["provider_registration_info"].is_null());
-}
-
-#[tokio::test]
-async fn negotiate_recovers_after_deregister_cancelled() {
-    // Lifecycle: announced → negotiate blocked → DeregisterCancelled fires →
-    // coordinator re-fetches storage which now reports deregister_at = None →
-    // negotiate signs again. Mirrors the coordinator clearing the deregistering
-    // state when a provider backs out of winding down.
-    let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
-    state
-        .chain_state()
-        .current_anchor_block
-        .store(100, std::sync::atomic::Ordering::Relaxed);
-    *state.chain_state().constants.write() = Some(PalletConstants {
-        request_timeout: 200,
-    });
-    let mut deregistering = provider_info();
-    deregistering.deregister_at = Some(150);
-    *state.chain_state().provider_info.write() = Some(deregistering);
-    let state = Arc::new(state);
-    let server = TestServer::serve(state.clone(), dir).await;
-
-    // Announced: refused.
-    let resp = server.negotiate(&primary_request()).await;
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        resp.json::<Value>().await.unwrap()["error"],
-        "provider_deregistering"
-    );
-
-    // Cancelled: coordinator re-publishes info with deregister_at back to None.
-    *state.chain_state().provider_info.write() = Some(provider_info());
-
-    let resp = server.negotiate(&primary_request()).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    // /info confirms the flag cleared while the provider stays registered.
-    let body = server.info().await;
-    assert_eq!(body["readiness"]["deregistering"], false);
-    assert_eq!(body["readiness"]["provider_info_loaded"], true);
-    assert!(body["provider_registration_info"]["deregister_at"].is_null());
 }
 
 #[tokio::test]
@@ -668,4 +576,83 @@ async fn negotiate_rate_limited_after_burst() {
         limited > 0,
         "expected the per-IP rate limiter to reject part of a 40-request burst"
     );
+}
+
+/// Statuses of `count` concurrent `/negotiate` requests. Request `index`
+/// sends `forwarded_for(index)` as its `X-Forwarded-For`.
+async fn negotiate_burst(
+    server: &TestServer,
+    count: usize,
+    forwarded_for: impl Fn(usize) -> String,
+) -> Vec<StatusCode> {
+    let requests = (0..count).map(|index| {
+        let request = server
+            .client
+            .post(server.url("/negotiate"))
+            .header("x-forwarded-for", forwarded_for(index))
+            .json(&primary_request());
+        async move { request.send().await.unwrap().status() }
+    });
+    futures::future::join_all(requests).await
+}
+
+/// Behind a reverse proxy every request comes from the proxy's address. A
+/// client that uses up its own bucket must not use up the bucket of the
+/// proxy's other clients.
+#[tokio::test]
+async fn negotiate_rate_limits_each_client_of_a_trusted_proxy() {
+    let loopback = IpAddr::from([127, 0, 0, 1]);
+    let server = TestServer::ready_trusting(provider_info(), vec![loopback]).await;
+
+    let one_client = negotiate_burst(&server, 40, |_| "1.1.1.1".to_string()).await;
+    assert!(one_client.contains(&StatusCode::TOO_MANY_REQUESTS));
+
+    let other_clients = negotiate_burst(&server, 10, |index| format!("2.2.2.{index}")).await;
+    assert_eq!(other_clients, vec![StatusCode::OK; 10]);
+}
+
+/// The rate limit applies to `/negotiate` only: requests to a path no route
+/// matches get 404 and do not use the client's `/negotiate` capacity.
+#[tokio::test]
+async fn unmatched_paths_do_not_use_the_negotiate_rate_limit() {
+    let server = TestServer::ready(provider_info()).await;
+
+    for _ in 0..40 {
+        let response = server
+            .client
+            .get(server.url("/not-a-route"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    // The body limit applies on such a path too.
+    let response = server
+        .client
+        .post(server.url("/not-a-route"))
+        .body(vec![0u8; 8 * 1024 * 1024])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let response = server
+        .client
+        .post(server.url("/negotiate"))
+        .json(&primary_request())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// A client that connects to the node directly chooses its own
+/// `X-Forwarded-For`. It must not get a new bucket for each header value.
+#[tokio::test]
+async fn negotiate_ignores_forwarded_for_from_an_untrusted_peer() {
+    let server = TestServer::ready(provider_info()).await;
+
+    let statuses = negotiate_burst(&server, 40, |index| format!("1.1.1.{index}")).await;
+
+    assert!(statuses.contains(&StatusCode::TOO_MANY_REQUESTS));
 }

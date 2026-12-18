@@ -1823,7 +1823,6 @@ checksum = "3a822ea5bc7590f9d40f1ba12c0dc3c2760f3482c6984db1573ad11031420831"
 name = "client-test-support"
 version = "0.1.0"
 dependencies = [
- "axum",
  "provider-auth",
  "provider-http",
  "provider-storage",
@@ -3279,6 +3278,16 @@ dependencies = [
  "arrayvec 0.7.6",
  "auto_impl",
  "bytes",
+]
+
+[[package]]
+name = "fdlimit"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e182f7dbc2ef73d9ef67351c5fbbea084729c48362d3ce9dd44c28e32e277fe5"
+dependencies = [
+ "libc",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -7109,6 +7118,9 @@ dependencies = [
  "axum",
  "base64",
  "clap",
+ "futures",
+ "http-body-util",
+ "hyper-util",
  "parity-scale-codec",
  "provider-auth",
  "provider-negotiation",
@@ -7126,6 +7138,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-rate-limit",
+ "tower",
  "tower-http",
  "tracing",
 ]
@@ -10069,12 +10082,13 @@ dependencies = [
 
 [[package]]
 name = "storage-provider-node"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "array-bytes 6.2.3",
  "async-trait",
  "axum",
  "clap",
+ "fdlimit",
  "parity-scale-codec",
  "parking_lot",
  "provider-auth",
