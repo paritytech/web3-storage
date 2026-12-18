@@ -12,18 +12,26 @@ just start-provider   # requires a running chain (just start-chain)
 just health           # check provider is up
 ```
 
+## On-chain registration
+
+The node does not register itself.
+`storage-cli provider` generates the keyfile the node runs with and submits the registration, settings and deregistration transactions for its account.
+See the [storage-cli README](../crates/utils/storage-cli/README.md#provider).
+
 ## Signing key
 
 The keypair derived from `--keyfile` signs commitments, checkpoint
 co-signatures, negotiated terms, and replica sync attestations.
-`--key-scheme` picks its scheme (`sr25519` default, `ed25519`, `ecdsa`,
-`eth`), which must match the `public_key` registered on-chain — while they
-differ, every signing endpoint returns `503 provider_key_mismatch`. The
+Its scheme is the `keyScheme` of a JSON keyfile, else `--key-scheme`, else
+`sr25519`. The schemes are `sr25519`, `ed25519`, `ecdsa` and `eth`. A
+`--key-scheme` that differs from the keyfile's `keyScheme` stops the node at
+startup. The scheme must match the `public_key` registered on-chain — while
+they differ, every signing endpoint returns `503 provider_key_mismatch`. The
 registered key cannot be changed, so fix a mismatch by pointing the node at
 the original key.
 
 Extrinsics are always submitted from the sr25519 account derived from the
-same seed: the provider's on-chain identity, independent of `--key-scheme`.
+same seed: the provider's on-chain identity, independent of the key scheme.
 
 Signatures leave the node as SCALE-encoded `MultiSignature` in `0x` hex, so
 the scheme tag travels with them (`0x01<64-byte sr25519>`,

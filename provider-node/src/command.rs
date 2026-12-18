@@ -21,7 +21,7 @@ use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
 use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
 use provider_types::ChainClientError;
-use sp_core::crypto::{AccountId32, Ss58Codec};
+use sp_core::crypto::{AccountId32, ExposeSecret, Ss58Codec};
 use sp_core::H256;
 use std::path::Path;
 use std::str::FromStr;
@@ -72,7 +72,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // channel. The chain-state coordinator owns the sender and rebuilds the
     // connection on loss or stall; every consumer (HTTP auth, the signing
     // client, coordinators) borrows the current handle from the receiver.
-    let transport = cli.rpc.chain_transport()?;
+    let transport = cli.chain.chain_transport()?;
     let (chain_tx, chain_rx) = watch::channel::<Option<ChainHandle>>(None);
     // Per-block event fan-out from the chain-state coordinator to the
     // background coordinators.
@@ -80,7 +80,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Connect first: the store is checked against the chain when it opens,
     // and auth lookups and the multiaddr sync need the connection.
-    let connect_timeout = Duration::from_secs(cli.rpc.chain_connect_timeout);
+    let connect_timeout = Duration::from_secs(cli.chain.chain_connect_timeout);
     let handle = chain_connection::connect(&transport, connect_timeout).await?;
     let genesis_hash = H256(handle.api.genesis_hash().0);
     let storage = open_storage(&cli.storage, genesis_hash)?;
@@ -88,9 +88,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed (whatever the signing scheme), else --provider-id.
-    let seed = cli.key.load_seed()?;
+    let key = cli.key.load()?;
+    let key_scheme = key.as_ref().map(|key| key.key_scheme).unwrap_or_default();
+    let seed = key.map(|key| key.seed);
     let provider_id = match &seed {
-        Some(seed) => ProviderState::provider_id_from_seed(seed)?,
+        Some(seed) => ProviderState::provider_id_from_seed(seed.expose_secret())?,
         None => cli
             .key
             .provider_id
@@ -150,11 +152,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Resolve provider identity
     let state = match &seed {
         Some(seed) => {
-            let state = ProviderState::with_seed_scheme(deps, seed, cli.key.key_scheme)?;
+            let state = ProviderState::with_seed_scheme(deps, seed.expose_secret(), key_scheme)?;
             tracing::info!(
                 "Signing enabled for account: {} (scheme: {:?})",
                 state.provider_id(),
-                cli.key.key_scheme
+                key_scheme
             );
             state
         }
@@ -179,7 +181,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let chain_client = match &seed {
         Some(seed) => Some(SubxtChainClient::new(
             chain_rx.clone(),
-            seed,
+            seed.expose_secret(),
             state.provider_id(),
         )?),
         None => None,
