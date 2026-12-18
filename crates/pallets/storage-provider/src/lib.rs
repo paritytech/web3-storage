@@ -150,10 +150,15 @@ pub mod pallet {
         type RuntimeHoldReason: From<HoldReason>;
 
         /// Treasury account to receive burned payments.
+        // DRIFT-028: the design has the handlers `OnSlash` and `OnBurn` and the constant
+        // `BurnPremium`; `EndAction::Burn` is a unit variant that burns the whole payment and
+        // takes the premium from the caller. Proposal: change the code (#673, open).
         type Treasury: Get<Self::AccountId>;
 
         /// Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes).
         /// Prevents providers from over-committing relative to their collateral.
+        // DRIFT-026: the design enforces no relation between stake and capacity ("Stake vs.
+        // capacity"). Proposal: remove this item and its two checks.
         #[pallet::constant]
         type MinStakePerByte: Get<BalanceOf<Self>>;
 
@@ -344,6 +349,9 @@ pub mod pallet {
     >;
 
     /// Reverse index: account → bucket IDs they are a member of.
+    // DRIFT-031: the design makes `MemberBuckets` and `ProviderBuckets` double maps keyed by
+    // account and bucket; the code has `MemberBuckets` as a map to a bounded list and no
+    // `ProviderBuckets`. Proposal: change the code.
     #[pallet::storage]
     pub type MemberBuckets<T: Config> = StorageMap<
         _,
@@ -1036,6 +1044,9 @@ pub mod pallet {
 
         /// Lock more stake for the calling provider. Stake caps the bytes and
         /// capacity a provider may commit to.
+        // DRIFT-025: the design replaces this call with `set_stake` (raise or lower, stake locks,
+        // per-agreement stake snapshot, `ProviderStakeChanged`) and requires `stake >=
+        // MinProviderStake` at every redemption and extension. Proposal: implement.
         #[pallet::call_index(1)]
         #[pallet::weight(T::WeightInfo::add_stake())]
         pub fn add_stake(origin: OriginFor<T>, amount: BalanceOf<T>) -> DispatchResult {
@@ -1484,6 +1495,8 @@ pub mod pallet {
             EndAction::Pay => T::WeightInfo::end_agreement(0),
             EndAction::Burn { .. } => T::WeightInfo::end_agreement(1),
         })]
+        // DRIFT-041: the design has no early end in `end_agreement`; `RemovalReason` has only
+        // `Expired`. Proposal: remove from the code (#693, open).
         pub fn end_agreement(
             origin: OriginFor<T>,
             bucket_id: BucketId,
@@ -1543,6 +1556,8 @@ pub mod pallet {
         /// bucket admin can call it when the provider does not.
         /// An open challenge against the provider does not block the claim;
         /// it keeps the provider's stake locked until it is resolved.
+        // DRIFT-019: the design emits `AgreementExpiredClaimed`; the code emits `AgreementEnded`
+        // and, for a primary agreement, `PrimaryProviderRemoved`. Proposal: change the code.
         #[pallet::call_index(26)]
         #[pallet::weight(T::WeightInfo::claim_expired_agreement())]
         pub fn claim_expired_agreement(
@@ -1715,6 +1730,9 @@ pub mod pallet {
         ///
         /// This enables permissionless persistence for frozen buckets while protecting
         /// owners from unwanted price increases.
+        // DRIFT-040: the design makes this call owner-only and re-snapshots the stake; the code
+        // has no stake snapshot (DRIFT-025). Proposal: change the code (#505; #693, open, makes
+        // the call owner-only).
         #[pallet::call_index(27)]
         #[pallet::weight(T::WeightInfo::extend_agreement())]
         pub fn extend_agreement(
@@ -1881,6 +1899,9 @@ pub mod pallet {
         /// as the current snapshot, its end must be past the current end. A
         /// deletion moves the start forward and keeps the end, so with a later
         /// start the end must not be before the current end.
+        // DRIFT-032: the design takes `(u8 slot, Signature)` pairs bounded by `MaxPrimarySlots`,
+        // and rejects a repeated or out-of-range slot and, also in `extend_checkpoint`, a slot whose
+        // agreement expired. Proposal: change the code.
         #[pallet::call_index(30)]
         #[pallet::weight(T::WeightInfo::checkpoint())]
         pub fn checkpoint(
@@ -2093,6 +2114,8 @@ pub mod pallet {
         /// covers (`LeafInSnapshot`), use `challenge_checkpoint`, or
         /// `challenge_replica` for a replica. A leaf below the snapshot's
         /// `start_seq` was deleted (`ChallengedLeafDeleted`).
+        // DRIFT-036: the design takes `provider_signatures`; the code takes one signature.
+        // Proposal: change the code with the virtual providers (DRIFT-024).
         #[pallet::call_index(42)]
         #[pallet::weight(T::WeightInfo::challenge_off_chain())]
         pub fn challenge_offchain(
@@ -2392,6 +2415,9 @@ pub mod pallet {
                 50u8
             };
 
+            // DRIFT-037: the design reimburses the provider's actual response fee from the deposit
+            // (in full for the public, by the table fraction for authorized challengers) and
+            // returns the remaining deposit to the challenger. Proposal: change the code.
             let challenger_share =
                 Percent::from_percent(challenger_percent).mul_floor(challenge.deposit);
 
@@ -2441,6 +2467,11 @@ pub mod pallet {
         /// deposit is released in full. The provider's stats do not change.
         /// Fails with `ChallengeNotFound` once the challenge was answered,
         /// cancelled or resolved.
+        // DRIFT-023: no deadline check, so the challenger can also cancel an
+        // expired, unresolved challenge and the provider is not slashed. The
+        // design lists the cancel under the response window and slashes a
+        // provider with no proof by the deadline. Proposal: restrict to
+        // `anchor <= deadline`, or document the post-deadline cancel.
         #[pallet::call_index(44)]
         #[pallet::weight(T::WeightInfo::cancel_challenge())]
         pub fn cancel_challenge(
@@ -2514,6 +2545,9 @@ pub mod pallet {
         /// roots, the first one that is newer counts. Rate-limited by
         /// `min_sync_interval`. Fails with `AgreementExpired` once the anchor
         /// block reaches the agreement's `expires_at`.
+        // DRIFT-030: the design adds the arguments `provider`, `activate_replacement` and
+        // `signatures`; the code takes one signature. Proposal: change the code with the virtual
+        // providers (DRIFT-024).
         #[pallet::call_index(50)]
         #[pallet::weight(T::WeightInfo::confirm_replica_sync())]
         pub fn confirm_replica_sync(

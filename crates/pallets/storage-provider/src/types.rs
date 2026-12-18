@@ -48,6 +48,10 @@ pub type AgreementTermsOf<T> = storage_primitives::AgreementTerms<
 >;
 
 /// Provider information stored on-chain.
+// DRIFT-024: the design adds virtual providers (001-virtual-provider-extension.md): `endpoint:
+// ProviderEndpoint` replaces `multiaddr`, and the provider gets `version`, `cur_until`,
+// `higher_stake_lock`, `pending_challenges`, `last_stake_event`. The code has none of the
+// extension. Proposal: implement.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct ProviderInfo<T: Config> {
@@ -148,6 +152,9 @@ impl<T: Config> Default for ProviderSettings<T> {
     DebugNoBound,
     DefaultNoBound,
 )]
+// DRIFT-042: the design adds `refund_agreement` (the provider returns the remaining payment to the
+// owner), the event `AgreementRefunded` and the fields `amount_burned` and `agreements_refunded`.
+// Proposal: implement.
 #[scale_info(skip_type_params(T))]
 pub struct ProviderStats<T: Config> {
     /// Block at which the provider registered.
@@ -399,6 +406,9 @@ pub struct ReplicaSyncRecord<BlockNumber> {
 }
 
 /// Storage agreement between bucket and provider.
+// DRIFT-043: the design removes the stored `price_per_byte` and adds `stake`,
+// `pending_replacement` and `virtual_snapshot` (DRIFT-025, DRIFT-029; "Replacement agreements").
+// Proposal: change the code.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct StorageAgreement<T: Config> {
@@ -454,6 +464,8 @@ impl<T: Config> StorageAgreement<T> {
 }
 
 /// Active challenge against a provider.
+// DRIFT-034: the design stores `virtual_liability` in the challenge and names the leaf by `seq`.
+// Proposal: change the code.
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, Debug)]
 #[scale_info(skip_type_params(T))]
 pub struct Challenge<T: Config> {
@@ -547,6 +559,9 @@ pub enum ChallengeResponse<T: Config> {
     /// Not valid for a `challenge_replica` challenge
     /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
     /// Not valid after `delete_bucket` (`InvalidDeletionClaim`).
+    // DRIFT-038: in the design `Deleted` is a unit variant checked against the current snapshot's
+    // `start_seq`; `Superseded` compares the whole commitment; `Proof` checks the chunk length and
+    // bounds `chunk_proof`. Proposal: change the code.
     Deleted {
         /// Root of the newer commitment that no longer contains the
         /// challenged sequence number.

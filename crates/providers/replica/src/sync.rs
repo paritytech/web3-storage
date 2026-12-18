@@ -46,6 +46,10 @@ impl ReplicaSync {
     ///
     /// Returns the synced MMR root. A 401 from a source (a private bucket's
     /// primary) is just an error here — the caller tries the next source.
+    // DRIFT-049: in the design the replica takes the commitment from the chain, fetches the peaks
+    // of that root (`/mmr_peaks?mmr_root`), verifies them, and walks MMR nodes with `POST
+    // /fetch_mmr_nodes` and chunk trees with `/fetch_nodes`; on a private bucket it reads MMR data
+    // only from other replicas ("Replica Sync API"). Proposal: change the code.
     pub async fn sync_from_source(
         &self,
         bucket_id: BucketId,
