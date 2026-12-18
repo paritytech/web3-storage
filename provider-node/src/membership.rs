@@ -74,7 +74,7 @@ impl MembershipResolver for ChainMembershipResolver {
             reason: e.to_string(),
         })?;
 
-        let members = fetch_members(&at, bucket_id).await?;
+        let members = fetch_members(&at, bucket_id, bucket.member_count).await?;
 
         // `create_bucket` seeds an admin and `remove_member` refuses to drop the
         // last one, so zero members means something changed chain-side. The
@@ -133,12 +133,17 @@ impl MembershipResolver for ChainMembershipResolver {
     }
 }
 
-/// Largest page the `bucket_members` runtime API returns.
+/// Page size requested from the `bucket_members` runtime API. The runtime
+/// can return fewer.
 const MEMBERS_PAGE_LIMIT: u32 = 256;
 
+/// Members of `bucket_id` at `at`, read page by page. Stops after
+/// `member_count` entries or an empty page. `member_count` must be
+/// `Bucket::member_count` at the same block.
 async fn fetch_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: BucketId,
+    member_count: u32,
 ) -> Result<Vec<Member>, MembershipError>
 where
     C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
@@ -155,13 +160,23 @@ where
             .call(payload)
             .await
             .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
-        let full = page.len() >= MEMBERS_PAGE_LIMIT as usize;
+        let last_page = page.is_empty();
         start_after = page.last().map(|(account, _)| *account);
         members.extend(
             page.into_iter()
                 .map(|(account, role)| (AccountId32::new(account.0), role.into()).into()),
         );
-        if !full {
+        // The page size is the runtime's choice, so a page shorter than
+        // `MEMBERS_PAGE_LIMIT` does not mean it is the last one.
+        if last_page || members.len() >= member_count as usize {
+            if members.len() != member_count as usize {
+                tracing::warn!(
+                    bucket_id,
+                    member_count,
+                    read = members.len(),
+                    "auth: bucket_members returned a different number of members than member_count"
+                );
+            }
             return Ok(members);
         }
     }

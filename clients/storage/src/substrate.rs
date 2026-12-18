@@ -523,14 +523,18 @@ where
         .transpose()
 }
 
-/// Largest page the `bucket_members` runtime API returns.
+/// Page size requested from the `bucket_members` runtime API. The runtime
+/// can return fewer.
 const BUCKET_MEMBERS_PAGE_LIMIT: u32 = 256;
 
 /// Members of `bucket_id` and their roles, read through the `bucket_members`
-/// runtime API at `at`, page by page.
+/// runtime API at `at`, page by page. Stops after `member_count` entries or
+/// an empty page. `member_count` must be `Bucket::member_count` at the same
+/// block.
 pub async fn fetch_bucket_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: storage_primitives::BucketId,
+    member_count: u32,
 ) -> Result<Vec<(AccountId32, storage_primitives::Role)>, ClientError>
 where
     C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
@@ -547,7 +551,7 @@ where
             )
             .await
             .map_err(|e| ClientError::Chain(format!("bucket_members runtime API failed: {e}")))?;
-        let full = page.len() >= BUCKET_MEMBERS_PAGE_LIMIT as usize;
+        let last_page = page.is_empty();
         start_after = page.last().map(|(account, _)| *account);
         members.extend(page.into_iter().map(|(account, role)| {
             (
@@ -555,7 +559,17 @@ where
                 storage_primitives::Role::from(role),
             )
         }));
-        if !full {
+        // The page size is the runtime's choice, so a page shorter than
+        // `BUCKET_MEMBERS_PAGE_LIMIT` does not mean it is the last one.
+        if last_page || members.len() >= member_count as usize {
+            if members.len() != member_count as usize {
+                tracing::warn!(
+                    bucket_id,
+                    member_count,
+                    read = members.len(),
+                    "bucket_members returned a different number of members than member_count"
+                );
+            }
             return Ok(members);
         }
     }
