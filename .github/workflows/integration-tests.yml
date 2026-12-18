@@ -75,7 +75,7 @@ jobs:
         run: cat .github/env >> $GITHUB_ENV
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
@@ -145,7 +145,7 @@ jobs:
       # it also lands before the artifact download so the cached target/ can't
       # clobber it. save-if false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -301,7 +301,7 @@ jobs:
       # Before the download so the cached target/ can't clobber it. save-if
       # false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -506,7 +506,7 @@ jobs:
       # it also lands before the artifact download so the cached target/ can't
       # clobber it. save-if false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -677,7 +677,7 @@ jobs:
       # Before the download so the cached target/ can't clobber it. save-if
       # false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -790,7 +790,7 @@ jobs:
       # the artifact download so the cached target/ can't clobber the freshly
       # downloaded provider + wbuild. save-if false — only the build job writes it.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
