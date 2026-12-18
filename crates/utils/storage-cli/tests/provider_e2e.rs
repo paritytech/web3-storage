@@ -18,11 +18,18 @@
 //! `--nocapture` shows the provider the run used (keyfile path, address,
 //! stake, multiaddr), for looking the account up on the chain afterwards.
 //!
+//! A second ignored test starts a node from a generated config file:
+//! `generate-config`, `register`, `run`, then `GET /health`. It needs the
+//! `storage-provider-node` binary next to the `storage-cli` binary
+//! (`cargo build --release -p storage-provider-node -p storage-cli`).
+//!
 //! The chain's `MinProviderStake`, `MinStakePerByte` and `SS58Prefix` are read
 //! from the runtime, so the test does not depend on one runtime's values.
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 
 use provider_types::{KeyScheme, ProviderKeypair};
 use storage_subxt::api;
@@ -128,6 +135,10 @@ impl ProviderCli {
 /// Alice: the CI job's provider node signs as Alice while this test runs,
 /// and two signers of one account race for the nonce.
 async fn fund(api: &OnlineClient<PolkadotConfig>, dest: AccountId32, amount: u128) {
+    // The tests of this file run concurrently, and two transfers signed by
+    // one account in flight race for the nonce.
+    static BOB: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _bob = BOB.lock().await;
     let tx = api::tx()
         .balances()
         .transfer_keep_alive(MultiAddress::Id(dest), amount);
@@ -450,4 +461,248 @@ async fn provider_without_a_chain() {
         "1",
     ])
     .assert_rejected("offline register", "Error:");
+}
+
+/// Run `storage-cli --chain-rpc <chain_ws> provider <args>` with `home` as
+/// the home directory, so `~/.capacity` is a temporary directory.
+fn provider_in_home(home: &Path, chain_ws: &str, args: &[&str]) -> Run {
+    let output = Command::new(env!("CARGO_BIN_EXE_storage-cli"))
+        .env("HOME", home)
+        .env_remove("USERPROFILE")
+        .arg("--chain-rpc")
+        .arg(chain_ws)
+        .arg("provider")
+        .args(args)
+        .output()
+        .expect("the storage-cli binary runs");
+    Run {
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// A port nothing listens on at the moment.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .expect("a free port")
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// `generate-config` writes `~/.capacity/provider.toml` and the keyfile it
+/// names, `run` passes the file's keys to the node binary named by `command`
+/// in the file, in the file's directory, and neither command overwrites a
+/// file. A script that prints its working directory and arguments stands in
+/// for the node: this test needs no chain.
+#[cfg(unix)]
+#[test]
+fn config_commands_without_a_chain() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let home_path = home.path().canonicalize().unwrap();
+    let root = home_path.join(".capacity");
+    let config = root.join("provider.toml");
+    let chain_ws = "ws://127.0.0.1:1";
+
+    let run = provider_in_home(
+        &home_path,
+        chain_ws,
+        &["generate-config", "--bind-addr", "127.0.0.1:4001"],
+    );
+    run.assert_ok("generate-config")
+        .assert_prints("generate-config", "Wrote ")
+        .assert_prints("generate-config", "Created keyfile ");
+    assert_eq!(mode_of(&root), 0o700);
+    assert_eq!(mode_of(&root.join("provider-key.json")), 0o600);
+    let written = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        written.contains("chain_rpc = \"ws://127.0.0.1:1\""),
+        "{written}"
+    );
+    assert!(
+        written.contains("bind_addr = \"127.0.0.1:4001\""),
+        "{written}"
+    );
+    assert!(written.contains("# no_prometheus = false"), "{written}");
+
+    let keyfile = std::fs::read_to_string(root.join("provider-key.json")).unwrap();
+    provider_in_home(&home_path, chain_ws, &["generate-config"])
+        .assert_rejected("second generate-config", "not overwritten");
+    let other = home_path.join("other.toml");
+    provider_in_home(
+        &home_path,
+        chain_ws,
+        &["generate-config", other.to_str().unwrap()],
+    )
+    .assert_ok("generate-config with an existing keyfile")
+    .assert_prints("generate-config with an existing keyfile", "Wrote ");
+    assert_eq!(
+        std::fs::read_to_string(root.join("provider-key.json")).unwrap(),
+        keyfile,
+        "existing keyfile overwritten"
+    );
+
+    let fake_node = home_path.join("fake-node");
+    std::fs::write(
+        &fake_node,
+        "#!/bin/sh\npwd\nfor arg in \"$@\"; do echo \"arg:$arg\"; done\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        &config,
+        written.replace(
+            "# command = \"storage-provider-node\"",
+            &format!("command = \"{}\"", fake_node.display()),
+        ),
+    )
+    .unwrap();
+
+    let run = provider_in_home(&home_path, chain_ws, &["run"]);
+    run.assert_ok("run");
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert!(
+        lines[0].starts_with(&fake_node.display().to_string()),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines[1..],
+        [
+            root.display().to_string().as_str(),
+            "arg:--chain-rpc=ws://127.0.0.1:1",
+            &format!("arg:--keyfile={}/provider-key.json", root.display()),
+            &format!("arg:--storage-path={}/provider-data", root.display()),
+            "arg:--bind-addr=127.0.0.1:4001",
+        ]
+    );
+
+    std::fs::write(
+        &config,
+        "[chain]\nchain_rpc = \"ws://{{NOT_SET_IN_THE_TEST}}\"\n",
+    )
+    .unwrap();
+    provider_in_home(&home_path, chain_ws, &["run"])
+        .assert_rejected("run with an unset variable", "NOT_SET_IN_THE_TEST");
+}
+
+/// Kills the node when the test ends, whether it passes or not.
+struct NodeProcess(Child);
+
+impl Drop for NodeProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The status line of `GET /health`, or `None` while the port refuses.
+fn health_status(port: u16) -> Option<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .ok()?;
+    stream
+        .write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        .ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    response.lines().next().map(str::to_string)
+}
+
+/// The whole operator path from the config file: `generate-config` creates
+/// the keyfile and the file, `register` registers the keyfile's account,
+/// `run` starts the node from the file, and the node answers `GET /health`
+/// on the port the file names.
+#[tokio::test]
+#[ignore = "needs a dev chain at E2E_CHAIN_WS (just start-e2e-chain) and storage-provider-node next to storage-cli"]
+async fn runs_a_node_from_a_generated_config() {
+    let chain_ws = chain_ws();
+    let api = OnlineClient::<PolkadotConfig>::from_url(&chain_ws)
+        .await
+        .expect("chain reachable");
+    let min_stake: u128 = api
+        .at_current_block()
+        .await
+        .expect("current block")
+        .constants()
+        .entry(api::constants().storage_provider().min_provider_stake())
+        .expect("MinProviderStake");
+
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".capacity").join("provider.toml");
+    let port = free_port();
+    let bind_addr = format!("127.0.0.1:{port}");
+    let multiaddr = format!("/ip4/127.0.0.1/tcp/{port}");
+
+    let run = provider_in_home(
+        home.path(),
+        &chain_ws,
+        &[
+            "generate-config",
+            "--bind-addr",
+            &bind_addr,
+            "--public-multiaddr",
+            &multiaddr,
+        ],
+    );
+    run.assert_ok("generate-config");
+    // The default metrics port may belong to another node on this machine.
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(text.contains("# no_prometheus = false"));
+    std::fs::write(
+        &config,
+        text.replace("# no_prometheus = false", "no_prometheus = true"),
+    )
+    .unwrap();
+
+    let cli = ProviderCli {
+        keyfile: home.path().join(".capacity").join("provider-key.json"),
+        chain_ws: chain_ws.clone(),
+    };
+    let account = AccountId32(
+        array_bytes::hex2array(keyfile_json(&cli.keyfile)["accountId"].as_str().unwrap())
+            .expect("accountId is 32 bytes"),
+    );
+    fund(&api, account, min_stake * FUNDING_FACTOR).await;
+    cli.run(&["register", "--multiaddr", &multiaddr])
+        .assert_ok("register");
+
+    let log = std::fs::File::create(home.path().join("node.log")).unwrap();
+    let node = NodeProcess(
+        Command::new(env!("CARGO_BIN_EXE_storage-cli"))
+            .env("HOME", home.path())
+            .env_remove("USERPROFILE")
+            .args(["provider", "run"])
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("storage-cli provider run starts"),
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let status = loop {
+        if let Some(status) = health_status(port) {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no answer on port {port} within 90s\nnode log:\n{}",
+            std::fs::read_to_string(home.path().join("node.log")).unwrap_or_default()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    };
+    assert!(status.contains(" 200"), "GET /health: {status}");
+    drop(node);
+
+    cli.run(&["deregister"]).assert_ok("deregister");
 }

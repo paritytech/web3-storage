@@ -43,6 +43,8 @@ storage-cli provider deregister --provider-keyfile ./provider.json
 | Action            | Description                                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------------------- |
 | `generate-key`    | Create a new secret in `--provider-keyfile` and print, as JSON, the account it derives. Never overwrites an existing file. |
+| `generate-config` | Write the provider config file, and its keyfile when missing. See [below](#run-the-provider-node-from-a-config-file). |
+| `run`             | Start `storage-provider-node` with the flags in the config file. |
 | `register`        | Register the account as a provider with `--multiaddr` and `--stake` (default: the 1000-token minimum stake of the bundled runtimes). |
 | `update-settings` | Change the given settings; every other setting keeps its on-chain value. A no-op submits nothing.            |
 | `deregister`      | Deregister the provider and release its stake. The chain rejects it while the provider has agreements or pending challenges. |
@@ -78,6 +80,37 @@ The file is JSON with the field names `subkey generate --output-type json` uses,
 - `deregister`: the account is not registered, or the provider has committed bytes.
 
 The chain checks everything else, for example the minimum stake of `register`.
+
+### Run the provider node from a config file
+
+Two more actions start a provider node without a long command line. The files live in `~/.capacity`:
+`provider.toml`, `provider-key.json` and `provider-data/`.
+
+```bash
+storage-cli provider generate-config   # writes ~/.capacity/provider.toml and ~/.capacity/provider-key.json
+storage-cli provider register --provider-keyfile ~/.capacity/provider-key.json --multiaddr /ip4/1.2.3.4/tcp/3333
+storage-cli provider run               # starts storage-provider-node from the file
+```
+
+Both take a file path to use another file, for example for a second provider on one machine.
+
+`generate-config [FILE]` writes the file from [`config-template.toml`](src/provider/config-template.toml) and does not overwrite an existing file.
+`--chain-rpc` (global), `--keyfile`, `--storage-path`, `--bind-addr` and `--public-multiaddr` set the five values it fills.
+Every other key is commented at the node's default.
+A `.json` file name writes JSON, which has only the filled keys.
+It creates a missing `~/.capacity` with mode 0700.
+If the keyfile does not exist, it creates it the way `generate-key` does (`--key-scheme`, `--words`); an existing keyfile is not changed.
+
+`run [FILE]` reads the file, prints the node command, and replaces itself with the node (on Windows it waits for the node and exits with its status).
+The node's working directory is the file's directory.
+
+- **Keys.** The file follows the zombienet layout: tables only group keys. Each key outside `[settings]` is the snake_case name of a node flag, and `run` passes it as that flag: `chain_rpc = "ws://..."` becomes `--chain-rpc=ws://...`. A `true` value passes the bare flag, `false` passes nothing, and a list passes comma-separated values. A key set in the file takes precedence over the node's environment variable for that flag; a key left out falls back to it, and so does a `false` value, which passes nothing. The node checks every value and rejects an unknown flag.
+- **Duplicates.** A key that appears twice, in one table or in two, stops `run` and names the key.
+- **Variables.** `{{VAR}}` in a value is the environment variable `VAR`. An unset `VAR` stops `run` and names it.
+- **Paths.** A leading `~/` in a value is the home directory. Other relative paths are relative to the file's directory.
+- **Node binary.** `command` in `[settings]` (a path, or a name), else `storage-provider-node` next to `storage-cli`, else in `PATH`.
+
+`register` does not read the file; it keeps its own flags.
 
 ## `stress-test upload`
 
