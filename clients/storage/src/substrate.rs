@@ -99,10 +99,11 @@ impl SubstrateClient {
 
     /// The chain checks of a commit, at the current block. `provider`'s
     /// agreement on the bucket must have the commit's `agreement_id` and must
-    /// not have expired, and the commitment must have the `start_seq` of the
-    /// bucket's on-chain snapshot and at least its `leaf_count`. Otherwise
-    /// the commitment is void and this fails with
-    /// [`ClientError::VoidCommitment`].
+    /// not have expired, otherwise this fails with
+    /// [`ClientError::VoidCommitment`]. The commitment must have the
+    /// `start_seq` of the bucket's on-chain snapshot and at least its
+    /// `leaf_count`, otherwise this fails with
+    /// [`ClientError::BaseSuperseded`].
     pub async fn check_commit(
         &self,
         bucket_id: storage_primitives::BucketId,
@@ -112,11 +113,24 @@ impl SubstrateClient {
         let at = self.at_current_block().await?;
         let agreement = fetch_agreement_id_and_expiry(&at, bucket_id, provider).await?;
         let now = fetch_current_anchor_block(&at).await?;
-        let snapshot = fetch_snapshot(&at, bucket_id).await?;
-        match void_reason(agreement, now, snapshot, commit) {
-            Some(reason) => Err(ClientError::VoidCommitment(reason)),
-            None => Ok(()),
+        let snapshot = fetch_snapshot(&at, bucket_id).await?.unwrap_or_default();
+        if let Some(reason) = void_reason(agreement, now, commit) {
+            return Err(ClientError::VoidCommitment(reason));
         }
+        if !contains_snapshot(commit, &snapshot) {
+            return Err(ClientError::BaseSuperseded(snapshot));
+        }
+        Ok(())
+    }
+
+    /// The commitment of the bucket's on-chain snapshot at the current
+    /// block, or the empty MMR at `start_seq` 0 if the bucket has none.
+    pub async fn snapshot(
+        &self,
+        bucket_id: storage_primitives::BucketId,
+    ) -> Result<storage_primitives::Commitment, ClientError> {
+        let at = self.at_current_block().await?;
+        Ok(fetch_snapshot(&at, bucket_id).await?.unwrap_or_default())
     }
 
     /// Sign `tx`, submit it and wait for finalized success. Returns the
@@ -585,14 +599,12 @@ where
         .transpose()
 }
 
-/// Why the chain state makes `commit` void, or `None` when it does not.
+/// Why the agreement makes `commit` void, or `None` when it does not.
 /// `agreement` is the id and `expires_at` of the provider's agreement on the
-/// bucket, `now` the anchor block and `snapshot` the bucket's on-chain
-/// snapshot.
+/// bucket, and `now` the anchor block.
 fn void_reason(
     agreement: Option<(AgreementId, u32)>,
     now: u32,
-    snapshot: Option<storage_primitives::Commitment>,
     commit: &crate::CommitResponse,
 ) -> Option<String> {
     let id = commit.agreement_id.0;
@@ -605,16 +617,16 @@ fn void_reason(
             "agreement {id} expired at anchor block {expires_at}, the current anchor block is {now}"
         ));
     }
-    // A bucket without a snapshot has the empty MMR at `start_seq` 0.
-    let snapshot = snapshot.unwrap_or_default();
-    if commit.start_seq != snapshot.start_seq || commit.leaf_count < snapshot.leaf_count {
-        return Some(format!(
-            "the commitment (start_seq {}, leaf_count {}) does not contain the on-chain snapshot \
-             (start_seq {}, leaf_count {})",
-            commit.start_seq, commit.leaf_count, snapshot.start_seq, snapshot.leaf_count
-        ));
-    }
     None
+}
+
+/// Whether `commit` has the `start_seq` of `snapshot` and at least its
+/// `leaf_count`.
+fn contains_snapshot(
+    commit: &crate::CommitResponse,
+    snapshot: &storage_primitives::Commitment,
+) -> bool {
+    commit.start_seq == snapshot.start_seq && commit.leaf_count >= snapshot.leaf_count
 }
 
 /// The on-chain snapshot of `bucket_id` at `at`, or `None` when the bucket
@@ -786,23 +798,23 @@ mod tests {
         }
     }
 
-    fn snapshot(start_seq: u64, leaf_count: u64) -> Option<storage_primitives::Commitment> {
-        Some(storage_primitives::Commitment {
+    fn snapshot(start_seq: u64, leaf_count: u64) -> storage_primitives::Commitment {
+        storage_primitives::Commitment {
             mmr_root: H256::zero(),
             start_seq,
             leaf_count,
-        })
+        }
     }
 
     /// The agreement must have the commit's id and `now < expires_at`.
     #[test]
     fn void_reason_checks_the_agreement() {
         let agreement = Some((AgreementId(7), 100));
-        assert_eq!(void_reason(agreement, 99, None, &commit(0, 1)), None);
-        let expired = void_reason(agreement, 100, None, &commit(0, 1)).unwrap();
+        assert_eq!(void_reason(agreement, 99, &commit(0, 1)), None);
+        let expired = void_reason(agreement, 100, &commit(0, 1)).unwrap();
         assert!(expired.contains("expired at anchor block 100"), "{expired}");
         for other in [None, Some((AgreementId(8), 100))] {
-            let reason = void_reason(other, 99, None, &commit(0, 1)).unwrap();
+            let reason = void_reason(other, 99, &commit(0, 1)).unwrap();
             assert!(reason.contains("no agreement 7"), "{reason}");
         }
     }
@@ -811,17 +823,16 @@ mod tests {
     /// `leaf_count`. A bucket without a snapshot has the empty MMR at
     /// `start_seq` 0.
     #[test]
-    fn void_reason_checks_the_snapshot() {
-        let agreement = Some((AgreementId(7), 100));
-        let void = |snapshot, commit: crate::CommitResponse| {
-            void_reason(agreement, 0, snapshot, &commit).is_some()
+    fn contains_snapshot_checks_start_seq_and_leaf_count() {
+        let contains = |snapshot: storage_primitives::Commitment, commit: crate::CommitResponse| {
+            contains_snapshot(&commit, &snapshot)
         };
-        assert!(!void(snapshot(5, 10), commit(5, 10)));
-        assert!(!void(snapshot(5, 10), commit(5, 11)));
-        assert!(void(snapshot(5, 10), commit(5, 9)));
-        assert!(void(snapshot(5, 10), commit(4, 11)));
-        assert!(!void(None, commit(0, 0)));
-        assert!(void(None, commit(1, 3)));
+        assert!(contains(snapshot(5, 10), commit(5, 10)));
+        assert!(contains(snapshot(5, 10), commit(5, 11)));
+        assert!(!contains(snapshot(5, 10), commit(5, 9)));
+        assert!(!contains(snapshot(5, 10), commit(4, 11)));
+        assert!(contains(Default::default(), commit(0, 0)));
+        assert!(!contains(Default::default(), commit(1, 3)));
     }
 
     #[test]

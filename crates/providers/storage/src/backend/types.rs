@@ -12,8 +12,9 @@ use storage_primitives::{hash_children, MmrLeaf, DEFAULT_CHUNK_SIZE};
 
 /// Version of the on-disk encoding of the records in this module. Version 2
 /// changed [`RefcountEntry::bytes`] of an internal node from 64 to the chunk
-/// bytes under the node.
-pub const FORMAT_VERSION: u32 = 2;
+/// bytes under the node. Version 3 added [`BucketState::forks`] and
+/// [`PrunedRange::forks`].
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Bytes an internal node counts against the bucket quota: two child hashes.
 pub const INTERNAL_NODE_SIZE: u64 = 2 * H256::len_bytes() as u64;
@@ -28,6 +29,9 @@ pub struct PrunedRange {
     pub leaves: Vec<MmrLeaf>,
     /// The start_seq this prune advanced the bucket to.
     pub new_start_seq: u64,
+    /// The forks of a condemned bucket. They are not part of the sequence
+    /// history; erasing the range also erases the leaves each fork counts.
+    pub forks: Vec<Fork>,
 }
 
 /// An admin-signed deletion authorization: the durable evidence for the
@@ -43,6 +47,24 @@ pub struct DeletionReceipt {
     pub admin: sp_core::crypto::AccountId32,
     /// The admin's signature over the deletion `CommitmentPayload`.
     pub signature: sp_runtime::MultiSignature,
+}
+
+/// The leaves of an MMR the provider signed a commitment on, other than the
+/// bucket's current MMR ([`BucketState::leaves`]).
+///
+/// Each leaf adds one reference to every node of its chunk tree. A prefix
+/// that MMRs share adds these references once, so a fork counts only the
+/// leaves from `own_from` on.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct Fork {
+    /// Sequence number of `leaves[0]`.
+    pub start_seq: u64,
+    /// Every leaf of the MMR, oldest first.
+    pub leaves: Vec<MmrLeaf>,
+    /// Peaks of the MMR over `leaves`, left to right.
+    pub peaks: Vec<H256>,
+    /// Index of the first leaf whose references this fork counts.
+    pub own_from: u64,
 }
 
 /// Per-bucket state a backend persists: the bucket's MMR, its quota usage,
@@ -72,6 +94,10 @@ pub struct BucketState {
     /// Set when the bucket was deleted on-chain (or the agreement ended).
     /// The bucket row is removed once `leaves` and `pruned` are both empty.
     pub condemned: bool,
+    /// The other MMRs the provider signed commitments on: commits on an
+    /// earlier commitment than the current one. `/commit` makes the MMR it
+    /// appends to the current one and moves the previous current MMR here.
+    pub forks: Vec<Fork>,
 }
 
 impl BucketState {
@@ -88,6 +114,7 @@ impl BucketState {
             pruned: Vec::new(),
             deletion_receipts: BTreeMap::new(),
             condemned: false,
+            forks: Vec::new(),
         }
     }
 
@@ -250,6 +277,16 @@ mod tests {
                     pruned: Vec::new(),
                     deletion_receipts: BTreeMap::new(),
                     condemned: false,
+                    forks: vec![Fork {
+                        start_seq: 3,
+                        leaves: vec![MmrLeaf {
+                            leaf_version: LEAF_VERSION,
+                            data_root: H256::repeat_byte(0x12),
+                            data_size: 10,
+                        }],
+                        peaks: vec![H256::repeat_byte(0x34)],
+                        own_from: 1,
+                    }],
                 },
                 concat!(
                     // mmr_root: H256 (0xab * 32)
@@ -277,6 +314,65 @@ mod tests {
                     "00",
                     // condemned: bool = false
                     "00",
+                    // forks: Vec<Fork>, compact length 1
+                    "04",
+                    // forks[0].start_seq: u64 = 3
+                    "0300000000000000",
+                    // forks[0].leaves: compact length 1, then leaf_version = 1,
+                    // data_root (0x12 * 32), data_size = 10
+                    "04",
+                    "01",
+                    "1212121212121212121212121212121212121212121212121212121212121212",
+                    "0a00000000000000",
+                    // forks[0].peaks: compact length 1, then the peak (0x34 * 32)
+                    "04",
+                    "3434343434343434343434343434343434343434343434343434343434343434",
+                    // forks[0].own_from: u64 = 1
+                    "0100000000000000",
+                ),
+            );
+        }
+
+        #[test]
+        fn pruned_range() {
+            assert_golden(
+                PrunedRange {
+                    first_seq: 2,
+                    leaves: Vec::new(),
+                    new_start_seq: 2,
+                    forks: vec![Fork {
+                        start_seq: 1,
+                        leaves: vec![MmrLeaf {
+                            leaf_version: LEAF_VERSION,
+                            data_root: H256::repeat_byte(0x12),
+                            data_size: 10,
+                        }],
+                        peaks: vec![H256::repeat_byte(0x34)],
+                        own_from: 0,
+                    }],
+                },
+                concat!(
+                    // first_seq: u64 = 2
+                    "0200000000000000",
+                    // leaves: Vec<MmrLeaf>, compact length 0
+                    "00",
+                    // new_start_seq: u64 = 2
+                    "0200000000000000",
+                    // forks: Vec<Fork>, compact length 1
+                    "04",
+                    // forks[0].start_seq: u64 = 1
+                    "0100000000000000",
+                    // forks[0].leaves: compact length 1, then leaf_version = 1,
+                    // data_root (0x12 * 32), data_size = 10
+                    "04",
+                    "01",
+                    "1212121212121212121212121212121212121212121212121212121212121212",
+                    "0a00000000000000",
+                    // forks[0].peaks: compact length 1, then the peak (0x34 * 32)
+                    "04",
+                    "3434343434343434343434343434343434343434343434343434343434343434",
+                    // forks[0].own_from: u64 = 0
+                    "0000000000000000",
                 ),
             );
         }

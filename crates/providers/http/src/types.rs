@@ -330,10 +330,15 @@ pub struct HealthResponse {
 // Replica Sync Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Query for MMR peaks.
+/// Query for MMR peaks: of the commitment `(mmr_root, start_seq,
+/// leaf_count)`, or of the bucket's current MMR without one. The three are
+/// given together or not at all.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MmrPeaksQuery {
     pub bucket_id: BucketId,
+    pub mmr_root: Option<H256>,
+    pub start_seq: Option<u64>,
+    pub leaf_count: Option<u64>,
 }
 
 /// Response with MMR peaks.

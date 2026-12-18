@@ -43,7 +43,8 @@ pub enum BlockEvent {
         provider: AccountId32,
     },
     /// `StorageProvider::BucketCheckpointed` — a client checkpointed the
-    /// bucket, so new canonical data may be available for replicas to sync.
+    /// bucket, so new canonical data may be available for replicas to sync,
+    /// and the cached access for the bucket has a stale snapshot.
     BucketCheckpointed { bucket_id: BucketId },
     /// `StorageProvider::BucketCreated` / `MemberSet` / `MemberRemoved` /
     /// `BucketDeleted` / `BucketVisibilityChanged` /

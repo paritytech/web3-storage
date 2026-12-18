@@ -69,6 +69,7 @@ impl AuthTestServer {
                 max_bytes: u64::MAX,
                 expires_at: u32::MAX,
             }),
+            snapshot: None,
         }))
         .await
     }
@@ -265,6 +266,7 @@ async fn commit_signs_under_the_requests_agreement_id() {
             max_bytes: u64::MAX,
             expires_at: u32::MAX,
         }),
+        snapshot: None,
     }))
     .await;
     let data = b"agreement id payload";

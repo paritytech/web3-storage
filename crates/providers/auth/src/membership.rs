@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use storage_primitives::{AgreementId, BucketId, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, Commitment, Role, Visibility};
 
 /// A bucket member and the role they hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +73,9 @@ pub struct BucketAccess {
     pub visibility: Visibility,
     /// `None`: this node has no agreement on the bucket.
     pub local_agreement: Option<LocalBucketAgreement>,
+    /// Commitment of the bucket's on-chain snapshot. `None`: the bucket has
+    /// no snapshot.
+    pub snapshot: Option<Commitment>,
 }
 
 impl BucketAccess {
@@ -83,6 +86,7 @@ impl BucketAccess {
             members,
             visibility: Visibility::Private,
             local_agreement: None,
+            snapshot: None,
         }
     }
 

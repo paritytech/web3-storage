@@ -241,6 +241,20 @@ impl IntoResponse for Error {
                         details: None,
                     },
                 ),
+                StorageError::BaseSuperseded => (
+                    StatusCode::CONFLICT,
+                    ErrorResponse {
+                        error: "base_superseded".to_string(),
+                        details: None,
+                    },
+                ),
+                StorageError::UnknownCommitment => (
+                    StatusCode::NOT_FOUND,
+                    ErrorResponse {
+                        error: "unknown_commitment".to_string(),
+                        details: None,
+                    },
+                ),
                 StorageError::EmptyChunk => (
                     StatusCode::BAD_REQUEST,
                     ErrorResponse {
@@ -684,6 +698,14 @@ mod tests {
         assert_eq!(
             status_of(Error::from(provider_storage::Error::BucketNotFound(1))),
             StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            status_of(Error::from(provider_storage::Error::UnknownCommitment)),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            status_of(Error::from(provider_storage::Error::BaseSuperseded)),
+            StatusCode::CONFLICT
         );
         assert_eq!(
             status_of(Error::from(

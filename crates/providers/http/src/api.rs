@@ -403,6 +403,7 @@ async fn commit(
     } = request;
     require_role(&state, &headers, "POST", bucket_id, Role::Writer).await?;
     require_primary_agreement(&state, bucket_id, agreement_id).await?;
+    let snapshot = state.auth.snapshot(bucket_id).await?;
 
     if !storage_primitives::SUPPORTED_LEAF_VERSIONS.contains(&leaf_version) {
         return Err(Error::UnsupportedLeafVersion(leaf_version));
@@ -413,7 +414,9 @@ async fn commit(
         .collect::<Result<Vec<_>, Error>>()?;
 
     let commitment = state
-        .blocking_storage(move |storage| storage.commit(bucket_id, &base, leaf_version, data_roots))
+        .blocking_storage(move |storage| {
+            storage.commit(bucket_id, &base, leaf_version, data_roots, &snapshot)
+        })
         .await??;
 
     Ok(Json(CommitResponse {
@@ -655,9 +658,23 @@ async fn get_mmr_peaks(
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
     require_agreement(&state, query.bucket_id, Role::Reader).await?;
 
+    let commitment = match (query.mmr_root, query.start_seq, query.leaf_count) {
+        (Some(mmr_root), Some(start_seq), Some(leaf_count)) => Some(Commitment {
+            mmr_root,
+            start_seq,
+            leaf_count,
+        }),
+        (None, None, None) => None,
+        _ => {
+            return Err(Error::Decode {
+                what: "GET /mmr_peaks query",
+                reason: "mmr_root, start_seq and leaf_count must be given together".to_string(),
+            })
+        }
+    };
     let bucket_id = query.bucket_id;
     let (mmr_root, peaks) = state
-        .blocking_storage(move |storage| storage.get_mmr_peaks(bucket_id))
+        .blocking_storage(move |storage| storage.get_mmr_peaks(bucket_id, commitment.as_ref()))
         .await??;
 
     Ok(Json(MmrPeaksResponse {

@@ -326,7 +326,7 @@ async fn test_commit_and_get_commitment() {
 
 /// `POST /commit` rejects a request before it changes the bucket: an agreement
 /// id that is not the node's, a leaf version the node does not write, a base
-/// that is not the bucket's current commitment, and roots that are not stored.
+/// the node holds no MMR for, and roots that are not stored.
 #[tokio::test]
 async fn test_commit_rejects_invalid_requests() {
     let server = TestServer::new().await;
@@ -350,7 +350,15 @@ async fn test_commit_rejects_invalid_requests() {
             json!({ "supported": [1] }),
         ),
         (
-            commit_body(1, &Commitment::default(), &[&root]),
+            commit_body(
+                1,
+                &Commitment {
+                    mmr_root: H256::repeat_byte(9),
+                    start_seq: 0,
+                    leaf_count: 1,
+                },
+                &[&root],
+            ),
             "unknown_base",
             Value::Null,
         ),
@@ -818,6 +826,125 @@ async fn upload_and_commit_chunk(server: &TestServer, bucket_id: u64, data: &[u8
     let (commitment, resp) = commit(server, bucket_id, &[leaf]).await;
     assert_eq!(resp.status(), StatusCode::OK);
     commitment
+}
+
+/// Upload `data` as one chunk and commit it on the empty MMR at `start_seq`
+/// 0. Returns the commitment the writer computed and the response.
+async fn commit_on_empty(
+    server: &TestServer,
+    bucket_id: u64,
+    data: &[u8],
+) -> (Commitment, reqwest::Response) {
+    let resp = server
+        .client
+        .request_bucket(Method::PUT, server.url("/node"), bucket_id)
+        .json(&json!({ "bucket_id": bucket_id, "data": BASE64.encode(data), "children": null }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let root = storage_primitives::hash_leaf(data);
+    let mut peaks = Vec::new();
+    let leaf = MmrLeaf {
+        leaf_version: LEAF_VERSION,
+        data_root: root,
+        data_size: data.len() as u64,
+    };
+    append(&mut peaks, 0, &leaf).unwrap();
+    let commitment = Commitment {
+        mmr_root: bag_peaks(&peaks),
+        start_seq: 0,
+        leaf_count: 1,
+    };
+    let response = server
+        .client
+        .request_bucket(Method::POST, server.url("/commit"), bucket_id)
+        .json(&commit_body(
+            bucket_id,
+            &Commitment::empty(0),
+            &[&format!("{root:#x}")],
+        ))
+        .send()
+        .await
+        .unwrap();
+    (commitment, response)
+}
+
+/// Two writers commit on the same base: the second commit is a fork, and the
+/// node serves the peaks of both commitments.
+#[tokio::test]
+async fn commit_on_an_earlier_commitment_is_a_fork_with_its_own_peaks() {
+    let server = TestServer::new().await;
+    let (first, resp) = commit_on_empty(&server, 1, b"first writer").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (second, resp) = commit_on_empty(&server, 1, b"second writer").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let peaks_of = |query: String| {
+        server
+            .client
+            .get(server.url(&format!("/mmr_peaks?bucket_id=1{query}")))
+            .send()
+    };
+    let by_commitment = |c: Commitment| {
+        format!(
+            "&mmr_root={:#x}&start_seq={}&leaf_count={}",
+            c.mmr_root, c.start_seq, c.leaf_count
+        )
+    };
+    for commitment in [first, second] {
+        let body: Value = peaks_of(by_commitment(commitment))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let peaks: Vec<H256> = serde_json::from_value(body["peaks"].clone()).unwrap();
+        assert_eq!(bag_peaks(&peaks), commitment.mmr_root);
+    }
+
+    let unknown = Commitment {
+        mmr_root: H256::repeat_byte(9),
+        ..first
+    };
+    let resp = peaks_of(by_commitment(unknown)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"], "unknown_commitment");
+
+    let resp = peaks_of("&start_seq=0".to_string()).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+/// A commit whose result does not extend the bucket's on-chain snapshot
+/// fails with 409 `base_superseded`.
+#[tokio::test]
+async fn commit_that_does_not_extend_the_snapshot_is_superseded() {
+    let snapshot = {
+        let server = TestServer::new().await;
+        commit_on_empty(&server, 1, b"checkpointed").await.0
+    };
+    let server = TestServer::start(move |mut deps| {
+        deps.auth = std::sync::Arc::new(provider_auth::Authenticator::new(
+            provider_auth::StaticMembershipResolver::new(provider_auth::BucketAccess {
+                snapshot: Some(snapshot),
+                ..provider_auth::StaticMembershipResolver::private(vec![(
+                    common::test_member_account(),
+                    storage_primitives::Role::Admin,
+                )
+                    .into()])
+                .access
+            }),
+        ));
+        ProviderState::with_seed(deps, server::PROVIDER_SEED).unwrap()
+    })
+    .await;
+
+    let (_, resp) = commit_on_empty(&server, 1, b"another history").await;
+
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"], "base_superseded");
 }
 
 /// With the snapshot in `prev_*`, `/checkpoint-signature` returns the proof

@@ -76,10 +76,23 @@ pub enum Error {
     #[error("Roots not found: {0:?}")]
     RootsNotFound(Vec<H256>),
 
-    /// A commit names a base that is not the bucket's current commitment.
-    /// Read the current commitment and commit on it.
-    #[error("Unknown base: the bucket's current commitment is another one")]
+    /// A commit names a base the provider holds no MMR for: not a prefix of
+    /// an MMR of the bucket's current `start_seq`, and not the empty MMR at
+    /// the on-chain snapshot's `start_seq`. Read the provider's commitment or
+    /// the snapshot and commit on it.
+    #[error("Unknown base: the provider holds no MMR for the commit's base")]
     UnknownBase,
+
+    /// The commit's result does not extend the bucket's on-chain snapshot:
+    /// another `start_seq`, an MMR that does not have the snapshot's MMR as
+    /// a prefix, or fewer leaves than a snapshot the provider stores. Commit
+    /// again with the snapshot as the base.
+    #[error("Base superseded: the result does not extend the on-chain snapshot")]
+    BaseSuperseded,
+
+    /// The provider holds no MMR with this commitment.
+    #[error("Unknown commitment: the provider holds no MMR with this commitment")]
+    UnknownCommitment,
 
     /// Another writer held the bucket past the lock timeout. Retry the
     /// request.
