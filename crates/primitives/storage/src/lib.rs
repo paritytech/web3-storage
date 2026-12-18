@@ -198,7 +198,8 @@ impl Commitment {
     // DRIFT-033: the design accepts an identical commitment, an append with a verified
     // `MmrConsistencyProof`, or a deletion by an admin that starts exactly at the snapshot's end;
     // it rejects overflow and a wrong empty root (`checkpoint` in the implementation doc).
-    // Proposal: change the code.
+    // Proposal: change the code (#721, open, covers all but the deletion start at the snapshot's
+    // end, which needs DRIFT-050).
     pub fn moves_forward_from(&self, current: &Commitment) -> bool {
         if self.start_seq == current.start_seq {
             self.range_end() > current.range_end()

@@ -2630,7 +2630,8 @@ impl<T: Config> Pallet<T> {
     // consistency proof (`MmrConsistencyProof` does not exist), checks nothing
     // when the bucket has no snapshot, does not check the empty root, and
     // saturates `start_seq + leaf_count`. `leaf_count` is a plain `u64` (no
-    // `LeafCount` cap). Proposal: change the code.
+    // `LeafCount` cap). Proposal: change the code (#721, open, covers all but
+    // the deletion start at the snapshot's end, which needs DRIFT-050).
     /// Submit a new checkpoint with provider signatures (writers/admin only;
     /// admin for a deletion or an activation).
     /// 
@@ -4091,7 +4092,7 @@ verify them against the on-chain commitment, fetches chunk-tree nodes with `GET
 every bucket. `GET /mmr_peaks` takes only `bucket_id`; `POST /fetch_mmr_nodes`
 does not exist; `GET /mmr_proof` requires `start_seq` and `leaf_count`;
 `/checkpoint-signature` returns no `consistency_proof`. Proposal: change the
-code. -->
+code (#721, open, adds `consistency_proof`). -->
 
 ```
 1. Query chain for bucket's current snapshot (mmr_root, start_seq, leaf_count)
