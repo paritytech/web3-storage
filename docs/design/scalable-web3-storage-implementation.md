@@ -3487,7 +3487,7 @@ a replica node or a node with an expired agreement returns a signed
 `CommitmentPayload`. Signing endpoints return one signature string, not
 `provider_signatures`. `PUT /node` requires the hash in the request and checks
 the canonical tree at commit, not at upload. Proposal: change the code (#720,
-open, covers all but the forks). -->
+open, covers all but the forks; #728, open, adds the forks). -->
 
 ```
 Commit
@@ -4092,7 +4092,8 @@ verify them against the on-chain commitment, fetches chunk-tree nodes with `GET
 every bucket. `GET /mmr_peaks` takes only `bucket_id`; `POST /fetch_mmr_nodes`
 does not exist; `GET /mmr_proof` requires `start_seq` and `leaf_count`;
 `/checkpoint-signature` returns no `consistency_proof`. Proposal: change the
-code (#721, open, adds `consistency_proof`). -->
+code (#721, open, adds `consistency_proof`; #728, open, adds `/mmr_peaks` by
+commitment). -->
 
 ```
 1. Query chain for bucket's current snapshot (mmr_root, start_seq, leaf_count)

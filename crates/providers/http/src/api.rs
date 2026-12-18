@@ -380,7 +380,7 @@ async fn check_exists(
 // `leaf_version`, computes the commitment itself and verifies the returned `provider_signatures`;
 // the provider rejects a `leaf_version` that `GET /info` does not list, returns only signatures
 // and checks the canonical tree at `PUT /node` ("Commit"). Proposal: change the code (#720,
-// open, covers all but the forks).
+// open, covers all but the forks; #728, open, adds the forks).
 async fn commit(
     State(state): State<Arc<ProviderState>>,
     headers: axum::http::HeaderMap,
