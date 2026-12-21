@@ -193,7 +193,6 @@ pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
     } else {
         ("127.0.0.1", "3333")
     };
-    // 0.0.0.0 isn't useful as a client-facing address
     let host = if host == "0.0.0.0" { "127.0.0.1" } else { host };
     format!("/ip4/{host}/tcp/{port}")
 }
@@ -365,8 +364,6 @@ mod tests {
         assert_eq!(detected.commitment.mmr_root.0, [3u8; 32]);
         assert_eq!(detected.commitment.leaf_count, 9);
         assert_eq!(detected.commitment.start_seq, 100);
-        // Both come from the nested `target: ChunkLocation`, and they are
-        // deliberately different values so a swapped mapping is caught.
         assert_eq!(detected.target.leaf_index, 7);
         assert_eq!(detected.target.chunk_index, 5);
     }
@@ -449,9 +446,6 @@ mod tests {
             last_sync: Some(ReplicaSyncRecord {
                 commitment: Commitment {
                     mmr_root: H256([3u8; 32]),
-                    // Sits between `mmr_root` and `block`, so a mapping that
-                    // walked byte offsets instead of fields would read part of
-                    // this back as the block number.
                     start_seq: u64::from(u32::MAX) + 1,
                     leaf_count: 9,
                 },

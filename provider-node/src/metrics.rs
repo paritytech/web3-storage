@@ -49,7 +49,6 @@ fn register_all(
     registry: &Registry,
     storage: Arc<dyn StorageBackend>,
 ) -> Result<HttpMetrics, PrometheusError> {
-    // Registered during startup, close enough to the process start.
     let started = register(
         Gauge::<F64>::new(
             "process_start_time_seconds",
@@ -117,7 +116,6 @@ mod tests {
         let (storage, _dir) = provider_storage::temp_rocksdb();
         let registry = new_registry().unwrap();
         register_all(&registry, Arc::clone(&storage)).unwrap();
-        // Duplicate registration fails rather than panicking.
         assert!(register_all(&registry, Arc::clone(&storage)).is_err());
         let scrape = || {
             TextEncoder::new()
@@ -127,7 +125,6 @@ mod tests {
         assert!(scrape().contains("provider_storage_buckets 0\n"));
         assert!(scrape().contains("provider_process_start_time_seconds "));
 
-        // A write after registration shows on the next scrape.
         let data = b"metrics test data".to_vec();
         storage.init_bucket(1, u64::MAX).unwrap();
         storage

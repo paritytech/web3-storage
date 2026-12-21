@@ -241,8 +241,6 @@ async fn test_finished_on_panic() {
     assert!(handle.finished().await.unwrap_err().is_panic());
 }
 
-// --- Tests with realistic storage data ---
-
 #[tokio::test(start_paused = true)]
 async fn test_successful_challenge_response() {
     let (storage, challenge, _dir) = test_storage_with_data();
@@ -279,10 +277,6 @@ async fn test_successful_challenge_response() {
 
 #[tokio::test(start_paused = true)]
 async fn test_data_not_found_no_bucket() {
-    // A bucket that was never created is genuine absence - the proof data
-    // provably does not exist, so this reports DataNotFound (and risks the
-    // stake) rather than ProofGenerationFailed (which now means "retry -
-    // the backend, not the data, is the problem").
     let (storage, _dir) = temp_rocksdb();
     let challenge = DetectedChallenge {
         bucket_id: 999,
@@ -310,9 +304,6 @@ async fn test_data_not_found_no_bucket() {
 
 #[tokio::test(start_paused = true)]
 async fn test_proof_generation_failed_on_backend_outage_not_data_not_found() {
-    // A storage backend failure while gathering the chunk (not the data being
-    // missing) must be reported as a retryable proof-generation failure, not
-    // as data loss.
     let (storage, challenge, _dir) = test_storage_with_data();
 
     let (result, submitted) = respond_once(

@@ -87,8 +87,6 @@ pub(crate) fn decode_block_events(
             });
             continue;
         }
-        // Only events a coordinator uses are decoded; the check compares
-        // names, which is cheaper than a decode.
         let membership = is_membership_event(&event);
         if !membership && !is_other_relevant_event(&event) {
             continue;
@@ -183,9 +181,6 @@ fn to_block_events(event: StorageProviderEvent) -> impl Iterator<Item = BlockEve
         | StorageProviderEvent::ProviderMultiaddrUpdated { provider, .. }
         | StorageProviderEvent::ProviderStakeAdded { provider, .. }
         | StorageProviderEvent::ChallengeSlashed { provider, .. } => (None, Some(provider)),
-        // A new arm above also needs a check in `is_membership_event` or
-        // `is_other_relevant_event`; without it, `decode_block_events`
-        // skips that event.
         _ => (None, None),
     };
     block_event.into_iter().chain(
@@ -259,7 +254,6 @@ mod tests {
             },
             expires_at: 150,
         };
-        // The replica agreement adds to the provider's `committed_bytes`.
         assert_eq!(
             block_events(ev),
             [
@@ -452,8 +446,6 @@ mod tests {
         ];
 
         for (event, bucket_id) in events.into_iter().zip(14u64..) {
-            // Every event here but `AgreementExtended` (bucket 17) changes the
-            // provider's `committed_bytes`.
             let expected = if bucket_id == 17 {
                 vec![membership_changed(bucket_id)]
             } else {
@@ -465,12 +457,6 @@ mod tests {
 
     #[test]
     fn undecodable_membership_event_escalates_to_membership_scope_unknown() {
-        // A membership event has no bucket id left to invalidate once its
-        // fields fail to decode, unlike every other event kind here - so it
-        // must escalate to invalidating every cached bucket rather than being
-        // dropped. It must not reuse `Resubscribed`: nothing reconnected, and
-        // that variant also drives a full chain scan in two other
-        // coordinators that have nothing to do with membership.
         let event = escalate_membership_decode_failure(
             "StorageProvider",
             "MemberSet",

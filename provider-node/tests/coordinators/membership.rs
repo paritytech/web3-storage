@@ -88,7 +88,6 @@ async fn membership_event_forces_the_next_lookup_to_re_resolve() {
     authorized_read(&auth, &keypair, 1).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    // Well inside the TTL, so this is served from cache.
     authorized_read(&auth, &keypair, 1).await;
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -96,8 +95,6 @@ async fn membership_event_forces_the_next_lookup_to_re_resolve() {
         "second read must be cached"
     );
 
-    // A finalized block changed bucket 1's member set: the cached role can no
-    // longer be trusted, TTL notwithstanding.
     let _ = tx.send(BlockEvent::BucketMembershipChanged { bucket_id: 1 });
 
     authorized_read(&auth, &keypair, 1).await;
@@ -115,8 +112,6 @@ async fn membership_event_leaves_other_buckets_cached() {
     authorized_read(&auth, &keypair, 1).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    // Invalidation is per bucket: a change in bucket 2 says nothing about
-    // bucket 1.
     let _ = tx.send(BlockEvent::BucketMembershipChanged { bucket_id: 2 });
 
     authorized_read(&auth, &keypair, 1).await;
@@ -131,15 +126,8 @@ async fn membership_event_leaves_other_buckets_cached() {
 async fn events_for_uncached_buckets_are_a_noop() {
     let (auth, calls, keypair, tx) = counting_authenticator();
 
-    // Nothing cached yet — an event for a bucket nobody has looked up must
-    // not panic and must not itself cost a resolve.
     let _ = tx.send(BlockEvent::BucketMembershipChanged { bucket_id: 42 });
 
-    // The next lookup for that same bucket drains the event first (calling
-    // `invalidate` on an already-absent entry, which must be a no-op) and
-    // then does its own ordinary resolve — exactly one call, not zero and
-    // not two, proving the event was actually drained rather than never
-    // reached at all.
     authorized_read(&auth, &keypair, 42).await;
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -156,11 +144,6 @@ async fn resubscribed_invalidates_every_cached_bucket() {
     authorized_read(&auth, &keypair, 2).await;
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
-    // The block stream reconnected: events since the last connection may have
-    // been missed, so every cached bucket must be distrusted, not just the
-    // one a targeted event would have named. Before this change nothing
-    // invalidated membership on reconnect at all — a `MemberRemoved` landing
-    // during the gap survived until the TTL expired.
     let _ = tx.send(BlockEvent::Resubscribed { at_block: 100 });
 
     authorized_read(&auth, &keypair, 1).await;
@@ -180,10 +163,6 @@ async fn membership_scope_unknown_invalidates_every_cached_bucket() {
     authorized_read(&auth, &keypair, 2).await;
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
-    // A membership event whose fields failed to decode carries no bucket id
-    // to invalidate, so it must fall back to distrusting every cached
-    // bucket - the same reaction as `Resubscribed`, but without implying the
-    // follower reconnected.
     let _ = tx.send(BlockEvent::MembershipScopeUnknown { at_block: 100 });
 
     authorized_read(&auth, &keypair, 1).await;
@@ -202,8 +181,6 @@ async fn unrelated_events_leave_the_cache_alone() {
     authorized_read(&auth, &keypair, 1).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    // A checkpoint event carries no membership information and must not evict
-    // anything.
     let _ = tx.send(BlockEvent::BucketCheckpointed { bucket_id: 1 });
 
     authorized_read(&auth, &keypair, 1).await;

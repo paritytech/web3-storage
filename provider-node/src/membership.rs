@@ -47,7 +47,6 @@ impl MembershipResolver for ChainMembershipResolver {
     async fn fetch_access(&self, bucket_id: BucketId) -> Result<BucketAccess, MembershipError> {
         let api = self.api()?;
 
-        // `unvalidated`: see the `storage-subxt` crate docs.
         let storage_address = storage_subxt::api::storage()
             .storage_provider()
             .buckets()
@@ -63,8 +62,6 @@ impl MembershipResolver for ChainMembershipResolver {
             .await
             .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
 
-        // No such bucket: memberless and member-only, so nobody gets in.
-        // Distinct from a bucket we cannot decode, below.
         let Some(bucket_value) = result else {
             return Ok(BucketAccess::private(Vec::new()));
         };
@@ -76,19 +73,12 @@ impl MembershipResolver for ChainMembershipResolver {
 
         let members = fetch_members(&at, bucket_id).await?;
 
-        // `create_bucket` seeds an admin and `remove_member` refuses to drop the
-        // last one, so zero members means something changed chain-side. The
-        // caller reads it as "not a member".
         if members.is_empty() {
             tracing::warn!(bucket_id, "auth: bucket decoded with zero members");
         } else {
             tracing::debug!(bucket_id, count = members.len(), "auth: resolved members");
         }
 
-        // Existence of the agreement is the proxy - expiry is not re-checked
-        // here, so a lapsed-but-unpruned agreement keeps serving until the
-        // entry is invalidated or falls out of the TTL, the same freshness
-        // bound the member set lives under.
         let local_agreement = match &self.provider_account {
             Some(own) => {
                 let agreement_address = storage_subxt::api::storage()
@@ -199,29 +189,14 @@ impl MembershipInvalidations for BlockEventInvalidations {
                 Ok(BlockEvent::BucketMembershipChanged { bucket_id }) if !all => {
                     buckets.push(bucket_id)
                 }
-                // A new replica agreement changes the cached agreement of the
-                // bucket, whoever the replica is (cheaper to drop the entry
-                // than to check whether it is us).
                 Ok(BlockEvent::ReplicaAgreementEstablished { bucket_id, .. }) if !all => {
                     buckets.push(bucket_id)
                 }
-                // The follower re-read chain state wholesale, or this task
-                // fell behind the fan-out — either way, events before this
-                // point were missed for good. Keep draining rather than
-                // returning here, so the backlog actually clears instead of
-                // leaving the feed permanently lagged.
                 Ok(BlockEvent::Resubscribed { .. }) => all = true,
-                // A membership event's bucket id could not be attributed to
-                // a specific bucket (decode failure or a dropped block) - the
-                // same "trust nothing cached" reaction as Resubscribed, but
-                // it does not imply anything about the other event kinds.
                 Ok(BlockEvent::MembershipScopeUnknown { .. }) => all = true,
                 Ok(_) => {}
                 Err(TryRecvError::Lagged(_)) => all = true,
                 Err(TryRecvError::Empty) => break,
-                // The follower is gone. Degrade to TTL-only expiry rather than
-                // failing authorization closed — a dead follower must not
-                // take the node's auth path down with it.
                 Err(TryRecvError::Closed) => {
                     if !self.closed_warned.swap(true, Ordering::Relaxed) {
                         tracing::warn!(
@@ -232,7 +207,6 @@ impl MembershipInvalidations for BlockEventInvalidations {
                 }
             }
         }
-        // Released before logging, so the lock covers only the receive loop.
         drop(events);
         if all {
             tracing::info!("membership feed: every bucket changed or was missed");
@@ -277,29 +251,22 @@ mod tests {
 
     #[tokio::test]
     async fn chain_resolver_fails_cleanly_before_first_connect() {
-        // Before the chain-state coordinator publishes a connection, auth
-        // lookups must surface a retryable error rather than panic or hang.
         let (_tx, rx) = tokio::sync::watch::channel(None);
         let resolver = ChainMembershipResolver::new(rx, None);
         let err = resolver
             .fetch_access(1)
             .await
             .expect_err("no connection published yet");
-        // Retryable, not a decode bug — the node maps this onto a 503.
         assert!(
             matches!(err, MembershipError::Unavailable(_)),
             "unexpected error: {err}"
         );
     }
 
-    // ── BlockEventInvalidations ─────────────────────────────────────────────
-
     use tokio::sync::broadcast;
 
     #[test]
     fn a_replica_agreement_invalidates_its_bucket() {
-        // The node's agreement is resolved into the bucket's cached entry, so a
-        // new replica agreement must drop it like a member change does.
         let (tx, rx) = broadcast::channel(4);
         let _ = tx.send(BlockEvent::ReplicaAgreementEstablished {
             bucket_id: 5,
@@ -312,8 +279,6 @@ mod tests {
 
     #[test]
     fn a_lagged_feed_invalidates_everything() {
-        // Overflow the small buffer without ever draining, so the receiver's
-        // first read comes back `Lagged` rather than `Ok`.
         let (tx, rx) = broadcast::channel(2);
         for bucket_id in 0..5 {
             let _ = tx.send(BlockEvent::BucketMembershipChanged { bucket_id });
@@ -332,9 +297,6 @@ mod tests {
         let feed = BlockEventInvalidations::new(rx);
         assert_eq!(feed.drain(), Invalidation::All);
 
-        // The first drain must have consumed the messages still buffered past
-        // the lag, not just flagged `All` and left them queued — otherwise a
-        // second drain with nothing new sent would still find them.
         assert_eq!(feed.drain(), Invalidation::None);
     }
 
@@ -343,8 +305,6 @@ mod tests {
         let (tx, rx) = broadcast::channel::<BlockEvent>(4);
         drop(tx);
 
-        // A dead follower must not fail authorization closed: the feed simply
-        // has nothing more to report, leaving the TTL as the only bound.
         let feed = BlockEventInvalidations::new(rx);
         assert_eq!(feed.drain(), Invalidation::None);
     }

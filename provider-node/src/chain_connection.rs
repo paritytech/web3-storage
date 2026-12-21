@@ -150,10 +150,6 @@ async fn fetch_relay_spec(client: &RpcClient, url: &str) -> Result<String, Error
                 format!("{e} (the node must expose the sync-state RPC)"),
             )
         })?;
-    // Generated sync specs embed a lightSyncState checkpoint. Drop it: vetted
-    // spec files don't carry one, and a checkpoint start leaves smoldot
-    // waiting minutes for the next GrandPa commit on quiet dev relays, while
-    // genesis warp sync tracks finality immediately.
     if let Some(obj) = spec.as_object_mut() {
         obj.remove("lightSyncState");
     }
@@ -386,12 +382,6 @@ pub(crate) async fn open(transport: &ChainTransport) -> Result<ChainHandle, Erro
                 .await
                 .map_err(|e| Error::Internal(format!("Failed to connect via light client: {e}")))?;
 
-            // The client is usable before smoldot has observed relay finality
-            // (after a checkpoint start, the first GrandPa commit can take
-            // minutes to arrive). Wait for one finalized block here, under the
-            // connect time limit, so the chain-state follower's
-            // tight bootstrap budget starts on a synced connection — rebuilding
-            // a not-yet-synced light client only resets its sync progress.
             let mut blocks = api.stream_blocks().await.map_err(|e| {
                 Error::Internal(format!("Light client block subscription failed: {e}"))
             })?;
@@ -443,7 +433,6 @@ mod tests {
 
     #[tokio::test]
     async fn rpc_connect_to_unreachable_chain_errors() {
-        // Port 1 on loopback refuses immediately.
         let result = open(&ChainTransport::Rpc {
             url: "ws://127.0.0.1:1".to_string(),
         })
@@ -480,8 +469,6 @@ mod tests {
 
     #[tokio::test]
     async fn light_with_invalid_spec_errors() {
-        // The file loads (covering the File happy path) but smoldot rejects
-        // the contents as a chain spec.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("relay.json");
         std::fs::write(&path, "{\"not\": \"a chain spec\"}").unwrap();
@@ -493,8 +480,6 @@ mod tests {
         .await
         .map(|_| ())
         .expect_err("connect must fail on an invalid relay spec");
-        // The para spec is never reached: either the relay spec parse fails,
-        // or (if smoldot were lenient) the missing para file errors next.
         assert!(
             err.to_string().contains("Failed to start light client")
                 || err
@@ -521,7 +506,6 @@ mod tests {
 
     #[tokio::test]
     async fn light_para_fetch_from_unreachable_node_errors() {
-        // The relay file loads and its id parses; the para fetch then fails.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("relay.json");
         std::fs::write(&path, "{\"id\": \"paseo-local\"}").unwrap();
@@ -566,10 +550,7 @@ mod tests {
                 .method_handler("system_localPeerId", |_| async { Json("12D3KooWTest") })
                 .method_handler("system_localListenAddresses", |_| async {
                     Json(json!([
-                        // Doubled /p2p/ tail, as nodes report when started
-                        // with a /p2p/-suffixed public address.
                         "/ip4/127.0.0.1/tcp/30333/ws/p2p/12D3KooWTest/p2p/12D3KooWTest",
-                        // Not TCP-dialable by native smoldot: must be dropped.
                         "/ip4/10.0.0.1/udp/30333/webrtc-direct/certhash/uEiA",
                     ]))
                 })
@@ -579,10 +560,7 @@ mod tests {
 
         #[tokio::test]
         async fn para_fetch_assembles_minimal_spec() {
-            let client = para_node_mock(
-                json!({"stateRoot": "0x50a1"}),
-                json!("0x40060000"), // 1600 little-endian
-            );
+            let client = para_node_mock(json!({"stateRoot": "0x50a1"}), json!("0x40060000"));
             let spec = fetch_para_spec(&client, "ws://mock", "paseo-local")
                 .await
                 .expect("assembly succeeds");
@@ -601,8 +579,6 @@ mod tests {
 
         #[tokio::test]
         async fn para_fetch_without_parachain_info_errors() {
-            // A relay node answers all the same RPCs but has no
-            // ParachainInfo::ParachainId in storage.
             let client = para_node_mock(json!({"stateRoot": "0x50a1"}), Value::Null);
             let err = fetch_para_spec(&client, "ws://mock", "paseo-local")
                 .await
@@ -615,8 +591,6 @@ mod tests {
 
         #[tokio::test]
         async fn relay_fetch_without_sync_state_rpc_errors() {
-            // Omni-node behavior: no handlers registered, so every method
-            // (including sync_state_genSyncSpec) returns "method not found".
             let client = RpcClient::new(MockRpcClient::builder().build());
             let err = fetch_relay_spec(&client, "ws://mock")
                 .await
@@ -658,8 +632,6 @@ mod tests {
 
         #[tokio::test]
         async fn relay_fetch_keeps_existing_boot_nodes() {
-            // No system_local* handlers: reaching for them would error, so
-            // this also proves they are not queried when not needed.
             let mock = MockRpcClient::builder()
                 .method_handler("sync_state_genSyncSpec", |_| async {
                     Json(json!({"id": "paseo-local", "bootNodes": ["/dns/x/tcp/1/p2p/12D3"]}))
@@ -676,7 +648,7 @@ mod tests {
         fn boot_node_addrs_normalizes_filters_and_dedups() {
             let listen = [
                 "/ip4/127.0.0.1/tcp/1/ws/p2p/OLD/p2p/OLD".to_string(),
-                "/ip4/127.0.0.1/tcp/1/ws".to_string(), // dedups with the above
+                "/ip4/127.0.0.1/tcp/1/ws".to_string(),
                 "/ip4/10.0.0.1/udp/1/webrtc-direct/certhash/uEiA".to_string(),
                 "/ip4/9.9.9.9/tcp/2".to_string(),
             ];
