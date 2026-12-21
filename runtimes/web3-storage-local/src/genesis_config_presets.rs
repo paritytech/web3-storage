@@ -11,11 +11,11 @@ use sp_genesis_builder::PresetId;
 use sp_keyring::Sr25519Keyring;
 
 /// The parachain ID for this parachain.
-pub const PARA_ID: ParaId = ParaId::new(4000);
+pub(crate) const PARA_ID: ParaId = ParaId::new(4000);
 
 fn storage_parachain_genesis(
     invulnerables: Vec<(AccountId, sp_consensus_aura::sr25519::AuthorityId)>,
-    endowed_accounts: Vec<AccountId>,
+    endowed_accounts: &[AccountId],
     endowment: Balance,
     id: ParaId,
     sudo_account: Option<AccountId>,
@@ -53,7 +53,7 @@ fn storage_parachain_genesis(
 }
 
 /// Provides the JSON representation of predefined genesis config for given `id`.
-pub fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
+pub(crate) fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
     let patch = match id.as_ref() {
         sp_genesis_builder::LOCAL_TESTNET_RUNTIME_PRESET => storage_parachain_genesis(
             // initial collators.
@@ -67,9 +67,9 @@ pub fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
                     Sr25519Keyring::Bob.public().into(),
                 ),
             ],
-            Sr25519Keyring::well_known()
-                .map(|k| k.to_account_id())
-                .collect(),
+            &Sr25519Keyring::well_known()
+                .map(Sr25519Keyring::to_account_id)
+                .collect::<Vec<_>>(),
             UNIT * 10_000_000_000_000,
             PARA_ID,
             // Sudo
@@ -81,7 +81,7 @@ pub fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
                 Sr25519Keyring::Alice.to_account_id(),
                 Sr25519Keyring::Alice.public().into(),
             )],
-            vec![
+            &[
                 Sr25519Keyring::Alice.to_account_id(),
                 Sr25519Keyring::Bob.to_account_id(),
                 Sr25519Keyring::AliceStash.to_account_id(),
@@ -103,7 +103,7 @@ pub fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
 }
 
 /// List of supported presets.
-pub fn preset_names() -> Vec<PresetId> {
+pub(crate) fn preset_names() -> Vec<PresetId> {
     vec![
         PresetId::from(sp_genesis_builder::DEV_RUNTIME_PRESET),
         PresetId::from(sp_genesis_builder::LOCAL_TESTNET_RUNTIME_PRESET),

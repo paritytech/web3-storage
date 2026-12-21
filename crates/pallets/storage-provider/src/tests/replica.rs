@@ -472,7 +472,7 @@ fn confirm_replica_sync_happy_path() {
 
         // Sync with current snapshot root at position 0
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
 
         assert_ok!(StorageProvider::confirm_replica_sync(
             RuntimeOrigin::signed(2),
@@ -500,7 +500,7 @@ fn confirm_replica_sync_happy_path() {
                 assert_eq!(*sync_balance, 490); // 500 - 10
                 assert!(last_sync.is_some());
                 let record = last_sync.as_ref().unwrap();
-                assert_eq!(record.commitment.mmr_root, sp_core::H256::repeat_byte(0xAB));
+                assert_eq!(record.commitment.mmr_root, H256::repeat_byte(0xAB));
                 assert_eq!(record.block, 1);
                 // Synced to the current snapshot: its range is recorded.
                 assert_eq!(record.commitment.start_seq, 0);
@@ -521,7 +521,7 @@ fn confirm_replica_sync_rejects_bad_roots_signature() {
         let bucket_id = setup_replica_with_snapshot();
 
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
 
         // Zeroed signature.
         provider_signer(2);
@@ -707,7 +707,7 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
 
         // First sync
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
         assert_ok!(StorageProvider::confirm_replica_sync(
             RuntimeOrigin::signed(2),
             bucket_id,
@@ -719,7 +719,7 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 if let Some(snapshot) = &mut bucket.snapshot {
-                    snapshot.commitment.mmr_root = sp_core::H256::repeat_byte(0xCD);
+                    snapshot.commitment.mmr_root = H256::repeat_byte(0xCD);
                     snapshot.commitment.leaf_count = 11;
                 }
             }
@@ -729,7 +729,7 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
         run_to_block(5); // Only 4 blocks later, need at least 10
 
         let mut roots2 = [None; 7];
-        roots2[0] = Some(sp_core::H256::repeat_byte(0xCD));
+        roots2[0] = Some(H256::repeat_byte(0xCD));
         assert_noop!(
             StorageProvider::confirm_replica_sync(
                 RuntimeOrigin::signed(2),
@@ -752,7 +752,7 @@ fn confirm_replica_sync_fails_after_expiry() {
             .expires_at;
 
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
 
         // At `expires_at` the replica is no longer challengeable, so it is
         // not paid for a sync either.
@@ -793,8 +793,8 @@ fn confirm_replica_sync_fails_insufficient_balance() {
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 bucket.snapshot = Some(BucketSnapshot {
-                    commitment: storage_primitives::Commitment {
-                        mmr_root: sp_core::H256::repeat_byte(0xAB),
+                    commitment: Commitment {
+                        mmr_root: H256::repeat_byte(0xAB),
                         start_seq: 0,
                         leaf_count: 10,
                     },
@@ -819,7 +819,7 @@ fn confirm_replica_sync_fails_insufficient_balance() {
         );
 
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
 
         assert_noop!(
             StorageProvider::confirm_replica_sync(
@@ -841,7 +841,7 @@ fn confirm_replica_sync_fails_invalid_root() {
 
         // Provide a root that doesn't match snapshot or historical roots
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xFF)); // Wrong root
+        roots[0] = Some(H256::repeat_byte(0xFF)); // Wrong root
 
         assert_noop!(
             StorageProvider::confirm_replica_sync(
@@ -863,7 +863,7 @@ fn confirm_replica_sync_fails_same_root() {
 
         // First sync succeeds
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
         assert_ok!(StorageProvider::confirm_replica_sync(
             RuntimeOrigin::signed(2),
             bucket_id,
@@ -894,7 +894,7 @@ fn confirm_replica_sync_emits_event() {
         let bucket_id = setup_replica_with_snapshot();
 
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
 
         assert_ok!(StorageProvider::confirm_replica_sync(
             RuntimeOrigin::signed(2),
@@ -903,10 +903,10 @@ fn confirm_replica_sync_emits_event() {
             sign_sync_roots(2, bucket_id, &roots),
         ));
 
-        let expected = RuntimeEvent::StorageProvider(crate::Event::ReplicaSynced {
+        let expected = RuntimeEvent::StorageProvider(Event::ReplicaSynced {
             bucket_id,
             provider: 2,
-            mmr_root: sp_core::H256::repeat_byte(0xAB),
+            mmr_root: H256::repeat_byte(0xAB),
             position_matched: 0,
             sync_payment: 10,
         });
@@ -924,7 +924,7 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
 
         // First sync
         let mut roots = [None; 7];
-        roots[0] = Some(sp_core::H256::repeat_byte(0xAB));
+        roots[0] = Some(H256::repeat_byte(0xAB));
         assert_ok!(StorageProvider::confirm_replica_sync(
             RuntimeOrigin::signed(2),
             bucket_id,
@@ -936,7 +936,7 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 if let Some(snapshot) = &mut bucket.snapshot {
-                    snapshot.commitment.mmr_root = sp_core::H256::repeat_byte(0xCD);
+                    snapshot.commitment.mmr_root = H256::repeat_byte(0xCD);
                     snapshot.commitment.leaf_count = 11;
                 }
             }
@@ -947,7 +947,7 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
 
         // The second sync succeeds because the commitment is newer.
         let mut roots2 = [None; 7];
-        roots2[0] = Some(sp_core::H256::repeat_byte(0xCD));
+        roots2[0] = Some(H256::repeat_byte(0xCD));
         assert_ok!(StorageProvider::confirm_replica_sync(
             RuntimeOrigin::signed(2),
             bucket_id,
@@ -965,7 +965,7 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
             } => {
                 assert_eq!(*sync_balance, 480); // 500 - 10 - 10
                 let record = last_sync.as_ref().unwrap();
-                assert_eq!(record.commitment.mmr_root, sp_core::H256::repeat_byte(0xCD));
+                assert_eq!(record.commitment.mmr_root, H256::repeat_byte(0xCD));
                 assert_eq!(record.block, 12);
             }
             _ => panic!("expected replica"),
@@ -1010,7 +1010,7 @@ fn replica_cannot_answer_with_superseded() {
         );
 
         // A new checkpoint replaces 0xAB with 0xCD and covers the leaf.
-        super::challenge::advance_snapshot_root(bucket_id);
+        challenge::advance_snapshot_root(bucket_id);
 
         // The challenge stays open.
         assert_noop!(
@@ -1037,15 +1037,13 @@ fn offchain_challenge_against_a_replica_accepts_superseded() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_replica_with_snapshot();
 
-        assert_ok!(super::challenge::challenge_offchain_past_snapshot(
-            4, bucket_id, 2
-        ));
+        assert_ok!(challenge::challenge_offchain_past_snapshot(4, bucket_id, 2));
         assert_eq!(
             Challenges::<Test>::get(101, 0).unwrap().kind,
             ChallengeKind::Offchain
         );
 
-        super::challenge::advance_snapshot_root(bucket_id);
+        challenge::advance_snapshot_root(bucket_id);
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             ChallengeId {
@@ -1071,9 +1069,7 @@ fn offchain_challenge_against_a_replica_accepts_deleted() {
         register_provider(1, 200);
 
         // The challenge is on seq 10.
-        assert_ok!(super::challenge::challenge_offchain_past_snapshot(
-            4, bucket_id, 2
-        ));
+        assert_ok!(challenge::challenge_offchain_past_snapshot(4, bucket_id, 2));
 
         // The admin signs a deletion of every seq below 11.
         let deletion = Commitment {
@@ -1475,7 +1471,7 @@ fn confirm_replica_sync_skips_an_older_match_for_a_newer_one() {
             sign_sync_roots(2, bucket_id, &roots),
         ));
         assert_eq!(replica_sync_balance(bucket_id, 2), 480);
-        System::assert_has_event(RuntimeEvent::StorageProvider(crate::Event::ReplicaSynced {
+        System::assert_has_event(RuntimeEvent::StorageProvider(Event::ReplicaSynced {
             bucket_id,
             provider: 2,
             mmr_root: newer.mmr_root,

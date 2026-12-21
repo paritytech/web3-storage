@@ -64,7 +64,7 @@ fn registration_rejects_unverifiable_key_lengths() {
 fn verify_signature_rejects_legacy_64_byte_stored_key() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
-        crate::Providers::<Test>::mutate(2, |maybe_p| {
+        Providers::<Test>::mutate(2, |maybe_p| {
             let p = maybe_p.as_mut().expect("provider 2 is registered");
             p.public_key = vec![1u8; 64].try_into().expect("64 fits the bound");
         });

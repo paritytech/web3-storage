@@ -58,7 +58,7 @@ fn counting_authenticator() -> (
     let (tx, rx) = tokio::sync::broadcast::channel(16);
     let auth = Authenticator::new(CountingMembershipResolver {
         account: AccountId32::new(keypair.public().0),
-        calls: calls.clone(),
+        calls: Arc::clone(&calls),
     })
     .with_ttl(Duration::from_secs(300))
     .with_invalidations(BlockEventInvalidations::new(rx));

@@ -527,7 +527,7 @@ mod tests {
     /// value served for reads under it; unmapped keys read as absent. Every
     /// mocked header carries block number 42; the runtime API always answers
     /// `4242` for the anchor block, so a test can tell the two apart.
-    async fn mock_api(storage: Vec<(String, String)>) -> subxt::OnlineClient<PolkadotConfig> {
+    async fn mock_api(storage: Vec<(String, String)>) -> OnlineClient<PolkadotConfig> {
         mock_api_with_metadata(METADATA.to_vec(), storage).await
     }
 
@@ -535,7 +535,7 @@ mod tests {
     async fn mock_api_with_metadata(
         metadata: Vec<u8>,
         storage: Vec<(String, String)>,
-    ) -> subxt::OnlineClient<PolkadotConfig> {
+    ) -> OnlineClient<PolkadotConfig> {
         let metadata_hex = array_bytes::bytes2hex("0x", &metadata);
         let metadata = Arc::new(metadata);
         let mock = MockRpcClient::builder()
@@ -620,18 +620,18 @@ mod tests {
             })
             .method_fallback(|name, _params| async move {
                 panic!("mock RPC: unhandled method {name}");
-                #[allow(unreachable_code)]
+                #[expect(unreachable_code, reason = "gives the closure its return type")]
                 Json(serde_json::Value::Null)
             })
             .subscription_fallback(|name, _params, _unsub| async move {
                 panic!("mock RPC: unhandled subscription {name}");
-                #[allow(unreachable_code)]
+                #[expect(unreachable_code, reason = "gives the closure its return type")]
                 Vec::<Json<serde_json::Value>>::new()
             })
             .build();
 
         let backend = LegacyBackend::builder().build(RpcClient::new(mock));
-        subxt::OnlineClient::<PolkadotConfig>::from_backend(Arc::new(backend))
+        OnlineClient::<PolkadotConfig>::from_backend(Arc::new(backend))
             .await
             .expect("client over mock RPC")
     }
@@ -808,9 +808,9 @@ mod tests {
         let code_updated = EventRecord {
             phase: Phase::Initialization,
             event: RuntimeEvent::System(SystemEvent::CodeUpdated {
-                hash: subxt::utils::H256([1u8; 32]),
+                hash: H256([1u8; 32]),
             }),
-            topics: Vec::<subxt::utils::H256>::new(),
+            topics: Vec::<H256>::new(),
         };
         let events_ty = storage_value_type(&md, "System", "Events");
         let events_bytes = encode_value(&md, events_ty, &vec![code_updated]);
@@ -843,9 +843,9 @@ mod tests {
         let code_updated = EventRecord {
             phase: Phase::Initialization,
             event: RuntimeEvent::System(SystemEvent::CodeUpdated {
-                hash: subxt::utils::H256([1u8; 32]),
+                hash: H256([1u8; 32]),
             }),
-            topics: Vec::<subxt::utils::H256>::new(),
+            topics: Vec::<H256>::new(),
         };
         let events_ty = storage_value_type(&md, "System", "Events");
         let mut events_bytes = encode_value(&md, events_ty, &vec![code_updated]);
@@ -1178,9 +1178,8 @@ mod tests {
             SubxtChainFollower::new(unused_transport(), Duration::from_secs(1), chain_tx, other);
 
         let handle = ChainHandle::from_api(mock_api(vec![]).await);
-        let err = match follower.accept(handle).await {
-            Err(e) => e,
-            Ok(_) => panic!("a connection to another chain must be rejected"),
+        let Err(err) = follower.accept(handle).await else {
+            panic!("a connection to another chain must be rejected")
         };
 
         assert!(matches!(
@@ -1203,9 +1202,8 @@ mod tests {
             H256::zero(),
         );
 
-        let err = match follower.connect().await {
-            Err(e) => e,
-            Ok(_) => panic!("connect to a closed port must fail, not hang"),
+        let Err(err) = follower.connect().await else {
+            panic!("connect to a closed port must fail, not hang")
         };
         assert!(
             err.to_string().contains("Failed to connect to chain"),
@@ -1227,9 +1225,8 @@ mod tests {
             H256::zero(),
         );
 
-        let err = match follower.connect().await {
-            Err(e) => e,
-            Ok(_) => panic!("a node that never answers must not connect"),
+        let Err(err) = follower.connect().await else {
+            panic!("a node that never answers must not connect")
         };
         assert!(
             err.to_string().contains("timed out after 1s"),

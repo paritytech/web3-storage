@@ -33,6 +33,10 @@ pub use extension::CheckChallengeResponse;
 pub mod impls;
 pub mod migrations;
 pub mod runtime_api;
+#[expect(
+    clippy::allow_attributes_without_reason,
+    reason = "the benchmark CLI generates this file"
+)]
 pub mod weights;
 pub use weights::WeightInfo;
 
@@ -46,17 +50,15 @@ mod mock;
 mod tests;
 
 #[frame_support::pallet]
-// Several extrinsics in this pallet legitimately take more than 7 args (e.g.
-// `checkpoint` now takes 7 explicit + a replay-protection nonce). The
-// macro-generated wrapper functions exceed clippy's `too_many_arguments`
-// threshold even when the originals have `#[allow(...)]`, so allow at the
-// module level.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    unused_qualifications,
+    reason = "the #[pallet::storage], #[pallet::genesis_build] and #[pallet::error] macros generate qualified paths"
+)]
 pub mod pallet {
     use crate::types::*;
     // `crate::types::*` and `frame_system::pallet_prelude::*` both export
     // `BlockNumberFor`. This explicit import takes precedence over both.
-    use crate::types::BlockNumberFor;
+    use crate::types::{BlockNumberFor, Member};
     use crate::weights::WeightInfo;
     use alloc::vec::Vec;
     use bitvec::prelude::{BitVec, Lsb0};
@@ -138,9 +140,7 @@ pub mod pallet {
     }
 
     #[pallet::config]
-    pub trait Config:
-        frame_system::Config<RuntimeEvent: From<Event<Self>>, Hash = sp_core::H256>
-    {
+    pub trait Config: frame_system::Config<RuntimeEvent: From<Event<Self>>, Hash = H256> {
         /// Currency for payments and staking.
         type Currency: Mutate<Self::AccountId>
             + MutateHold<Self::AccountId, Reason = Self::RuntimeHoldReason>
@@ -344,14 +344,8 @@ pub mod pallet {
     /// Members of a bucket, keyed by bucket and account. A bucket has at most
     /// `MaxMembers` entries (`Bucket::member_count`).
     #[pallet::storage]
-    pub type BucketMembers<T: Config> = StorageDoubleMap<
-        _,
-        Blake2_128Concat,
-        BucketId,
-        Blake2_128Concat,
-        T::AccountId,
-        crate::types::Member<T>,
-    >;
+    pub type BucketMembers<T: Config> =
+        StorageDoubleMap<_, Blake2_128Concat, BucketId, Blake2_128Concat, T::AccountId, Member<T>>;
 
     /// Reverse index: account → bucket IDs they are a member of.
     #[pallet::storage]
@@ -1013,7 +1007,6 @@ pub mod pallet {
     // ─────────────────────────────────────────────────────────────────────────
 
     #[pallet::call]
-    #[allow(clippy::too_many_arguments)]
     impl<T: Config> Pallet<T> {
         // ─────────────────────────────────────────────────────────────────────
         // Provider Management

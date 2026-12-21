@@ -8,7 +8,7 @@ fn member_buckets_index_on_create() {
         create_bucket(1, 1);
         create_bucket(1, 1);
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(1);
+        let member_buckets = MemberBuckets::<Test>::get(1);
         assert_eq!(member_buckets.to_vec(), vec![0, 1]);
     });
 }
@@ -26,7 +26,7 @@ fn member_buckets_index_on_set_member() {
             Role::Writer
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(2);
+        let member_buckets = MemberBuckets::<Test>::get(2);
         assert_eq!(member_buckets.to_vec(), vec![0]);
 
         // Updating role (not a new member) should not duplicate entry
@@ -37,7 +37,7 @@ fn member_buckets_index_on_set_member() {
             Role::Reader
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(2);
+        let member_buckets = MemberBuckets::<Test>::get(2);
         assert_eq!(member_buckets.to_vec(), vec![0]);
     });
 }
@@ -62,7 +62,7 @@ fn member_buckets_index_on_remove_member() {
 
         // The member deposit paid for this entry; once released, nothing
         // pays for an empty vector, so the key must be gone.
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(2));
+        assert!(!MemberBuckets::<Test>::contains_key(2));
     });
 }
 
@@ -97,9 +97,9 @@ fn member_buckets_index_on_bucket_delete() {
 
         // The deleting member should have the bucket removed from its index, and
         // nobody pays for an empty entry, so the keys must be gone.
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(1));
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(2));
-        assert!(!pallet::MemberBuckets::<Test>::contains_key(3));
+        assert!(!MemberBuckets::<Test>::contains_key(1));
+        assert!(!MemberBuckets::<Test>::contains_key(2));
+        assert!(!MemberBuckets::<Test>::contains_key(3));
     });
 }
 
@@ -131,7 +131,7 @@ fn member_buckets_multi_membership() {
             Role::Admin
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(4);
+        let member_buckets = MemberBuckets::<Test>::get(4);
         assert_eq!(member_buckets.to_vec(), vec![0, 1, 2]);
 
         // Remove from bucket 1 only
@@ -141,7 +141,7 @@ fn member_buckets_multi_membership() {
             4
         ));
 
-        let member_buckets = pallet::MemberBuckets::<Test>::get(4);
+        let member_buckets = MemberBuckets::<Test>::get(4);
         assert_eq!(member_buckets.to_vec(), vec![0, 2]);
     });
 }

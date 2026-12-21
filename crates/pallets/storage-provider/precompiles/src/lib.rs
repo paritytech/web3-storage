@@ -138,6 +138,10 @@ where
     };
     const HAS_CONTRACT_INFO: bool = false;
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per precompile function"
+    )]
     fn call(
         _address: &[u8; 20],
         input: &Self::Interface,
@@ -152,7 +156,7 @@ where
 
         let frame_origin = match env.caller() {
             Origin::Root => RawOrigin::Root.into(),
-            Origin::Signed(account_id) => RawOrigin::Signed(account_id.clone()).into(),
+            Origin::Signed(account_id) => RawOrigin::Signed(account_id).into(),
         };
 
         match input {

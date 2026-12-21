@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// 1/100 of a `UNIT`. Used as the per-cents fee target in `BlockRatioFee`.
-pub const CENTS: Balance = UNIT / 100;
+pub(crate) const CENTS: Balance = UNIT / 100;
 
 parameter_types! {
     pub const DepositPerItem: Balance = UNIT / 10;

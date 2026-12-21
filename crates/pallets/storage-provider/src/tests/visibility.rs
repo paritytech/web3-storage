@@ -191,10 +191,10 @@ fn private_bucket_gates_offchain_challenges() {
 /// `challenge_replica` has an on-chain commitment to challenge.
 pub(super) fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
     register_provider(provider, 200);
-    crate::StorageAgreements::<Test>::insert(
+    StorageAgreements::<Test>::insert(
         bucket_id,
         provider,
-        crate::StorageAgreement::<Test> {
+        StorageAgreement::<Test> {
             agreement_id: Default::default(),
             owner,
             max_bytes: 50,
@@ -209,7 +209,7 @@ pub(super) fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
                 sync_price: 0,
                 min_sync_interval: 0,
                 last_sync: Some(ReplicaSyncRecord {
-                    commitment: storage_primitives::Commitment {
+                    commitment: Commitment {
                         mmr_root: H256::repeat_byte(0xAB),
                         start_seq: 0,
                         leaf_count: 10,

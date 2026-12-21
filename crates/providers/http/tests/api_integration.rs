@@ -4,6 +4,8 @@
 //!
 //! These tests spin up a real HTTP server and test the full request/response cycle.
 
+#![expect(clippy::panic, clippy::unwrap_used, reason = "test code")]
+
 mod common;
 mod server;
 
@@ -341,8 +343,8 @@ async fn test_upload_internal_node_with_missing_children_fails() {
     let child2 = "0x0000000000000000000000000000000000000000000000000000000000000002";
 
     let hash = storage_primitives::hash_children(
-        child1.parse::<sp_core::H256>().unwrap(),
-        child2.parse::<sp_core::H256>().unwrap(),
+        child1.parse::<H256>().unwrap(),
+        child2.parse::<H256>().unwrap(),
     );
     let hash_hex = format!("{hash:#x}");
 

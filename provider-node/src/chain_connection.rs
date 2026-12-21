@@ -19,7 +19,7 @@ use thiserror::Error;
 
 /// Error connecting to the chain or building a connection's chain spec.
 #[derive(Error, Debug)]
-pub enum Error {
+pub(crate) enum Error {
     /// Connecting to the chain RPC endpoint failed.
     #[error("Failed to connect to chain: {0}")]
     Connection(#[from] subxt::error::OnlineClientError),
@@ -38,7 +38,7 @@ pub enum Error {
 /// since it started. Retry later.
 #[derive(Error, Debug)]
 #[error("Chain connection not established yet")]
-pub struct NotConnected;
+pub(crate) struct NotConnected;
 
 /// How the provider node talks to the chain.
 #[derive(Clone, Debug)]
@@ -216,11 +216,11 @@ async fn fetch_para_spec(client: &RpcClient, url: &str, relay_id: &str) -> Resul
     let boot_nodes = fetch_own_boot_nodes(client, url, "parachain").await?;
     Ok(build_para_spec(
         &name,
-        chain_type,
+        &chain_type,
         relay_id,
         para_id,
-        boot_nodes,
-        properties,
+        &boot_nodes,
+        &properties,
         &state_root,
     ))
 }
@@ -275,11 +275,11 @@ fn boot_node_addrs(listen: &[String], peer_id: &str) -> Vec<String> {
 /// A minimal parachain spec: identity + boot nodes + genesis state root.
 fn build_para_spec(
     name: &str,
-    chain_type: Value,
+    chain_type: &Value,
     relay_id: &str,
     para_id: u32,
-    boot_nodes: Vec<String>,
-    properties: Value,
+    boot_nodes: &[String],
+    properties: &Value,
     state_root: &str,
 ) -> String {
     json!({
@@ -335,7 +335,7 @@ impl ChainHandle {
 
 /// Receiver side of the connection watch channel. `None` until the first
 /// successful connect.
-pub type ChainWatch = tokio::sync::watch::Receiver<Option<ChainHandle>>;
+pub(crate) type ChainWatch = tokio::sync::watch::Receiver<Option<ChainHandle>>;
 
 /// Build a fresh connection for the given transport.
 ///
@@ -345,7 +345,10 @@ pub type ChainWatch = tokio::sync::watch::Receiver<Option<ChainHandle>>;
 ///
 /// Fails with [`Error::Timeout`] after `timeout`: the light client's sync has
 /// no time limit of its own.
-pub async fn connect(transport: &ChainTransport, timeout: Duration) -> Result<ChainHandle, Error> {
+pub(crate) async fn connect(
+    transport: &ChainTransport,
+    timeout: Duration,
+) -> Result<ChainHandle, Error> {
     within(timeout, open(transport)).await
 }
 
@@ -413,7 +416,9 @@ pub(crate) async fn open(transport: &ChainTransport) -> Result<ChainHandle, Erro
 
 /// Borrow the current connection from a watch receiver, or fail if the chain
 /// has never been reached yet.
-pub fn current_api(chain_rx: &ChainWatch) -> Result<OnlineClient<PolkadotConfig>, NotConnected> {
+pub(crate) fn current_api(
+    chain_rx: &ChainWatch,
+) -> Result<OnlineClient<PolkadotConfig>, NotConnected> {
     chain_rx
         .borrow()
         .as_ref()

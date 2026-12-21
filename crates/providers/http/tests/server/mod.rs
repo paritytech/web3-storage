@@ -19,16 +19,16 @@ use tempfile::TempDir;
 /// Seed the provider signs with when a suite wants a signing identity. Same
 /// key as the client's: the suites only need the signatures to verify, not the
 /// two sides to be distinguishable.
-pub const PROVIDER_SEED: &str = TEST_MEMBER_SEED;
+pub(crate) const PROVIDER_SEED: &str = TEST_MEMBER_SEED;
 
 /// Release version the test node reports, distinct from any crate's own version.
-pub const NODE_VERSION: &str = "9.9.9-test";
+pub(crate) const NODE_VERSION: &str = "9.9.9-test";
 
 /// Genesis hash the test node signs commitments for.
-pub const GENESIS_HASH: H256 = H256::repeat_byte(0x11);
+pub(crate) const GENESIS_HASH: H256 = H256::repeat_byte(0x11);
 
 /// Provider serving on a random port, over its own throwaway backend.
-pub struct TestServer {
+pub(crate) struct TestServer {
     addr: SocketAddr,
     pub client: SignedClient,
     _dir: TempDir,
@@ -36,7 +36,7 @@ pub struct TestServer {
 
 impl TestServer {
     /// `state` picks the identity: seeded (signing) or provider-id only.
-    pub async fn start(state: impl FnOnce(ProviderDeps) -> ProviderState) -> Self {
+    pub(crate) async fn start(state: impl FnOnce(ProviderDeps) -> ProviderState) -> Self {
         let (dir, deps) = Self::deps();
         let state = state(deps);
         publish_matching_registration(&state);
@@ -46,7 +46,9 @@ impl TestServer {
     /// Like [`start`](Self::start), but leaves the chain-state coordinator's
     /// registration unpublished — covers the window before its first refresh,
     /// or a provider the chain does not know about.
-    pub async fn start_unregistered(state: impl FnOnce(ProviderDeps) -> ProviderState) -> Self {
+    pub(crate) async fn start_unregistered(
+        state: impl FnOnce(ProviderDeps) -> ProviderState,
+    ) -> Self {
         let (dir, deps) = Self::deps();
         Self::from_state(state(deps), dir).await
     }
@@ -74,7 +76,7 @@ impl TestServer {
         }
     }
 
-    pub fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("http://{}{}", self.addr, path)
     }
 }
@@ -94,7 +96,7 @@ fn parse_bucket_id(url: &str) -> Option<u64> {
 /// Verb methods infer the bucket from the URL, defaulting to `1`. For an
 /// endpoint (`/node`, `/commit`, `/delete`) targeting a bucket other than `1`,
 /// sign explicitly with [`SignedClient::request_bucket`].
-pub struct SignedClient {
+pub(crate) struct SignedClient {
     inner: reqwest::Client,
     keypair: sr25519::Pair,
 }
@@ -106,7 +108,7 @@ impl Default for SignedClient {
 }
 
 impl SignedClient {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: reqwest::Client::new(),
             keypair: test_member_pair(),
@@ -114,7 +116,12 @@ impl SignedClient {
     }
 
     /// Sign for an explicit bucket id (endpoints whose bucket is in the body).
-    pub fn request_bucket(&self, method: Method, url: String, bucket_id: u64) -> RequestBuilder {
+    pub(crate) fn request_bucket(
+        &self,
+        method: Method,
+        url: String,
+        bucket_id: u64,
+    ) -> RequestBuilder {
         let header = make_auth_header(
             &self.keypair,
             method.as_str(),
@@ -131,15 +138,15 @@ impl SignedClient {
         self.request_bucket(method, url, bucket_id)
     }
 
-    pub fn get(&self, url: String) -> RequestBuilder {
+    pub(crate) fn get(&self, url: String) -> RequestBuilder {
         self.auto(Method::GET, url)
     }
 
-    pub fn put(&self, url: String) -> RequestBuilder {
+    pub(crate) fn put(&self, url: String) -> RequestBuilder {
         self.auto(Method::PUT, url)
     }
 
-    pub fn post(&self, url: String) -> RequestBuilder {
+    pub(crate) fn post(&self, url: String) -> RequestBuilder {
         self.auto(Method::POST, url)
     }
 }

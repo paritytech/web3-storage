@@ -9,9 +9,9 @@ use storage_primitives::BucketId;
 fn challenge_to_response<T: Config>(
     deadline: BlockNumberFor<T>,
     index: u16,
-    c: Challenge<T>,
-) -> crate::runtime_api::ChallengeResponse {
-    crate::runtime_api::ChallengeResponse {
+    c: &Challenge<T>,
+) -> runtime_api::ChallengeResponse {
+    runtime_api::ChallengeResponse {
         bucket_id: c.bucket_id,
         provider: c.provider.encode(),
         challenger: c.challenger.encode(),
@@ -27,9 +27,9 @@ fn challenge_to_response<T: Config>(
 fn agreement_to_response<T: Config>(
     bucket_id: BucketId,
     provider: &T::AccountId,
-    agreement: StorageAgreement<T>,
-) -> crate::runtime_api::AgreementResponse {
-    crate::runtime_api::AgreementResponse {
+    agreement: &StorageAgreement<T>,
+) -> runtime_api::AgreementResponse {
+    runtime_api::AgreementResponse {
         bucket_id,
         agreement_id: agreement.agreement_id,
         owner: agreement.owner.encode(),
@@ -81,7 +81,7 @@ impl<T: Config> Pallet<T> {
     /// Query provider information.
     pub fn query_provider_info(
         provider: &T::AccountId,
-    ) -> Option<crate::runtime_api::ProviderInfoResponse> {
+    ) -> Option<runtime_api::ProviderInfoResponse> {
         Providers::<T>::get(provider).map(|info| {
             let max_capacity = info.settings.max_capacity;
             let available_capacity = if max_capacity > 0 {
@@ -90,7 +90,7 @@ impl<T: Config> Pallet<T> {
                 None // Unlimited
             };
 
-            crate::runtime_api::ProviderInfoResponse {
+            runtime_api::ProviderInfoResponse {
                 multiaddr: info.multiaddr.to_vec(),
                 public_key: info.public_key.to_vec(),
                 stake: info.stake.saturated_into::<u128>(),
@@ -102,12 +102,12 @@ impl<T: Config> Pallet<T> {
                 replica_sync_price: info
                     .settings
                     .replica_sync_price
-                    .map(|p| p.saturated_into::<u128>()),
+                    .map(SaturatedConversion::saturated_into::<u128>),
                 accepting_extensions: info.settings.accepting_extensions,
                 max_capacity,
                 min_agreement_bytes: info.settings.min_agreement_bytes,
                 available_capacity,
-                stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
+                stats: runtime_api::ProviderStatsInfo::from(&info.stats),
             }
         })
     }
@@ -116,7 +116,7 @@ impl<T: Config> Pallet<T> {
     pub fn query_providers(
         offset: u32,
         limit: u32,
-    ) -> Vec<(T::AccountId, crate::runtime_api::ProviderInfoResponse)> {
+    ) -> Vec<(T::AccountId, runtime_api::ProviderInfoResponse)> {
         Providers::<T>::iter()
             .skip(offset as usize)
             .take(limit as usize)
@@ -130,7 +130,7 @@ impl<T: Config> Pallet<T> {
 
                 (
                     account,
-                    crate::runtime_api::ProviderInfoResponse {
+                    runtime_api::ProviderInfoResponse {
                         multiaddr: info.multiaddr.to_vec(),
                         public_key: info.public_key.to_vec(),
                         stake: info.stake.saturated_into::<u128>(),
@@ -142,12 +142,12 @@ impl<T: Config> Pallet<T> {
                         replica_sync_price: info
                             .settings
                             .replica_sync_price
-                            .map(|p| p.saturated_into::<u128>()),
+                            .map(SaturatedConversion::saturated_into::<u128>),
                         accepting_extensions: info.settings.accepting_extensions,
                         max_capacity,
                         min_agreement_bytes: info.settings.min_agreement_bytes,
                         available_capacity,
-                        stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
+                        stats: runtime_api::ProviderStatsInfo::from(&info.stats),
                     },
                 )
             })
@@ -155,8 +155,8 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Query bucket information.
-    pub fn query_bucket_info(bucket_id: BucketId) -> Option<crate::runtime_api::BucketResponse> {
-        Buckets::<T>::get(bucket_id).map(|bucket| crate::runtime_api::BucketResponse {
+    pub fn query_bucket_info(bucket_id: BucketId) -> Option<runtime_api::BucketResponse> {
+        Buckets::<T>::get(bucket_id).map(|bucket| runtime_api::BucketResponse {
             bucket_id,
             member_count: bucket.member_count,
             admin_count: bucket.admin_count,
@@ -165,12 +165,12 @@ impl<T: Config> Pallet<T> {
             primary_providers: bucket
                 .primary_providers
                 .iter()
-                .map(|p| p.encode())
+                .map(Encode::encode)
                 .collect(),
             snapshot: bucket.snapshot.map(|s| BucketSnapshot {
                 commitment: s.commitment,
                 checkpoint_block: s.checkpoint_block.saturated_into::<u32>(),
-                primary_signers: s.primary_signers.clone(),
+                primary_signers: s.primary_signers,
             }),
             total_snapshots: bucket.total_snapshots,
             visibility: bucket.visibility,
@@ -185,7 +185,7 @@ impl<T: Config> Pallet<T> {
         start_after: Option<T::AccountId>,
         limit: u32,
     ) -> Vec<(T::AccountId, storage_primitives::Role)> {
-        let limit = limit.min(crate::runtime_api::MAX_BUCKET_MEMBERS_PAGE) as usize;
+        let limit = limit.min(runtime_api::MAX_BUCKET_MEMBERS_PAGE) as usize;
         match start_after {
             Some(account) => BucketMembers::<T>::iter_prefix_from(
                 bucket_id,
@@ -215,18 +215,16 @@ impl<T: Config> Pallet<T> {
     pub fn query_agreement_info(
         bucket_id: BucketId,
         provider: &T::AccountId,
-    ) -> Option<crate::runtime_api::AgreementResponse> {
+    ) -> Option<runtime_api::AgreementResponse> {
         StorageAgreements::<T>::get(bucket_id, provider)
-            .map(|agreement| agreement_to_response::<T>(bucket_id, provider, agreement))
+            .map(|agreement| agreement_to_response::<T>(bucket_id, provider, &agreement))
     }
 
     /// Query all agreements for a bucket.
-    pub fn query_bucket_agreements(
-        bucket_id: BucketId,
-    ) -> Vec<crate::runtime_api::AgreementResponse> {
+    pub fn query_bucket_agreements(bucket_id: BucketId) -> Vec<runtime_api::AgreementResponse> {
         StorageAgreements::<T>::iter_prefix(bucket_id)
             .map(|(provider, agreement)| {
-                agreement_to_response::<T>(bucket_id, &provider, agreement)
+                agreement_to_response::<T>(bucket_id, &provider, &agreement)
             })
             .collect()
     }
@@ -242,11 +240,11 @@ impl<T: Config> Pallet<T> {
     /// Query all agreements for a provider.
     pub fn query_provider_agreements(
         provider: &T::AccountId,
-    ) -> Vec<crate::runtime_api::AgreementResponse> {
+    ) -> Vec<runtime_api::AgreementResponse> {
         StorageAgreements::<T>::iter()
             .filter(|(_, p, _)| p == provider)
             .map(|(bucket_id, _, agreement)| {
-                agreement_to_response::<T>(bucket_id, provider, agreement)
+                agreement_to_response::<T>(bucket_id, provider, &agreement)
             })
             .collect()
     }
@@ -292,7 +290,7 @@ impl<T: Config> Pallet<T> {
         start_after: Option<BucketId>,
         limit: u32,
     ) -> (Vec<BucketId>, Option<BucketId>) {
-        let limit = limit.clamp(1, crate::runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE) as usize;
+        let limit = limit.clamp(1, runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE) as usize;
         // TODO(#507): this iterates the agreements of every provider and
         // filters by `provider`. Iterate the provider's buckets from the
         // `ProviderBuckets` index instead.
@@ -323,21 +321,17 @@ impl<T: Config> Pallet<T> {
 
     /// Query challenges expiring at a specific deadline. `block` is an anchor
     /// block (see [`Self::current_anchor_block`]), not a parachain height.
-    pub fn query_challenges_at(
-        block: BlockNumberFor<T>,
-    ) -> Vec<crate::runtime_api::ChallengeResponse> {
+    pub fn query_challenges_at(block: BlockNumberFor<T>) -> Vec<runtime_api::ChallengeResponse> {
         Challenges::<T>::iter_prefix(block)
-            .map(|(index, challenge)| challenge_to_response::<T>(block, index, challenge))
+            .map(|(index, challenge)| challenge_to_response::<T>(block, index, &challenge))
             .collect()
     }
 
     /// Query all challenges for a specific bucket.
-    pub fn query_bucket_challenges(
-        bucket_id: BucketId,
-    ) -> Vec<crate::runtime_api::ChallengeResponse> {
+    pub fn query_bucket_challenges(bucket_id: BucketId) -> Vec<runtime_api::ChallengeResponse> {
         Challenges::<T>::iter()
             .filter(|(_, _, c)| c.bucket_id == bucket_id)
-            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
+            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, &c))
             .collect()
     }
 
@@ -346,21 +340,21 @@ impl<T: Config> Pallet<T> {
     /// wait for `resolve_expired_challenge`.
     pub fn query_provider_challenges(
         provider: &T::AccountId,
-    ) -> Vec<crate::runtime_api::ChallengeResponse> {
+    ) -> Vec<runtime_api::ChallengeResponse> {
         let now = Self::current_anchor_block();
         Challenges::<T>::iter()
             .filter(|(deadline, _, c)| &c.provider == provider && *deadline >= now)
-            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
+            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, &c))
             .collect()
     }
 
     /// Query all challenges created by a specific challenger.
     pub fn query_challenger_challenges(
         challenger: &T::AccountId,
-    ) -> Vec<crate::runtime_api::ChallengeResponse> {
+    ) -> Vec<runtime_api::ChallengeResponse> {
         Challenges::<T>::iter()
             .filter(|(_, _, c)| &c.challenger == challenger)
-            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
+            .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, &c))
             .collect()
     }
 

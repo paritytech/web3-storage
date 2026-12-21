@@ -4,6 +4,8 @@
 //! reacting to [`BlockEvent`]s fanned out by the chain-state coordinator,
 //! including the bootstrap scan on `Resubscribed` and lag recovery.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use super::{alice_account, proof_source, test_storage_with_data, wait_for, ALICE_SS58};
 use provider_events::BlockEvent;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
@@ -296,7 +298,7 @@ async fn replica_agreement_event_triggers_duty_pass() {
     let (storage, _dir) = temp_rocksdb();
     let coordinator = ReplicaSyncCoordinator::new(
         config,
-        storage.clone(),
+        Arc::clone(&storage),
         ALICE_SS58.to_string(),
         Box::new(Arc::clone(&mock)),
         None,
@@ -364,7 +366,7 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
     };
     let coordinator = ReplicaSyncCoordinator::new(
         config,
-        storage.clone(),
+        Arc::clone(&storage),
         ALICE_SS58.to_string(),
         Box::new(Arc::clone(&mock)),
         None,

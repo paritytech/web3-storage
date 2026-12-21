@@ -507,7 +507,7 @@ mod tests {
             mmr_root: H256::repeat_byte(0x66),
             ..commitment
         };
-        assert!(!verify_mmr_proof(proof.clone(), 2, &wrong_root));
+        assert!(!verify_mmr_proof(proof, 2, &wrong_root));
     }
 
     /// The library accepts the peaks right of the leaf's peak as separate

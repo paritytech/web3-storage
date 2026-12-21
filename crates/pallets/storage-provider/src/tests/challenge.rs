@@ -308,7 +308,7 @@ fn respond_to_challenge_fails_not_provider() {
             StorageProvider::respond_to_challenge(
                 RuntimeOrigin::signed(4),
                 challenge_id,
-                crate::ChallengeResponse::Superseded,
+                ChallengeResponse::Superseded,
             ),
             Error::<Test>::NotChallengeProvider
         );
@@ -335,7 +335,7 @@ fn respond_to_challenge_superseded_works() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // Challenge should be removed
@@ -457,13 +457,13 @@ fn cost_split_ignores_challenge_timeout_change() {
         // Respond five blocks later: response time 5, challenger pays 80%.
         // Deriving the creation block as `deadline - ChallengeTimeout` would
         // give 101 - 50 = 51, a response time of 0 and a 90% split.
-        crate::mock::ChallengeTimeout::set(50);
+        ChallengeTimeout::set(50);
         run_to_block(6);
         advance_snapshot_root(bucket_id);
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 80);
@@ -471,7 +471,7 @@ fn cost_split_ignores_challenge_timeout_change() {
             .iter()
             .any(|r| matches!(
                 r.event,
-                RuntimeEvent::StorageProvider(crate::Event::ChallengeDefended {
+                RuntimeEvent::StorageProvider(Event::ChallengeDefended {
                     response_time_blocks: 5,
                     ..
                 })
@@ -521,7 +521,7 @@ fn respond_to_challenge_superseded_cost_split_block_1() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // Block 1: challenger 90%, provider 10%
@@ -593,7 +593,7 @@ fn respond_to_challenge_superseded_cost_split_block_5() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // challenger_cost = 80, provider_cost = 20
@@ -639,7 +639,7 @@ fn respond_to_challenge_superseded_cost_split_block_24() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // challenger_cost = 70, provider_cost = 30
@@ -685,7 +685,7 @@ fn respond_to_challenge_superseded_cost_split_block_95() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // challenger_cost = 60, provider_cost = 40
@@ -732,7 +732,7 @@ fn respond_to_challenge_superseded_cost_split_block_96_plus() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // challenger_cost = 50, provider_cost = 50
@@ -896,7 +896,7 @@ fn responding_to_sibling_preserves_other_challenge_index() {
                 deadline: 101,
                 index: 0,
             },
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // Index 0 is gone; the OTHER challenge is still at its ORIGINAL index 1
@@ -917,7 +917,7 @@ fn responding_to_sibling_preserves_other_challenge_index() {
                 deadline: 101,
                 index: 1,
             },
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
         assert!(Challenges::<Test>::get(101, 1).is_none());
         assert_eq!(Challenges::<Test>::iter_prefix(101).count(), 0);
@@ -978,7 +978,7 @@ fn challenge_slashes_routes_full_slash_to_treasury() {
         // no burn — the slash is moved to the Treasury, not destroyed).
         assert_eq!(Balances::total_issuance(), total_issuance_before);
 
-        let expected_event = RuntimeEvent::StorageProvider(crate::Event::ChallengeSlashed {
+        let expected_event = RuntimeEvent::StorageProvider(Event::ChallengeSlashed {
             challenge_id: ChallengeId {
                 deadline: 101,
                 index: 0,
@@ -1014,13 +1014,13 @@ fn respond_to_challenge_superseded_emits_defended_event() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         // Verify ChallengeDefended event. Challenger 3 is a public stranger,
         // so the deposit reimburses the provider in full and the provider
         // bears nothing.
-        let expected_event = RuntimeEvent::StorageProvider(crate::Event::ChallengeDefended {
+        let expected_event = RuntimeEvent::StorageProvider(Event::ChallengeDefended {
             challenge_id,
             provider: 2,
             response_time_blocks: 1,
@@ -1281,7 +1281,7 @@ fn cancel_challenge_refunds_deposit_and_resolves_counter() {
         assert_eq!(stats.challenges_received_public, 0);
         assert_eq!(stats.challenges_failed, 0);
 
-        let expected_event = RuntimeEvent::StorageProvider(crate::Event::ChallengeCancelled {
+        let expected_event = RuntimeEvent::StorageProvider(Event::ChallengeCancelled {
             challenge_id,
             bucket_id,
             provider: 2,
@@ -1387,7 +1387,7 @@ fn cancel_challenge_fails_after_response() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         assert_noop!(
@@ -1440,14 +1440,14 @@ fn validate_response(
     use frame_support::dispatch::GetDispatchInfo;
     use sp_runtime::traits::DispatchTransaction;
 
-    let call = RuntimeCall::StorageProvider(crate::Call::respond_to_challenge {
+    let call = RuntimeCall::StorageProvider(Call::respond_to_challenge {
         challenge_id: ChallengeId {
             deadline: 101,
             index: challenge_index,
         },
         response,
     });
-    crate::CheckChallengeResponse::<Test>::new()
+    CheckChallengeResponse::<Test>::new()
         .validate_only(
             RuntimeOrigin::signed(who),
             &call,
@@ -1532,8 +1532,8 @@ fn extension_weight_is_two_reads_for_a_response() {
     use frame_support::{traits::Get, weights::Weight};
     use sp_runtime::traits::TransactionExtension;
 
-    let extension = crate::CheckChallengeResponse::<Test>::new();
-    let response = RuntimeCall::StorageProvider(crate::Call::respond_to_challenge {
+    let extension = CheckChallengeResponse::<Test>::new();
+    let response = RuntimeCall::StorageProvider(Call::respond_to_challenge {
         challenge_id: ChallengeId {
             deadline: 101,
             index: 0,
@@ -2111,12 +2111,12 @@ mod challenge_tests {
     /// the last chunk and its Merkle proof.
     fn three_chunk_proof() -> (H256, MmrProof, Vec<u8>, Vec<H256>) {
         let size = storage_primitives::DEFAULT_CHUNK_SIZE as u64;
-        let c0 = storage_primitives::hash_leaf(b"chunk-0");
-        let c1 = storage_primitives::hash_leaf(b"chunk-1");
+        let c0 = hash_leaf(b"chunk-0");
+        let c1 = hash_leaf(b"chunk-1");
         let last_chunk = b"0123456789".to_vec();
-        let c2 = storage_primitives::hash_leaf(&last_chunk);
-        let left = storage_primitives::hash_children(c0, c1);
-        let data_root = storage_primitives::hash_children(left, c2);
+        let c2 = hash_leaf(&last_chunk);
+        let left = hash_children(c0, c1);
+        let data_root = hash_children(left, c2);
         let (mmr_root, mmr_proof) = single_leaf_mmr(data_root, 2 * size + 10);
         let chunk_proof = vec![left];
         (mmr_root, mmr_proof, last_chunk, chunk_proof)
@@ -2690,7 +2690,7 @@ mod challenge_tests {
             assert_eq!(pending_challenges(2), 0);
             assert!(Challenges::<Test>::get(101, 0).is_none());
             assert_eq!(NextChallengeIndex::<Test>::get(101), 0);
-            let expected = RuntimeEvent::StorageProvider(crate::Event::ChallengeSlashed {
+            let expected = RuntimeEvent::StorageProvider(Event::ChallengeSlashed {
                 challenge_id: id,
                 provider: 2,
                 slashed_amount: stake,
@@ -3730,12 +3730,12 @@ mod challenge_tests {
         let chunk1 = b"file1".to_vec();
         let leaf0 = MmrLeaf {
             leaf_version: storage_primitives::LEAF_VERSION,
-            data_root: storage_primitives::hash_leaf(&chunk0),
+            data_root: hash_leaf(&chunk0),
             data_size: 5,
         };
         let leaf1 = MmrLeaf {
             leaf_version: storage_primitives::LEAF_VERSION,
-            data_root: storage_primitives::hash_leaf(&chunk1),
+            data_root: hash_leaf(&chunk1),
             data_size: 5,
         };
         let root = mmr::root(&[leaf0.clone(), leaf1.clone()]).unwrap();

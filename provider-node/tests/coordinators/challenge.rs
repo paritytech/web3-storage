@@ -2,6 +2,13 @@
 
 //! Integration tests for the challenge responder.
 
+#![expect(
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::unwrap_used,
+    reason = "test code"
+)]
+
 use super::{alice_account, proof_source, test_storage_with_data, wait_for};
 use provider_storage::temp_rocksdb;
 use sp_core::H256;
@@ -319,8 +326,7 @@ async fn test_proof_generation_failed_on_backend_outage_not_data_not_found() {
             result,
             ChallengeResponseResult::ProofGenerationFailed { .. }
         ),
-        "expected ProofGenerationFailed, got {:?}",
-        result
+        "expected ProofGenerationFailed, got {result:?}"
     );
     assert!(submitted.is_empty());
 }
@@ -365,8 +371,7 @@ async fn test_submission_failed() {
     let r = result.lock().unwrap();
     assert!(
         matches!(&*r, Some(ChallengeResponseResult::SubmissionFailed { .. })),
-        "expected SubmissionFailed, got {:?}",
-        r
+        "expected SubmissionFailed, got {r:?}"
     );
 }
 
@@ -412,7 +417,7 @@ async fn test_callback_invoked_on_success() {
             assert_eq!(*challenge_id, (1000, 0));
             assert_eq!(*block_hash, H256::zero());
         }
-        other => panic!("expected Success callback, got {:?}", other),
+        other => panic!("expected Success callback, got {other:?}"),
     }
 }
 

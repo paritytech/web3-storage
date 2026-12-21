@@ -345,7 +345,7 @@ fn claim_expired_agreement_by_another_account_pays_the_provider() {
         let bucket_id = setup_agreement(2, 1, 50, 100);
         let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         let payment = agreement.payment_locked;
-        super::slash_provider_stake(2);
+        slash_provider_stake(2);
 
         run_to_block(agreement.expires_at + 51);
         assert_noop!(

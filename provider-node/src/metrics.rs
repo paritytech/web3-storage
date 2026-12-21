@@ -116,9 +116,9 @@ mod tests {
     fn storage_totals_follow_the_backend_at_scrape_time() {
         let (storage, _dir) = provider_storage::temp_rocksdb();
         let registry = new_registry().unwrap();
-        register_all(&registry, storage.clone()).unwrap();
+        register_all(&registry, Arc::clone(&storage)).unwrap();
         // Duplicate registration fails rather than panicking.
-        assert!(register_all(&registry, storage.clone()).is_err());
+        assert!(register_all(&registry, Arc::clone(&storage)).is_err());
         let scrape = || {
             TextEncoder::new()
                 .encode_to_string(&registry.gather())

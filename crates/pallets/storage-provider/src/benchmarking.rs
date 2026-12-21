@@ -3,7 +3,10 @@
 //! Benchmarking setup for pallet-storage-provider.
 //!
 
+#![expect(clippy::unwrap_used, reason = "benchmark setup code")]
+
 use super::{Pallet as StorageProvider, *};
+use alloc::vec::Vec;
 use frame_benchmarking::v2::*;
 use frame_support::{
     pallet_prelude::*,
@@ -196,8 +199,8 @@ fn commitment_payload<T: Config>(
     bucket_id: BucketId,
     provider: &T::AccountId,
     commitment: Commitment,
-) -> alloc::vec::Vec<u8> {
-    codec::Encode::encode(&storage_primitives::CommitmentPayload::new(
+) -> Vec<u8> {
+    Encode::encode(&storage_primitives::CommitmentPayload::new(
         Pallet::<T>::genesis_hash(),
         bucket_id,
         agreement_id_of::<T>(bucket_id, provider),
@@ -220,7 +223,7 @@ fn sign_sync_roots<T: Config>(
         agreement_id_of::<T>(bucket_id, replica),
         *roots,
     );
-    let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, key, &codec::Encode::encode(&payload))
+    let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, key, &Encode::encode(&payload))
         .expect("benchmarking keystore signs with a key it generated");
     sp_runtime::MultiSignature::Sr25519(sig)
 }
@@ -315,8 +318,8 @@ fn insert_challenge<T: Config>(
 fn worst_case_mmr_proof(
     leaf: storage_primitives::MmrLeaf,
 ) -> (Commitment, storage_primitives::MmrProof) {
-    let leaf_hash = storage_primitives::hash_leaf(&codec::Encode::encode(&leaf));
-    let mut items: alloc::vec::Vec<H256> = (1..=62u8).map(H256::repeat_byte).collect();
+    let leaf_hash = storage_primitives::hash_leaf(&Encode::encode(&leaf));
+    let mut items: Vec<H256> = (1..=62u8).map(H256::repeat_byte).collect();
     let mut peak = leaf_hash;
     for sibling in &items {
         peak = storage_primitives::hash_children(peak, *sibling);
@@ -524,7 +527,7 @@ mod benchmarks {
             RawOrigin::Signed(admin),
             bucket_id,
             new_member,
-            storage_primitives::Role::Writer,
+            Role::Writer,
         );
     }
 
@@ -539,7 +542,7 @@ mod benchmarks {
             RawOrigin::Signed(admin.clone()).into(),
             bucket_id,
             member.clone(),
-            storage_primitives::Role::Writer,
+            Role::Writer,
         );
 
         #[extrinsic_call]
@@ -576,7 +579,7 @@ mod benchmarks {
         let other_buckets: BoundedVec<BucketId, T::MaxBucketsPerMember> = (0
             ..T::MaxBucketsPerMember::get().saturating_sub(1))
             .map(|i| BucketId::MAX - BucketId::from(i))
-            .collect::<alloc::vec::Vec<_>>()
+            .collect::<Vec<_>>()
             .try_into()
             .expect("fewer than MaxBucketsPerMember ids");
         MemberBuckets::<T>::insert(&caller, other_buckets);
@@ -822,8 +825,7 @@ mod benchmarks {
         let mmr_root = H256::repeat_byte(0xAB);
 
         // Create n providers, each with an sr25519 keypair, and set up primary agreements.
-        let mut provider_keys: alloc::vec::Vec<(T::AccountId, sp_core::sr25519::Public)> =
-            alloc::vec::Vec::new();
+        let mut provider_keys: Vec<(T::AccountId, sp_core::sr25519::Public)> = Vec::new();
         for i in 0..n {
             let provider = create_provider::<T>(i);
             let key = register_sr25519_key::<T>(&provider, KEY_TYPE, i);
@@ -864,8 +866,7 @@ mod benchmarks {
         let mmr_root = H256::repeat_byte(0xAB);
 
         // Create n providers with sr25519 keys and primary agreements.
-        let mut provider_keys: alloc::vec::Vec<(T::AccountId, sp_core::sr25519::Public)> =
-            alloc::vec::Vec::new();
+        let mut provider_keys: Vec<(T::AccountId, sp_core::sr25519::Public)> = Vec::new();
         for i in 0..n {
             let provider = create_provider::<T>(i);
             let key = register_sr25519_key::<T>(&provider, KEY_TYPE, i);
@@ -1082,7 +1083,7 @@ mod benchmarks {
             data_size,
         };
         let depth = size_only.chunk_count().unwrap().ilog2();
-        let siblings: alloc::vec::Vec<H256> = (0..depth)
+        let siblings: Vec<H256> = (0..depth)
             .map(|level| {
                 let mut sibling = [0u8; 32];
                 sibling[28..].copy_from_slice(&(level + 1).to_be_bytes());
@@ -1200,7 +1201,7 @@ mod benchmarks {
         let response: ChallengeResponse<T> = ChallengeResponse::Deleted {
             new_mmr_root,
             new_start_seq,
-            admin: admin.clone(),
+            admin,
             admin_signature,
         };
 
@@ -1408,5 +1409,5 @@ mod benchmarks {
         );
     }
 
-    impl_benchmark_test_suite!(Pallet, crate::mock::new_test_ext(), crate::mock::Test);
+    impl_benchmark_test_suite!(Pallet, mock::new_test_ext(), mock::Test);
 }

@@ -69,7 +69,7 @@ fn try_state_detects_primary_providers_mismatch() {
 #[test]
 fn try_state_detects_signer_bitfield_length_mismatch() {
     new_test_ext().execute_with(|| {
-        let bucket = super::challenge::setup_with_snapshot(2, 1);
+        let bucket = challenge::setup_with_snapshot(2, 1);
         assert_ok!(StorageProvider::do_try_state());
 
         Buckets::<Test>::mutate(bucket, |b| {

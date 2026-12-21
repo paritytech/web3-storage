@@ -65,7 +65,7 @@ pub(crate) fn is_other_relevant_event(event: &RawEvent<'_, PolkadotConfig>) -> b
 /// metadata. The iteration cannot continue past that point, so every later
 /// event of the block is unknown, `System::CodeUpdated` included. The caller
 /// reports the block as unreadable.
-pub fn decode_block_events(
+pub(crate) fn decode_block_events(
     events: &subxt::events::Events<PolkadotConfig>,
     block_number: u32,
 ) -> Option<Vec<BlockEvent>> {

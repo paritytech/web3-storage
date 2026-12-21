@@ -496,15 +496,12 @@ impl<'a, T> PageBuilder<'a, T> {
             self.page.is_truncated = true;
             return false;
         }
-        match group {
-            Some(group) => {
-                self.page.common_prefixes.push(group.to_string());
-                self.last = Some(group.to_string());
-            }
-            None => {
-                self.page.contents.push(item());
-                self.last = Some(key.to_string());
-            }
+        if let Some(group) = group {
+            self.page.common_prefixes.push(group.to_string());
+            self.last = Some(group.to_string());
+        } else {
+            self.page.contents.push(item());
+            self.last = Some(key.to_string());
         }
         true
     }

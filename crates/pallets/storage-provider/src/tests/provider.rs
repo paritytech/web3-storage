@@ -181,7 +181,7 @@ fn update_provider_settings_works() {
 
         assert_ok!(StorageProvider::update_provider_settings(
             RuntimeOrigin::signed(1),
-            new_settings.clone()
+            new_settings
         ));
 
         let provider = Providers::<Test>::get(1).unwrap();
@@ -218,7 +218,7 @@ fn update_provider_settings_with_max_capacity_works() {
 
         assert_ok!(StorageProvider::update_provider_settings(
             RuntimeOrigin::signed(1),
-            new_settings.clone()
+            new_settings
         ));
 
         let provider = Providers::<Test>::get(1).unwrap();
@@ -403,7 +403,7 @@ fn update_provider_settings_emits_event_with_new_settings() {
 
         // Indexers should not need a follow-up storage read — the event
         // carries the full new settings payload.
-        let expected = RuntimeEvent::StorageProvider(crate::Event::ProviderSettingsUpdated {
+        let expected = RuntimeEvent::StorageProvider(Event::ProviderSettingsUpdated {
             provider: 1,
             settings: new_settings,
         });

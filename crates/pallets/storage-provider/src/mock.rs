@@ -119,7 +119,7 @@ impl pallet_storage_provider::Config for Test {
 }
 
 /// Build test externalities with default balances.
-pub fn new_test_ext() -> sp_io::TestExternalities {
+pub(crate) fn new_test_ext() -> sp_io::TestExternalities {
     let mut t = frame_system::GenesisConfig::<Test>::default()
         .build_storage()
         .unwrap();
@@ -150,7 +150,7 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
 }
 
 /// Build test externalities with custom balances and genesis providers.
-pub fn new_test_ext_with_genesis(
+pub(crate) fn new_test_ext_with_genesis(
     balances: Vec<(u64, u64)>,
     providers: Vec<crate::GenesisProvider<Test>>,
     buckets: Vec<(u64, u32)>,
@@ -174,7 +174,7 @@ pub fn new_test_ext_with_genesis(
 }
 
 /// Run to a specific block number, calling the System hooks.
-pub fn run_to_block(n: u64) {
+pub(crate) fn run_to_block(n: u64) {
     while System::block_number() < n {
         let current = System::block_number();
         <System as Hooks<u64>>::on_finalize(current);
@@ -184,12 +184,12 @@ pub fn run_to_block(n: u64) {
 }
 
 /// Helper: create a test public key (32 bytes).
-pub fn test_public_key() -> frame_support::BoundedVec<u8, frame_support::traits::ConstU32<64>> {
+pub(crate) fn test_public_key() -> frame_support::BoundedVec<u8, ConstU32<64>> {
     vec![1u8; 32].try_into().unwrap()
 }
 
 /// Helper: register a provider with default settings and given stake.
-pub fn register_provider(who: u64, stake: u64) {
+pub(crate) fn register_provider(who: u64, stake: u64) {
     use frame_support::assert_ok;
     let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
     assert_ok!(StorageProvider::register_provider(
@@ -201,7 +201,7 @@ pub fn register_provider(who: u64, stake: u64) {
 }
 
 /// Helper: register a provider with custom settings.
-pub fn register_provider_with_settings(
+pub(crate) fn register_provider_with_settings(
     who: u64,
     stake: u64,
     settings: crate::ProviderSettings<Test>,
@@ -216,7 +216,7 @@ pub fn register_provider_with_settings(
 
 /// Helper: deterministic keypair of any scheme for `provider`, stamped into
 /// the provider's on-chain `public_key` so signatures verify.
-pub fn provider_signer_with<P: sp_core::Pair>(provider: u64) -> P {
+pub(crate) fn provider_signer_with<P: sp_core::Pair>(provider: u64) -> P {
     use sp_core::crypto::ByteArray;
     let pair = P::from_seed_slice(&[provider as u8; 32]).expect("32-byte seed is valid");
     crate::Providers::<Test>::mutate(provider, |maybe_p| {
@@ -229,14 +229,14 @@ pub fn provider_signer_with<P: sp_core::Pair>(provider: u64) -> P {
 
 /// Helper: deterministic sr25519 keypair for `provider`, stamped into the
 /// provider's on-chain `public_key` so terms signatures verify.
-pub fn provider_signer(provider: u64) -> sp_core::sr25519::Pair {
+pub(crate) fn provider_signer(provider: u64) -> sp_core::sr25519::Pair {
     provider_signer_with(provider)
 }
 
 /// Helper: sign SCALE-encoded terms the way a provider quotes off-chain,
 /// with any scheme whose signature converts into a `MultiSignature`
 /// (`Eth`/`KeccakPair` has no such conversion — wrap it explicitly).
-pub fn sign_terms_with<P: sp_core::Pair>(
+pub(crate) fn sign_terms_with<P: sp_core::Pair>(
     pair: &P,
     terms: &crate::AgreementTermsOf<Test>,
 ) -> sp_runtime::MultiSignature
@@ -248,7 +248,7 @@ where
 }
 
 /// Helper: sign SCALE-encoded terms the way a provider quotes off-chain.
-pub fn sign_terms(
+pub(crate) fn sign_terms(
     pair: &sp_core::sr25519::Pair,
     terms: &crate::AgreementTermsOf<Test>,
 ) -> sp_runtime::MultiSignature {
@@ -257,7 +257,7 @@ pub fn sign_terms(
 
 /// Helper: the id of `provider`'s agreement on `bucket_id`, or 0 if it has
 /// none.
-pub fn agreement_id_of(provider: u64, bucket_id: u64) -> storage_primitives::AgreementId {
+pub(crate) fn agreement_id_of(provider: u64, bucket_id: u64) -> storage_primitives::AgreementId {
     crate::StorageAgreements::<Test>::get(bucket_id, provider)
         .map(|agreement| agreement.agreement_id)
         .unwrap_or_default()
@@ -267,10 +267,10 @@ pub fn agreement_id_of(provider: u64, bucket_id: u64) -> storage_primitives::Agr
 /// `confirm_replica_sync`: a signature over the `ReplicaSyncPayload` for the
 /// provider's agreement on `bucket_id`, from the pair stamped as the
 /// provider's registered key.
-pub fn sign_sync_roots(
+pub(crate) fn sign_sync_roots(
     provider: u64,
     bucket_id: u64,
-    roots: &[Option<sp_core::H256>; 7],
+    roots: &[Option<H256>; 7],
 ) -> sp_runtime::MultiSignature {
     use codec::Encode;
     use sp_core::Pair as _;
@@ -285,7 +285,7 @@ pub fn sign_sync_roots(
 
 /// Helper: `provider`'s signature over `commitment` under its agreement on
 /// `bucket_id`.
-pub fn sign_commitment_by(
+pub(crate) fn sign_commitment_by(
     provider: u64,
     bucket_id: u64,
     commitment: storage_primitives::Commitment,
@@ -300,7 +300,7 @@ pub fn sign_commitment_by(
 
 /// Helper: `provider`'s signature over `commitment` under `agreement_id` of
 /// `bucket_id`.
-pub fn sign_commitment_under(
+pub(crate) fn sign_commitment_under(
     provider: u64,
     bucket_id: u64,
     agreement_id: storage_primitives::AgreementId,
@@ -320,7 +320,7 @@ pub fn sign_commitment_under(
 /// Helper: primary terms
 /// + at the owner's next expected nonce
 /// + valid for the current RequestTimeout window.
-pub fn primary_terms(
+pub(crate) fn primary_terms(
     owner: u64,
     bucket: BucketTarget,
     max_bytes: u64,
@@ -342,7 +342,7 @@ pub fn primary_terms(
 
 /// Helper: replica terms bound to `bucket_id`,
 /// + valid for the current RequestTimeout window.
-pub fn replica_terms(
+pub(crate) fn replica_terms(
     owner: u64,
     bucket_id: u64,
     max_bytes: u64,
@@ -364,7 +364,7 @@ pub fn replica_terms(
 }
 
 /// Helper: signed primary terms at the provider's current settings price.
-pub fn signed_primary_terms(
+pub(crate) fn signed_primary_terms(
     provider: u64,
     owner: u64,
     bucket: BucketTarget,
@@ -372,16 +372,14 @@ pub fn signed_primary_terms(
     duration: u64,
 ) -> (crate::AgreementTermsOf<Test>, sp_runtime::MultiSignature) {
     let pair = provider_signer(provider);
-    let price = crate::Providers::<Test>::get(provider)
-        .map(|p| p.settings.price_per_byte)
-        .unwrap_or(0);
+    let price = crate::Providers::<Test>::get(provider).map_or(0, |p| p.settings.price_per_byte);
     let terms = primary_terms(owner, bucket, max_bytes, duration, price);
     let sig = sign_terms(&pair, &terms);
     (terms, sig)
 }
 
 /// Helper: signed replica terms at the provider's current settings price.
-pub fn signed_replica_terms(
+pub(crate) fn signed_replica_terms(
     provider: u64,
     owner: u64,
     bucket_id: u64,
@@ -390,9 +388,7 @@ pub fn signed_replica_terms(
     params: storage_primitives::ReplicaTerms<u64, u64>,
 ) -> (crate::AgreementTermsOf<Test>, sp_runtime::MultiSignature) {
     let pair = provider_signer(provider);
-    let price = crate::Providers::<Test>::get(provider)
-        .map(|p| p.settings.price_per_byte)
-        .unwrap_or(0);
+    let price = crate::Providers::<Test>::get(provider).map_or(0, |p| p.settings.price_per_byte);
     let terms = replica_terms(owner, bucket_id, max_bytes, duration, price, params);
     let sig = sign_terms(&pair, &terms);
     (terms, sig)
@@ -403,7 +399,7 @@ pub fn signed_replica_terms(
 /// Public visibility: the existing suite exercises stranger challenges and
 /// was written under pre-visibility (open) semantics. Private-bucket tests
 /// create their buckets explicitly.
-pub fn create_bucket(admin: u64, min_providers: u32) -> u64 {
+pub(crate) fn create_bucket(admin: u64, min_providers: u32) -> u64 {
     use frame_support::assert_ok;
     assert_ok!(StorageProvider::create_bucket(
         RuntimeOrigin::signed(admin),
@@ -416,7 +412,7 @@ pub fn create_bucket(admin: u64, min_providers: u32) -> u64 {
 /// Helper: signatures of `providers` over `commitment` for `bucket_id`, in
 /// the form `checkpoint` and `extend_checkpoint` take. Stamps each
 /// provider's [`provider_signer`] key on chain.
-pub fn sign_commitment(
+pub(crate) fn sign_commitment(
     bucket_id: u64,
     commitment: storage_primitives::Commitment,
     providers: &[u64],
@@ -436,7 +432,7 @@ fn last_created_bucket_id() -> u64 {
 
 /// Helper: move an account's whole free balance to account 9 so that
 /// `frame_system` reaps it.
-pub fn reap(who: u64) {
+pub(crate) fn reap(who: u64) {
     use frame_support::assert_ok;
     assert_ok!(Balances::transfer_allow_death(
         RuntimeOrigin::signed(who),
@@ -447,7 +443,7 @@ pub fn reap(who: u64) {
 }
 
 /// Helper: fund an account again after it was reaped.
-pub fn refund(who: u64) {
+pub(crate) fn refund(who: u64) {
     use frame_support::assert_ok;
     assert_ok!(Balances::transfer_allow_death(
         RuntimeOrigin::signed(9),
@@ -458,7 +454,7 @@ pub fn refund(who: u64) {
 
 /// Helper: redeem signed primary terms, creating the bucket together with
 /// its Primary agreement. Returns bucket_id.
-pub fn setup_agreement(provider: u64, client: u64, max_bytes: u64, duration: u64) -> u64 {
+pub(crate) fn setup_agreement(provider: u64, client: u64, max_bytes: u64, duration: u64) -> u64 {
     use frame_support::assert_ok;
     let (terms, sig) =
         signed_primary_terms(provider, client, BucketTarget::New, max_bytes, duration);
@@ -475,7 +471,7 @@ pub fn setup_agreement(provider: u64, client: u64, max_bytes: u64, duration: u64
 }
 
 /// Helper: redeem signed replica terms against an existing bucket.
-pub fn setup_replica_agreement(
+pub(crate) fn setup_replica_agreement(
     provider: u64,
     client: u64,
     bucket_id: u64,
@@ -496,7 +492,7 @@ pub fn setup_replica_agreement(
 }
 
 /// Helper: redeem signed primary terms against an existing bucket.
-pub fn setup_added_primary(
+pub(crate) fn setup_added_primary(
     provider: u64,
     admin: u64,
     bucket_id: u64,
@@ -523,7 +519,7 @@ pub fn setup_added_primary(
 /// Helper: register providers 2 and 3, open a primary agreement for 2 with
 /// admin 1 and checkpoint the bucket with 2's signature. Provider 3 is free
 /// for `setup_added_primary`.
-pub fn setup_signed_checkpoint() -> (u64, storage_primitives::Commitment) {
+pub(crate) fn setup_signed_checkpoint() -> (u64, storage_primitives::Commitment) {
     use frame_support::assert_ok;
     run_to_block(1);
     register_provider(2, 200);

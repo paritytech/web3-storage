@@ -8,6 +8,13 @@
 //! Usage: cargo run -p storage-formats --example demo <chain_ws> <provider_url>
 //! (`just file-system-demo`).
 
+#![expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::too_many_lines,
+    reason = "example program that prints each step"
+)]
+
 use sp_runtime::AccountId32;
 use std::collections::HashMap;
 use storage_client::{

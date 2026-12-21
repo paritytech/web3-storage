@@ -9,9 +9,9 @@ use sp_runtime::traits::SaturatedConversion;
 impl<T: Config> Pallet<T> {
     /// Find providers matching the given storage requirements.
     pub fn query_find_matching_providers(
-        requirements: crate::runtime_api::StorageRequirements,
+        requirements: &runtime_api::StorageRequirements,
         limit: u32,
-    ) -> Vec<crate::runtime_api::MatchedProvider> {
+    ) -> Vec<runtime_api::MatchedProvider> {
         use crate::runtime_api::{MatchedProvider, PartialMatchReason};
 
         let mut results: Vec<MatchedProvider> = Vec::new();
@@ -86,7 +86,7 @@ impl<T: Config> Pallet<T> {
                 None
             };
 
-            let provider_response = crate::runtime_api::ProviderInfoResponse {
+            let provider_response = runtime_api::ProviderInfoResponse {
                 multiaddr: info.multiaddr.to_vec(),
                 public_key: info.public_key.to_vec(),
                 stake: info.stake.saturated_into::<u128>(),
@@ -98,12 +98,12 @@ impl<T: Config> Pallet<T> {
                 replica_sync_price: info
                     .settings
                     .replica_sync_price
-                    .map(|p| p.saturated_into::<u128>()),
+                    .map(SaturatedConversion::saturated_into::<u128>),
                 accepting_extensions: info.settings.accepting_extensions,
                 max_capacity,
                 min_agreement_bytes: info.settings.min_agreement_bytes,
                 available_capacity,
-                stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
+                stats: runtime_api::ProviderStatsInfo::from(&info.stats),
             };
 
             results.push(MatchedProvider {
@@ -131,7 +131,7 @@ impl<T: Config> Pallet<T> {
         bytes_needed: u64,
         offset: u32,
         limit: u32,
-    ) -> Vec<(T::AccountId, crate::runtime_api::ProviderInfoResponse)> {
+    ) -> Vec<(T::AccountId, runtime_api::ProviderInfoResponse)> {
         Providers::<T>::iter()
             .filter(|(_, info)| {
                 // Check accepting status
@@ -159,7 +159,7 @@ impl<T: Config> Pallet<T> {
 
                 (
                     account,
-                    crate::runtime_api::ProviderInfoResponse {
+                    runtime_api::ProviderInfoResponse {
                         multiaddr: info.multiaddr.to_vec(),
                         public_key: info.public_key.to_vec(),
                         stake: info.stake.saturated_into::<u128>(),
@@ -171,12 +171,12 @@ impl<T: Config> Pallet<T> {
                         replica_sync_price: info
                             .settings
                             .replica_sync_price
-                            .map(|p| p.saturated_into::<u128>()),
+                            .map(SaturatedConversion::saturated_into::<u128>),
                         accepting_extensions: info.settings.accepting_extensions,
                         max_capacity,
                         min_agreement_bytes: info.settings.min_agreement_bytes,
                         available_capacity,
-                        stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
+                        stats: runtime_api::ProviderStatsInfo::from(&info.stats),
                     },
                 )
             })
@@ -192,7 +192,7 @@ impl<T: Config> Pallet<T> {
     pub fn query_challenge_candidates(
         max_reputation: u8,
         limit: u32,
-    ) -> Vec<crate::runtime_api::ChallengeCandidate> {
+    ) -> Vec<runtime_api::ChallengeCandidate> {
         use crate::runtime_api::ChallengeCandidate;
 
         let mut seen = BTreeSet::new();
@@ -226,7 +226,7 @@ impl<T: Config> Pallet<T> {
         }
 
         candidates.sort_by_key(|c| c.reputation);
-        candidates.truncate(limit.min(crate::runtime_api::MAX_CHALLENGE_CANDIDATES) as usize);
+        candidates.truncate(limit.min(runtime_api::MAX_CHALLENGE_CANDIDATES) as usize);
         candidates
     }
 }

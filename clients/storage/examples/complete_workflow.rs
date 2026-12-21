@@ -20,6 +20,8 @@
 //!   provider_url  - HTTP URL for the provider node   (default: http://127.0.0.1:3333)
 //!   user_seed     - Seed of the paying user          (default: //Bob)
 
+#![expect(clippy::print_stdout, reason = "example program that prints each step")]
+
 use sp_core::crypto::Ss58Codec;
 use sp_runtime::AccountId32;
 use std::env;
@@ -38,12 +40,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     let args: Vec<String> = env::args().collect();
-    let chain_ws = args.get(1).map(String::as_str).unwrap_or(DEFAULT_CHAIN_WS);
-    let provider_url = args
-        .get(2)
-        .map(String::as_str)
-        .unwrap_or(DEFAULT_PROVIDER_URL);
-    let user_seed = args.get(3).map(String::as_str).unwrap_or(DEFAULT_USER_SEED);
+    let chain_ws = args.get(1).map_or(DEFAULT_CHAIN_WS, String::as_str);
+    let provider_url = args.get(2).map_or(DEFAULT_PROVIDER_URL, String::as_str);
+    let user_seed = args.get(3).map_or(DEFAULT_USER_SEED, String::as_str);
 
     let user_keypair = Keypair::from_uri(&user_seed.parse::<SecretUri>()?)?;
     let user_account = AccountId32::from(user_keypair.public_key().0);

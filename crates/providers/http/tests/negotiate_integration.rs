@@ -7,6 +7,8 @@
 //! happy path, validation failures, the signing/info prerequisites, and the
 //! per-IP rate limiter.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use axum::http::StatusCode;
 use provider_auth::{Authenticator, StaticMembershipResolver};
 use provider_http::{create_router, NegotiateRequest, ProviderDeps, ProviderState, SignedTerms};
@@ -373,7 +375,7 @@ async fn negotiate_503_when_provider_info_unavailable() {
     });
     // provider_info intentionally left None.
     let state = Arc::new(state);
-    let server = TestServer::serve(state.clone(), dir).await;
+    let server = TestServer::serve(Arc::clone(&state), dir).await;
 
     let resp = server.negotiate(&primary_request()).await;
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -416,7 +418,7 @@ async fn negotiate_transitions_to_info_unavailable_after_deregistration() {
     });
     *state.chain_state().provider_info.write() = Some(provider_info());
     let state = Arc::new(state);
-    let server = TestServer::serve(state.clone(), dir).await;
+    let server = TestServer::serve(Arc::clone(&state), dir).await;
 
     let resp = server.negotiate(&primary_request()).await;
     assert_eq!(resp.status(), StatusCode::OK);

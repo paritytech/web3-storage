@@ -16,10 +16,10 @@ fn update_provider_multiaddr_works() {
         ));
 
         let provider = Providers::<Test>::get(1).unwrap();
-        assert_eq!(provider.multiaddr.to_vec(), new_multiaddr.clone());
+        assert_eq!(provider.multiaddr.to_vec(), new_multiaddr);
 
         // Verify event emitted
-        let expected = RuntimeEvent::StorageProvider(crate::Event::ProviderMultiaddrUpdated {
+        let expected = RuntimeEvent::StorageProvider(Event::ProviderMultiaddrUpdated {
             provider: 1,
             multiaddr: new_multiaddr.try_into().unwrap(),
         });
@@ -67,7 +67,7 @@ fn lifetime_revenue_survives_a_slash() {
         let revenue_before = Providers::<Test>::get(2).unwrap().stats.lifetime_revenue;
         assert_eq!(revenue_before, 1000);
 
-        super::slash_provider_stake(2);
+        slash_provider_stake(2);
 
         // Stake is gone, but revenue history is untouched: it's a permanent
         // record, not a live balance.
@@ -148,7 +148,7 @@ fn set_extensions_blocked_emits_event() {
             true
         ));
 
-        let expected = RuntimeEvent::StorageProvider(crate::Event::ExtensionsBlocked {
+        let expected = RuntimeEvent::StorageProvider(Event::ExtensionsBlocked {
             bucket_id,
             provider: 2,
             blocked: true,
@@ -165,7 +165,7 @@ fn register_provider_emits_event() {
         frame_system::Pallet::<Test>::set_block_number(1);
         register_provider(2, 200);
 
-        let expected = RuntimeEvent::StorageProvider(crate::Event::ProviderRegistered {
+        let expected = RuntimeEvent::StorageProvider(Event::ProviderRegistered {
             provider: 2,
             stake: 200,
         });
@@ -181,7 +181,7 @@ fn create_bucket_emits_event() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = create_bucket(1, 1);
 
-        let expected = RuntimeEvent::StorageProvider(crate::Event::BucketCreated {
+        let expected = RuntimeEvent::StorageProvider(Event::BucketCreated {
             bucket_id,
             admin: 1,
         });
@@ -204,7 +204,7 @@ fn establish_agreement_emits_event() {
         let found = events.iter().any(|r| {
             matches!(
                 &r.event,
-                RuntimeEvent::StorageProvider(crate::Event::StorageAgreementEstablished {
+                RuntimeEvent::StorageProvider(Event::StorageAgreementEstablished {
                     bucket_id: bid,
                     provider: 2,
                     owner: 1,
@@ -228,7 +228,7 @@ fn challenge_checkpoint_emits_event() {
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 bucket.snapshot = Some(BucketSnapshot {
-                    commitment: storage_primitives::Commitment {
+                    commitment: Commitment {
                         mmr_root: sp_core::H256::repeat_byte(0xAB),
                         start_seq: 0,
                         leaf_count: 10,
@@ -249,7 +249,7 @@ fn challenge_checkpoint_emits_event() {
             },
         ));
 
-        let expected = RuntimeEvent::StorageProvider(crate::Event::ChallengeCreated {
+        let expected = RuntimeEvent::StorageProvider(Event::ChallengeCreated {
             challenge_id: ChallengeId {
                 deadline: 101,
                 index: 0,
@@ -284,7 +284,7 @@ fn checkpoint_emits_event() {
             sign_commitment(bucket_id, commitment, &[2]),
         ));
 
-        let expected = RuntimeEvent::StorageProvider(crate::Event::BucketCheckpointed {
+        let expected = RuntimeEvent::StorageProvider(Event::BucketCheckpointed {
             bucket_id,
             commitment,
             providers: vec![2],
@@ -325,7 +325,7 @@ fn extend_checkpoint_emits_event() {
 
         // `extend_checkpoint` only adds signatures — it must re-emit the same
         // commitment the initial checkpoint carried, not a stale or default one.
-        let expected = RuntimeEvent::StorageProvider(crate::Event::BucketCheckpointed {
+        let expected = RuntimeEvent::StorageProvider(Event::BucketCheckpointed {
             bucket_id,
             commitment,
             providers: vec![3],
@@ -359,7 +359,7 @@ fn end_agreement_emits_event() {
         let found = events.iter().any(|r| {
             matches!(
                 &r.event,
-                RuntimeEvent::StorageProvider(crate::Event::AgreementEnded {
+                RuntimeEvent::StorageProvider(Event::AgreementEnded {
                     bucket_id: bid,
                     provider: 2,
                     ..

@@ -220,25 +220,22 @@ impl DiskStorage {
         let cf = db
             .cf_handle(CF_METADATA)
             .ok_or(Error::ColumnFamilyMissing(CF_METADATA))?;
-        match db.get_cf(&cf, KEY_CHAIN_GENESIS_HASH)? {
-            Some(raw) => {
-                let stored = H256(raw.as_slice().try_into().map_err(|_| {
-                    Error::IncompatibleFormat("corrupt chain_genesis_hash value".to_string())
-                })?);
-                if stored != genesis_hash {
-                    return Err(Error::ChainMismatch {
-                        expected: stored,
-                        connected: genesis_hash,
-                    });
-                }
+        if let Some(raw) = db.get_cf(&cf, KEY_CHAIN_GENESIS_HASH)? {
+            let stored = H256(raw.as_slice().try_into().map_err(|_| {
+                Error::IncompatibleFormat("corrupt chain_genesis_hash value".to_string())
+            })?);
+            if stored != genesis_hash {
+                return Err(Error::ChainMismatch {
+                    expected: stored,
+                    connected: genesis_hash,
+                });
             }
-            None => {
-                db.put_cf(&cf, KEY_CHAIN_GENESIS_HASH, genesis_hash.as_bytes())?;
-                tracing::info!(
-                    "Storage at {} is now bound to chain {genesis_hash:?}",
-                    path.display()
-                );
-            }
+        } else {
+            db.put_cf(&cf, KEY_CHAIN_GENESIS_HASH, genesis_hash.as_bytes())?;
+            tracing::info!(
+                "Storage at {} is now bound to chain {genesis_hash:?}",
+                path.display()
+            );
         }
         Ok(())
     }
@@ -379,19 +376,15 @@ impl DiskStorage {
 
     /// Iterate over all buckets, applying a mapping function to each.
     fn iter_buckets<T>(&self, mut f: impl FnMut(BucketId, &BucketState) -> T) -> Vec<T> {
-        let cf = match self.db.cf_handle(CF_BUCKETS) {
-            Some(cf) => cf,
-            None => return vec![],
+        let Some(cf) = self.db.cf_handle(CF_BUCKETS) else {
+            return vec![];
         };
 
         self.db
             .iterator_cf(&cf, rocksdb::IteratorMode::Start)
             .flatten()
             .filter_map(|(key, value)| {
-                if key.len() != 8 {
-                    return None;
-                }
-                let bucket_id = u64::from_le_bytes(key[..8].try_into().unwrap());
+                let bucket_id = u64::from_le_bytes(<[u8; 8]>::try_from(&key[..]).ok()?);
                 match BucketState::decode_all(&mut &value[..]) {
                     Ok(state) => Some(f(bucket_id, &state)),
                     Err(e) => {
@@ -426,7 +419,7 @@ impl DiskStorage {
         &self,
         bucket_id: BucketId,
         expected_hash: H256,
-        node: ChunkTreeNode,
+        node: &ChunkTreeNode,
     ) -> Result<(), Error> {
         // Verify hash: derived from the children for an internal node, so a
         // node whose children don't match its claimed identity is rejected
@@ -445,7 +438,7 @@ impl DiskStorage {
             .ok_or(Error::ColumnFamilyMissing(CF_NODES))?;
 
         // If internal node, verify children exist
-        if let ChunkTreeNode::Internal { left, right } = &node {
+        if let ChunkTreeNode::Internal { left, right } = node {
             let mut missing = Vec::new();
             for child in [*left, *right] {
                 if !self.has_node(&child)? {
@@ -911,6 +904,10 @@ impl DiskStorage {
     /// no other erase deletes such a node and the walk outside the
     /// transaction stays valid. A range no longer stashed under the lock was
     /// erased by another call after the snapshot, so this call is a no-op.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "existing function written before the too_many_lines lint"
+    )]
     fn apply_erase(
         &self,
         bucket_id: BucketId,
@@ -992,19 +989,16 @@ impl DiskStorage {
         rows.insert(bucket_id, bucket);
         for (credited, (nodes, bytes)) in credits_by_bucket {
             if let std::collections::hash_map::Entry::Vacant(entry) = rows.entry(credited) {
-                match self.bucket_for_update(&txn, credited)? {
-                    Some(state) => {
-                        before.count_row(&state);
-                        entry.insert(state);
-                    }
-                    None => {
-                        tracing::warn!(
-                            credited,
-                            bytes,
-                            "erase: charged bucket no longer exists, credit dropped"
-                        );
-                        continue;
-                    }
+                if let Some(state) = self.bucket_for_update(&txn, credited)? {
+                    before.count_row(&state);
+                    entry.insert(state);
+                } else {
+                    tracing::warn!(
+                        credited,
+                        bytes,
+                        "erase: charged bucket no longer exists, credit dropped"
+                    );
+                    continue;
                 }
             }
             if let Some(state) = rows.get_mut(&credited) {
@@ -1044,7 +1038,7 @@ impl DiskStorage {
     pub fn get_mmr_proof_for_commitment(
         &self,
         bucket_id: BucketId,
-        commitment: &storage_primitives::Commitment,
+        commitment: &Commitment,
         leaf_index: u64,
     ) -> Result<storage_primitives::MmrProof, Error> {
         let bucket = self
@@ -1133,7 +1127,7 @@ impl StorageBackend for DiskStorage {
         expected_hash: H256,
         node: ChunkTreeNode,
     ) -> Result<(), Error> {
-        self.store_node(bucket_id, expected_hash, node)
+        self.store_node(bucket_id, expected_hash, &node)
     }
 
     fn get_node(&self, hash: &H256) -> Result<Option<ChunkTreeNode>, Error> {
@@ -1203,7 +1197,7 @@ impl StorageBackend for DiskStorage {
     fn get_mmr_proof_for_commitment(
         &self,
         bucket_id: BucketId,
-        commitment: &storage_primitives::Commitment,
+        commitment: &Commitment,
         leaf_index: u64,
     ) -> Result<storage_primitives::MmrProof, Error> {
         self.get_mmr_proof_for_commitment(bucket_id, commitment, leaf_index)
@@ -1404,7 +1398,7 @@ mod tests {
         let data = vec![1u8, 2, 3, 4, 5];
         let chunk_hash = hash_leaf(&data);
         storage
-            .store_node(bucket_id, chunk_hash, ChunkTreeNode::Chunk(data))
+            .store_node(bucket_id, chunk_hash, &ChunkTreeNode::Chunk(data))
             .unwrap();
         let cf = storage.db.cf_handle(CF_NODES).unwrap();
         let raw = storage
@@ -1419,14 +1413,14 @@ mod tests {
         // the two child hashes.
         let other_hash = hash_leaf(&[9u8]);
         storage
-            .store_node(bucket_id, other_hash, ChunkTreeNode::Chunk(vec![9]))
+            .store_node(bucket_id, other_hash, &ChunkTreeNode::Chunk(vec![9]))
             .unwrap();
         let internal_hash = storage_primitives::hash_children(chunk_hash, other_hash);
         storage
             .store_node(
                 bucket_id,
                 internal_hash,
-                ChunkTreeNode::Internal {
+                &ChunkTreeNode::Internal {
                     left: chunk_hash,
                     right: other_hash,
                 },
@@ -1482,7 +1476,7 @@ mod tests {
         let data = vec![byte; len];
         let hash = hash_leaf(&data);
         storage
-            .store_node(BUCKET, hash, ChunkTreeNode::Chunk(data))
+            .store_node(BUCKET, hash, &ChunkTreeNode::Chunk(data))
             .unwrap();
         hash
     }
@@ -1494,7 +1488,7 @@ mod tests {
     fn store_parent(storage: &DiskStorage, left: H256, right: H256) -> H256 {
         let hash = storage_primitives::hash_children(left, right);
         storage
-            .store_node(BUCKET, hash, ChunkTreeNode::Internal { left, right })
+            .store_node(BUCKET, hash, &ChunkTreeNode::Internal { left, right })
             .unwrap();
         hash
     }
@@ -1585,7 +1579,7 @@ mod tests {
             .store_node(
                 bucket_id,
                 claimed_hash,
-                ChunkTreeNode::Internal { left, right },
+                &ChunkTreeNode::Internal { left, right },
             )
             .unwrap_err();
         assert!(matches!(err, Error::InvalidHash { .. }));
@@ -1602,7 +1596,7 @@ mod tests {
             .store_node(
                 bucket_id,
                 hash,
-                ChunkTreeNode::Internal {
+                &ChunkTreeNode::Internal {
                     left: missing_child,
                     right: H256::zero(),
                 },
@@ -1654,7 +1648,7 @@ mod tests {
         let hash = hash_leaf(&data);
         for bucket_id in [BUCKET, 2] {
             storage
-                .store_node(bucket_id, hash, ChunkTreeNode::Chunk(data.clone()))
+                .store_node(bucket_id, hash, &ChunkTreeNode::Chunk(data.clone()))
                 .unwrap();
         }
 
@@ -1674,7 +1668,7 @@ mod tests {
             .store_node(
                 BUCKET,
                 H256::repeat_byte(0xaa),
-                ChunkTreeNode::Chunk(data.clone()),
+                &ChunkTreeNode::Chunk(data.clone()),
             )
             .unwrap_err();
         assert!(matches!(err, Error::InvalidHash { .. }), "got {err:?}");
@@ -1684,7 +1678,7 @@ mod tests {
             .store_node(
                 BUCKET,
                 storage_primitives::hash_children(stored, missing),
-                ChunkTreeNode::Internal {
+                &ChunkTreeNode::Internal {
                     left: stored,
                     right: missing,
                 },
@@ -1693,7 +1687,7 @@ mod tests {
         assert!(matches!(err, Error::ChildrenMissing(_)), "got {err:?}");
 
         let err = storage
-            .store_node(BUCKET, hash_leaf(&data), ChunkTreeNode::Chunk(data))
+            .store_node(BUCKET, hash_leaf(&data), &ChunkTreeNode::Chunk(data))
             .unwrap_err();
         assert!(matches!(err, Error::QuotaExceeded { .. }), "got {err:?}");
 
@@ -1711,7 +1705,7 @@ mod tests {
         let own = vec![9u8; 20];
         for data in [shared, own] {
             storage
-                .store_node(2, hash_leaf(&data), ChunkTreeNode::Chunk(data))
+                .store_node(2, hash_leaf(&data), &ChunkTreeNode::Chunk(data))
                 .unwrap();
         }
 
@@ -1759,20 +1753,20 @@ mod tests {
         // A rejected store changes nothing.
         let (too_big, node) = chunk(4);
         assert!(matches!(
-            storage.store_node(4, too_big, node),
+            storage.store_node(4, too_big, &node),
             Err(Error::QuotaExceeded { .. })
         ));
         check(&storage, "rejected store_node");
 
         // Bucket 2 stores a node bucket 1 stored first, and one of its own.
         let (shared, node) = chunk(1);
-        storage.store_node(1, shared, node.clone()).unwrap();
-        storage.store_node(2, shared, node).unwrap();
+        storage.store_node(1, shared, &node).unwrap();
+        storage.store_node(2, shared, &node).unwrap();
         let (own, node) = chunk(2);
-        storage.store_node(2, own, node).unwrap();
+        storage.store_node(2, own, &node).unwrap();
         // Bucket 3 uploads a node it never commits.
         let (uncommitted, node) = chunk(3);
-        storage.store_node(3, uncommitted, node).unwrap();
+        storage.store_node(3, uncommitted, &node).unwrap();
         check(&storage, "store_node");
 
         storage.commit(1, vec![shared]).unwrap();
@@ -1825,10 +1819,10 @@ mod tests {
         let data = vec![5u8; 16];
         let hash = hash_leaf(&data);
         storage
-            .store_node(1, hash, ChunkTreeNode::Chunk(data.clone()))
+            .store_node(1, hash, &ChunkTreeNode::Chunk(data.clone()))
             .unwrap();
         storage
-            .store_node(2, hash, ChunkTreeNode::Chunk(data))
+            .store_node(2, hash, &ChunkTreeNode::Chunk(data))
             .unwrap();
         storage.commit(2, vec![hash]).unwrap();
 
@@ -1861,7 +1855,7 @@ mod tests {
             .store_node(
                 BUCKET,
                 hash,
-                ChunkTreeNode::Internal {
+                &ChunkTreeNode::Internal {
                     left: c0,
                     right: H256::zero(),
                 },
@@ -1933,7 +1927,7 @@ mod tests {
             .store_node(
                 bucket_id,
                 chunk_hash,
-                ChunkTreeNode::Chunk(chunk_data.clone()),
+                &ChunkTreeNode::Chunk(chunk_data.clone()),
             )
             .unwrap();
         assert_eq!(
@@ -1944,12 +1938,12 @@ mod tests {
         let left_data = vec![1u8];
         let left = hash_leaf(&left_data);
         storage
-            .store_node(bucket_id, left, ChunkTreeNode::Chunk(left_data))
+            .store_node(bucket_id, left, &ChunkTreeNode::Chunk(left_data))
             .unwrap();
         let right_data = vec![2u8];
         let right = hash_leaf(&right_data);
         storage
-            .store_node(bucket_id, right, ChunkTreeNode::Chunk(right_data))
+            .store_node(bucket_id, right, &ChunkTreeNode::Chunk(right_data))
             .unwrap();
 
         let internal_hash = storage_primitives::hash_children(left, right);
@@ -1957,7 +1951,7 @@ mod tests {
             .store_node(
                 bucket_id,
                 internal_hash,
-                ChunkTreeNode::Internal { left, right },
+                &ChunkTreeNode::Internal { left, right },
             )
             .unwrap();
         assert_eq!(
@@ -2080,12 +2074,12 @@ mod tests {
         for chunk in [b"a", b"b", b"c"] {
             let hash = hash_leaf(chunk);
             storage
-                .store_node(1, hash, ChunkTreeNode::Chunk(chunk.to_vec()))
+                .store_node(1, hash, &ChunkTreeNode::Chunk(chunk.to_vec()))
                 .unwrap();
             leaves.push(hash);
         }
 
-        let data_root = crate::backend::build_merkle_tree(&storage, 1, &leaves).unwrap();
+        let data_root = build_merkle_tree(&storage, 1, &leaves).unwrap();
         assert_eq!(
             data_root,
             "17321db51c1ef3ec1f77e271aa300b4e5c6091708bcba37e46025774a26142ee"
@@ -2097,7 +2091,7 @@ mod tests {
         // commits the single chunk `abc`.
         let abc = hash_leaf(b"abc");
         storage
-            .store_node(1, abc, ChunkTreeNode::Chunk(b"abc".to_vec()))
+            .store_node(1, abc, &ChunkTreeNode::Chunk(b"abc".to_vec()))
             .unwrap();
         let outcome = storage.commit(1, vec![abc]).unwrap();
         assert_eq!(outcome.leaf_indices, vec![0]);
@@ -2137,7 +2131,7 @@ mod tests {
                 let data = vec![i; 8];
                 let hash = hash_leaf(&data);
                 storage
-                    .store_node(bucket_id, hash, ChunkTreeNode::Chunk(data))
+                    .store_node(bucket_id, hash, &ChunkTreeNode::Chunk(data))
                     .unwrap();
                 storage.commit(bucket_id, vec![hash]).unwrap();
                 hash
@@ -2319,13 +2313,13 @@ mod tests {
             let data = vec![i; 8];
             let hash = hash_leaf(&data);
             storage
-                .store_node(1, hash, ChunkTreeNode::Chunk(data))
+                .store_node(1, hash, &ChunkTreeNode::Chunk(data))
                 .unwrap();
             let root = storage.commit(1, vec![hash]).unwrap().mmr_root;
             roots.push(root);
         }
 
-        let cited = storage_primitives::Commitment {
+        let cited = Commitment {
             mmr_root: roots[1],
             start_seq: 0,
             leaf_count: 2,
@@ -2338,7 +2332,7 @@ mod tests {
         ));
         // The same proof must not satisfy a challenge citing the current
         // 3-leaf commitment: it was built for the two-leaf MMR.
-        let current = storage_primitives::Commitment {
+        let current = Commitment {
             mmr_root: roots[2],
             start_seq: 0,
             leaf_count: 3,
@@ -2350,7 +2344,7 @@ mod tests {
         assert!(storage
             .get_mmr_proof_for_commitment(
                 1,
-                &storage_primitives::Commitment {
+                &Commitment {
                     mmr_root: roots[1],
                     start_seq: 0,
                     leaf_count: 2,
@@ -2364,7 +2358,7 @@ mod tests {
         assert!(storage
             .get_mmr_proof_for_commitment(
                 1,
-                &storage_primitives::Commitment {
+                &Commitment {
                     mmr_root: roots[1],
                     start_seq: 0,
                     leaf_count: 3,
@@ -2378,7 +2372,7 @@ mod tests {
         assert!(storage
             .get_mmr_proof_for_commitment(
                 1,
-                &storage_primitives::Commitment {
+                &Commitment {
                     mmr_root: roots[1],
                     start_seq: 0,
                     leaf_count: 99,
@@ -2404,7 +2398,7 @@ mod tests {
 
         // Challenge cites the post-prune commitment (start_seq 1); its
         // leaf_index 1 is global seq 2 — the third leaf ever committed.
-        let cited = storage_primitives::Commitment {
+        let cited = Commitment {
             mmr_root: post_prune_root,
             start_seq: 1,
             leaf_count: 2,
@@ -2463,10 +2457,10 @@ mod tests {
         let hash_a = hash_leaf(&chunk_a);
         let hash_b = hash_leaf(&chunk_b);
         storage
-            .store_node(bucket_id, hash_a, ChunkTreeNode::Chunk(chunk_a))
+            .store_node(bucket_id, hash_a, &ChunkTreeNode::Chunk(chunk_a))
             .unwrap();
         storage
-            .store_node(bucket_id, hash_b, ChunkTreeNode::Chunk(chunk_b))
+            .store_node(bucket_id, hash_b, &ChunkTreeNode::Chunk(chunk_b))
             .unwrap();
         let root = build_merkle_tree(storage, bucket_id, &[hash_a, hash_b]).unwrap();
         (root, [hash_a, hash_b])
@@ -2536,11 +2530,11 @@ mod tests {
         let data = vec![9u8; 16];
         let hash = hash_leaf(&data);
         storage
-            .store_node(1, hash, ChunkTreeNode::Chunk(data.clone()))
+            .store_node(1, hash, &ChunkTreeNode::Chunk(data.clone()))
             .unwrap();
         // Second bucket stores the same content: global dedup, no re-charge.
         storage
-            .store_node(2, hash, ChunkTreeNode::Chunk(data))
+            .store_node(2, hash, &ChunkTreeNode::Chunk(data))
             .unwrap();
         assert_eq!(storage.get_bucket(2).unwrap().unwrap().used_bytes, 0);
 
@@ -2685,10 +2679,10 @@ mod tests {
         let data = vec![7u8; 16];
         let hash = hash_leaf(&data);
         storage
-            .store_node(1, hash, ChunkTreeNode::Chunk(data.clone()))
+            .store_node(1, hash, &ChunkTreeNode::Chunk(data.clone()))
             .unwrap();
         storage
-            .store_node(2, hash, ChunkTreeNode::Chunk(data))
+            .store_node(2, hash, &ChunkTreeNode::Chunk(data))
             .unwrap();
         storage.commit(1, vec![hash]).unwrap();
         storage.commit(2, vec![hash]).unwrap();
@@ -2720,12 +2714,12 @@ mod tests {
         let data = vec![3u8; 16];
         let hash = hash_leaf(&data);
         storage
-            .store_node(1, hash, ChunkTreeNode::Chunk(data.clone()))
+            .store_node(1, hash, &ChunkTreeNode::Chunk(data.clone()))
             .unwrap();
         storage.commit(1, vec![hash]).unwrap();
         storage.delete_before(1, 1).unwrap();
         storage
-            .store_node(1, hash, ChunkTreeNode::Chunk(data))
+            .store_node(1, hash, &ChunkTreeNode::Chunk(data))
             .unwrap();
         hash
     }
@@ -2934,7 +2928,7 @@ mod tests {
         let data = vec![9u8; 8];
         let hash = hash_leaf(&data);
         storage
-            .store_node(1, hash, ChunkTreeNode::Chunk(data))
+            .store_node(1, hash, &ChunkTreeNode::Chunk(data))
             .unwrap();
         storage.commit(1, vec![hash]).unwrap();
         let outcome = storage.apply_erase(1, &range, walk).unwrap();
@@ -2988,7 +2982,7 @@ mod tests {
         let data = vec![2u8; 8];
         let hash = hash_leaf(&data);
         let err = storage
-            .store_node(BUCKET, hash, ChunkTreeNode::Chunk(data))
+            .store_node(BUCKET, hash, &ChunkTreeNode::Chunk(data))
             .unwrap_err();
         assert!(
             matches!(err, Error::QuotaExceeded { used: 8, max: 10 }),
@@ -3000,7 +2994,7 @@ mod tests {
         let data = vec![3u8; 11];
         let hash = hash_leaf(&data);
         assert!(matches!(
-            storage.store_node(99, hash, ChunkTreeNode::Chunk(data)),
+            storage.store_node(99, hash, &ChunkTreeNode::Chunk(data)),
             Err(Error::QuotaExceeded { used: 0, max: 10 })
         ));
     }
@@ -3020,7 +3014,7 @@ mod tests {
         let data = vec![7u8; 128];
         let hash = hash_leaf(&data);
         assert!(matches!(
-            storage.store_node(1, hash, ChunkTreeNode::Chunk(data)),
+            storage.store_node(1, hash, &ChunkTreeNode::Chunk(data)),
             Err(Error::QuotaExceeded { max: 100, .. })
         ));
     }
@@ -3036,7 +3030,7 @@ mod tests {
         let err = storage
             .get_mmr_proof_for_commitment(
                 1,
-                &storage_primitives::Commitment {
+                &Commitment {
                     mmr_root: H256::zero(),
                     start_seq: 0,
                     leaf_count: 2,
@@ -3076,7 +3070,7 @@ mod tests {
         let chunk = vec![0u8; DEFAULT_CHUNK_SIZE as usize];
         let mut hash = hash_leaf(&chunk);
         storage
-            .store_node(bucket_id, hash, ChunkTreeNode::Chunk(chunk))
+            .store_node(bucket_id, hash, &ChunkTreeNode::Chunk(chunk))
             .unwrap();
         for _ in 0..depth {
             let parent = storage_primitives::hash_children(hash, hash);
@@ -3084,7 +3078,7 @@ mod tests {
                 .store_node(
                     bucket_id,
                     parent,
-                    ChunkTreeNode::Internal {
+                    &ChunkTreeNode::Internal {
                         left: hash,
                         right: hash,
                     },
@@ -3366,7 +3360,7 @@ mod tests {
                         let data = (writer * NODES_PER_WRITER + index).to_le_bytes().to_vec();
                         let hash = hash_leaf(&data);
                         storage
-                            .store_node(bucket_id, hash, ChunkTreeNode::Chunk(data))
+                            .store_node(bucket_id, hash, &ChunkTreeNode::Chunk(data))
                             .unwrap();
                         storage.commit(bucket_id, vec![hash]).unwrap();
                     }

@@ -406,7 +406,7 @@ fn find_matching_providers_scores() {
             primary_only: true,
         };
 
-        let results = StorageProvider::query_find_matching_providers(requirements, 10);
+        let results = StorageProvider::query_find_matching_providers(&requirements, 10);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].match_score, 100); // Perfect match
         assert!(results[0].partial_reason.is_none());
@@ -438,7 +438,7 @@ fn find_matching_providers_partial_score() {
             primary_only: true,
         };
 
-        let results = StorageProvider::query_find_matching_providers(requirements, 10);
+        let results = StorageProvider::query_find_matching_providers(&requirements, 10);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].match_score, 70); // 100 - 30 for price
         assert_eq!(
@@ -468,7 +468,7 @@ fn find_matching_providers_not_accepting() {
             primary_only: true,
         };
 
-        let results = StorageProvider::query_find_matching_providers(requirements, 10);
+        let results = StorageProvider::query_find_matching_providers(&requirements, 10);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].match_score, 0); // Not accepting = score 0
     });

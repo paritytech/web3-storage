@@ -74,7 +74,7 @@ fn v1_provider(
 }
 
 /// `stats` in the version 1 layout.
-fn v1_stats(stats: ProviderStats<Test>) -> v1::ProviderStats<Test> {
+fn v1_stats(stats: &ProviderStats<Test>) -> v1::ProviderStats<Test> {
     v1::ProviderStats {
         registered_at: stats.registered_at,
         agreements_total: stats.agreements_total,
@@ -138,7 +138,7 @@ fn providers_decode_with_pending_challenges_from_the_old_map() {
             assert_eq!(new.committed_bytes, old.committed_bytes);
             assert_eq!(new.settings, old.settings);
             assert_eq!(new.stats.amount_burned, 0);
-            assert_eq!(v1_stats(new.stats.clone()).encode(), old.stats.encode());
+            assert_eq!(v1_stats(&new.stats.clone()).encode(), old.stats.encode());
             assert_eq!(new.deposit.encode(), old.deposit.encode());
         }
     });
@@ -248,8 +248,8 @@ fn open_challenges_keep_their_fields_and_get_a_kind() {
     new_test_ext().execute_with(|| {
         // Provider 2 is a primary of the bucket and provider 5 a replica.
         // Provider 6 has no agreement on it.
-        let bucket_id = super::challenge::setup_with_snapshot(2, 1);
-        super::visibility::add_synced_replica(bucket_id, 5, 4);
+        let bucket_id = challenge::setup_with_snapshot(2, 1);
+        visibility::add_synced_replica(bucket_id, 5, 4);
         put_v1_challenge(101, 0, &v1_challenge(bucket_id, 2));
         put_v1_challenge(101, 1, &v1_challenge(bucket_id, 5));
         put_v1_challenge(150, 0, &v1_challenge(bucket_id, 6));
@@ -301,7 +301,7 @@ fn open_challenges_keep_their_fields_and_get_a_kind() {
 #[test]
 fn migration_does_nothing_at_version_2() {
     new_test_ext().execute_with(|| {
-        let bucket_id = super::challenge::setup_with_snapshot(2, 1);
+        let bucket_id = challenge::setup_with_snapshot(2, 1);
         assert_ok!(StorageProvider::challenge_checkpoint(
             RuntimeOrigin::signed(3),
             bucket_id,
@@ -497,7 +497,7 @@ fn put_v1_providers() {
                 stake: info.stake,
                 committed_bytes: info.committed_bytes,
                 settings: info.settings,
-                stats: v1_stats(info.stats),
+                stats: v1_stats(&info.stats),
                 deregister_at: None,
                 deposit: info.deposit,
             },

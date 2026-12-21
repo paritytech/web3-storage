@@ -395,7 +395,7 @@ impl StorageUserClient {
             .get(format!("{provider_url}/read"))
             .query(&[
                 ("bucket_id", bucket_id.to_string()),
-                ("data_root", format!("{:#x}", data_root)),
+                ("data_root", format!("{data_root:#x}")),
                 ("offset", offset.to_string()),
                 ("length", length.to_string()),
             ])
@@ -466,7 +466,7 @@ impl StorageUserClient {
     /// ```
     pub async fn read_node(&self, bucket_id: BucketId, hash: &H256) -> ClientResult<Node> {
         let provider_url = self.base.get_provider_url()?;
-        let hash_hex = format!("{:#x}", hash);
+        let hash_hex = format!("{hash:#x}");
 
         let response = self
             .base
@@ -546,7 +546,7 @@ impl StorageUserClient {
 
         let request = CommitRequest {
             bucket_id,
-            data_roots: data_roots.iter().map(|h| format!("{:#x}", h)).collect(),
+            data_roots: data_roots.iter().map(|h| format!("{h:#x}")).collect(),
         };
 
         let req = self
@@ -675,7 +675,7 @@ impl StorageUserClient {
     fn chunk_data(data: &[u8], strategy: ChunkingStrategy) -> Vec<Vec<u8>> {
         match strategy {
             ChunkingStrategy::Fixed(chunk_size) => {
-                data.chunks(chunk_size).map(|c| c.to_vec()).collect()
+                data.chunks(chunk_size).map(<[u8]>::to_vec).collect()
             }
             ChunkingStrategy::ContentDefined => {
                 // TODO: Implement content-defined chunking
@@ -701,7 +701,7 @@ impl StorageUserClient {
         let hash = node.hash();
         let request = UploadNodeRequest {
             bucket_id,
-            hash: format!("{:#x}", hash),
+            hash: format!("{hash:#x}"),
             data,
             children,
         };
@@ -852,7 +852,7 @@ impl StorageUserClient {
         let provider_url = self.base.get_provider_url()?;
         let request = ExistsRequest {
             bucket_id,
-            hashes: hashes.iter().map(|h| format!("{:#x}", h)).collect(),
+            hashes: hashes.iter().map(|h| format!("{h:#x}")).collect(),
         };
         let req = self
             .base
@@ -883,7 +883,7 @@ impl ProviderReadAccess for StorageUserClient {
         data_root: &H256,
         chunk_index: u64,
         chunk_count: u64,
-    ) -> Result<Vec<u8>, crate::ClientError> {
+    ) -> Result<Vec<u8>, ClientError> {
         let read = self
             .read_chunks(
                 bucket_id,
@@ -984,7 +984,7 @@ where
     D: serde::Deserializer<'de>,
 {
     let hex_str = <String as serde::Deserialize>::deserialize(de)?;
-    crate::substrate::parse_h256(&hex_str).map_err(serde::de::Error::custom)
+    parse_h256(&hex_str).map_err(serde::de::Error::custom)
 }
 
 #[derive(serde::Deserialize)]
@@ -1265,7 +1265,7 @@ mod tests {
         Ok(read.data)
     }
 
-    fn assert_verification_failed(result: ClientResult<Vec<u8>>) {
+    fn assert_verification_failed(result: &ClientResult<Vec<u8>>) {
         assert!(
             matches!(result, Err(ClientError::VerificationFailed)),
             "got {result:?}"
@@ -1279,7 +1279,7 @@ mod tests {
         let body = |_| read_body(1, 2, &[2]);
         let without_count = read_chunks(body, 1, 2, 5, None).await;
         assert_eq!(without_count.unwrap(), CHUNKS[2], "the provider's count");
-        assert_verification_failed(read_chunks(body, 1, 2, 5, Some(3)).await);
+        assert_verification_failed(&read_chunks(body, 1, 2, 5, Some(3)).await);
     }
 
     /// Results of `StorageUserClient::spot_check` and
@@ -1339,9 +1339,9 @@ mod tests {
     /// requested chunk.
     #[tokio::test]
     async fn read_rejects_a_first_response_at_another_chunk() {
-        assert_verification_failed(read_chunks(|_| read_body(2, 3, &[2]), 1, 3, 5, Some(3)).await);
+        assert_verification_failed(&read_chunks(|_| read_body(2, 3, &[2]), 1, 3, 5, Some(3)).await);
         assert_verification_failed(
-            read_chunks(|_| read_body(0, 3, &[0, 1, 2]), 1, 3, 5, Some(3)).await,
+            &read_chunks(|_| read_body(0, 3, &[0, 1, 2]), 1, 3, 5, Some(3)).await,
         );
         let data = read_chunks(|start| read_body(start, 3, &[1, 2]), 1, 3, 5, Some(3)).await;
         assert_eq!(data.unwrap(), [CHUNKS[1], CHUNKS[2]].concat());
@@ -1352,7 +1352,7 @@ mod tests {
     #[tokio::test]
     async fn read_rejects_another_chunk_size() {
         assert_verification_failed(
-            read_chunks(
+            &read_chunks(
                 |start| read_body(start, 3, &[start as usize]),
                 0,
                 3,
@@ -1376,7 +1376,7 @@ mod tests {
             .read_chunks(1, &merkle_root(&leaves), 0, 3, Some(5), Some(3))
             .await
             .map(|read| read.data);
-        assert_verification_failed(read);
+        assert_verification_failed(&read);
     }
 
     #[test]
@@ -1427,7 +1427,7 @@ mod tests {
         assert_eq!(Node::Chunk(vec![1, 2, 3]).hash(), hash_leaf(&[1, 2, 3]));
         assert_eq!(
             Node::Internal { left, right }.hash(),
-            storage_primitives::hash_children(left, right)
+            hash_children(left, right)
         );
     }
 

@@ -19,7 +19,7 @@ use crate::prepare::PreparationReport;
 
 /// How to render the collected metrics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum OutputFormat {
+pub(crate) enum OutputFormat {
     Text,
     Json,
 }
@@ -27,7 +27,7 @@ pub enum OutputFormat {
 /// Display labels for one kind of operation. Captured into [`OpSummary`] by
 /// [`summarize`] so a summary formats itself without knowing the concrete op.
 #[derive(Debug, Clone, Copy)]
-pub struct OpLabels {
+pub(crate) struct OpLabels {
     /// Lowercase verb, e.g. `"upload"`.
     pub verb: &'static str,
     /// Plural noun for counts/rates, e.g. `"uploads"`.
@@ -40,7 +40,7 @@ pub struct OpLabels {
 /// marker type in the scenario's own module (e.g. `Upload` in the `stress_test`
 /// command): the labels live with the operation, so there is no central list to
 /// extend and nothing to keep in sync.
-pub trait Operation {
+pub(crate) trait Operation {
     /// Display labels for this operation.
     fn labels(&self) -> OpLabels;
 }
@@ -49,7 +49,7 @@ pub trait Operation {
 /// (success or failure) rather than aborting, so failures surface in the
 /// aggregate instead of stopping the run.
 #[derive(Debug, Clone)]
-pub struct OpOutcome {
+pub(crate) struct OpOutcome {
     /// Whether the operation succeeded.
     pub ok: bool,
     /// Bytes transferred by this operation (uploaded/read; typically 0 for a
@@ -63,7 +63,7 @@ pub struct OpOutcome {
 
 impl OpOutcome {
     /// Record a successful operation that transferred `bytes` in `elapsed`.
-    pub fn success(bytes: usize, elapsed: Duration) -> Self {
+    pub(crate) fn success(bytes: usize, elapsed: Duration) -> Self {
         Self {
             ok: true,
             bytes,
@@ -73,7 +73,7 @@ impl OpOutcome {
     }
 
     /// Record a failed operation; `bytes` is what it would have transferred.
-    pub fn failure(bytes: usize, elapsed: Duration, err: String) -> Self {
+    pub(crate) fn failure(bytes: usize, elapsed: Duration, err: String) -> Self {
         Self {
             ok: false,
             bytes,
@@ -90,7 +90,7 @@ const MAX_SAMPLE_ERRORS: usize = 5;
 /// Returned from a scenario so the numbers (counts, bytes, timings) are
 /// available to callers in addition to the printed summary.
 #[derive(Debug, Clone)]
-pub struct OpSummary {
+pub(crate) struct OpSummary {
     /// Display labels for the operation these metrics describe.
     pub labels: OpLabels,
     /// Total operations attempted.
@@ -122,7 +122,7 @@ pub struct OpSummary {
 
 impl OpSummary {
     /// Successful-byte throughput in bytes per second over the elapsed time.
-    pub fn bytes_per_sec(&self) -> f64 {
+    pub(crate) fn bytes_per_sec(&self) -> f64 {
         let secs = self.elapsed.as_secs_f64();
         if secs > 0.0 {
             self.bytes_ok as f64 / secs
@@ -132,7 +132,7 @@ impl OpSummary {
     }
 
     /// Successful-operation rate per second over the elapsed time.
-    pub fn ops_per_sec(&self) -> f64 {
+    pub(crate) fn ops_per_sec(&self) -> f64 {
         let secs = self.elapsed.as_secs_f64();
         if secs > 0.0 {
             self.ok as f64 / secs
@@ -154,8 +154,8 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 }
 
 /// Aggregate per-operation outcomes against the elapsed duration of the run.
-pub fn summarize(
-    operation: impl Operation,
+pub(crate) fn summarize(
+    operation: &impl Operation,
     outcomes: &[OpOutcome],
     elapsed: Duration,
 ) -> OpSummary {
@@ -248,7 +248,7 @@ impl OpSummary {
 /// Print a human-readable text summary for each scenario's metrics. The text
 /// view of the collected results, kept in the CLI front-end so scenarios just
 /// compute and return.
-pub fn print_text(results: &[OpSummary]) {
+pub(crate) fn print_text(results: &[OpSummary]) {
     for m in results {
         print!("{m}");
     }
@@ -264,7 +264,7 @@ struct RunJson<'a> {
 
 /// Render the run as pretty-printed JSON (the `--output json` view):
 /// `{"preparation": {...} | null, "results": [...]}`.
-pub fn to_json(
+pub(crate) fn to_json(
     results: &[OpSummary],
     preparation: Option<&PreparationReport>,
 ) -> serde_json::Result<String> {
@@ -344,7 +344,7 @@ mod tests {
             OpOutcome::success(100, Duration::from_millis(30)),
             OpOutcome::failure(100, Duration::from_millis(5), "boom".into()),
         ];
-        let m = summarize(TestOp, &outcomes, Duration::from_secs(1));
+        let m = summarize(&TestOp, &outcomes, Duration::from_secs(1));
         assert_eq!(m.labels.verb, "test");
         assert_eq!(m.total, 3);
         assert_eq!(m.ok, 2);
@@ -367,7 +367,7 @@ mod tests {
             Duration::from_millis(5),
             "nope".into(),
         )];
-        let m = summarize(TestOp, &outcomes, Duration::from_secs(1));
+        let m = summarize(&TestOp, &outcomes, Duration::from_secs(1));
         assert_eq!(m.ok, 0);
         assert_eq!(m.bytes_ok, 0);
         assert_eq!(m.lat_min, Duration::ZERO);
@@ -397,7 +397,7 @@ mod tests {
             OpOutcome::success(1024, Duration::from_millis(10)),
             OpOutcome::failure(1024, Duration::from_millis(5), "boom".into()),
         ];
-        let m = summarize(TestOp, &outcomes, Duration::from_secs(2));
+        let m = summarize(&TestOp, &outcomes, Duration::from_secs(2));
         let json = to_json(&[m], None).expect("serializes");
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid json");
         assert!(v["preparation"].is_null());
@@ -426,7 +426,7 @@ mod tests {
             elapsed_secs: 14.21,
         };
         let m = summarize(
-            TestOp,
+            &TestOp,
             &[OpOutcome::success(1, Duration::from_millis(1))],
             Duration::from_secs(1),
         );

@@ -119,7 +119,7 @@ fn genesis_provider_capacity_unbacked_by_stake_panics() {
 fn genesis_config_json_roundtrip() {
     // Pins the JSON shape embedded in chain specs by chain-spec-builder:
     // camelCase keys and 0x-hex byte fields.
-    let config = crate::pallet::GenesisConfig::<Test> {
+    let config = GenesisConfig::<Test> {
         buckets: vec![],
         providers: vec![genesis_provider(1, 200)],
     };
@@ -134,6 +134,6 @@ fn genesis_config_json_roundtrip() {
     assert_eq!(provider["settings"]["minDuration"], 5);
     assert_eq!(provider["settings"]["maxCapacity"], 100);
 
-    let decoded: crate::pallet::GenesisConfig<Test> = serde_json::from_value(json).unwrap();
+    let decoded: GenesisConfig<Test> = serde_json::from_value(json).unwrap();
     assert_eq!(decoded.providers, config.providers);
 }

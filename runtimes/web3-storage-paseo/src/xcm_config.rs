@@ -70,14 +70,16 @@ pub const PASEO_GENESIS_HASH: [u8; 32] = [
     0xc3, 0x3c, 0x6d, 0xb0, 0xea, 0x80, 0x11, 0x29, 0xac, 0xb8, 0x13, 0xf9, 0x13, 0xe0, 0x76, 0x4f,
 ];
 
+const RELAY_NETWORK: NetworkId = ByGenesis(PASEO_GENESIS_HASH);
+
 parameter_types! {
     pub const RootLocation: Location = Location::here();
     pub const RelayLocation: Location = Location::parent();
     pub AssetHubLocation: Location = Location::new(1, [Parachain(ASSET_HUB_ID)]);
-    pub const RelayNetwork: Option<NetworkId> = Some(NetworkId::ByGenesis(PASEO_GENESIS_HASH));
+    pub const RelayNetwork: Option<NetworkId> = Some(RELAY_NETWORK);
     pub RelayChainOrigin: RuntimeOrigin = cumulus_pallet_xcm::Origin::Relay.into();
     pub UniversalLocation: InteriorLocation = [
-        GlobalConsensus(RelayNetwork::get().unwrap()),
+        GlobalConsensus(RELAY_NETWORK),
         Parachain(ParachainInfo::parachain_id().into())
     ].into();
     pub const MaxInstructions: u32 = 100;

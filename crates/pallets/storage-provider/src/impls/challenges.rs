@@ -82,7 +82,10 @@ impl<T: Config> Pallet<T> {
     /// Common entry for the three `challenge_*` extrinsics: validates
     /// the target, reserves the challenger's deposit, and stores the challenge
     /// under a stable `(deadline, index)` id.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared by the three challenge extrinsics, which pass different subsets of these values"
+    )]
     pub(crate) fn create_challenge(
         challenger: T::AccountId,
         bucket_id: BucketId,
