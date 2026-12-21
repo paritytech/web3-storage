@@ -4,6 +4,8 @@
 //!
 //! Each sub-module covers one coordinator; shared helpers live here.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 mod challenge;
 mod event_fanout;
 mod membership;
@@ -26,7 +28,7 @@ pub fn alice_account() -> AccountId32 {
 
 /// Challenge proof source over `storage`, as the node wires it.
 pub fn proof_source(storage: &Arc<dyn StorageBackend>) -> Arc<dyn ChallengeProofSource> {
-    Arc::new(StorageProofSource::new(storage.clone()))
+    Arc::new(StorageProofSource::new(Arc::clone(storage)))
 }
 
 /// Poll a condition with timeout. Returns `true` if the condition was met

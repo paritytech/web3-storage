@@ -246,7 +246,6 @@ mod tests {
             hash
         };
         let (a, b, c) = (store_chunk(b"a"), store_chunk(b"b"), store_chunk(b"c"));
-        // Three chunks, but the left child spans one chunk instead of two.
         let right = storage_primitives::hash_children(b, c);
         storage
             .store_node(1, right, ChunkTreeNode::Internal { left: b, right: c })

@@ -39,8 +39,8 @@ impl<T: Config> Pallet<T> {
     ///   `create_bucket_with_primary_internal` to atomically create the
     ///   bucket together with its primary agreement; pass `None` for
     ///   buckets that will register primaries later.
-    /// - `visibility`: Read visibility. Creation surfaces that omit the
-    ///   choice must pass `Visibility::Private` (fail-safe default).
+    /// - `visibility`: Read visibility. A caller with no visibility input
+    ///   passes `Visibility::Private`.
     ///
     /// Returns: bucket_id
     pub(crate) fn create_bucket_internal(
@@ -88,7 +88,6 @@ impl<T: Config> Pallet<T> {
         Buckets::<T>::insert(bucket_id, bucket);
         BucketMembers::<T>::insert(bucket_id, admin, admin_member);
 
-        // Update reverse index for creator
         MemberBuckets::<T>::try_mutate(admin, |buckets| {
             buckets
                 .try_push(bucket_id)

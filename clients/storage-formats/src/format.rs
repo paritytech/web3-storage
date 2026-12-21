@@ -678,7 +678,7 @@ mod tests {
         let manifest = FileManifest::for_content(1, b"x", "", vec![]).unwrap();
         assert_eq!(manifest.mime_type.to_vec(), DEFAULT_MIME_TYPE.as_bytes());
 
-        let mut stored = manifest.clone();
+        let mut stored = manifest;
         stored.mime_type = BoundedVec::default();
         assert_eq!(stored.mime_type_str(), DEFAULT_MIME_TYPE);
     }
@@ -799,7 +799,7 @@ mod tests {
     fn decode_checks_the_header() {
         let dir = DirectoryNode::new_empty(1).to_blob();
         assert_eq!(&dir[..HEADER_LEN], b"W3FS\x01");
-        let mut newer = dir.clone();
+        let mut newer = dir;
         newer[4] = FORMAT_VERSION + 1;
         assert_eq!(
             DirectoryNode::from_blob(&newer),
@@ -860,7 +860,7 @@ mod tests {
         for name in ["b", "a", "c", "B", "aa"] {
             dir.upsert_child(entry(name, EntryType::File, 1)).unwrap();
         }
-        let names: Vec<String> = dir.children.iter().map(|e| e.name_str()).collect();
+        let names: Vec<String> = dir.children.iter().map(DirectoryEntry::name_str).collect();
         assert_eq!(names, ["B", "a", "aa", "b", "c"]);
 
         let mut replacement = entry("aa", EntryType::File, 99);

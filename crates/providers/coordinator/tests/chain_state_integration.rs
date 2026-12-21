@@ -60,8 +60,8 @@ fn unreachable_coordinator(chain_state: Arc<ChainState>) -> ChainStateCoordinato
 
 /// `[1u8; 32]` provider account — the coordinator only uses it to identify
 /// relevant events, which never fire here since the chain is unreachable.
-fn provider_account() -> sp_runtime::AccountId32 {
-    sp_runtime::AccountId32::new([1u8; 32])
+fn provider_account() -> AccountId32 {
+    AccountId32::new([1u8; 32])
 }
 
 fn sample_provider_info() -> ProviderInfo {
@@ -93,7 +93,7 @@ fn sample_provider_info() -> ProviderInfo {
 #[tokio::test]
 async fn coordinator_leaves_state_at_defaults_while_chain_unreachable() {
     let chain_state = Arc::new(ChainState::default());
-    let coordinator = unreachable_coordinator(chain_state.clone());
+    let coordinator = unreachable_coordinator(Arc::clone(&chain_state));
     let handle = coordinator.start();
 
     // Give the reconnect loop time to attempt (and fail) at least one connect.
@@ -114,7 +114,7 @@ async fn coordinator_shares_chain_state_with_caller() {
     let chain_state = Arc::new(ChainState::default());
     let before = Arc::strong_count(&chain_state);
 
-    let coordinator = unreachable_coordinator(chain_state.clone());
+    let coordinator = unreachable_coordinator(Arc::clone(&chain_state));
     let handle = coordinator.start();
 
     // The coordinator holds its own clone of the same `Arc<ChainState>`, so the
@@ -143,7 +143,7 @@ async fn coordinator_stop_is_prompt() {
 #[tokio::test]
 async fn coordinator_keeps_retrying_without_panicking() {
     let chain_state = Arc::new(ChainState::default());
-    let handle = unreachable_coordinator(chain_state.clone()).start();
+    let handle = unreachable_coordinator(Arc::clone(&chain_state)).start();
 
     // Across several connect/backoff cycles the loop stays alive and never
     // dirties state. If the task had panicked, `stop()`'s join would surface it.
@@ -159,7 +159,7 @@ async fn coordinator_keeps_retrying_without_panicking() {
 #[tokio::test]
 async fn coordinator_releases_shared_state_after_stop() {
     let chain_state = Arc::new(ChainState::default());
-    let handle = unreachable_coordinator(chain_state.clone()).start();
+    let handle = unreachable_coordinator(Arc::clone(&chain_state)).start();
 
     // `stop()` aborts the task and awaits its teardown, dropping the coordinator
     // and its `chain_state` clone. (Merely *dropping* the handle does not — tokio

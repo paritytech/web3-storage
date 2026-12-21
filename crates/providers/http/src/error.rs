@@ -96,7 +96,7 @@ pub enum Error {
     /// The node cannot sign with its registered key. Each reason keeps the
     /// response code it had when these were three separate variants.
     #[error(transparent)]
-    Signing(#[from] provider_types::SigningRefused),
+    Signing(#[from] SigningRefused),
 
     #[error("Storage agreement requested 0 bytes")]
     InvalidMaxBytesRequest,
@@ -124,6 +124,7 @@ struct ErrorResponse {
 }
 
 impl IntoResponse for Error {
+    #[expect(clippy::too_many_lines, reason = "one match arm per error variant")]
     fn into_response(self) -> Response {
         use provider_storage::Error as StorageError;
         let (status, error_response) = match &self {
@@ -554,6 +555,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one assertion per error variant")]
     fn test_all_error_variants_status_codes() {
         assert_eq!(
             status_of(Error::from(provider_storage::Error::NodeNotFound(

@@ -2,6 +2,13 @@
 
 //! Integration tests for the challenge responder.
 
+#![expect(
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::unwrap_used,
+    reason = "test code"
+)]
+
 use super::{alice_account, proof_source, test_storage_with_data, wait_for};
 use provider_storage::temp_rocksdb;
 use sp_core::H256;
@@ -234,8 +241,6 @@ async fn test_finished_on_panic() {
     assert!(handle.finished().await.unwrap_err().is_panic());
 }
 
-// --- Tests with realistic storage data ---
-
 #[tokio::test(start_paused = true)]
 async fn test_successful_challenge_response() {
     let (storage, challenge, _dir) = test_storage_with_data();
@@ -272,10 +277,6 @@ async fn test_successful_challenge_response() {
 
 #[tokio::test(start_paused = true)]
 async fn test_data_not_found_no_bucket() {
-    // A bucket that was never created is genuine absence - the proof data
-    // provably does not exist, so this reports DataNotFound (and risks the
-    // stake) rather than ProofGenerationFailed (which now means "retry -
-    // the backend, not the data, is the problem").
     let (storage, _dir) = temp_rocksdb();
     let challenge = DetectedChallenge {
         bucket_id: 999,
@@ -303,9 +304,6 @@ async fn test_data_not_found_no_bucket() {
 
 #[tokio::test(start_paused = true)]
 async fn test_proof_generation_failed_on_backend_outage_not_data_not_found() {
-    // A storage backend failure while gathering the chunk (not the data being
-    // missing) must be reported as a retryable proof-generation failure, not
-    // as data loss.
     let (storage, challenge, _dir) = test_storage_with_data();
 
     let (result, submitted) = respond_once(
@@ -319,8 +317,7 @@ async fn test_proof_generation_failed_on_backend_outage_not_data_not_found() {
             result,
             ChallengeResponseResult::ProofGenerationFailed { .. }
         ),
-        "expected ProofGenerationFailed, got {:?}",
-        result
+        "expected ProofGenerationFailed, got {result:?}"
     );
     assert!(submitted.is_empty());
 }
@@ -365,8 +362,7 @@ async fn test_submission_failed() {
     let r = result.lock().unwrap();
     assert!(
         matches!(&*r, Some(ChallengeResponseResult::SubmissionFailed { .. })),
-        "expected SubmissionFailed, got {:?}",
-        r
+        "expected SubmissionFailed, got {r:?}"
     );
 }
 
@@ -412,7 +408,7 @@ async fn test_callback_invoked_on_success() {
             assert_eq!(*challenge_id, (1000, 0));
             assert_eq!(*block_hash, H256::zero());
         }
-        other => panic!("expected Success callback, got {:?}", other),
+        other => panic!("expected Success callback, got {other:?}"),
     }
 }
 

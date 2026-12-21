@@ -50,7 +50,7 @@ fn previewnet_genesis_provider() -> GenesisProvider<Runtime> {
 
 fn storage_parachain_genesis(
     invulnerables: Vec<(AccountId, sp_consensus_aura::sr25519::AuthorityId)>,
-    endowed_accounts: Vec<AccountId>,
+    endowed_accounts: &[AccountId],
     endowment: Balance,
     id: ParaId,
     sudo_account: Option<AccountId>,
@@ -112,9 +112,9 @@ fn testnet_genesis(
                 Sr25519Keyring::Bob.public().into(),
             ),
         ],
-        Sr25519Keyring::well_known()
-            .map(|k| k.to_account_id())
-            .collect(),
+        &Sr25519Keyring::well_known()
+            .map(Sr25519Keyring::to_account_id)
+            .collect::<Vec<_>>(),
         UNIT * 10_000_000_000_000,
         WEB3_STORAGE_PARA_ID,
         // Sudo
@@ -143,7 +143,7 @@ pub fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
                 Sr25519Keyring::Alice.to_account_id(),
                 Sr25519Keyring::Alice.public().into(),
             )],
-            vec![
+            &[
                 Sr25519Keyring::Alice.to_account_id(),
                 Sr25519Keyring::Bob.to_account_id(),
                 Sr25519Keyring::AliceStash.to_account_id(),

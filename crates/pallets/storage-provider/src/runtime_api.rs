@@ -67,7 +67,7 @@ pub struct ProviderStatsInfo {
     pub agreements_burned: u32,
     /// Total payment burned in those agreements, without the burn premiums.
     pub amount_burned: u128,
-    /// Lifetime cumulative quota ever committed — NOT current usage.
+    /// Total quota committed over the provider's lifetime. Not current usage.
     pub total_bytes_committed: u64,
     /// Successfully defended challenges from authorized challengers
     /// (member/agreement owner at creation). Counted at resolution.
@@ -177,7 +177,7 @@ pub struct AgreementResponse {
     pub price_per_byte: u128,
     /// Anchor block the agreement expires at.
     pub expires_at: u32,
-    /// Whether the provider refuses extensions.
+    /// Whether the provider blocks extensions.
     pub extensions_blocked: bool,
     /// Primary or replica, with the replica's sync state.
     pub role: ProviderRole<u128, u32>,
@@ -203,7 +203,7 @@ pub const MAX_CLAIMABLE_AGREEMENTS_PAGE: u32 = 256;
 #[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, Debug)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
 pub struct ChallengeCandidate {
-    /// One of the buckets this provider stores for — the challenge target.
+    /// A bucket this provider stores data for. Use it as the challenge target.
     pub bucket_id: BucketId,
     /// SCALE-encoded provider account id.
     pub provider: Vec<u8>,

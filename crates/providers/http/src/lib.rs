@@ -302,8 +302,8 @@ mod tests {
     /// A registration snapshot carrying the given signing key. The values
     /// other than `public_key` are not asserted on; only the key matters to
     /// these tests.
-    fn registration(public_key: Vec<u8>) -> provider_types::ProviderInfo {
-        provider_types::ProviderInfo {
+    fn registration(public_key: Vec<u8>) -> ProviderInfo {
+        ProviderInfo {
             multiaddr: "/ip4/1.2.3.4/tcp/3333".to_string(),
             public_key,
             stake: 1_000,
@@ -341,14 +341,11 @@ mod tests {
         let (deps, _dir) = test_deps();
         let state = ProviderState::with_provider_id(deps, "provider".to_string());
 
-        let result: Result<(), crate::error::Error> = state
+        let result: Result<(), Error> = state
             .blocking_storage(|_| panic!("storage call panicked"))
             .await;
 
-        assert!(matches!(
-            result,
-            Err(crate::error::Error::StorageTaskFailed(_))
-        ));
+        assert!(matches!(result, Err(Error::StorageTaskFailed(_))));
     }
 
     #[tokio::test]
@@ -363,7 +360,7 @@ mod tests {
 
         let result = state.blocking_storage(|_| ()).await;
 
-        assert!(matches!(result, Err(crate::error::Error::StorageBusy)));
+        assert!(matches!(result, Err(Error::StorageBusy)));
     }
 
     /// A client that disconnects drops the caller, but the storage call keeps

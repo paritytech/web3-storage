@@ -41,7 +41,10 @@ pub enum KeyScheme {
 
 /// The provider's signing keypair, scheme-tagged so every signature leaves
 /// the node as a self-describing [`MultiSignature`].
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one long-lived keypair per node; boxing the large variant gains nothing"
+)]
 #[derive(Clone)]
 pub enum ProviderKeypair {
     Sr25519(sr25519::Pair),

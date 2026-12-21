@@ -12,7 +12,6 @@ pub(super) fn setup_with_snapshot(provider: u64, client: u64) -> u64 {
     register_provider(provider, 200);
     let bucket_id = setup_agreement(provider, client, 50, 200);
 
-    // Insert a snapshot where the provider has signed
     Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
         if let Some(bucket) = maybe_bucket {
             bucket.snapshot = Some(BucketSnapshot {
@@ -22,7 +21,7 @@ pub(super) fn setup_with_snapshot(provider: u64, client: u64) -> u64 {
                     leaf_count: 10,
                 },
                 checkpoint_block: 1,
-                primary_signers: bitvec::bitvec![u8, Lsb0; 1], // bit 0 set = provider at index 0 signed
+                primary_signers: bitvec::bitvec![u8, Lsb0; 1],
             });
         }
     });
@@ -96,8 +95,8 @@ fn provider_cannot_challenge_itself() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Every challenge mode funnels through `create_challenge`, so one
-        // mode covers the guard.
+        // Every challenge mode calls `create_challenge`, so one mode covers
+        // the guard.
         assert_noop!(
             StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(2),
@@ -131,11 +130,11 @@ fn challenge_checkpoint_works() {
             },
         ));
 
-        // Challenge deposit (100) should be reserved
+        // The challenge deposit is 100.
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 100);
 
-        // Challenge should exist at deadline = current_block(1) + ChallengeTimeout(100) = 101,
-        // at stable index 0 (first challenge allocated for this deadline).
+        // Deadline = block 1 + ChallengeTimeout(100) = 101. Index 0 is the
+        // first index allocated for this deadline.
         let challenge = Challenges::<Test>::get(101, 0).unwrap();
         assert_eq!(challenge.provider, 2);
         assert_eq!(challenge.challenger, 3);
@@ -150,9 +149,8 @@ fn challenge_checkpoint_fails_expired_agreement() {
         // Agreement opened at block 1 with duration 200 → expires_at == 201.
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Past the agreement's expiry: challengeability tracks genuine
-        // obligation, so an expired (unswept) checkpoint can no longer be
-        // challenged.
+        // After expiry the provider has no storage obligation, so the
+        // checkpoint is not challengeable even before the agreement is removed.
         frame_system::Pallet::<Test>::set_block_number(202);
         assert_noop!(
             StorageProvider::challenge_checkpoint(
@@ -175,7 +173,6 @@ fn challenge_checkpoint_fails_no_snapshot() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
-        // No snapshot inserted
         assert_noop!(
             StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(3),
@@ -194,14 +191,13 @@ fn challenge_checkpoint_fails_no_snapshot() {
 #[test]
 fn challenge_checkpoint_fails_provider_not_signed() {
     new_test_ext().execute_with(|| {
-        // Register two providers
         register_provider(2, 200);
         register_provider(3, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
         setup_added_primary(3, 1, bucket_id, 50, 200);
 
-        // Insert snapshot where only provider at index 0 (account 2) signed
+        // Only the provider at index 0 (account 2) signed the snapshot.
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 bucket.snapshot = Some(BucketSnapshot {
@@ -211,12 +207,12 @@ fn challenge_checkpoint_fails_provider_not_signed() {
                         leaf_count: 10,
                     },
                     checkpoint_block: 1,
-                    primary_signers: bitvec::bitvec![u8, Lsb0; 1, 0], // only bit 0 set
+                    primary_signers: bitvec::bitvec![u8, Lsb0; 1, 0],
                 });
             }
         });
 
-        // Challenge provider 3 (at index 1, not signed) should fail
+        // Provider 3 is at index 1 and did not sign.
         assert_noop!(
             StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(4),
@@ -266,7 +262,7 @@ fn challenge_replica_fails_not_replica() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
-        // Provider 2 has a Primary agreement, not Replica
+        // Provider 2 has a Primary agreement.
         assert_noop!(
             StorageProvider::challenge_replica(
                 RuntimeOrigin::signed(3),
@@ -303,12 +299,12 @@ fn respond_to_challenge_fails_not_provider() {
             index: 0,
         };
 
-        // Account 4 is not the challenged provider
+        // Account 4 is not the challenged provider.
         assert_noop!(
             StorageProvider::respond_to_challenge(
                 RuntimeOrigin::signed(4),
                 challenge_id,
-                crate::ChallengeResponse::Superseded,
+                ChallengeResponse::Superseded,
             ),
             Error::<Test>::NotChallengeProvider
         );
@@ -335,10 +331,9 @@ fn respond_to_challenge_superseded_works() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // Challenge should be removed
         assert!(Challenges::<Test>::get(101, 0).is_none());
     });
 }
@@ -361,8 +356,8 @@ fn challenge_slashes_provider_on_timeout() {
             },
         ));
 
-        // Challenge deadline = block 1 + ChallengeTimeout(100) = 101. Nothing
-        // happens until someone resolves the expired challenge.
+        // Challenge deadline = block 1 + ChallengeTimeout(100) = 101. The
+        // stake does not change until a caller resolves the expired challenge.
         System::set_block_number(102);
         assert_eq!(
             Providers::<Test>::get(2).unwrap().stake,
@@ -457,13 +452,13 @@ fn cost_split_ignores_challenge_timeout_change() {
         // Respond five blocks later: response time 5, challenger pays 80%.
         // Deriving the creation block as `deadline - ChallengeTimeout` would
         // give 101 - 50 = 51, a response time of 0 and a 90% split.
-        crate::mock::ChallengeTimeout::set(50);
+        ChallengeTimeout::set(50);
         run_to_block(6);
         advance_snapshot_root(bucket_id);
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 80);
@@ -471,7 +466,7 @@ fn cost_split_ignores_challenge_timeout_change() {
             .iter()
             .any(|r| matches!(
                 r.event,
-                RuntimeEvent::StorageProvider(crate::Event::ChallengeDefended {
+                RuntimeEvent::StorageProvider(Event::ChallengeDefended {
                     response_time_blocks: 5,
                     ..
                 })
@@ -488,8 +483,8 @@ fn respond_to_challenge_superseded_cost_split_block_1() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Authorize the challenger (Reader member): the split table applies
-        // only to the authorized tier — a public stranger pays 100%.
+        // Make the challenger a Reader member. The split table applies only
+        // to the authorized tier. A public challenger pays 100%.
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -497,7 +492,6 @@ fn respond_to_challenge_superseded_cost_split_block_1() {
             Role::Reader,
         ));
 
-        // Treasury account is 999 in the mock (TestTreasury).
         const TREASURY: u64 = 999;
 
         let challenger_balance_before = Balances::free_balance(3);
@@ -513,7 +507,7 @@ fn respond_to_challenge_superseded_cost_split_block_1() {
             index: 0,
         };
 
-        // Respond at block 2 → response_time = 2 - (101-100) = 2 - 1 = 1
+        // Created at block 1, so response time = 2 - 1 = 1.
         run_to_block(2);
 
         advance_snapshot_root(bucket_id);
@@ -521,40 +515,38 @@ fn respond_to_challenge_superseded_cost_split_block_1() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // Block 1: challenger 90%, provider 10%
-        // deposit = 100, challenger_cost = 90, provider_cost = 10
-        // Challenger gets unreserved (100 - 90) = 10 back
+        // Response time 1: challenger 90%, provider 10%.
+        // deposit = 100, challenger_cost = 90, provider_cost = 10.
+        // The challenger gets 100 - 90 = 10 back.
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 90);
 
-        // No deposit stays stuck in the challenger's reserved balance.
         assert_eq!(Balances::reserved_balance(3), 0);
 
-        // The forfeited challenger_cost (90) is repatriated to the provider's
-        // free balance as compensation for responding.
+        // The challenger_cost (90) goes to the provider's free balance as
+        // payment for the response.
         assert_eq!(Balances::free_balance(2), provider_balance_before + 90);
 
-        // A valid response never touches the provider's stake: the provider
-        // bears its 10% share by not being reimbursed for it.
+        // A valid response does not change the provider's stake. The
+        // provider pays its 10% share by not receiving it from the deposit.
         let provider_stake_after = Providers::<Test>::get(2).unwrap().stake;
         assert_eq!(provider_stake_after, provider_stake_before);
 
-        // Nothing flows to the Treasury on a defense.
+        // A defense sends nothing to the Treasury.
         assert_eq!(Balances::free_balance(TREASURY), treasury_balance_before);
 
-        // The repatriated challenger_cost is an internal transfer: total
-        // issuance is unchanged.
+        // The challenger_cost transfer does not change total issuance.
         assert_eq!(Balances::total_issuance(), total_issuance_before);
 
-        // The defense is counted, at resolution, under the authorized tier.
+        // Resolution counts the defense under the authorized tier.
         let stats = Providers::<Test>::get(2).unwrap().stats;
         assert_eq!(stats.challenges_received_authorized, 1);
         assert_eq!(stats.challenges_received_public, 0);
 
-        // Challenge-defense payouts don't count as lifetime revenue: that
-        // money is a deterrent fee, not payment for storage service.
+        // Defense payouts are excluded from lifetime revenue because they are
+        // a deterrent fee and do not pay for storage.
         assert_eq!(stats.lifetime_revenue, 0);
     });
 }
@@ -565,8 +557,8 @@ fn respond_to_challenge_superseded_cost_split_block_5() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Authorize the challenger (Reader member): the split table applies
-        // only to the authorized tier — a public stranger pays 100%.
+        // Make the challenger a Reader member. The split table applies only
+        // to the authorized tier. A public challenger pays 100%.
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -584,8 +576,8 @@ fn respond_to_challenge_superseded_cost_split_block_5() {
             index: 0,
         };
 
-        // Respond at block 6 → response_time = 6 - 1 = 5
-        // Blocks 2-5: challenger 80%, provider 20%
+        // Response time = 6 - 1 = 5.
+        // Response time 2-5: challenger 80%, provider 20%.
         run_to_block(6);
 
         advance_snapshot_root(bucket_id);
@@ -593,13 +585,12 @@ fn respond_to_challenge_superseded_cost_split_block_5() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // challenger_cost = 80, provider_cost = 20
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 80);
-        // Stake untouched: the provider bears its share by not being
-        // reimbursed for it.
+        // The stake does not change. The provider pays its share by not
+        // receiving it from the deposit.
         let provider_stake_after = Providers::<Test>::get(2).unwrap().stake;
         assert_eq!(provider_stake_after, provider_stake_before);
     });
@@ -611,8 +602,8 @@ fn respond_to_challenge_superseded_cost_split_block_24() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Authorize the challenger (Reader member): the split table applies
-        // only to the authorized tier — a public stranger pays 100%.
+        // Make the challenger a Reader member. The split table applies only
+        // to the authorized tier. A public challenger pays 100%.
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -630,8 +621,8 @@ fn respond_to_challenge_superseded_cost_split_block_24() {
             index: 0,
         };
 
-        // Respond at block 25 → response_time = 25 - 1 = 24
-        // Blocks 6-24: challenger 70%, provider 30%
+        // Response time = 25 - 1 = 24.
+        // Response time 6-24: challenger 70%, provider 30%.
         run_to_block(25);
 
         advance_snapshot_root(bucket_id);
@@ -639,13 +630,12 @@ fn respond_to_challenge_superseded_cost_split_block_24() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // challenger_cost = 70, provider_cost = 30
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 70);
-        // Stake untouched: the provider bears its share by not being
-        // reimbursed for it.
+        // The stake does not change. The provider pays its share by not
+        // receiving it from the deposit.
         let provider_stake_after = Providers::<Test>::get(2).unwrap().stake;
         assert_eq!(provider_stake_after, provider_stake_before);
     });
@@ -657,8 +647,8 @@ fn respond_to_challenge_superseded_cost_split_block_95() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Authorize the challenger (Reader member): the split table applies
-        // only to the authorized tier — a public stranger pays 100%.
+        // Make the challenger a Reader member. The split table applies only
+        // to the authorized tier. A public challenger pays 100%.
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -676,8 +666,8 @@ fn respond_to_challenge_superseded_cost_split_block_95() {
             index: 0,
         };
 
-        // Respond at block 96 → response_time = 96 - 1 = 95
-        // Blocks 25-95: challenger 60%, provider 40%
+        // Response time = 96 - 1 = 95.
+        // Response time 25-95: challenger 60%, provider 40%.
         run_to_block(96);
 
         advance_snapshot_root(bucket_id);
@@ -685,13 +675,12 @@ fn respond_to_challenge_superseded_cost_split_block_95() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // challenger_cost = 60, provider_cost = 40
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 60);
-        // Stake untouched: the provider bears its share by not being
-        // reimbursed for it.
+        // The stake does not change. The provider pays its share by not
+        // receiving it from the deposit.
         let provider_stake_after = Providers::<Test>::get(2).unwrap().stake;
         assert_eq!(provider_stake_after, provider_stake_before);
     });
@@ -703,8 +692,8 @@ fn respond_to_challenge_superseded_cost_split_block_96_plus() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Authorize the challenger (Reader member): the split table applies
-        // only to the authorized tier — a public stranger pays 100%.
+        // Make the challenger a Reader member. The split table applies only
+        // to the authorized tier. A public challenger pays 100%.
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -723,8 +712,8 @@ fn respond_to_challenge_superseded_cost_split_block_96_plus() {
             index: 0,
         };
 
-        // Respond at block 100 → response_time = 100 - 1 = 99
-        // Blocks 96+: challenger 50%, provider 50%
+        // Response time = 100 - 1 = 99.
+        // Response time 96 or more: challenger 50%, provider 50%.
         run_to_block(100);
 
         advance_snapshot_root(bucket_id);
@@ -732,21 +721,19 @@ fn respond_to_challenge_superseded_cost_split_block_96_plus() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // challenger_cost = 50, provider_cost = 50
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 50);
 
-        // No deposit stays stuck in the challenger's reserved balance.
         assert_eq!(Balances::reserved_balance(3), 0);
 
-        // The forfeited challenger_cost (50) is repatriated to the provider's
-        // free balance as compensation for responding.
+        // The challenger_cost (50) goes to the provider's free balance as
+        // payment for the response.
         assert_eq!(Balances::free_balance(2), provider_balance_before + 50);
 
-        // Stake untouched: the provider bears its share by not being
-        // reimbursed for it.
+        // The stake does not change. The provider pays its share by not
+        // receiving it from the deposit.
         let provider_stake_after = Providers::<Test>::get(2).unwrap().stake;
         assert_eq!(provider_stake_after, provider_stake_before);
     });
@@ -759,14 +746,13 @@ fn two_challenges_same_deadline_resolve_independently() {
     new_test_ext().execute_with(|| {
         frame_system::Pallet::<Test>::set_block_number(1);
 
-        // Setup two providers with agreements
         register_provider(2, 200);
         register_provider(3, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
         setup_added_primary(3, 1, bucket_id, 50, 200);
 
-        // Insert snapshot where both providers signed
+        // Both providers signed the snapshot.
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 bucket.snapshot = Some(BucketSnapshot {
@@ -776,12 +762,12 @@ fn two_challenges_same_deadline_resolve_independently() {
                         leaf_count: 10,
                     },
                     checkpoint_block: 1,
-                    primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1], // bits 0 and 1 set
+                    primary_signers: bitvec::bitvec![u8, Lsb0; 1, 1],
                 });
             }
         });
 
-        // Challenge both providers — both expire at same deadline
+        // Both challenges have the same deadline.
         assert_ok!(StorageProvider::challenge_checkpoint(
             RuntimeOrigin::signed(4),
             bucket_id,
@@ -801,7 +787,6 @@ fn two_challenges_same_deadline_resolve_independently() {
             },
         ));
 
-        // Both challenges at deadline 101, at stable indices 0 and 1.
         assert_eq!(Challenges::<Test>::iter_prefix(101).count(), 2);
         assert!(Challenges::<Test>::get(101, 0).is_some());
         assert!(Challenges::<Test>::get(101, 1).is_some());
@@ -831,7 +816,6 @@ fn two_challenges_same_deadline_resolve_independently() {
         assert_eq!(provider3.stake, 0);
         assert_eq!(provider3.stats.challenges_failed, 1);
 
-        // Challenges should be removed and the index allocator cleared.
         assert_eq!(Challenges::<Test>::iter_prefix(101).count(), 0);
         assert_eq!(NextChallengeIndex::<Test>::get(101), 0);
     });
@@ -874,8 +858,8 @@ fn responding_to_sibling_preserves_other_challenge_index() {
         assert_eq!(Challenges::<Test>::get(101, 0).unwrap().provider, 2);
         assert_eq!(Challenges::<Test>::get(101, 1).unwrap().provider, 3);
 
-        // Supersede the challenged root (0xAB) with a new canonical snapshot so
-        // a `Superseded` defense is valid for both challenges.
+        // Replace the challenged root (0xAB) with a new snapshot so a
+        // `Superseded` defense is valid for both challenges.
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             let bucket = maybe_bucket.as_mut().unwrap();
             bucket.snapshot = Some(BucketSnapshot {
@@ -889,35 +873,34 @@ fn responding_to_sibling_preserves_other_challenge_index() {
             });
         });
 
-        // Respond to the FIRST sibling (index 0, provider 2).
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             ChallengeId {
                 deadline: 101,
                 index: 0,
             },
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // Index 0 is gone; the OTHER challenge is still at its ORIGINAL index 1
-        // (the Vec layout would have shifted it down to 0 and broken this).
+        // The other challenge remains at index 1. A Vec layout would shift it
+        // to index 0.
         assert!(Challenges::<Test>::get(101, 0).is_none());
         let sibling =
             Challenges::<Test>::get(101, 1).expect("sibling still addressable at index 1");
         assert_eq!(sibling.provider, 3);
 
-        // The index allocator is unaffected by removal — indices are never
-        // reused, so the next allocation would still be 2.
+        // Removal does not change the index allocator. Indices are never
+        // reused, so the next allocation is 2.
         assert_eq!(NextChallengeIndex::<Test>::get(101), 2);
 
-        // The sibling resolves correctly by its original `ChallengeId`.
+        // The other challenge resolves by its original `ChallengeId`.
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(3),
             ChallengeId {
                 deadline: 101,
                 index: 1,
             },
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
         assert!(Challenges::<Test>::get(101, 1).is_none());
         assert_eq!(Challenges::<Test>::iter_prefix(101).count(), 0);
@@ -933,7 +916,6 @@ fn challenge_slashes_routes_full_slash_to_treasury() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_with_snapshot(2, 1);
 
-        // Treasury account is 999 in the mock (TestTreasury).
         const TREASURY: u64 = 999;
 
         let provider_stake = Providers::<Test>::get(2).unwrap().stake;
@@ -951,7 +933,7 @@ fn challenge_slashes_routes_full_slash_to_treasury() {
             },
         ));
 
-        // Challenger deposit (100) was reserved
+        // The challenge deposit is 100.
         assert_eq!(Balances::free_balance(3), challenger_balance_before - 100);
 
         System::set_block_number(102);
@@ -963,22 +945,22 @@ fn challenge_slashes_routes_full_slash_to_treasury() {
             }
         ));
 
-        // Per the design the challenger receives NO reward — only their
-        // deposit back — so their free balance returns to where it started.
+        // The challenger receives no reward, only the deposit back, so its
+        // free balance returns to the starting value.
         assert_eq!(Balances::free_balance(3), challenger_balance_before);
 
-        // The entire slashed amount is routed to the Treasury (not burned,
-        // not shared with the challenger).
+        // The Treasury receives the entire slashed amount. Nothing is burned or
+        // paid to the challenger.
         assert_eq!(
             Balances::free_balance(TREASURY),
             treasury_balance_before + provider_stake
         );
 
-        // Slash + resolve is net-zero: total issuance is unchanged (no mint,
-        // no burn — the slash is moved to the Treasury, not destroyed).
+        // The slash moves funds to the Treasury, so total issuance does not
+        // change.
         assert_eq!(Balances::total_issuance(), total_issuance_before);
 
-        let expected_event = RuntimeEvent::StorageProvider(crate::Event::ChallengeSlashed {
+        let expected_event = RuntimeEvent::StorageProvider(Event::ChallengeSlashed {
             challenge_id: ChallengeId {
                 deadline: 101,
                 index: 0,
@@ -1005,7 +987,7 @@ fn respond_to_challenge_superseded_emits_defended_event() {
             index: 0,
         };
 
-        // Respond at block 2 → response_time = 1
+        // Response time = 2 - 1 = 1.
         run_to_block(2);
 
         // A later checkpoint with another root covers the challenged seq 10.
@@ -1014,13 +996,12 @@ fn respond_to_challenge_superseded_emits_defended_event() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
-        // Verify ChallengeDefended event. Challenger 3 is a public stranger,
-        // so the deposit reimburses the provider in full and the provider
-        // bears nothing.
-        let expected_event = RuntimeEvent::StorageProvider(crate::Event::ChallengeDefended {
+        // Challenger 3 is a public challenger, so the deposit pays the
+        // provider's full cost.
+        let expected_event = RuntimeEvent::StorageProvider(Event::ChallengeDefended {
             challenge_id,
             provider: 2,
             response_time_blocks: 1,
@@ -1038,8 +1019,8 @@ fn respond_to_challenge_superseded_emits_defended_event() {
 //
 // `primary_signers` is positional: bit `i` belongs to `primary_providers[i]`.
 // Removing a primary shifts every later provider down one index, so the
-// bitfield must be re-indexed to match — otherwise `primary_signers[i]` is
-// the wrong bit for every surviving provider after the removed one.
+// bitfield must be re-indexed to match. Otherwise `primary_signers[i]` is
+// the wrong bit for every remaining provider after the removed one.
 //
 // The test builds a bucket with primaries [A, B, C] = [2, 3, 4] where only A
 // and C signed (bits {0, 2}). After A is removed the ordering becomes [B, C]
@@ -1059,7 +1040,6 @@ fn setup_three_primaries_snapshot() -> u64 {
 
     Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
         let bucket = maybe_bucket.as_mut().expect("bucket exists");
-        // Sanity: ordering is exactly [2, 3, 4].
         assert_eq!(bucket.primary_providers.to_vec(), vec![2, 3, 4]);
         bucket.snapshot = Some(BucketSnapshot {
             commitment: Commitment {
@@ -1068,7 +1048,6 @@ fn setup_three_primaries_snapshot() -> u64 {
                 leaf_count: 10,
             },
             checkpoint_block: 1,
-            // bits {0, 2} set: provider 2 (idx 0) and 4 (idx 2) signed.
             primary_signers: bitvec::bitvec![u8, Lsb0; 1, 0, 1],
         });
     });
@@ -1093,8 +1072,8 @@ fn assert_reindexed_after_removing_lead(bucket_id: u64) {
         "provider 4 (new index 1) must read as signed"
     );
 
-    // And the challenge gate now resolves correctly for the new ordering:
-    // provider 3 (unsigned) cannot be challenged, provider 4 (signed) can.
+    // With the new ordering, provider 3 (unsigned) cannot be challenged and
+    // provider 4 (signed) can.
     assert_noop!(
         StorageProvider::challenge_checkpoint(
             RuntimeOrigin::signed(5),
@@ -1125,8 +1104,8 @@ fn finalize_agreement_reindexes_snapshot_bitfield() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_three_primaries_snapshot();
 
-        // Admin (client 1) early-terminates provider 2's primary agreement,
-        // which routes through `finalize_agreement` and removes 2 (index 0).
+        // The admin (client 1) ends provider 2's primary agreement early.
+        // `finalize_agreement` removes provider 2 (index 0).
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -1153,8 +1132,8 @@ fn challenge_count_per_deadline_is_capped() {
         let cap = <Test as Config>::MaxChallengesPerDeadline::get();
         assert_eq!(cap, 5, "mock cap is sized small to keep this test cheap");
 
-        // Fill the deadline to the cap. All land at deadline 101 (block 1 +
-        // ChallengeTimeout 100) with stable indices 0..cap.
+        // All challenges get deadline 101 (block 1 + ChallengeTimeout 100)
+        // and indices 0..cap.
         for _ in 0..cap {
             assert_ok!(StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(3),
@@ -1169,7 +1148,6 @@ fn challenge_count_per_deadline_is_capped() {
         assert_eq!(Challenges::<Test>::iter_prefix(101).count(), cap as usize);
         assert_eq!(NextChallengeIndex::<Test>::get(101), cap);
 
-        // The next challenge for the same deadline is rejected.
         assert_noop!(
             StorageProvider::challenge_checkpoint(
                 RuntimeOrigin::signed(3),
@@ -1182,7 +1160,6 @@ fn challenge_count_per_deadline_is_capped() {
             ),
             Error::<Test>::TooManyChallengesThisBlock
         );
-        // The rejection left the count untouched.
         assert_eq!(NextChallengeIndex::<Test>::get(101), cap);
     });
 }
@@ -1281,7 +1258,7 @@ fn cancel_challenge_refunds_deposit_and_resolves_counter() {
         assert_eq!(stats.challenges_received_public, 0);
         assert_eq!(stats.challenges_failed, 0);
 
-        let expected_event = RuntimeEvent::StorageProvider(crate::Event::ChallengeCancelled {
+        let expected_event = RuntimeEvent::StorageProvider(Event::ChallengeCancelled {
             challenge_id,
             bucket_id,
             provider: 2,
@@ -1387,7 +1364,7 @@ fn cancel_challenge_fails_after_response() {
         assert_ok!(StorageProvider::respond_to_challenge(
             RuntimeOrigin::signed(2),
             challenge_id,
-            crate::ChallengeResponse::Superseded,
+            ChallengeResponse::Superseded,
         ));
 
         assert_noop!(
@@ -1440,14 +1417,14 @@ fn validate_response(
     use frame_support::dispatch::GetDispatchInfo;
     use sp_runtime::traits::DispatchTransaction;
 
-    let call = RuntimeCall::StorageProvider(crate::Call::respond_to_challenge {
+    let call = RuntimeCall::StorageProvider(Call::respond_to_challenge {
         challenge_id: ChallengeId {
             deadline: 101,
             index: challenge_index,
         },
         response,
     });
-    crate::CheckChallengeResponse::<Test>::new()
+    CheckChallengeResponse::<Test>::new()
         .validate_only(
             RuntimeOrigin::signed(who),
             &call,
@@ -1532,8 +1509,8 @@ fn extension_weight_is_two_reads_for_a_response() {
     use frame_support::{traits::Get, weights::Weight};
     use sp_runtime::traits::TransactionExtension;
 
-    let extension = crate::CheckChallengeResponse::<Test>::new();
-    let response = RuntimeCall::StorageProvider(crate::Call::respond_to_challenge {
+    let extension = CheckChallengeResponse::<Test>::new();
+    let response = RuntimeCall::StorageProvider(Call::respond_to_challenge {
         challenge_id: ChallengeId {
             deadline: 101,
             index: 0,
@@ -1597,7 +1574,7 @@ mod challenge_tests {
     /// MMR containing a single chunk. With one chunk, the data_root collapses to
     /// the chunk hash and the MMR root collapses to the leaf hash.
     fn single_chunk_proof(chunk_data: &[u8]) -> (H256, MmrProof, Vec<H256>) {
-        // Single chunk → data_root is the chunk hash (no intermediate nodes).
+        // With a single chunk, data_root is the chunk hash.
         let (mmr_root, mmr_proof) = single_leaf_mmr(hash_leaf(chunk_data), chunk_data.len() as u64);
         let chunk_proof = vec![];
         (mmr_root, mmr_proof, chunk_proof)
@@ -1643,18 +1620,14 @@ mod challenge_tests {
 
     /// Register provider 2, create bucket 0 owned by 1 with a primary
     /// agreement, then write a snapshot for `(mmr_root, start_seq, leaf_count)`
-    /// signed by provider 2. Returns nothing — state is in storage.
+    /// signed by provider 2. Returns nothing - state is in storage.
     fn setup_primary_with_snapshot(mmr_root: H256, start_seq: u64, leaf_count: u64) {
-        // Provider 2 stakes 200; min stake is 100. The merged pallet creates
-        // the bucket together with its primary agreement when redeeming
-        // provider-signed terms (`setup_agreement`), rather than the old
-        // request/accept extrinsic pair.
+        // Provider 2 stakes 200. The minimum stake for 100 bytes is 100.
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 100, 100);
         debug_assert_eq!(bucket_id, 0);
 
-        // Inject a snapshot directly. Provider 2 is at index 0 in the primaries
-        // BoundedVec (only provider in bucket), so bit 0 is set.
+        // Provider 2 is the only primary (index 0), so bit 0 is set.
         let snapshot = BucketSnapshot {
             commitment: Commitment {
                 mmr_root,
@@ -1720,7 +1693,7 @@ mod challenge_tests {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // challenge_checkpoint — challenge creation
+    // challenge_checkpoint - challenge creation
     // ─────────────────────────────────────────────────────────────────────────
 
     #[test]
@@ -1740,18 +1713,18 @@ mod challenge_tests {
                 },
             ));
 
-            // Challenge stored at deadline = block(1) + ChallengeTimeout(100) = 101, index 0.
+            // Deadline = block 1 + ChallengeTimeout(100) = 101, index 0.
             assert_eq!(Challenges::<Test>::iter_prefix(101).count(), 1);
             let challenge = Challenges::<Test>::get(101, 0).expect("challenge present");
             assert_eq!(challenge.provider, 2);
             assert_eq!(challenge.challenger, 3);
             assert_eq!(challenge.commitment.mmr_root, mmr_root);
-            // Currently a fixed `100u32`; commit 4 will change this.
+            // The mock sets `ChallengeDeposit` to 100.
             assert_eq!(challenge.deposit, 100);
-            // Challenger 3 is a stranger (not a member, owns no agreement).
+            // Challenger 3 is not a member and owns no agreement.
             assert!(!challenge.authorized);
 
-            // Received counters move at resolution, never at creation.
+            // Resolution updates the received counters. Creation does not.
             let provider = Providers::<Test>::get(2).unwrap();
             assert_eq!(provider.stats.challenges_received_authorized, 0);
             assert_eq!(provider.stats.challenges_received_public, 0);
@@ -1763,7 +1736,7 @@ mod challenge_tests {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
             register_provider(2, 200);
-            // Bucket 0 with provider 2 as primary, but no snapshot written.
+            // Bucket 0 with provider 2 as primary and no snapshot.
             let bucket_id = setup_agreement(2, 1, 100, 100);
 
             assert_noop!(
@@ -1788,7 +1761,7 @@ mod challenge_tests {
             let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
             setup_primary_with_snapshot(mmr_root, 0, 1);
 
-            // Provider 5 is not registered / not in the bucket.
+            // Provider 5 is not registered and not in the bucket.
             assert_noop!(
                 StorageProvider::challenge_checkpoint(
                     RuntimeOrigin::signed(3),
@@ -1805,7 +1778,7 @@ mod challenge_tests {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // respond_to_challenge — happy paths and rejections
+    // respond_to_challenge - happy paths and rejections
     // ─────────────────────────────────────────────────────────────────────────
 
     #[test]
@@ -1840,11 +1813,10 @@ mod challenge_tests {
                 },
             ));
 
-            // Challenge cleared from storage.
             assert!(Challenges::<Test>::get(101, 0).is_none());
-            // A valid defense never touches stake. Challenger 3 is a public
-            // stranger, so the whole deposit reimburses the provider and the
-            // defense is counted under the public tier.
+            // A valid defense does not change the stake. Challenger 3 is a
+            // public challenger, so the whole deposit pays the provider and the
+            // defense counts under the public tier.
             let provider = Providers::<Test>::get(2).unwrap();
             assert_eq!(provider.stake, 200);
             assert_eq!(provider.stats.challenges_failed, 0);
@@ -2085,7 +2057,7 @@ mod challenge_tests {
                 },
             ));
 
-            // Bogus chunk proof — extra sibling won't recombine to the data root.
+            // The extra sibling does not hash to the data root.
             let bad_chunk_proof = vec![H256::repeat_byte(0xab)];
             assert_noop!(
                 StorageProvider::respond_to_challenge(
@@ -2111,12 +2083,12 @@ mod challenge_tests {
     /// the last chunk and its Merkle proof.
     fn three_chunk_proof() -> (H256, MmrProof, Vec<u8>, Vec<H256>) {
         let size = storage_primitives::DEFAULT_CHUNK_SIZE as u64;
-        let c0 = storage_primitives::hash_leaf(b"chunk-0");
-        let c1 = storage_primitives::hash_leaf(b"chunk-1");
+        let c0 = hash_leaf(b"chunk-0");
+        let c1 = hash_leaf(b"chunk-1");
         let last_chunk = b"0123456789".to_vec();
-        let c2 = storage_primitives::hash_leaf(&last_chunk);
-        let left = storage_primitives::hash_children(c0, c1);
-        let data_root = storage_primitives::hash_children(left, c2);
+        let c2 = hash_leaf(&last_chunk);
+        let left = hash_children(c0, c1);
+        let data_root = hash_children(left, c2);
         let (mmr_root, mmr_proof) = single_leaf_mmr(data_root, 2 * size + 10);
         let chunk_proof = vec![left];
         (mmr_root, mmr_proof, last_chunk, chunk_proof)
@@ -2198,7 +2170,7 @@ mod challenge_tests {
                 },
             ));
 
-            // An MMR proof for a different leaf — its bagged root won't match
+            // An MMR proof for a different leaf. Its bagged root does not match
             // the challenged root.
             let bad_leaf = MmrLeaf {
                 leaf_version: storage_primitives::LEAF_VERSION,
@@ -2638,7 +2610,7 @@ mod challenge_tests {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // resolve_expired_challenge — lazy timeout slashing
+    // resolve_expired_challenge - lazy timeout slashing
     // ─────────────────────────────────────────────────────────────────────────
 
     /// Challenge from account 3 against provider 2 at block 1: deadline 101,
@@ -2690,7 +2662,7 @@ mod challenge_tests {
             assert_eq!(pending_challenges(2), 0);
             assert!(Challenges::<Test>::get(101, 0).is_none());
             assert_eq!(NextChallengeIndex::<Test>::get(101), 0);
-            let expected = RuntimeEvent::StorageProvider(crate::Event::ChallengeSlashed {
+            let expected = RuntimeEvent::StorageProvider(Event::ChallengeSlashed {
                 challenge_id: id,
                 provider: 2,
                 slashed_amount: stake,
@@ -2700,7 +2672,7 @@ mod challenge_tests {
     }
 
     /// Until the deadline passes the provider may still respond, so resolving
-    /// is rejected — including at the deadline block itself.
+    /// is rejected - including at the deadline block itself.
     #[test]
     fn resolve_expired_challenge_fails_before_deadline() {
         new_test_ext().execute_with(|| {
@@ -2822,7 +2794,7 @@ mod challenge_tests {
     fn challenge_replica_uses_last_sync() {
         new_test_ext().execute_with(|| {
             System::set_block_number(1);
-            // Two providers — primary (2) and replica (4).
+            // Primary provider 2 and replica provider 4.
             let primary_addr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
             assert_ok!(StorageProvider::register_provider(
                 RuntimeOrigin::signed(2),
@@ -2837,7 +2809,7 @@ mod challenge_tests {
                 test_public_key(),
                 200
             ));
-            // Enable replica acceptance via settings update.
+            // Enable replica acceptance for provider 4.
             let settings = ProviderSettings {
                 min_duration: 0u64,
                 max_duration: 1000u64,
@@ -2852,15 +2824,11 @@ mod challenge_tests {
                 RuntimeOrigin::signed(4),
                 settings
             ));
-            // Create bucket 0 together with the primary (provider 2) agreement
-            // by redeeming provider-signed terms — the merged pallet's way to
-            // establish a primary, replacing the old request/accept pair.
             let bucket_id = setup_agreement(2, 1, 100, 100);
             debug_assert_eq!(bucket_id, 0);
 
-            // Inject a replica agreement directly with a `last_sync` set. The
-            // request_replica_agreement / accept flow has a lot of moving parts
-            // unrelated to what's under test here.
+            // Insert a replica agreement with `last_sync` directly. The replica
+            // agreement flow requires setup unrelated to this test.
             let last_root = H256::repeat_byte(0x42);
             let replica_agreement = StorageAgreement::<Test> {
                 agreement_id: Default::default(),
@@ -2875,7 +2843,6 @@ mod challenge_tests {
                     sync_price: 1,
                     min_sync_interval: 0,
                     last_sync: Some(ReplicaSyncRecord {
-                        // commit 4: replica's challenge_replica now uses start_seq
                         commitment: Commitment {
                             mmr_root: last_root,
                             start_seq: 7,
@@ -2890,8 +2857,8 @@ mod challenge_tests {
             };
             StorageAgreements::<Test>::insert(0u64, 4u64, replica_agreement);
             StorageProvider::add_agreement_owner(0u64, &1);
-            // Provider 4 stats need challenges_received bump infra — bump
-            // committed_bytes so the slash path doesn't underflow:
+            // The direct insert skips the `committed_bytes` update. Set it to the
+            // agreement's `max_bytes`.
             Providers::<Test>::mutate(4u64, |p| {
                 if let Some(p) = p.as_mut() {
                     p.committed_bytes = 100;
@@ -2910,8 +2877,7 @@ mod challenge_tests {
 
             let challenge = Challenges::<Test>::get(101, 0).expect("created");
             assert_eq!(challenge.commitment.mmr_root, last_root);
-            // start_seq now reflects the value captured at sync time
-            // (previously hardcoded 0u64 placeholder).
+            // `start_seq` comes from the `last_sync` commitment.
             assert_eq!(challenge.commitment.start_seq, 7);
         });
     }
@@ -2989,7 +2955,7 @@ mod challenge_tests {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Fix 2 — lifecycle gating + pending-challenge counters
+    // Fix 2 - lifecycle gating + pending-challenge counters
     // ─────────────────────────────────────────────────────────────────────────
 
     /// Sign a `CommitmentPayload` the way a provider would when quoting an
@@ -3129,7 +3095,7 @@ mod challenge_tests {
         });
     }
 
-    // Case B — challenge entry gated on a live agreement ───────────────────────
+    // Case B - challenge entry gated on a live agreement ───────────────────────
 
     /// `challenge_offchain` succeeds while the agreement is live and fails with
     /// `AgreementExpired` once the block reaches `expires_at`.
@@ -3141,8 +3107,7 @@ mod challenge_tests {
             // setup_agreement uses duration 100 → expires_at = 1 + 100 = 101.
             setup_primary_with_snapshot(mmr_root, 0, 1);
 
-            // While active (block 5 < expires_at 101): a valid signature opens
-            // the challenge.
+            // Block 5 < expires_at 101: a valid signature opens the challenge.
             // The snapshot covers seq 0..1; the challenged leaf is seq 1.
             System::set_block_number(5);
             let sig = signed_offchain_commitment(2, 0, mmr_root, 0, 2);
@@ -3163,8 +3128,8 @@ mod challenge_tests {
                 sig,
             ));
 
-            // At/after expiry the entry is rejected before signature checks, so
-            // a dummy signature still surfaces `AgreementExpired`.
+            // At or after expiry the expiry check runs before the signature
+            // check, so a dummy signature returns `AgreementExpired`.
             System::set_block_number(101);
             let dummy =
                 sp_runtime::MultiSignature::Sr25519(sp_core::sr25519::Signature::from([0u8; 64]));
@@ -3205,7 +3170,7 @@ mod challenge_tests {
                 200
             ));
             // Replica agreement expiring at block 50, with a confirmed sync so
-            // the role carries a usable `last_sync` root.
+            // the role contains a `last_sync` root.
             let replica_agreement = StorageAgreement::<Test> {
                 agreement_id: Default::default(),
                 owner: 1,
@@ -3563,7 +3528,7 @@ mod challenge_tests {
                 admin: 1,
                 admin_signature: sign_commitment_under(1, 0, agreement_id, deletion),
             };
-            // Signing stamps the admin's key into storage, so both responses
+            // Signing writes the admin's key to storage, so both responses
             // are built before `assert_noop!`.
             let under_other_id = deleted(storage_primitives::AgreementId(agreement_id.0 + 1));
             let under_challenged_id = deleted(agreement_id);
@@ -3730,12 +3695,12 @@ mod challenge_tests {
         let chunk1 = b"file1".to_vec();
         let leaf0 = MmrLeaf {
             leaf_version: storage_primitives::LEAF_VERSION,
-            data_root: storage_primitives::hash_leaf(&chunk0),
+            data_root: hash_leaf(&chunk0),
             data_size: 5,
         };
         let leaf1 = MmrLeaf {
             leaf_version: storage_primitives::LEAF_VERSION,
-            data_root: storage_primitives::hash_leaf(&chunk1),
+            data_root: hash_leaf(&chunk1),
             data_size: 5,
         };
         let root = mmr::root(&[leaf0.clone(), leaf1.clone()]).unwrap();

@@ -57,9 +57,8 @@ impl<T: Config> Pallet<T> {
             Error::<T>::ProviderNotInSnapshot
         );
 
-        // A challenge can only open while the agreement is live (not into the
-        // settlement window), so an expired checkpoint can no longer be
-        // challenged.
+        // A challenge can open only before the agreement expires, not during
+        // the settlement window.
         let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
             .ok_or(Error::<T>::AgreementNotFound)?;
         ensure!(
@@ -82,7 +81,10 @@ impl<T: Config> Pallet<T> {
     /// Common entry for the three `challenge_*` extrinsics: validates
     /// the target, reserves the challenger's deposit, and stores the challenge
     /// under a stable `(deadline, index)` id.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared by the three challenge extrinsics, which pass different subsets of these values"
+    )]
     pub(crate) fn create_challenge(
         challenger: T::AccountId,
         bucket_id: BucketId,
@@ -94,18 +96,18 @@ impl<T: Config> Pallet<T> {
         target: ChunkLocation,
     ) -> Result<ChallengeId<BlockNumberFor<T>>, DispatchError> {
         ensure!(challenger != provider, Error::<T>::SelfChallenge);
-        // A challenge on a leaf the commitment does not cover has no defense
-        // and would resolve only by timeout slash.
+        // The provider cannot answer a challenge on a leaf outside the
+        // commitment, so the challenge would always end in a slash.
         ensure!(
             target.leaf_index < commitment.leaf_count,
             Error::<T>::LeafNotInCommitment
         );
 
-        // Private-bucket gate: the public has no legitimate reliance on data
-        // it cannot read, and must not be able to force private bytes
-        // on-chain via the response. Keyed on the challenged provider's role
-        // in its *current* agreement; replicas stay challengeable by anyone
-        // (their content is public — the anti-censorship guarantee).
+        // Only authorized accounts can challenge a primary of a private
+        // bucket. The public cannot read the data, and a response would put
+        // private bytes on-chain. The check uses the provider's role in its
+        // current agreement. Anyone can challenge a replica, because replica
+        // content is public.
         if bucket.visibility == Visibility::Private
             && matches!(agreement.role, ProviderRole::Primary)
         {
@@ -115,15 +117,11 @@ impl<T: Config> Pallet<T> {
             );
         }
 
-        // Challenger tier, evaluated once here and snapshotted in the
-        // challenge: membership/agreement changes between creation and
-        // response cannot alter the fee split in `respond_to_challenge`.
+        // The challenge stores the challenger tier, so membership or
+        // agreement changes after creation do not change the deposit split
+        // in `respond_to_challenge`.
         let authorized = Self::is_authorized(&challenger, bucket_id);
 
-        // Deposit comes from `T::ChallengeDeposit` — a runtime constant
-        // sized to make spam expensive without pricing out legitimate
-        // challengers. Previously hardcoded `100u32` (1e-10 of a token
-        // at 12 decimals), which made challenge spam effectively free.
         let deposit: BalanceOf<T> = T::ChallengeDeposit::get();
 
         Self::hold_challenge_deposit(&challenger, deposit)?;
@@ -144,18 +142,17 @@ impl<T: Config> Pallet<T> {
             created_at: anchor_block,
         };
 
-        // Cap the number of challenges that can share this deadline.
-        // `NextChallengeIndex(deadline)` is the count ever allocated for that
-        // deadline and is never decremented, so it is a tight upper bound.
+        // `NextChallengeIndex(deadline)` counts every index allocated for the
+        // deadline and never decrements, so it is an upper bound on the
+        // challenges with that deadline.
         ensure!(
             NextChallengeIndex::<T>::get(deadline) < T::MaxChallengesPerDeadline::get(),
             Error::<T>::TooManyChallengesThisBlock
         );
 
-        // Allocate a stable per-deadline index. Unlike the old
-        // `Vec`-position scheme, this counter is never decremented when a
-        // sibling challenge resolves, so the `ChallengeId` we emit stays
-        // valid for the life of the challenge.
+        // The index does not change when another challenge with the same
+        // deadline resolves, so the emitted `ChallengeId` stays valid until
+        // this challenge resolves.
         let index = NextChallengeIndex::<T>::mutate(deadline, |n| {
             let i = *n;
             *n = n.saturating_add(1);
@@ -163,11 +160,9 @@ impl<T: Config> Pallet<T> {
         });
         Challenges::<T>::insert(deadline, index, &challenge);
 
-        // Count the open challenge on the provider. The count is decremented
-        // exactly once per resolution (defended in `respond_to_challenge`,
-        // withdrawn in `cancel_challenge`, or timed out in
-        // `resolve_expired_challenge`). While it is above 0,
-        // `deregister_provider` fails, so the stake stays locked.
+        // `respond_to_challenge`, `cancel_challenge` and
+        // `resolve_expired_challenge` each decrement this count once. While it
+        // is above 0, `deregister_provider` fails, so the stake stays held.
         Providers::<T>::mutate(&provider, |maybe_provider| {
             if let Some(info) = maybe_provider {
                 info.pending_challenges = info.pending_challenges.saturating_add(1);
@@ -209,8 +204,8 @@ impl<T: Config> Pallet<T> {
 
             provider_info.stats.challenges_failed =
                 provider_info.stats.challenges_failed.saturating_add(1);
-            // BestEffort slash: record what actually moved, so a residual hold
-            // can never go unaccounted.
+            // The slash is best-effort. Subtract the amount slashed, so
+            // `stake` matches any hold that remains.
             provider_info.stake = provider_info.stake.saturating_sub(actually_slashed);
             actually_slashed
         });

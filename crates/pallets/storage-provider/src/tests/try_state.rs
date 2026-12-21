@@ -69,7 +69,7 @@ fn try_state_detects_primary_providers_mismatch() {
 #[test]
 fn try_state_detects_signer_bitfield_length_mismatch() {
     new_test_ext().execute_with(|| {
-        let bucket = super::challenge::setup_with_snapshot(2, 1);
+        let bucket = challenge::setup_with_snapshot(2, 1);
         assert_ok!(StorageProvider::do_try_state());
 
         Buckets::<Test>::mutate(bucket, |b| {
@@ -221,7 +221,7 @@ fn try_state_detects_agreement_nonce_of_missing_account() {
         assert_eq!(AgreementNonces::<Test>::get(1), 1);
         assert_ok!(StorageProvider::do_try_state());
 
-        // Reaping the owner removes the entry, so the invariant still holds.
+        // Reaping the owner removes the entry, so the invariant check passes.
         release_owner_records(1, bucket_id, 2);
         reap(1);
         assert!(!AgreementNonces::<Test>::contains_key(1));

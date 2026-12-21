@@ -2,6 +2,8 @@
 
 //! Integration tests for the replica sync coordinator.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use crate::common;
 
 use common::{hex_hash, peaks_body, spawn_primary};
@@ -262,7 +264,7 @@ async fn confirm_on_chain_attests_roots_with_signing_key() {
     let (storage, _dir) = temp_rocksdb();
     let config = ReplicaSyncCoordinatorConfig::default();
     let coordinator =
-        coordinator_with_signer(config, storage, mock.clone(), Some(AliceSigner::new()));
+        coordinator_with_signer(config, storage, Arc::clone(&mock), Some(AliceSigner::new()));
 
     let result = coordinator.confirm_on_chain(&duty).await;
     assert!(matches!(result, SyncResult::Success { bucket_id: 42, .. }));
@@ -309,7 +311,7 @@ async fn confirm_on_chain_surfaces_submission_errors() {
     let (storage, _dir) = temp_rocksdb();
     let config = ReplicaSyncCoordinatorConfig::default();
     let coordinator =
-        coordinator_with_signer(config, storage, mock.clone(), Some(AliceSigner::new()));
+        coordinator_with_signer(config, storage, Arc::clone(&mock), Some(AliceSigner::new()));
 
     let result = coordinator.confirm_on_chain(&duty).await;
     match result {
@@ -342,7 +344,7 @@ async fn confirm_on_chain_refuses_without_signing_key() {
     // Provider-id mode: no signer attached.
     let (storage, _dir) = temp_rocksdb();
     let config = ReplicaSyncCoordinatorConfig::default();
-    let coordinator = coordinator(config, storage, mock.clone());
+    let coordinator = coordinator(config, storage, Arc::clone(&mock));
 
     let result = coordinator.confirm_on_chain(&duty).await;
     match result {
@@ -874,7 +876,7 @@ async fn force_sync_needs_a_replica_agreement() {
     let (storage, _dir) = temp_rocksdb();
     let coordinator = coordinator(ReplicaSyncCoordinatorConfig::default(), storage, mock);
     let results = Arc::new(Mutex::new(Vec::new()));
-    let sink = results.clone();
+    let sink = Arc::clone(&results);
     let handle = coordinator
         .start(
             tokio::sync::broadcast::channel(16).1,

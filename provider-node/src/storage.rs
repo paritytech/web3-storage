@@ -55,7 +55,6 @@ mod tests {
         let expected = H256::repeat_byte(0xaa);
         let connected = H256::repeat_byte(0xbb);
 
-        // Each call reopens the store, as a node restart does.
         open_storage(&params, expected).unwrap();
         open_storage(&params, expected).unwrap();
         let err = open_storage(&params, connected)
@@ -64,7 +63,6 @@ mod tests {
             .to_string();
         assert_eq!(err, chain_mismatch_message(expected, connected, dir.path()));
 
-        // The rejected chain did not replace the recorded one.
         open_storage(&params, expected).unwrap();
     }
 }

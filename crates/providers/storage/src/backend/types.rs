@@ -202,7 +202,7 @@ mod tests {
         /// `value` must encode exactly to the `golden` hex, and the golden
         /// bytes must decode back to `value`.
         fn assert_golden<T: Encode + DecodeAll + PartialEq + std::fmt::Debug>(
-            value: T,
+            value: &T,
             golden: &str,
         ) {
             let encoded = value.encode();
@@ -212,13 +212,13 @@ mod tests {
                 "encoding changed"
             );
             let bytes = array_bytes::hex2bytes(golden).unwrap();
-            assert_eq!(T::decode_all(&mut &bytes[..]).unwrap(), value);
+            assert_eq!(&T::decode_all(&mut &bytes[..]).unwrap(), value);
         }
 
         #[test]
         fn bucket_state() {
             assert_golden(
-                BucketState {
+                &BucketState {
                     mmr_root: H256::repeat_byte(0xab),
                     peaks: vec![H256::repeat_byte(0xef)],
                     start_seq: 7,
@@ -267,7 +267,7 @@ mod tests {
         #[test]
         fn chunk_tree_node() {
             assert_golden(
-                ChunkTreeNode::Chunk(vec![1, 2, 3, 4, 5]),
+                &ChunkTreeNode::Chunk(vec![1, 2, 3, 4, 5]),
                 concat!(
                     // variant 0 (Chunk)
                     "00",
@@ -276,9 +276,9 @@ mod tests {
                     "0102030405",
                 ),
             );
-            assert_golden(ChunkTreeNode::Chunk(vec![]), "0000");
+            assert_golden(&ChunkTreeNode::Chunk(vec![]), "0000");
             assert_golden(
-                ChunkTreeNode::Internal {
+                &ChunkTreeNode::Internal {
                     left: H256::repeat_byte(0x11),
                     right: H256::repeat_byte(0x22),
                 },
@@ -297,7 +297,7 @@ mod tests {
             // Also hashed (`hash_leaf(leaf.encode())`) to build the MMR, so a
             // layout change breaks on-chain MMR root reproducibility too.
             assert_golden(
-                MmrLeaf {
+                &MmrLeaf {
                     leaf_version: LEAF_VERSION,
                     data_root: H256::repeat_byte(0xcd),
                     data_size: 111,
@@ -326,7 +326,7 @@ mod tests {
                 "01",
             );
             assert_golden(
-                RefcountEntry {
+                &RefcountEntry {
                     count: 3,
                     charged_bucket: 7,
                     size: 1024,

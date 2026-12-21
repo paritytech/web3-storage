@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 use storage_client::{ClientConfig, Signer};
 
 /// Bucket identifier on chain (alias of `storage_primitives::BucketId`, a `u64`).
-pub type BucketId = u64;
+pub(crate) type BucketId = u64;
 
 /// Secret of the client account: it owns or is a member of the target buckets,
 /// pays for prepared agreements and signs every provider request.
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
-pub struct ClientKey {
+pub(crate) struct ClientKey {
     /// Secret URI (SURI) of the client account, e.g. "//Bob".
     #[arg(long, value_name = "SURI")]
     pub client_suri: Option<String>,
@@ -26,7 +26,7 @@ pub struct ClientKey {
 }
 
 impl ClientKey {
-    pub fn suri(&self) -> Result<String> {
+    pub(crate) fn suri(&self) -> Result<String> {
         resolve_suri(self.client_suri.as_deref(), self.client_keyfile.as_deref())
     }
 }
@@ -34,7 +34,7 @@ impl ClientKey {
 /// Secret of the provider account.
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
-pub struct ProviderKey {
+pub(crate) struct ProviderKey {
     /// Secret URI (SURI) of the provider account, e.g. "//Alice".
     #[arg(long, value_name = "SURI")]
     pub provider_suri: Option<String>,
@@ -46,7 +46,7 @@ pub struct ProviderKey {
 }
 
 impl ProviderKey {
-    pub fn suri(&self) -> Result<String> {
+    pub(crate) fn suri(&self) -> Result<String> {
         resolve_suri(
             self.provider_suri.as_deref(),
             self.provider_keyfile.as_deref(),
@@ -72,7 +72,7 @@ fn resolve_suri(suri: Option<&str>, keyfile: Option<&Path>) -> Result<String> {
 }
 
 /// Build the client config (chain RPC + provider URL) from the global flags.
-pub fn build_config(global: &GlobalArgs) -> ClientConfig {
+pub(crate) fn build_config(global: &GlobalArgs) -> ClientConfig {
     ClientConfig {
         chain_ws_url: global.chain_rpc.clone(),
         provider_urls: vec![global.provider_url.clone()],
@@ -81,12 +81,12 @@ pub fn build_config(global: &GlobalArgs) -> ClientConfig {
 }
 
 /// The sr25519 account signer for a SURI.
-pub fn signer_from_suri(suri: &str) -> Result<Signer> {
+pub(crate) fn signer_from_suri(suri: &str) -> Result<Signer> {
     Signer::from_seed(suri).context("failed to derive keypair from SURI")
 }
 
 /// The SS58 address of the signer's account.
-pub fn account_ss58(signer: &Signer) -> String {
+pub(crate) fn account_ss58(signer: &Signer) -> String {
     AccountId32::from(signer.keypair().public_key().0).to_ss58check()
 }
 

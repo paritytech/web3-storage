@@ -423,7 +423,10 @@ impl<S: BlobStore> Tree<S> {
         let root = self.load_root().await?;
         let mut chain = self.dir_chain(root.node, parents, true).await?;
         let parent = &mut chain[parents.len()];
-        if parent.find_child(name).is_some_and(|e| e.is_directory()) {
+        if parent
+            .find_child(name)
+            .is_some_and(DirectoryEntry::is_directory)
+        {
             return Err(FsClientError::NotAFile(path.to_string()));
         }
 
@@ -900,7 +903,7 @@ mod tests {
     }
 
     fn names(entries: &[DirectoryEntry]) -> Vec<String> {
-        entries.iter().map(|e| e.name_str()).collect()
+        entries.iter().map(DirectoryEntry::name_str).collect()
     }
 
     #[test]

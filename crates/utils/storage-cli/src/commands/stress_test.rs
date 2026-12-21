@@ -22,7 +22,7 @@ use crate::prepare::{self, BucketSource, PreparationReport, PrepareParams};
 
 // === Stress test subcommands ===
 #[derive(Debug, Subcommand)]
-pub enum StressTest {
+pub(crate) enum StressTest {
     /// Drive configurable upload load against a provider: `users` simulated
     /// clients each performing `uploads-per-user` uploads, with either axis run
     /// sequentially or in parallel. Targets buckets the client account already
@@ -34,7 +34,7 @@ pub enum StressTest {
 
 // === `stress-test upload` subcommand ===
 #[derive(Debug, Args)]
-pub struct UploadArgs {
+pub(crate) struct UploadArgs {
     #[command(flatten)]
     pub client: ClientKey,
 
@@ -144,7 +144,7 @@ async fn run_user(
         let mut set = JoinSet::new();
         for i in 0..uploads {
             let bucket = bucket_for(base + i, &buckets);
-            let client = client.clone();
+            let client = Arc::clone(&client);
             let sem = sem.clone();
             set.spawn(async move { do_upload(client, bucket, size, sem).await });
         }
@@ -164,7 +164,7 @@ async fn run_user(
         let mut out = Vec::with_capacity(uploads);
         for i in 0..uploads {
             let bucket = bucket_for(base + i, &buckets);
-            out.push(do_upload(client.clone(), bucket, size, sem.clone()).await);
+            out.push(do_upload(Arc::clone(&client), bucket, size, sem.clone()).await);
         }
         out
     }
@@ -259,7 +259,7 @@ async fn run_load(
         run_user(
             user_idx,
             client,
-            buckets.clone(),
+            Arc::clone(&buckets),
             args.uploads_per_user.get(),
             args.payload_size.get(),
             args.parallel_uploads,
@@ -294,7 +294,7 @@ async fn run_load(
 /// `--bucket-source`. Per-upload failures are folded into the metrics, so
 /// `Err` means a setup failure: bad provider, chain connection, no target
 /// buckets, or preparation.
-pub async fn upload(
+pub(crate) async fn upload(
     global: &GlobalArgs,
     args: &UploadArgs,
 ) -> Result<(OpSummary, Option<PreparationReport>)> {
@@ -371,7 +371,10 @@ pub async fn upload(
     // The clock starts after preparation, so the numbers cover uploads only.
     let started = Instant::now();
     let outcomes = run_load(clients, Arc::new(buckets), args).await;
-    Ok((summarize(Upload, &outcomes, started.elapsed()), preparation))
+    Ok((
+        summarize(&Upload, &outcomes, started.elapsed()),
+        preparation,
+    ))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 ---
 name: run-local-uis
 description: Start all six UIs (landing + drive-ui + provider-dashboard + s3-ui + photos + explorer) locally with hot reload and print the ports table. Use when the user says "run locally", "run the UIs", "start the UIs", "spin up the UIs", or similar — covers any time the goal is to drive the user-interfaces apps in a browser, including verifying changes to the shared network-picker, the landing page, or any individual UI.
+model: haiku
 ---
 
 Spin up every `user-interfaces/` app on its dedicated port with Vite HMR, then

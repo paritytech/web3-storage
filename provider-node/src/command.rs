@@ -55,6 +55,10 @@ fn raise_fd_limit(needed: u64) {
 }
 
 /// Parse CLI arguments, initialize the node, and run the server.
+#[expect(
+    clippy::too_many_lines,
+    reason = "existing function written before the too_many_lines lint"
+)]
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::registry()
         .with(
@@ -68,26 +72,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     raise_fd_limit(cli.needed_fds());
 
-    // One chain connection for the whole node, published through a watch
-    // channel. The chain-state coordinator owns the sender and rebuilds the
-    // connection on loss or stall; every consumer (HTTP auth, the signing
-    // client, coordinators) borrows the current handle from the receiver.
     let transport = cli.rpc.chain_transport()?;
     let (chain_tx, chain_rx) = watch::channel::<Option<ChainHandle>>(None);
-    // Per-block event fan-out from the chain-state coordinator to the
-    // background coordinators.
     let (events_tx, _) = broadcast::channel::<BlockEvent>(EVENT_CHANNEL_CAPACITY);
 
-    // Connect first: the store is checked against the chain when it opens,
-    // and auth lookups and the multiaddr sync need the connection.
     let connect_timeout = Duration::from_secs(cli.rpc.chain_connect_timeout);
     let handle = chain_connection::connect(&transport, connect_timeout).await?;
     let genesis_hash = H256(handle.api.genesis_hash().0);
     let storage = open_storage(&cli.storage, genesis_hash)?;
     chain_tx.send_replace(Some(handle));
 
-    // The provider identity, resolved once: the sr25519 submission account
-    // derived from the seed (whatever the signing scheme), else --provider-id.
     let seed = cli.key.load_seed()?;
     let provider_id = match &seed {
         Some(seed) => ProviderState::provider_id_from_seed(seed)?,
@@ -98,16 +92,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|| DEFAULT_PROVIDER_ID.to_string()),
     };
 
-    // Membership-based auth over the chain's bucket member sets, resolved
-    // through the shared watch connection. Subscribed here rather than after
-    // the chain-state coordinator starts, so the cache cannot miss the
-    // bootstrap `Resubscribed` the coordinator broadcasts on first connect.
-    // The node's account serves the resolver's replica lookups and the
-    // authenticator's operator self-auth. Both stay off when the provider id
-    // is not an SS58 account (the placeholder default).
     let provider_account = AccountId32::from_ss58check(&provider_id).ok();
     let resolver = ChainMembershipResolver::new(chain_rx.clone(), provider_account.clone());
-    // Incoherent, not unsafe - warn rather than clamp an explicit choice.
     if cli.auth.auth_max_stale <= cli.auth.auth_cache_ttl {
         tracing::warn!(
             "--auth-max-stale ({}s) is below --auth-cache-ttl ({}s): a cached member set \
@@ -134,11 +120,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli.auth.auth_cache_max_entries
     );
 
-    // With the exporter off, nothing is recorded.
     let http_metrics = cli
         .prometheus
         .listen_addr()
-        .and_then(|addr| metrics::serve(addr, storage.clone()));
+        .and_then(|addr| metrics::serve(addr, Arc::clone(&storage)));
 
     let deps = ProviderDeps {
         storage,
@@ -147,35 +132,26 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         genesis_hash,
     };
 
-    // Resolve provider identity
-    let state = match &seed {
-        Some(seed) => {
-            let state = ProviderState::with_seed_scheme(deps, seed, cli.key.key_scheme)?;
-            tracing::info!(
-                "Signing enabled for account: {} (scheme: {:?})",
-                state.provider_id(),
-                cli.key.key_scheme
-            );
-            state
-        }
-        None => {
-            tracing::warn!(
-                "No --keyfile set, using --provider-id without signing: {}",
-                provider_id
-            );
-            ProviderState::with_provider_id(deps, provider_id)
-        }
+    let state = if let Some(seed) = &seed {
+        let state = ProviderState::with_seed_scheme(deps, seed, cli.key.key_scheme)?;
+        tracing::info!(
+            "Signing enabled for account: {} (scheme: {:?})",
+            state.provider_id(),
+            cli.key.key_scheme
+        );
+        state
+    } else {
+        tracing::warn!(
+            "No --keyfile set, using --provider-id without signing: {}",
+            provider_id
+        );
+        ProviderState::with_provider_id(deps, provider_id)
     }
     .with_read_limits(cli.read_limits)
     .with_metrics(http_metrics.clone());
 
     let state = Arc::new(state);
 
-    // The signing chain client shared by every coordinator: one signer (the
-    // provider's own account) over the shared watch connection; coordinators
-    // each get a cheap clone. Requires a signing key, so this is only
-    // available when a seed was provided. The node stops if the client
-    // cannot sign as `provider_id`, because it could not answer challenges.
     let chain_client = match &seed {
         Some(seed) => Some(SubxtChainClient::new(
             chain_rx.clone(),
@@ -185,8 +161,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
 
-    // Subscribe the coordinators before the follower starts, so none of them
-    // can miss the initial `Resubscribed` bootstrap event.
     let replica_events = events_tx.subscribe();
     let challenge_events = events_tx.subscribe();
 
@@ -196,17 +170,17 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         chain_tx,
         genesis_hash,
     ));
-    let chain_state_handle = start_chain_state_coordinator(follower, events_tx, state.clone());
-    // Optional: replica sync that fails to start does not stop the node.
-    let _replica_sync_handle =
-        start_replica_sync_coordinator(&cli, chain_client.as_ref(), replica_events, state.clone())
-            .await;
+    let chain_state_handle = start_chain_state_coordinator(follower, events_tx, &state);
+    let _replica_sync_handle = start_replica_sync_coordinator(
+        &cli,
+        chain_client.as_ref(),
+        replica_events,
+        Arc::clone(&state),
+    )
+    .await;
     let challenge_responder_handle =
-        start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, state.clone());
+        start_challenge_responder(&cli, chain_client.as_ref(), challenge_events, &state);
 
-    // Sync the on-chain multiaddr. Runs only with a signing key. Advertise the
-    // public multiaddr when configured, otherwise derive one from the bind
-    // address.
     if let Some(chain_client) = &chain_client {
         chain_client
             .sync_multiaddr(
@@ -230,9 +204,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         metrics: http_metrics,
         ..Default::default()
     };
-    // The chain-state coordinator stops only on a chain mismatch or a panic,
-    // the challenge responder only on a panic; each ends the node. A node that
-    // keeps signing without answering challenges risks its stake.
     let storage_path = &cli.storage.storage_path;
     tokio::select! {
         result = provider_http::server::serve(listener, app, serve_config) => { result?; }
@@ -287,9 +258,9 @@ async fn challenge_responder_stopped(
 fn start_chain_state_coordinator(
     follower: Arc<dyn provider_coordinator::ChainFollower>,
     events_tx: BlockEventTx,
-    state: Arc<ProviderState>,
+    state: &Arc<ProviderState>,
 ) -> Option<ChainStateCoordinatorHandle> {
-    let provider_account = match sp_runtime::AccountId32::from_str(state.provider_id()) {
+    let provider_account = match AccountId32::from_str(state.provider_id()) {
         Ok(a) => a,
         Err(e) => {
             tracing::warn!(
@@ -303,7 +274,7 @@ fn start_chain_state_coordinator(
     let coordinator = ChainStateCoordinator::new(
         follower,
         provider_account,
-        state.chain_state().clone(),
+        Arc::clone(state.chain_state()),
         events_tx,
     );
 
@@ -321,12 +292,9 @@ async fn start_replica_sync_coordinator(
         return None;
     }
 
-    let chain_client = match chain_client {
-        Some(c) => c.clone(),
-        None => {
-            tracing::error!("Replica sync coordinator needs --keyfile. Skipping.");
-            return None;
-        }
+    let Some(chain_client) = chain_client.cloned() else {
+        tracing::error!("Replica sync coordinator needs --keyfile. Skipping.");
+        return None;
     };
 
     let config = ReplicaSyncCoordinatorConfig {
@@ -338,7 +306,7 @@ async fn start_replica_sync_coordinator(
 
     let coordinator = ReplicaSyncCoordinator::new(
         config,
-        state.storage().clone(),
+        Arc::clone(state.storage()),
         state.provider_id().to_string(),
         Box::new(chain_client),
         state.signer().cloned().map(|signer| signer as _),
@@ -364,7 +332,7 @@ fn start_challenge_responder(
     cli: &Cli,
     chain_client: Option<&SubxtChainClient>,
     events_rx: BlockEventRx,
-    state: Arc<ProviderState>,
+    state: &Arc<ProviderState>,
 ) -> Option<ChallengeResponderHandle> {
     let chain_client = chain_client?;
 
@@ -380,7 +348,7 @@ fn start_challenge_responder(
 
     let responder = ChallengeResponder::new(
         config,
-        Arc::new(StorageProofSource::new(state.storage().clone())),
+        Arc::new(StorageProofSource::new(Arc::clone(state.storage()))),
         Box::new(chain_client.clone()),
     );
 

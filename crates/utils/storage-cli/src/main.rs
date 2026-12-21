@@ -6,6 +6,12 @@
 //! [`storage-client`](../../client) SDK. See `--help` for the available
 //! subcommands.
 
+#![expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "a command line tool writes its output to stdout and stderr"
+)]
+
 mod actions;
 mod cli;
 mod commands;
@@ -31,7 +37,7 @@ async fn main() -> anyhow::Result<()> {
     match &cli.command {
         Command::StressTest(StressTest::ProviderUpload(args)) => {
             let (summary, preparation) = commands::stress_test::upload(&cli.global, args).await?;
-            render_metrics(cli.global.output, summary, preparation)
+            render_metrics(cli.global.output, summary, preparation.as_ref())
         }
         Command::Provider(Provider::Register(args)) => {
             commands::provider::register(&cli.global, args).await
@@ -44,18 +50,18 @@ async fn main() -> anyhow::Result<()> {
 fn render_metrics(
     output: OutputFormat,
     summary: OpSummary,
-    preparation: Option<PreparationReport>,
+    preparation: Option<&PreparationReport>,
 ) -> anyhow::Result<()> {
     let all_results: Vec<OpSummary> = vec![summary];
 
     match output {
         OutputFormat::Text => {
-            if let Some(report) = &preparation {
+            if let Some(report) = preparation {
                 print!("{report}");
             }
             print_text(&all_results)
         }
-        OutputFormat::Json => println!("{}", to_json(&all_results, preparation.as_ref())?),
+        OutputFormat::Json => println!("{}", to_json(&all_results, preparation)?),
     }
 
     // Non-zero exit if any scenario completed with no successful operations.

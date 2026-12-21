@@ -16,12 +16,26 @@ pub mod constants;
 mod genesis_config_presets;
 mod revive;
 mod storage;
+#[expect(
+    clippy::allow_attributes_without_reason,
+    unreachable_pub,
+    reason = "the benchmark CLI generates these files"
+)]
+#[cfg_attr(
+    test,
+    expect(
+        unused_qualifications,
+        reason = "the weight sanity tests must name super::constants to test the runtime values"
+    )
+)]
 mod weights;
 pub mod xcm_config;
 
 extern crate alloc;
 
 use alloc::borrow::Cow;
+#[cfg(feature = "runtime-benchmarks")]
+use alloc::string::String;
 use alloc::{vec, vec::Vec};
 use cumulus_pallet_parachain_system::RelayNumberMonotonicallyIncreases;
 use cumulus_primitives_core::{AggregateMessageOrigin, ParaId, VerifySchedulingSignature};
@@ -135,11 +149,8 @@ pub type TxExtension = cumulus_pallet_weight_reclaim::StorageWeightReclaim<
 ///
 /// Uses `pallet_revive`'s wrapper so the runtime accepts both substrate-signed
 /// and Ethereum-signed (RLP/EIP-1559) transactions.
-pub type UncheckedExtrinsic = pallet_revive::evm::runtime::UncheckedExtrinsic<
-    Address,
-    Signature,
-    crate::revive::EthExtraImpl,
->;
+pub type UncheckedExtrinsic =
+    pallet_revive::evm::runtime::UncheckedExtrinsic<Address, Signature, revive::EthExtraImpl>;
 
 /// Executive: handles dispatch to the various modules.
 pub type Executive = frame_executive::Executive<
@@ -155,7 +166,7 @@ pub type Executive = frame_executive::Executive<
 /// scale. The assumption is enforced at compile time when `pallet_revive::Config`
 /// is implemented.
 pub type WeightToFee = pallet_revive::evm::fees::BlockRatioFee<
-    { crate::revive::CENTS },
+    { revive::CENTS },
     { 100 * ExtrinsicBaseWeight::get().ref_time() as u128 },
     Runtime,
     Balance,
@@ -438,9 +449,9 @@ impl pallet_aura::Config for Runtime {
 parameter_types! {
     pub const PotId: PalletId = PalletId(*b"PotStake");
     /// StakingAdmin pluralistic body.
-    pub const StakingAdminBodyId: xcm::v5::BodyId = xcm::v5::BodyId::Defense;
+    pub const StakingAdminBodyId: BodyId = BodyId::Defense;
     /// Fellows pluralistic body.
-    pub const FellowsBodyId: xcm::v5::BodyId = xcm::v5::BodyId::Technical;
+    pub const FellowsBodyId: BodyId = BodyId::Technical;
 }
 
 /// Privileged origin that represents Root or Fellows pluralistic body.
@@ -860,7 +871,7 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             requirements: pallet_storage_provider::runtime_api::StorageRequirements,
             limit: u32,
         ) -> Vec<pallet_storage_provider::runtime_api::MatchedProvider> {
-            StorageProvider::query_find_matching_providers(requirements, limit)
+            StorageProvider::query_find_matching_providers(&requirements, limit)
         }
 
         fn providers_with_capacity(
@@ -983,10 +994,17 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             (list, storage_info)
         }
 
-        #[allow(non_local_definitions)]
+        #[expect(
+            non_local_definitions,
+            reason = "frame_benchmarking requires these impls inside dispatch_benchmark"
+        )]
+        #[expect(
+            clippy::too_many_lines,
+            reason = "the impls that frame_benchmarking requires inside this function make it long"
+        )]
         fn dispatch_benchmark(
             config: frame_benchmarking::BenchmarkConfig,
-        ) -> Result<Vec<frame_benchmarking::BenchmarkBatch>, alloc::string::String> {
+        ) -> Result<Vec<frame_benchmarking::BenchmarkBatch>, String> {
             use codec::Encode;
             use frame_benchmarking::{BenchmarkBatch, BenchmarkError};
             use sp_storage::TrackedStorageKey;
@@ -996,7 +1014,7 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             };
             impl frame_system_benchmarking::Config for Runtime {
                 fn setup_set_code_requirements(
-                    code: &alloc::vec::Vec<u8>,
+                    code: &Vec<u8>,
                 ) -> Result<(), BenchmarkError> {
                     ParachainSystem::initialize_for_set_code_benchmark(code.len() as u32);
                     Ok(())
@@ -1037,7 +1055,7 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
                     >;
 
                 fn reachable_dest() -> Option<Location> {
-                    Some(xcm_config::AssetHubLocation::get())
+                    Some(AssetHubLocation::get())
                 }
 
                 fn teleportable_asset_and_dest() -> Option<(Asset, Location)> {
@@ -1046,7 +1064,7 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
                             fun: Fungible(ExistentialDeposit::get()),
                             id: AssetId(Parent.into()),
                         },
-                        xcm_config::AssetHubLocation::get(),
+                        AssetHubLocation::get(),
                     ))
                 }
 
@@ -1055,9 +1073,9 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
                 }
 
                 fn set_up_complex_asset_transfer(
-                ) -> Option<(Assets, u32, Location, alloc::boxed::Box<dyn FnOnce()>)> {
+                ) -> Option<(Assets, u32, Location, Box<dyn FnOnce()>)> {
                     let native_location = Parent.into();
-                    let dest = xcm_config::AssetHubLocation::get();
+                    let dest = AssetHubLocation::get();
                     pallet_xcm::benchmarking::helpers::native_teleport_as_asset_transfer::<Runtime>(
                         native_location,
                         dest,
@@ -1092,7 +1110,7 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
                     >;
 
                 fn valid_destination() -> Result<Location, BenchmarkError> {
-                    Ok(xcm_config::AssetHubLocation::get())
+                    Ok(AssetHubLocation::get())
                 }
 
                 fn worst_case_holding(_depositable_count: u32) -> AssetsInHolding {
@@ -1149,17 +1167,17 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
                 fn transact_origin_and_runtime_call(
                 ) -> Result<(Location, RuntimeCall), BenchmarkError> {
                     Ok((
-                        xcm_config::AssetHubLocation::get(),
+                        AssetHubLocation::get(),
                         frame_system::Call::remark_with_event { remark: alloc::vec![] }.into(),
                     ))
                 }
 
                 fn subscribe_origin() -> Result<Location, BenchmarkError> {
-                    Ok(xcm_config::AssetHubLocation::get())
+                    Ok(AssetHubLocation::get())
                 }
 
                 fn claimable_asset() -> Result<(Location, Location, Assets), BenchmarkError> {
-                    let origin = xcm_config::AssetHubLocation::get();
+                    let origin = AssetHubLocation::get();
                     let assets: Assets =
                         (AssetId(xcm_config::RelayLocation::get()), 1_000 * UNIT).into();
                     let ticket = Location { parents: 0, interior: Here };
@@ -1172,7 +1190,7 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
                             id: AssetId(xcm_config::RelayLocation::get()),
                             fun: Fungible(1_000_000 * UNIT),
                         },
-                        WeightLimit::Limited(Weight::from_parts(5000, 5000)),
+                        Limited(Weight::from_parts(5000, 5000)),
                     ))
                 }
 
@@ -1217,17 +1235,18 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
     #[cfg(feature = "try-runtime")]
     impl frame_try_runtime::TryRuntime<Block> for Runtime {
         fn on_runtime_upgrade(checks: frame_try_runtime::UpgradeCheckSelect) -> (Weight, Weight) {
-            let weight = Executive::try_runtime_upgrade(checks).unwrap();
+            let weight = Executive::try_runtime_upgrade(checks).expect("try_runtime_upgrade failed");
             (weight, RuntimeBlockWeights::get().max_block)
         }
 
         fn execute_block(
-            block: sp_runtime::generic::LazyBlock<Header, UncheckedExtrinsic>,
+            block: generic::LazyBlock<Header, UncheckedExtrinsic>,
             state_root_check: bool,
             signature_check: bool,
             select: frame_try_runtime::TryStateSelect,
         ) -> Weight {
-            Executive::try_execute_block(block, state_root_check, signature_check, select).unwrap()
+            Executive::try_execute_block(block, state_root_check, signature_check, select)
+                .expect("try_execute_block failed")
         }
     }
 );

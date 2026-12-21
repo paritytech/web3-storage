@@ -18,7 +18,6 @@ fn create_bucket_works() {
         assert!(bucket.frozen_start_seq.is_none());
         assert_eq!(bucket.creator, 1);
 
-        // Check bucket ID incremented
         assert_eq!(NextBucketId::<Test>::get(), 1);
     });
 }
@@ -346,7 +345,6 @@ fn set_member_works() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
 
-        // Add writer
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -368,7 +366,6 @@ fn set_member_updates_existing_role() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
 
-        // Add as writer
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -376,7 +373,6 @@ fn set_member_updates_existing_role() {
             Role::Writer
         ));
 
-        // Promote to admin
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -396,7 +392,6 @@ fn set_member_fails_for_non_admin() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
 
-        // Non-admin tries to add member
         assert_noop!(
             StorageProvider::set_member(RuntimeOrigin::signed(2), 0, 3, Role::Writer),
             Error::<Test>::NotBucketAdmin
@@ -409,7 +404,6 @@ fn cannot_demote_other_admin() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
 
-        // Add second admin
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -417,7 +411,6 @@ fn cannot_demote_other_admin() {
             Role::Admin
         ));
 
-        // Admin 1 tries to demote admin 2
         assert_noop!(
             StorageProvider::set_member(RuntimeOrigin::signed(1), 0, 2, Role::Writer),
             Error::<Test>::CannotDemoteAdmin
@@ -455,7 +448,6 @@ fn admin_can_demote_self() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
 
-        // Add second admin
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -463,7 +455,6 @@ fn admin_can_demote_self() {
             Role::Admin
         ));
 
-        // Admin 1 demotes self
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,

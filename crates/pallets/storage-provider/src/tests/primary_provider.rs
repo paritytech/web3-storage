@@ -13,7 +13,7 @@ fn quote_for(
     provider: u64,
     admin: u64,
     bucket_id: u64,
-) -> (crate::AgreementTermsOf<Test>, sp_runtime::MultiSignature) {
+) -> (AgreementTermsOf<Test>, sp_runtime::MultiSignature) {
     signed_primary_terms(provider, admin, BucketTarget::Existing(bucket_id), 50, 100)
 }
 
@@ -22,7 +22,7 @@ fn add_primary(
     admin: u64,
     bucket_id: u64,
     provider: u64,
-    (terms, sig): (crate::AgreementTermsOf<Test>, sp_runtime::MultiSignature),
+    (terms, sig): (AgreementTermsOf<Test>, sp_runtime::MultiSignature),
 ) -> frame_support::dispatch::DispatchResult {
     StorageProvider::add_primary_provider(
         RuntimeOrigin::signed(admin),
@@ -191,7 +191,7 @@ fn create_bucket_with_primary_rejects_replica_quote() {
         register_provider(2, 200);
 
         // Replica params on a primary redemption would leave the sync funding
-        // unheld, so the shared primary path rejects them.
+        // without a hold, so the shared primary path rejects them.
         let pair = provider_signer(2);
         let mut terms = primary_terms(1, BucketTarget::New, 50, 100, 0);
         terms.replica_params = Some(replica_params());
@@ -298,7 +298,7 @@ fn add_primary_provider_appends_without_disturbing_snapshot_bits() {
     new_test_ext().execute_with(|| {
         register_provider(3, 200);
         // Provider 2 at index 0 signed the snapshot.
-        let bucket_id = super::challenge::setup_with_snapshot(2, 1);
+        let bucket_id = challenge::setup_with_snapshot(2, 1);
 
         setup_added_primary(3, 1, bucket_id, 50, 100);
 

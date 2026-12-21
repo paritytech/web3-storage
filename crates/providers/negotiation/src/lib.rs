@@ -106,11 +106,11 @@ mod hex_multi_signature {
     use serde::{Deserialize, Deserializer, Serializer};
     use sp_runtime::MultiSignature;
 
-    pub fn serialize<S: Serializer>(sig: &MultiSignature, s: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(sig: &MultiSignature, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&array_bytes::bytes2hex("", sig.encode()))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<MultiSignature, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<MultiSignature, D::Error> {
         let s = String::deserialize(d)?;
         let bytes = array_bytes::hex2bytes(&s)
             .map_err(|e| serde::de::Error::custom(format!("invalid hex: {e:?}")))?;

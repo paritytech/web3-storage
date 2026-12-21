@@ -25,7 +25,7 @@ pub(crate) fn subxt_account(who: &sp_runtime::AccountId32) -> subxt::utils::Acco
 
 /// An unusable `--keyfile` seed. The node stops at startup with it.
 #[derive(Debug, thiserror::Error)]
-pub enum SignerSetupError {
+pub(crate) enum SignerSetupError {
     /// The `--keyfile` contents are not a valid seed URI.
     #[error("invalid seed URI: {0}")]
     SecretUri(#[from] subxt_signer::SecretUriError),
@@ -62,24 +62,18 @@ pub(crate) fn subxt_keypair(
     Ok(keypair)
 }
 
-/// `storage-primitives` and the generated bindings carry structurally identical
-/// proof types; only the `H256` differs (`sp_core` vs `subxt::utils`).
-pub(crate) fn to_runtime_hash(hash: H256) -> subxt::utils::H256 {
-    subxt::utils::H256(hash.0)
-}
-
 pub(crate) fn to_runtime_mmr_proof(mmr_proof: storage_primitives::MmrProof) -> RuntimeMmrProof {
     RuntimeMmrProof {
         leaf: RuntimeMmrLeaf {
             leaf_version: mmr_proof.leaf.leaf_version,
-            data_root: to_runtime_hash(mmr_proof.leaf.data_root),
+            data_root: mmr_proof.leaf.data_root,
             data_size: mmr_proof.leaf.data_size,
         },
-        items: mmr_proof.items.into_iter().map(to_runtime_hash).collect(),
+        items: mmr_proof.items,
     }
 }
 
-fn commitment(commitment: RuntimeCommitment) -> Commitment {
+fn commitment(commitment: &RuntimeCommitment) -> Commitment {
     Commitment {
         mmr_root: H256::from(commitment.mmr_root.0),
         start_seq: commitment.start_seq,
@@ -87,7 +81,7 @@ fn commitment(commitment: RuntimeCommitment) -> Commitment {
     }
 }
 
-fn chunk_location(target: RuntimeChunkLocation) -> ChunkLocation {
+fn chunk_location(target: &RuntimeChunkLocation) -> ChunkLocation {
     ChunkLocation {
         leaf_index: target.leaf_index,
         chunk_index: target.chunk_index,
@@ -116,7 +110,7 @@ type OnChainChallenge = storage_subxt::api::storage_provider::storage::challenge
 pub(crate) fn detected_challenge(
     deadline: u32,
     index: u16,
-    challenge: OnChainChallenge,
+    challenge: &OnChainChallenge,
     our_bytes: &[u8; 32],
 ) -> Option<DetectedChallenge> {
     if &challenge.provider.0 != our_bytes {
@@ -127,8 +121,8 @@ pub(crate) fn detected_challenge(
         bucket_id: challenge.bucket_id,
         deadline,
         index,
-        commitment: commitment(challenge.commitment),
-        target: chunk_location(challenge.target),
+        commitment: commitment(&challenge.commitment),
+        target: chunk_location(&challenge.target),
     })
 }
 
@@ -199,7 +193,6 @@ pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
     } else {
         ("127.0.0.1", "3333")
     };
-    // 0.0.0.0 isn't useful as a client-facing address
     let host = if host == "0.0.0.0" { "127.0.0.1" } else { host };
     format!("/ip4/{host}/tcp/{port}")
 }
@@ -254,13 +247,13 @@ type ChallengeFromRuntimeApi =
 
 /// Map a `provider_challenges` entry into a `DetectedChallenge`. No provider
 /// check here: the runtime API filtered on-chain.
-pub(crate) fn detected_from_response(challenge: ChallengeFromRuntimeApi) -> DetectedChallenge {
+pub(crate) fn detected_from_response(challenge: &ChallengeFromRuntimeApi) -> DetectedChallenge {
     DetectedChallenge {
         bucket_id: challenge.bucket_id,
         deadline: challenge.deadline,
         index: challenge.index,
-        commitment: commitment(challenge.commitment),
-        target: chunk_location(challenge.target),
+        commitment: commitment(&challenge.commitment),
+        target: chunk_location(&challenge.target),
     }
 }
 
@@ -345,7 +338,7 @@ mod tests {
             agreement_id: AgreementId(0),
             challenger: subxt::utils::AccountId32([2u8; 32]),
             commitment: RuntimeCommitment {
-                mmr_root: subxt::utils::H256([3u8; 32]),
+                mmr_root: H256([3u8; 32]),
                 start_seq: 100,
                 leaf_count: 9,
             },
@@ -362,7 +355,7 @@ mod tests {
 
     #[test]
     fn maps_challenge_targeting_us() {
-        let detected = detected_challenge(11, 3, on_chain_challenge(OURS), &OURS)
+        let detected = detected_challenge(11, 3, &on_chain_challenge(OURS), &OURS)
             .expect("challenge targets us");
 
         assert_eq!(detected.bucket_id, 42);
@@ -371,8 +364,6 @@ mod tests {
         assert_eq!(detected.commitment.mmr_root.0, [3u8; 32]);
         assert_eq!(detected.commitment.leaf_count, 9);
         assert_eq!(detected.commitment.start_seq, 100);
-        // Both come from the nested `target: ChunkLocation`, and they are
-        // deliberately different values so a swapped mapping is caught.
         assert_eq!(detected.target.leaf_index, 7);
         assert_eq!(detected.target.chunk_index, 5);
     }
@@ -380,7 +371,7 @@ mod tests {
     #[test]
     fn filters_challenge_targeting_another_provider() {
         assert!(
-            detected_challenge(11, 3, on_chain_challenge([1u8; 32]), &OURS).is_none(),
+            detected_challenge(11, 3, &on_chain_challenge([1u8; 32]), &OURS).is_none(),
             "challenge for another provider is filtered out"
         );
     }
@@ -392,7 +383,7 @@ mod tests {
             provider: OURS.to_vec(),
             challenger: [2u8; 32].to_vec(),
             commitment: RuntimeCommitment {
-                mmr_root: subxt::utils::H256([3u8; 32]),
+                mmr_root: H256([3u8; 32]),
                 start_seq: 100,
                 leaf_count: 9,
             },
@@ -409,7 +400,7 @@ mod tests {
 
     #[test]
     fn maps_runtime_api_challenge() {
-        let detected = detected_from_response(runtime_api_challenge());
+        let detected = detected_from_response(&runtime_api_challenge());
 
         assert_eq!(detected.bucket_id, 42);
         assert_eq!(detected.deadline, 11);
@@ -454,10 +445,7 @@ mod tests {
             min_sync_interval: 600,
             last_sync: Some(ReplicaSyncRecord {
                 commitment: Commitment {
-                    mmr_root: subxt::utils::H256([3u8; 32]),
-                    // Sits between `mmr_root` and `block`, so a mapping that
-                    // walked byte offsets instead of fields would read part of
-                    // this back as the block number.
+                    mmr_root: H256([3u8; 32]),
                     start_seq: u64::from(u32::MAX) + 1,
                     leaf_count: 9,
                 },
@@ -555,7 +543,7 @@ mod tests {
     #[test]
     fn bucket_snapshot_takes_root_and_leaf_count_from_the_checkpoint() {
         let snapshot = bucket_snapshot(Some(RuntimeCommitment {
-            mmr_root: subxt::utils::H256([3u8; 32]),
+            mmr_root: H256([3u8; 32]),
             start_seq: 100,
             leaf_count: 9,
         }));
@@ -626,12 +614,12 @@ mod tests {
             RuntimeMmrProof {
                 leaf: RuntimeMmrLeaf {
                     leaf_version: 1,
-                    data_root: subxt::utils::H256([2u8; 32]),
+                    data_root: H256([2u8; 32]),
                     data_size: 3,
                 },
                 items: vec![
-                    subxt::utils::H256([5u8; 32]),
-                    subxt::utils::H256([6u8; 32])
+                    H256([5u8; 32]),
+                    H256([6u8; 32])
                 ],
             },
             "the pallet recomputes the MMR root from these fields, so a swapped field fails the challenge response"

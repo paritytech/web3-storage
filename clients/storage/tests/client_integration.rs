@@ -159,7 +159,7 @@ async fn test_upload_then_commit() {
 
     let commit = client.commit(1, vec![data_root]).await.unwrap();
 
-    assert_ne!(commit.mmr_root, sp_core::H256::zero());
+    assert_ne!(commit.mmr_root, H256::zero());
     assert_eq!(commit.start_seq, 0);
     assert_eq!(commit.leaf_indices, vec![0]);
 }
@@ -448,7 +448,7 @@ async fn test_download_partial_offset() {
     let url = start_test_provider().await;
     let client = make_client(url);
 
-    let chunk_size = storage_primitives::DEFAULT_CHUNK_SIZE as usize;
+    let chunk_size = DEFAULT_CHUNK_SIZE as usize;
     let data: Vec<u8> = (0..chunk_size * 2).map(|i| (i % 251) as u8).collect();
     let data_root = client
         .upload(1, &data, ChunkingStrategy::default())
@@ -670,7 +670,7 @@ async fn test_get_commitment_reflects_uploads() {
     assert_eq!(commitment.bucket_id, 1);
     assert_eq!(commitment.leaf_count, 1);
     assert_eq!(commitment.start_seq, 0);
-    assert_ne!(commitment.mmr_root, sp_core::H256::zero());
+    assert_ne!(commitment.mmr_root, H256::zero());
 }
 
 #[tokio::test]

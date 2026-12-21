@@ -147,7 +147,10 @@ pub mod extrinsics {
     /// - `accepting_extensions`: Whether accepting extensions
     /// - `max_capacity`: Maximum storage capacity in bytes (0 = unlimited)
     /// - `min_agreement_bytes`: Smallest agreement size in bytes (0 = no minimum)
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the update_provider_settings extrinsic"
+    )]
     pub fn update_provider_settings(
         min_duration: u32,
         max_duration: u32,
@@ -190,13 +193,13 @@ pub mod extrinsics {
     /// `blake2_256(TERM_CONTEXT | SCALE(terms))` and verifies the
     /// signature against the provider's registered public key.
     pub fn create_bucket_with_primary(
-        provider: AccountId32,
+        provider: &AccountId32,
         terms: &crate::agreement::AgreementTermsOf,
         sig: &sp_runtime::MultiSignature,
         visibility: storage_primitives::Visibility,
     ) -> impl Payload {
         api::tx().storage_provider().create_bucket_with_primary(
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             convert::agreement_terms(terms),
             convert::multisig(sig),
             convert::visibility(visibility),
@@ -206,13 +209,13 @@ pub mod extrinsics {
     /// Build an `add_primary_provider` extrinsic payload (admin only).
     pub fn add_primary_provider(
         bucket_id: u64,
-        provider: AccountId32,
+        provider: &AccountId32,
         terms: &crate::agreement::AgreementTermsOf,
         sig: &sp_runtime::MultiSignature,
     ) -> impl Payload {
         api::tx().storage_provider().add_primary_provider(
             bucket_id,
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             convert::agreement_terms(terms),
             convert::multisig(sig),
         )
@@ -249,12 +252,12 @@ pub mod extrinsics {
     /// Create a challenge_checkpoint extrinsic payload.
     pub fn challenge_checkpoint(
         bucket_id: u64,
-        provider: AccountId32,
+        provider: &AccountId32,
         target: ChunkLocation,
     ) -> impl Payload {
         api::tx().storage_provider().challenge_checkpoint(
             bucket_id,
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             convert::chunk_location(&target),
         )
     }
@@ -264,7 +267,7 @@ pub mod extrinsics {
     /// Uses the provider's off-chain signature instead of an on-chain checkpoint.
     pub fn challenge_offchain(
         bucket_id: u64,
-        provider: AccountId32,
+        provider: &AccountId32,
         agreement_id: AgreementId,
         commitment: Commitment,
         target: ChunkLocation,
@@ -272,7 +275,7 @@ pub mod extrinsics {
     ) -> impl Payload {
         api::tx().storage_provider().challenge_offchain(
             bucket_id,
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             agreement_id.into(),
             convert::commitment(&commitment),
             convert::chunk_location(&target),
@@ -306,12 +309,12 @@ pub mod extrinsics {
     /// Create a challenge_replica extrinsic payload.
     pub fn challenge_replica(
         bucket_id: u64,
-        provider: AccountId32,
+        provider: &AccountId32,
         target: ChunkLocation,
     ) -> impl Payload {
         api::tx().storage_provider().challenge_replica(
             bucket_id,
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             convert::chunk_location(&target),
         )
     }
@@ -319,21 +322,21 @@ pub mod extrinsics {
     /// Create a set_member extrinsic payload (add or update a bucket member's role).
     pub fn set_member(
         bucket_id: u64,
-        member: AccountId32,
+        member: &AccountId32,
         role: storage_primitives::Role,
     ) -> impl Payload {
         api::tx().storage_provider().set_member(
             bucket_id,
-            convert::to_subxt_account(&member),
+            convert::to_subxt_account(member),
             convert::role(role),
         )
     }
 
     /// Create a remove_member extrinsic payload.
-    pub fn remove_bucket_member(bucket_id: u64, member: AccountId32) -> impl Payload {
+    pub fn remove_bucket_member(bucket_id: u64, member: &AccountId32) -> impl Payload {
         api::tx()
             .storage_provider()
-            .remove_member(bucket_id, convert::to_subxt_account(&member))
+            .remove_member(bucket_id, convert::to_subxt_account(member))
     }
 
     /// Create a freeze_bucket extrinsic payload.
@@ -346,13 +349,13 @@ pub mod extrinsics {
     /// Create an extend_agreement extrinsic payload.
     pub fn extend_agreement(
         bucket_id: u64,
-        provider: AccountId32,
+        provider: &AccountId32,
         additional_duration: u32,
         max_payment: u128,
     ) -> impl Payload {
         api::tx().storage_provider().extend_agreement(
             bucket_id,
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             additional_duration,
             max_payment,
         )
@@ -361,13 +364,13 @@ pub mod extrinsics {
     /// Create a top_up_agreement extrinsic payload.
     pub fn top_up_agreement(
         bucket_id: u64,
-        provider: AccountId32,
+        provider: &AccountId32,
         additional_bytes: u64,
         max_payment: u128,
     ) -> impl Payload {
         api::tx().storage_provider().top_up_agreement(
             bucket_id,
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             additional_bytes,
             max_payment,
         )
@@ -376,25 +379,25 @@ pub mod extrinsics {
     /// Create a transfer_agreement_ownership extrinsic payload.
     pub fn transfer_agreement_ownership(
         bucket_id: u64,
-        provider: AccountId32,
-        new_owner: AccountId32,
+        provider: &AccountId32,
+        new_owner: &AccountId32,
     ) -> impl Payload {
         api::tx().storage_provider().transfer_agreement_ownership(
             bucket_id,
-            convert::to_subxt_account(&provider),
-            convert::to_subxt_account(&new_owner),
+            convert::to_subxt_account(provider),
+            convert::to_subxt_account(new_owner),
         )
     }
 
     /// Create an end_agreement extrinsic payload.
     pub fn end_agreement(
         bucket_id: u64,
-        provider: AccountId32,
+        provider: &AccountId32,
         action: storage_primitives::EndAction,
     ) -> impl Payload {
         api::tx().storage_provider().end_agreement(
             bucket_id,
-            convert::to_subxt_account(&provider),
+            convert::to_subxt_account(provider),
             convert::end_action(action),
         )
     }

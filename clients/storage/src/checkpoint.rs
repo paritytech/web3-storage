@@ -916,8 +916,10 @@ impl CheckpointManager {
         let (majority_root, agreeing) = commitments_by_root
             .iter()
             .max_by_key(|(_, v)| v.len())
-            .map(|(root, v)| (*root, (*v).clone()))
-            .unwrap_or_else(|| (H256::zero(), Vec::new()));
+            .map_or_else(
+                || (H256::zero(), Vec::new()),
+                |(root, v)| (*root, (*v).clone()),
+            );
 
         // Build disagreeing list
         let disagreeing: Vec<_> = commitments_by_root
@@ -938,8 +940,7 @@ impl CheckpointManager {
 
         let (start_seq, leaf_count) = agreeing
             .first()
-            .map(|(_, valid)| (valid.start_seq, valid.leaf_count))
-            .unwrap_or((0, 0));
+            .map_or((0, 0), |(_, valid)| (valid.start_seq, valid.leaf_count));
 
         Ok(CommitmentCollection {
             bucket_id,
@@ -1317,8 +1318,7 @@ impl CheckpointManager {
             .map(|p| {
                 let score = history
                     .get(&p.account_id)
-                    .map(|h| h.success_rate())
-                    .unwrap_or(0.5); // Unknown providers get neutral score
+                    .map_or(0.5, ProviderHealthHistory::success_rate); // Unknown providers get neutral score
                 (p, score)
             })
             .collect();
@@ -1342,8 +1342,7 @@ impl CheckpointManager {
             .filter(|p| {
                 history
                     .get(&p.account_id)
-                    .map(|h| h.is_healthy())
-                    .unwrap_or(true) // Unknown is considered potentially healthy
+                    .is_none_or(ProviderHealthHistory::is_healthy) // Unknown is considered potentially healthy
             })
             .count();
 
@@ -1424,8 +1423,8 @@ impl CheckpointManager {
     ) -> Result<CheckpointLoopHandle, ClientError> {
         let (command_tx, command_rx) = mpsc::channel::<CheckpointLoopCommand>(32);
         let running = Arc::new(AtomicBool::new(true));
-        let running_clone = running.clone();
-        let manager = self.clone();
+        let running_clone = Arc::clone(&running);
+        let manager = self;
 
         let task_handle = tokio::spawn(async move {
             manager
@@ -1510,7 +1509,7 @@ impl CheckpointManager {
                     if should_checkpoint {
                         // Check if we're in a failure backoff period
                         let in_backoff = status.consecutive_failures > 0 &&
-                            status.last_checkpoint.map(|t| t.elapsed() < config.failure_retry_delay).unwrap_or(false);
+                            status.last_checkpoint.is_some_and(|t| t.elapsed() < config.failure_retry_delay);
 
                         if !in_backoff {
                             self.execute_checkpoint(
@@ -1970,25 +1969,6 @@ mod tests {
     // CommitmentCollection Tests
     // ========================================================================
 
-    #[test]
-    fn test_commitment_collection_clone() {
-        let collection = CommitmentCollection {
-            bucket_id: 1,
-            mmr_root: H256::zero(),
-            start_seq: 0,
-            leaf_count: 10,
-            signatures: vec![],
-            agreeing_providers: vec![],
-            disagreeing_providers: vec![],
-            unreachable_providers: vec![],
-            snapshot: None,
-        };
-
-        let cloned = collection.clone();
-        assert_eq!(cloned.bucket_id, 1);
-        assert_eq!(cloned.leaf_count, 10);
-    }
-
     fn test_mmr_root() -> H256 {
         H256::from([7u8; 32])
     }
@@ -2103,56 +2083,6 @@ mod tests {
             ),
             "a post-delete range with an unchanged end must be accepted"
         );
-    }
-
-    #[test]
-    fn test_provider_info_clone() {
-        let account = AccountId32::new([1u8; 32]);
-        let info = ProviderInfo {
-            account_id: account.clone(),
-            endpoint: "http://localhost:3333".to_string(),
-            public_key: vec![1, 2, 3],
-            last_seen: None,
-            status: ProviderStatus::Healthy,
-        };
-
-        let cloned = info.clone();
-        assert_eq!(cloned.account_id, account);
-        assert_eq!(cloned.endpoint, "http://localhost:3333");
-        assert_eq!(cloned.public_key, vec![1, 2, 3]);
-    }
-
-    // ========================================================================
-    // CheckpointResult Tests
-    // ========================================================================
-
-    #[test]
-    fn test_checkpoint_result_variants() {
-        let submitted = CheckpointResult::Submitted {
-            block_hash: H256::zero(),
-            signers: vec![],
-        };
-
-        let insufficient = CheckpointResult::InsufficientConsensus {
-            agreeing: 1,
-            required: 2,
-            disagreements: vec![],
-        };
-
-        let unreachable = CheckpointResult::ProvidersUnreachable { providers: vec![] };
-
-        let no_providers = CheckpointResult::NoProviders;
-
-        let failed = CheckpointResult::TransactionFailed {
-            error: "Test error".to_string(),
-        };
-
-        // Test that all variants can be cloned
-        let _ = submitted.clone();
-        let _ = insufficient.clone();
-        let _ = unreachable.clone();
-        let _ = no_providers.clone();
-        let _ = failed.clone();
     }
 
     // ========================================================================
