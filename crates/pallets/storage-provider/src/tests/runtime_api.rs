@@ -33,7 +33,6 @@ fn query_bucket_info_returns_data() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
-        // Insert snapshot
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 bucket.snapshot = Some(BucketSnapshot {
@@ -60,7 +59,6 @@ fn query_bucket_info_returns_data() {
         assert_eq!(snapshot.commitment.mmr_root, H256::repeat_byte(0xAB));
         assert_eq!(snapshot.commitment.leaf_count, 10);
 
-        // Primary providers should include provider 2
         assert!(!response.primary_providers.is_empty());
         assert!(response.primary_providers.contains(&2u64.encode()));
     });
@@ -306,7 +304,6 @@ fn query_provider_agreements_empty_for_unknown() {
 #[test]
 fn can_accept_bytes_checks_capacity() {
     new_test_ext().execute_with(|| {
-        // Provider with max_capacity set
         register_provider_with_settings(
             2,
             200,
@@ -317,13 +314,11 @@ fn can_accept_bytes_checks_capacity() {
             },
         );
 
-        // Can accept 50 bytes (well within capacity and stake covers it)
         assert!(StorageProvider::query_can_accept_bytes(&2, 50));
 
-        // Can accept 100 bytes (at capacity limit)
+        // Exactly max_capacity is accepted.
         assert!(StorageProvider::query_can_accept_bytes(&2, 100));
 
-        // Cannot accept 101 bytes (exceeds capacity)
         assert!(!StorageProvider::query_can_accept_bytes(&2, 101));
 
         // Non-existent provider
@@ -334,11 +329,11 @@ fn can_accept_bytes_checks_capacity() {
 #[test]
 fn can_accept_bytes_unlimited_capacity() {
     new_test_ext().execute_with(|| {
-        // Provider with max_capacity = 0 (unlimited)
+        // The default max_capacity of 0 means unlimited.
         register_provider(2, 200);
 
-        // Unlimited capacity — only stake constraint matters
-        // stake = 200, MinStakePerByte = 1, so can accept up to 200 bytes
+        // With unlimited capacity only the stake limits the bytes:
+        // stake = 200, MinStakePerByte = 1, so up to 200 bytes.
         assert!(StorageProvider::query_can_accept_bytes(&2, 100));
         assert!(StorageProvider::query_can_accept_bytes(&2, 200));
         assert!(!StorageProvider::query_can_accept_bytes(&2, 201));
@@ -384,7 +379,6 @@ fn capacity_queries_reject_zero_bytes_for_a_provider_above_capacity() {
 #[test]
 fn find_matching_providers_scores() {
     new_test_ext().execute_with(|| {
-        // Register a provider that matches requirements
         // stake >= max_capacity * MinStakePerByte(1) → need stake >= 1000
         register_provider_with_settings(
             2,
@@ -408,7 +402,7 @@ fn find_matching_providers_scores() {
 
         let results = StorageProvider::query_find_matching_providers(&requirements, 10);
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].match_score, 100); // Perfect match
+        assert_eq!(results[0].match_score, 100);
         assert!(results[0].partial_reason.is_none());
     });
 }
@@ -416,7 +410,6 @@ fn find_matching_providers_scores() {
 #[test]
 fn find_matching_providers_partial_score() {
     new_test_ext().execute_with(|| {
-        // Register a provider with price too high
         // stake >= max_capacity * MinStakePerByte(1) → need stake >= 1000
         register_provider_with_settings(
             2,
@@ -451,7 +444,6 @@ fn find_matching_providers_partial_score() {
 #[test]
 fn find_matching_providers_not_accepting() {
     new_test_ext().execute_with(|| {
-        // Register a provider that is NOT accepting primary
         register_provider_with_settings(
             2,
             200,
@@ -562,8 +554,8 @@ fn query_challenges_at_returns_data() {
             },
         ));
 
-        // After removing sibling index 0, the survivor is still reported at its
-        // original index 1.
+        // After removing index 0, the remaining challenge is still reported at
+        // its original index 1.
         let remaining = StorageProvider::query_challenges_at(101);
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].index, 1);
@@ -725,7 +717,7 @@ fn reputation_score_matches_client_cases() {
         challenges_failed: failed,
         ..Default::default()
     };
-    // No resolved challenges yet: benefit of the doubt.
+    // No resolved challenges yet: reputation defaults to 100.
     assert_eq!(stats(0, 0).reputation(), 100);
     // Every challenge defended.
     assert_eq!(stats(10, 0).reputation(), 100);
@@ -889,9 +881,9 @@ fn challenge_candidates_respects_limit() {
         }
 
         assert_eq!(StorageProvider::query_challenge_candidates(100, 2).len(), 2);
-        // An oversized limit is harmless: it yields everything available, and
-        // the MAX_CHALLENGE_CANDIDATES clamp only binds beyond 256 candidates,
-        // which is not worth registering 257 providers to exercise.
+        // An oversized limit returns every candidate. The
+        // MAX_CHALLENGE_CANDIDATES clamp applies only above 256 candidates,
+        // and this test does not register 257 providers to check it.
         assert_eq!(
             StorageProvider::query_challenge_candidates(100, u32::MAX).len(),
             3,

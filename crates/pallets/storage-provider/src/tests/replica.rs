@@ -54,7 +54,7 @@ fn add_replica_provider_fails_no_replica_sync_price() {
         let bucket_id = create_bucket(1, 1);
 
         // The sync-price check runs after the owner's nonce counter
-        // advances, so storage is mutated even on failure — assert the
+        // advances, so the call changes storage even on failure. Assert the
         // error only.
         let (terms, sig) = signed_replica_terms(
             2,
@@ -360,7 +360,7 @@ fn top_up_replica_sync_balance_works() {
     new_test_ext().execute_with(|| {
         setup_provider_with_replicas(2, 200);
 
-        // Need a primary provider first for the bucket
+        // The bucket needs a primary provider first.
         register_provider(3, 200);
         let bucket_id = setup_agreement(3, 1, 50, 200);
 
@@ -427,10 +427,9 @@ fn setup_replica_with_snapshot() -> u64 {
     // Provider 2 = replica
     setup_provider_with_replicas(2, 200);
 
-    // Create bucket with primary agreement on provider 3
     let bucket_id = setup_agreement(3, 1, 50, 200);
 
-    // Insert a snapshot on the bucket (provider 3 signed)
+    // Snapshot signed by provider 3.
     Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
         if let Some(bucket) = maybe_bucket {
             bucket.snapshot = Some(BucketSnapshot {
@@ -445,7 +444,6 @@ fn setup_replica_with_snapshot() -> u64 {
         }
     });
 
-    // Establish a replica agreement for provider 2 via provider-signed terms.
     setup_replica_agreement(
         2,
         1,
@@ -481,15 +479,12 @@ fn confirm_replica_sync_happy_path() {
             sign_sync_roots(2, bucket_id, &roots),
         ));
 
-        // Provider should receive sync_price (10)
         assert_eq!(Balances::free_balance(2), provider_balance_before + 10);
-        // ...and it counts as lifetime revenue.
         assert_eq!(
             Providers::<Test>::get(2).unwrap().stats.lifetime_revenue,
             10
         );
 
-        // Sync balance should decrease
         let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         match &agreement.role {
             ProviderRole::Replica {
@@ -606,7 +601,7 @@ fn challenge_replica_binds_to_synced_range() {
         assert_eq!(c.provider, 2);
         assert_eq!(c.commitment.mmr_root, H256::repeat_byte(0xAB));
         assert_eq!(c.commitment.start_seq, 0);
-        // Bound to the snapshot's real leaf_count, not a placeholder.
+        // The challenge uses the snapshot's leaf_count.
         assert_eq!(c.commitment.leaf_count, 10);
         assert_eq!(c.target.leaf_index, 3);
         assert_eq!(c.target.chunk_index, 1);
@@ -631,7 +626,7 @@ fn challenge_replica_binds_to_historical_sync_range() {
             bucket.as_mut().unwrap().historical_roots[0] = (1, historical);
         });
 
-        // The replica syncs to the historical root (position 1), not the snapshot.
+        // The replica syncs to the historical root at position 1.
         let mut roots = [None; 7];
         roots[1] = Some(historical.mmr_root);
         assert_ok!(StorageProvider::confirm_replica_sync(
@@ -646,7 +641,8 @@ fn challenge_replica_binds_to_historical_sync_range() {
         };
         assert_eq!(last_sync.as_ref().unwrap().commitment, historical);
 
-        // A challenge binds to that range: its last leaf is in, the next is out.
+        // A challenge uses that range: leaf index 4 (the last leaf) is
+        // accepted and leaf index 5 is rejected.
         assert_noop!(
             StorageProvider::challenge_replica(
                 RuntimeOrigin::signed(4),
@@ -705,7 +701,6 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_replica_with_snapshot();
 
-        // First sync
         let mut roots = [None; 7];
         roots[0] = Some(H256::repeat_byte(0xAB));
         assert_ok!(StorageProvider::confirm_replica_sync(
@@ -725,8 +720,7 @@ fn confirm_replica_sync_fails_sync_too_frequent() {
             }
         });
 
-        // Try to sync again before min_sync_interval (10 blocks)
-        run_to_block(5); // Only 4 blocks later, need at least 10
+        run_to_block(5); // 4 blocks after the first sync, the minimum is 10
 
         let mut roots2 = [None; 7];
         roots2[0] = Some(H256::repeat_byte(0xCD));
@@ -785,7 +779,6 @@ fn confirm_replica_sync_fails_insufficient_balance() {
     new_test_ext().execute_with(|| {
         frame_system::Pallet::<Test>::set_block_number(1);
 
-        // Set up replica with very low sync_balance
         register_provider(3, 200);
         setup_provider_with_replicas(2, 200);
         let bucket_id = setup_agreement(3, 1, 50, 200);
@@ -804,7 +797,6 @@ fn confirm_replica_sync_fails_insufficient_balance() {
             }
         });
 
-        // Establish replica with sync_balance < sync_price
         setup_replica_agreement(
             2,
             1,
@@ -841,7 +833,7 @@ fn confirm_replica_sync_fails_invalid_root() {
 
         // Provide a root that doesn't match snapshot or historical roots
         let mut roots = [None; 7];
-        roots[0] = Some(H256::repeat_byte(0xFF)); // Wrong root
+        roots[0] = Some(H256::repeat_byte(0xFF));
 
         assert_noop!(
             StorageProvider::confirm_replica_sync(
@@ -861,7 +853,6 @@ fn confirm_replica_sync_fails_same_root() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_replica_with_snapshot();
 
-        // First sync succeeds
         let mut roots = [None; 7];
         roots[0] = Some(H256::repeat_byte(0xAB));
         assert_ok!(StorageProvider::confirm_replica_sync(
@@ -874,7 +865,6 @@ fn confirm_replica_sync_fails_same_root() {
         // Advance past min_sync_interval
         run_to_block(12);
 
-        // Try to sync with same root — should fail
         assert_noop!(
             StorageProvider::confirm_replica_sync(
                 RuntimeOrigin::signed(2),
@@ -922,7 +912,6 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
         frame_system::Pallet::<Test>::set_block_number(1);
         let bucket_id = setup_replica_with_snapshot();
 
-        // First sync
         let mut roots = [None; 7];
         roots[0] = Some(H256::repeat_byte(0xAB));
         assert_ok!(StorageProvider::confirm_replica_sync(
@@ -932,7 +921,6 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
             sign_sync_roots(2, bucket_id, &roots),
         ));
 
-        // Update snapshot root
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 if let Some(snapshot) = &mut bucket.snapshot {
@@ -955,7 +943,6 @@ fn confirm_replica_sync_after_interval_with_newer_commitment() {
             sign_sync_roots(2, bucket_id, &roots2),
         ));
 
-        // Verify last_sync updated
         let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         match &agreement.role {
             ProviderRole::Replica {

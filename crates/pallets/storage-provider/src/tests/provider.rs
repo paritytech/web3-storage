@@ -145,10 +145,9 @@ fn deregister_provider_fails_with_active_agreements() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
 
-        // Create agreement (max_bytes = 100 fits within stake of 200)
+        // max_bytes = 100 fits within the stake of 200.
         setup_agreement(2, 1, 100, 100);
 
-        // Try to deregister
         assert_noop!(
             StorageProvider::deregister_provider(RuntimeOrigin::signed(2)),
             Error::<Test>::ProviderHasActiveAgreements
@@ -196,8 +195,7 @@ fn update_provider_settings_with_max_capacity_works() {
     new_test_ext().execute_with(|| {
         let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
 
-        // Register with enough stake for 10000 bytes (stake >= bytes * MinStakePerByte)
-        // MinStakePerByte = 1 in mock, so stake of 200 covers 200 bytes
+        // MinStakePerByte = 1 in mock, so a stake of 200 covers 200 bytes.
         assert_ok!(StorageProvider::register_provider(
             RuntimeOrigin::signed(1),
             multiaddr.try_into().unwrap(),
@@ -231,10 +229,8 @@ fn update_provider_settings_fails_with_capacity_below_committed() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
 
-        // Create agreement for 100 bytes
         setup_agreement(2, 1, 100, 100);
 
-        // Try to set max_capacity below committed_bytes
         let new_settings = ProviderSettings {
             min_duration: 10u64,
             max_duration: 1000u64,
@@ -258,7 +254,6 @@ fn update_provider_settings_fails_with_insufficient_stake_for_capacity() {
     new_test_ext().execute_with(|| {
         let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
 
-        // Register with stake of 200
         assert_ok!(StorageProvider::register_provider(
             RuntimeOrigin::signed(1),
             multiaddr.try_into().unwrap(),
@@ -266,8 +261,7 @@ fn update_provider_settings_fails_with_insufficient_stake_for_capacity() {
             200
         ));
 
-        // Try to set capacity that requires more stake than available
-        // MinStakePerByte = 1 in mock, so 200 stake only covers 200 bytes
+        // MinStakePerByte = 1 in mock, so a stake of 200 covers 200 bytes.
         let new_settings = ProviderSettings {
             min_duration: 10u64,
             max_duration: 1000u64,
@@ -275,7 +269,7 @@ fn update_provider_settings_fails_with_insufficient_stake_for_capacity() {
             accepting_primary: true,
             replica_sync_price: None,
             accepting_extensions: true,
-            max_capacity: 1000, // Requires 1000 stake, but only have 200
+            max_capacity: 1000, // requires a stake of 1000
             min_agreement_bytes: 0,
         };
 
@@ -298,8 +292,8 @@ fn update_provider_settings_fails_when_min_duration_above_max() {
             200
         ));
 
-        // min_duration > max_duration would silently brick the provider
-        // out of `find_matching_provider`; reject it at the entry point.
+        // With min_duration > max_duration, `query_find_matching_providers`
+        // never matches the provider, so the call rejects these settings.
         let bad_settings = ProviderSettings {
             min_duration: 1000u64,
             max_duration: 10u64,
@@ -401,8 +395,8 @@ fn update_provider_settings_emits_event_with_new_settings() {
             new_settings.clone()
         ));
 
-        // Indexers should not need a follow-up storage read — the event
-        // carries the full new settings payload.
+        // The event contains the full new settings, so indexers do not need
+        // a second storage read.
         let expected = RuntimeEvent::StorageProvider(Event::ProviderSettingsUpdated {
             provider: 1,
             settings: new_settings,
@@ -469,8 +463,7 @@ fn set_extensions_blocked_fails_after_agreement_expires() {
 #[test]
 fn establish_agreement_fails_when_capacity_exceeded() {
     new_test_ext().execute_with(|| {
-        // Setup provider with max_capacity of 50 bytes (stake of 200 can
-        // back this)
+        // max_capacity of 50 bytes. The stake of 200 covers it.
         register_provider_with_settings(
             2,
             200,
@@ -552,7 +545,7 @@ fn establish_agreement_works_with_unlimited_capacity() {
 #[test]
 fn establish_agreement_works_within_capacity() {
     new_test_ext().execute_with(|| {
-        // Set max_capacity to 150 bytes (stake of 200 covers this)
+        // max_capacity of 150 bytes. The stake of 200 covers it.
         register_provider_with_settings(
             2,
             200,
@@ -568,7 +561,6 @@ fn establish_agreement_works_within_capacity() {
             },
         );
 
-        // Agreement for 100 bytes (within capacity) succeeds
         setup_agreement(2, 1, 100, 10);
 
         let provider = Providers::<Test>::get(2).unwrap();
@@ -582,7 +574,8 @@ fn establish_agreement_works_within_capacity() {
 #[test]
 fn register_provider_fails_without_funds_for_the_deposit() {
     new_test_ext().execute_with(|| {
-        // Stake plus the existential deposit, nothing left for the 10.
+        // The balance covers the stake (100) and the existential deposit (1),
+        // with nothing left for the deposit of 10.
         assert_ok!(Balances::force_set_balance(RuntimeOrigin::root(), 9, 101));
         let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
         assert_noop!(

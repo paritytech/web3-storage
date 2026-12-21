@@ -221,7 +221,7 @@ fn try_state_detects_agreement_nonce_of_missing_account() {
         assert_eq!(AgreementNonces::<Test>::get(1), 1);
         assert_ok!(StorageProvider::do_try_state());
 
-        // Reaping the owner removes the entry, so the invariant still holds.
+        // Reaping the owner removes the entry, so the invariant check passes.
         release_owner_records(1, bucket_id, 2);
         reap(1);
         assert!(!AgreementNonces::<Test>::contains_key(1));

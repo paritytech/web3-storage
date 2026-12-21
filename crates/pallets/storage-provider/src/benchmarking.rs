@@ -57,7 +57,7 @@ fn create_provider<T: Config>(index: u32) -> T::AccountId {
     let provider = funded_account::<T>("provider", index);
     let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
     let public_key = [0u8; 32].to_vec();
-    // Stake must cover max_capacity (1_000_000_000) * MinStakePerByte, not just MinProviderStake
+    // The stake must also cover `max_capacity` (1_000_000_000) * `MinStakePerByte`.
     let capacity_stake: BalanceOf<T> = (1_000_000_000u64).saturated_into();
     let required_for_capacity = T::MinStakePerByte::get() * capacity_stake;
     let stake = T::MinProviderStake::get().max(required_for_capacity);
@@ -401,7 +401,7 @@ mod benchmarks {
     #[benchmark]
     fn deregister_provider() {
         let _provider = create_provider::<T>(0);
-        // Need to remove all agreements first - just use a fresh provider with no agreements
+        // A provider with agreements cannot deregister, so use a new provider.
 
         let provider2 = funded_account::<T>("provider2", 99);
         let multiaddr = b"/ip4/127.0.0.1/tcp/3001".to_vec();
@@ -498,7 +498,6 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // Need to create a checkpoint first
         let mmr_root = H256::repeat_byte(0xAB);
         checkpoint_signed_by::<T>(
             &admin,
@@ -537,7 +536,6 @@ mod benchmarks {
         let member = funded_account::<T>("member", 1);
         let bucket_id = setup_bucket::<T>(&admin);
 
-        // Add member first
         let _ = Pallet::<T>::set_member(
             RawOrigin::Signed(admin.clone()).into(),
             bucket_id,
@@ -796,7 +794,6 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // Advance block past agreement expiry + settlement timeout
         let agreement = StorageProvider::<T>::storage_agreements(bucket_id, &provider).unwrap();
         let anchor_block = StorageProvider::<T>::current_anchor_block();
         let target_block: BlockNumberFor<T> = agreement
@@ -816,7 +813,8 @@ mod benchmarks {
     // Checkpoints
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Worst case: MaxPrimaryProviders all sign — every signature is verified.
+    /// Worst case: all `MaxPrimaryProviders` sign, and the call verifies every
+    /// signature.
     #[benchmark]
     fn checkpoint() {
         let admin = funded_account::<T>("admin", 0);
@@ -824,7 +822,6 @@ mod benchmarks {
         let n = T::MaxPrimaryProviders::get();
         let mmr_root = H256::repeat_byte(0xAB);
 
-        // Create n providers, each with an sr25519 keypair, and set up primary agreements.
         let mut provider_keys: Vec<(T::AccountId, sp_core::sr25519::Public)> = Vec::new();
         for i in 0..n {
             let provider = create_provider::<T>(i);
@@ -833,7 +830,7 @@ mod benchmarks {
             provider_keys.push((provider, key));
         }
 
-        // Require all n providers to sign (worst case — maximum signature verifications).
+        // All n providers sign: the worst case for signature verification.
         let _ =
             Pallet::<T>::set_min_providers(RawOrigin::Signed(admin.clone()).into(), bucket_id, n);
 
@@ -865,7 +862,6 @@ mod benchmarks {
         let n = T::MaxPrimaryProviders::get();
         let mmr_root = H256::repeat_byte(0xAB);
 
-        // Create n providers with sr25519 keys and primary agreements.
         let mut provider_keys: Vec<(T::AccountId, sp_core::sr25519::Public)> = Vec::new();
         for i in 0..n {
             let provider = create_provider::<T>(i);
@@ -918,7 +914,6 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // Create checkpoint first
         let mmr_root = H256::repeat_byte(0xAB);
         checkpoint_signed_by::<T>(
             &admin,
@@ -932,7 +927,7 @@ mod benchmarks {
             },
         );
 
-        // Set provider's bit in snapshot bitfield (provider is at index 0)
+        // The provider is at index 0.
         Buckets::<T>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 if let Some(snapshot) = bucket.snapshot.as_mut() {
@@ -973,7 +968,7 @@ mod benchmarks {
             },
         );
 
-        // Generate sr25519 keypair via host functions (works in no_std benchmarks)
+        // Host functions generate the key, so this works in no_std benchmarks.
         let key_type = sp_core::crypto::KeyTypeId(*b"bnch");
         let public_key = sp_io::crypto::sr25519_generate(key_type, Some(b"//Benchmark".to_vec()));
         Providers::<T>::mutate(&provider, |maybe_provider| {
@@ -1032,7 +1027,6 @@ mod benchmarks {
             },
         );
 
-        // Open the replica agreement via the signed-terms helper.
         let replica_key = setup_replica_agreement::<T>(&admin, bucket_id, &replica_provider, 1);
 
         // Confirm replica sync so replica has a last_sync root
@@ -1058,7 +1052,7 @@ mod benchmarks {
         );
     }
 
-    /// `Proof` response — hashes MaxChunkSize bytes and verifies MMR + Merkle proofs
+    /// `Proof` response: hashes MaxChunkSize bytes and verifies MMR + Merkle proofs
     /// in their worst case, so the flat weight bounds every verification.
     #[benchmark]
     fn respond_to_challenge_proof() {
@@ -1121,7 +1115,7 @@ mod benchmarks {
         respond_to_challenge(RawOrigin::Signed(provider), challenge_id, response);
     }
 
-    /// `ChunkOutOfRange` response — verifies the worst-case MMR proof for a
+    /// `ChunkOutOfRange` response: verifies the worst-case MMR proof for a
     /// `chunk_index` at the leaf's chunk count.
     #[benchmark]
     fn respond_to_challenge_chunk_out_of_range() {
@@ -1152,7 +1146,7 @@ mod benchmarks {
         respond_to_challenge(RawOrigin::Signed(provider), challenge_id, response);
     }
 
-    /// `Deleted` response — admin check + sr25519 signature verification on the deletion payload.
+    /// `Deleted` response: admin check + sr25519 signature verification on the deletion payload.
     #[benchmark]
     fn respond_to_challenge_deleted() {
         let admin = funded_account::<T>("admin", 0);
@@ -1209,7 +1203,7 @@ mod benchmarks {
         respond_to_challenge(RawOrigin::Signed(provider), challenge_id, response);
     }
 
-    /// `Superseded` response — bucket-snapshot lookup + sequence-number comparison (cheapest path).
+    /// `Superseded` response: bucket-snapshot lookup + sequence-number comparison (cheapest path).
     #[benchmark]
     fn respond_to_challenge_superseded() {
         let admin = funded_account::<T>("admin", 0);
@@ -1263,8 +1257,8 @@ mod benchmarks {
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
         // `insert_challenge` writes the challenge with `deposit: 100` but
-        // holds nothing and bumps no counters; set both up so the release
-        // and decrement paths do real work.
+        // holds nothing and increments no counters. Set up both, so the
+        // release and decrement paths do real work.
         StorageProvider::<T>::hold_challenge_deposit(&admin, 100u32.into()).unwrap();
         let challenge_id = insert_challenge::<T>(
             bucket_id,
@@ -1321,7 +1315,6 @@ mod benchmarks {
             },
         );
 
-        // Open the replica agreement via the signed-terms helper.
         let replica_key = setup_replica_agreement::<T>(&admin, bucket_id, &replica_provider, 1);
 
         // roots[0] matches current snapshot mmr_root
@@ -1344,7 +1337,6 @@ mod benchmarks {
         let replica_provider = create_provider::<T>(1);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // Open the replica agreement via the signed-terms helper.
         setup_replica_agreement::<T>(&admin, bucket_id, &replica_provider, 1);
 
         // Worst case: a third-party payer.

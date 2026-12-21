@@ -61,12 +61,11 @@ fn agreement_to_response<T: Config>(
 }
 
 impl<T: Config> Pallet<T> {
-    /// The anchor block: the clock every pallet duration (timeouts, expiries,
-    /// `valid_until`) is measured against. Whether that is a relay
-    /// chain block, parachain block, or something else is a
-    /// [`Config::BlockNumberProvider`] detail — callers (including off-chain
-    /// consumers via the `current_anchor_block` runtime API) need not care.
-    /// The relay chain in production, `System` in tests.
+    /// The anchor block. The pallet measures every duration (timeouts,
+    /// expiries, `valid_until`) in anchor blocks.
+    /// [`Config::BlockNumberProvider`] supplies it: the relay chain in
+    /// production, `System` in tests. Off-chain clients read it through the
+    /// `current_anchor_block` runtime API.
     pub fn current_anchor_block() -> BlockNumberFor<T> {
         <T::BlockNumberProvider as sp_runtime::traits::BlockNumberProvider>::current_block_number()
     }

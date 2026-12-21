@@ -40,8 +40,8 @@ fn registration_accepts_32_and_33_byte_keys() {
 #[test]
 fn registration_rejects_unverifiable_key_lengths() {
     new_test_ext().execute_with(|| {
-        // 64 fits the BoundedVec but no scheme can ever verify against it —
-        // accepting it would register a provider that fails every signed call.
+        // 64 fits the BoundedVec but no scheme can verify against it.
+        // Accepting it would register a provider that fails every signed call.
         for len in [0usize, 31, 34, 64] {
             let key: BoundedVec<u8, ConstU32<64>> = vec![1u8; len].try_into().unwrap();
             assert_noop!(
@@ -59,7 +59,7 @@ fn registration_rejects_unverifiable_key_lengths() {
 
 /// A 64-byte key was accepted by registration before #274, so live chains can
 /// still hold one. No scheme derives a signer from it, so every variant must
-/// fail closed with `InvalidPublicKey` — before verification is even attempted.
+/// fail closed with `InvalidPublicKey` before verification is even attempted.
 #[test]
 fn verify_signature_rejects_legacy_64_byte_stored_key() {
     new_test_ext().execute_with(|| {
@@ -84,7 +84,7 @@ fn verify_signature_rejects_legacy_64_byte_stored_key() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// verify_signature (raw message) — positive round-trip per scheme
+// verify_signature (raw message) - positive round-trip per scheme
 // ─────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -127,7 +127,7 @@ fn verify_signature_eth_round_trip() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// verify_signature — negatives
+// verify_signature - negatives
 // ─────────────────────────────────────────────────────────────────────────
 
 /// A signature variant whose scheme needs a different key length than the
@@ -166,7 +166,7 @@ fn verify_signature_rejects_key_length_mismatch() {
 }
 
 /// Sr25519 and Ed25519 share the 32-byte key shape: a signature made with
-/// the right key but tagged as the sibling scheme must still fail — the
+/// the right key but tagged as the sibling scheme must still fail: the
 /// derivation matches, the curve verification does not.
 #[test]
 fn verify_signature_rejects_wrong_variant_same_key_bytes() {
@@ -182,7 +182,7 @@ fn verify_signature_rejects_wrong_variant_same_key_bytes() {
 }
 
 /// Ecdsa and Eth share the 33-byte compressed key shape but hash the
-/// message differently (blake2 vs keccak) and derive different accounts —
+/// message differently (blake2 vs keccak) and derive different accounts, so
 /// cross-tagging must fail in both directions.
 #[test]
 fn verify_signature_rejects_ecdsa_eth_cross_tagging() {
@@ -198,8 +198,8 @@ fn verify_signature_rejects_ecdsa_eth_cross_tagging() {
             Error::<Test>::InvalidSignature
         );
 
-        // Keccak-signed bytes tagged as Ecdsa (key re-stamped to match the
-        // keccak pair so only the variant is wrong).
+        // Keccak-signed bytes tagged as Ecdsa. The registered key is replaced
+        // with the keccak pair's key, so only the variant is wrong.
         provider_signer_with::<ecdsa::KeccakPair>(2);
         let keccak_sig = keccak_pair.sign(MSG);
         let as_ecdsa = MultiSignature::Ecdsa(ecdsa::Signature::from_raw(keccak_sig.0));
@@ -211,7 +211,7 @@ fn verify_signature_rejects_ecdsa_eth_cross_tagging() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Terms path (blake2(context ‖ SCALE(terms))) — end-to-end through
+// Terms path (blake2(context ‖ SCALE(terms))) - end-to-end through
 // create_bucket_with_primary per scheme
 // ─────────────────────────────────────────────────────────────────────────
 

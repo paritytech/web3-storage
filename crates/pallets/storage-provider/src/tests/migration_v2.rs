@@ -138,7 +138,7 @@ fn providers_decode_with_pending_challenges_from_the_old_map() {
             assert_eq!(new.committed_bytes, old.committed_bytes);
             assert_eq!(new.settings, old.settings);
             assert_eq!(new.stats.amount_burned, 0);
-            assert_eq!(v1_stats(&new.stats.clone()).encode(), old.stats.encode());
+            assert_eq!(v1_stats(&new.stats).encode(), old.stats.encode());
             assert_eq!(new.deposit.encode(), old.deposit.encode());
         }
     });

@@ -81,9 +81,7 @@ impl<T: Config> Pallet<T> {
 
             if let Some(mut existing) = BucketMembers::<T>::get(bucket_id, &member) {
                 if existing.role == Role::Admin && role != Role::Admin {
-                    // Admins can only demote themselves, never another admin.
                     ensure!(member == *caller, Error::<T>::CannotDemoteAdmin);
-                    // And even self-demotion must leave at least one admin.
                     ensure!(bucket.admin_count > 1, Error::<T>::LastAdminCannotBeRemoved);
                     bucket.admin_count = bucket.admin_count.saturating_sub(1);
                 } else if existing.role != Role::Admin && role == Role::Admin {
@@ -147,9 +145,8 @@ impl<T: Config> Pallet<T> {
                 BucketMembers::<T>::get(bucket_id, &member).ok_or(Error::<T>::MemberNotFound)?;
 
             if removed.role == Role::Admin {
-                // Admins can only remove themselves, never another admin.
+                // An admin can remove only itself.
                 ensure!(member == *caller, Error::<T>::CannotDemoteAdmin);
-                // And even self-removal must leave at least one admin.
                 ensure!(bucket.admin_count > 1, Error::<T>::LastAdminCannotBeRemoved);
                 bucket.admin_count = bucket.admin_count.saturating_sub(1);
             }

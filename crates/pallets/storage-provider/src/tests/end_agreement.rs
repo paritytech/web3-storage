@@ -12,7 +12,7 @@ fn setup_active_agreement(provider: u64, client: u64, max_bytes: u64, duration: 
 #[test]
 fn end_agreement_pay_after_expiry() {
     new_test_ext().execute_with(|| {
-        // Use non-zero price so there's real payment
+        // A non-zero price, so the agreement locks a payment.
         register_provider_with_settings(
             2,
             200,
@@ -40,14 +40,10 @@ fn end_agreement_pay_after_expiry() {
             EndAction::Pay
         ));
 
-        // Provider receives full payment
         assert_eq!(Balances::free_balance(2), provider_balance_before + payment);
-        // Agreement removed
         assert!(StorageAgreements::<Test>::get(bucket_id, 2).is_none());
-        // Provider committed_bytes decreased
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(provider.committed_bytes, 0);
-        // Full payment counted as lifetime revenue
         assert_eq!(provider.stats.lifetime_revenue, payment);
     });
 }
@@ -217,7 +213,6 @@ fn end_agreement_early_termination_by_admin() {
     new_test_ext().execute_with(|| {
         let bucket_id = setup_active_agreement(2, 1, 50, 100);
 
-        // Early termination - admin (client 1) can end primary before expiry
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -236,7 +231,6 @@ fn end_agreement_fails_not_admin_early() {
     new_test_ext().execute_with(|| {
         let bucket_id = setup_active_agreement(2, 1, 50, 100);
 
-        // Non-admin tries early termination
         assert_noop!(
             StorageProvider::end_agreement(RuntimeOrigin::signed(3), bucket_id, 2, EndAction::Pay),
             Error::<Test>::NotBucketAdmin
@@ -281,7 +275,6 @@ fn end_agreement_fails_not_owner_after_expiry() {
 
         run_to_block(agreement.expires_at + 1);
 
-        // Non-owner tries to end after expiry
         assert_noop!(
             StorageProvider::end_agreement(RuntimeOrigin::signed(3), bucket_id, 2, EndAction::Pay),
             Error::<Test>::NotAgreementOwner

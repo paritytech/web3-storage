@@ -73,7 +73,7 @@ fn find_matching_providers_flags_not_accepting() {
                 min_duration: 10u64,
                 max_duration: 1000u64,
                 price_per_byte: 1u64,
-                accepting_primary: false, // Not accepting
+                accepting_primary: false,
                 replica_sync_price: None,
                 accepting_extensions: true,
                 max_capacity: 200,
@@ -136,7 +136,7 @@ fn find_matching_providers_flags_duration_mismatch() {
             2,
             200,
             ProviderSettings {
-                min_duration: 500u64, // Minimum 500 blocks
+                min_duration: 500u64,
                 max_duration: 1000u64,
                 price_per_byte: 1u64,
                 accepting_primary: true,
@@ -163,9 +163,8 @@ fn find_matching_providers_flags_duration_mismatch() {
 #[test]
 fn find_matching_providers_ranks_cheapest_first() {
     new_test_ext().execute_with(|| {
-        // Provider 2: expensive (price = 5) - but still affordable
+        // Provider 2: price 5, within the max price of 10.
         register_provider_for_matching(2, 5, 200);
-        // Provider 3: cheap (price = 0)
         register_provider_for_matching(3, 0, 200);
 
         let matches = StorageProvider::query_find_matching_providers(&requirements(10, 10, 10), 10);
@@ -192,17 +191,14 @@ fn matched_provider_redeems_signed_terms() {
 
         let bucket_id = setup_agreement(2, 1, 100, 100);
 
-        // Verify bucket was created
         let bucket = Buckets::<Test>::get(bucket_id).unwrap();
         assert_eq!(bucket.min_providers, 1);
         assert_eq!(bucket.primary_providers.to_vec(), vec![2]);
 
-        // Verify agreement was created
         let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         assert_eq!(agreement.max_bytes, 100);
         assert_eq!(agreement.owner, 1);
 
-        // Verify provider's committed_bytes was updated
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(provider.committed_bytes, 100);
     });

@@ -18,7 +18,6 @@ fn update_provider_multiaddr_works() {
         let provider = Providers::<Test>::get(1).unwrap();
         assert_eq!(provider.multiaddr.to_vec(), new_multiaddr);
 
-        // Verify event emitted
         let expected = RuntimeEvent::StorageProvider(Event::ProviderMultiaddrUpdated {
             provider: 1,
             multiaddr: new_multiaddr.try_into().unwrap(),
@@ -69,8 +68,8 @@ fn lifetime_revenue_survives_a_slash() {
 
         slash_provider_stake(2);
 
-        // Stake is gone, but revenue history is untouched: it's a permanent
-        // record, not a live balance.
+        // Slashing sets the stake to 0 and does not change
+        // `lifetime_revenue`, which records past revenue.
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(provider.stake, 0);
         assert_eq!(provider.stats.lifetime_revenue, revenue_before);
@@ -105,7 +104,7 @@ fn lifetime_revenue_accumulates_across_agreements() {
         );
 
         // Second, unrelated agreement with a different owner, on the same
-        // provider: the total must add, not overwrite.
+        // provider: the total must include both payments.
         let bucket_b = setup_agreement(2, 3, 5, 50); // payment = 1 * 5 * 50 = 250
         run_to_block(151); // 101 + 50
         assert_ok!(StorageProvider::end_agreement(
@@ -224,7 +223,6 @@ fn challenge_checkpoint_emits_event() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
-        // Insert snapshot
         Buckets::<Test>::mutate(bucket_id, |maybe_bucket| {
             if let Some(bucket) = maybe_bucket {
                 bucket.snapshot = Some(BucketSnapshot {
@@ -323,8 +321,8 @@ fn extend_checkpoint_emits_event() {
             sign_commitment(bucket_id, commitment, &[3]),
         ));
 
-        // `extend_checkpoint` only adds signatures — it must re-emit the same
-        // commitment the initial checkpoint carried, not a stale or default one.
+        // `extend_checkpoint` only adds signatures, so the event must contain
+        // the commitment of the initial checkpoint.
         let expected = RuntimeEvent::StorageProvider(Event::BucketCheckpointed {
             bucket_id,
             commitment,
@@ -343,10 +341,10 @@ fn end_agreement_emits_event() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
 
-        // Advance past agreement expiry (expires_at = 100)
+        // Advance to agreement expiry (expires_at = 101).
         run_to_block(101);
 
-        // End agreement after expiry (owner can end within settlement window)
+        // The owner can end the agreement within the settlement window.
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -354,7 +352,6 @@ fn end_agreement_emits_event() {
             storage_primitives::EndAction::Pay,
         ));
 
-        // Verify AgreementEnded event emitted
         let events = frame_system::Pallet::<Test>::events();
         let found = events.iter().any(|r| {
             matches!(
@@ -374,10 +371,10 @@ fn end_agreement_emits_event() {
 fn plain_account_signature_verifies_against_the_account_key_bytes() {
     use sp_core::Pair as _;
 
-    // The `Deleted` defense's signer is the bucket admin — a plain,
-    // unregistered account. On AccountId32 runtimes the account's SCALE
-    // encoding IS its public key, so a signature by the account's own
-    // key must verify against exactly those bytes.
+    // The signer of the `Deleted` defense is the bucket admin, a plain
+    // unregistered account. On AccountId32 runtimes the SCALE encoding of the
+    // account is its public key, so a signature by the account's key must
+    // verify against those bytes.
     let pair = sp_core::sr25519::Pair::from_seed(&[42u8; 32]);
     let message = b"deletion payload";
     let sig = sp_runtime::MultiSignature::Sr25519(pair.sign(message));

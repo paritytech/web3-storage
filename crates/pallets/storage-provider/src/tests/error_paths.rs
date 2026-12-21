@@ -41,7 +41,6 @@ fn set_member_fails_max_members() {
             ));
         }
 
-        // 101st member should fail
         assert_noop!(
             StorageProvider::set_member(RuntimeOrigin::signed(1), 0, 101, Role::Reader),
             Error::<Test>::TooManyMembers
@@ -99,7 +98,6 @@ fn end_agreement_cannot_terminate_replica_early() {
         register_provider(3, 200);
         let bucket_id = setup_agreement(3, 1, 50, 200);
 
-        // Create replica agreement for provider 2
         setup_replica_agreement(
             2,
             1,
@@ -113,7 +111,6 @@ fn end_agreement_cannot_terminate_replica_early() {
             },
         );
 
-        // Admin tries to early-terminate replica
         assert_noop!(
             StorageProvider::end_agreement(
                 RuntimeOrigin::signed(1),
@@ -173,8 +170,8 @@ fn frozen_bucket_pins_checkpoint_start_seq() {
             bucket_id
         ));
 
-        // Advancing start_seq would delete history: append-only means the
-        // frozen start_seq is pinned exactly, not merely a floor.
+        // A frozen bucket requires start_seq to stay equal to the frozen
+        // value. Advancing it would delete history.
         let advanced = Commitment {
             mmr_root: sp_core::H256::repeat_byte(0xBB),
             start_seq: 1,
@@ -190,7 +187,7 @@ fn frozen_bucket_pins_checkpoint_start_seq() {
             Error::<Test>::SnapshotViolatesFrozen
         );
 
-        // Appending (same start_seq, more leaves) stays allowed.
+        // Appending (same start_seq, more leaves) is still allowed.
         let appended = Commitment {
             mmr_root: sp_core::H256::repeat_byte(0xCC),
             start_seq: 0,
@@ -211,7 +208,6 @@ fn freeze_bucket_already_frozen() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 200);
 
-        // Create snapshot
         let commitment = Commitment {
             mmr_root: sp_core::H256::repeat_byte(0xAA),
             start_seq: 0,

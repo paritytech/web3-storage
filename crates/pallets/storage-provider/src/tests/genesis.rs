@@ -68,8 +68,8 @@ fn genesis_bucket_holds_its_deposit_on_the_admin() {
 
 #[test]
 fn register_provider_after_genesis_fails_with_already_registered() {
-    // The PreviewNet wipe scenario: the default provider comes back
-    // pre-registered, so a manual re-registration must fail.
+    // PreviewNet reset case: genesis registers the default provider again, so
+    // a manual re-registration must fail.
     new_test_ext_with_genesis(vec![(1, 10_000)], vec![genesis_provider(1, 200)], vec![])
         .execute_with(|| {
             assert_noop!(
@@ -117,7 +117,7 @@ fn genesis_provider_capacity_unbacked_by_stake_panics() {
 
 #[test]
 fn genesis_config_json_roundtrip() {
-    // Pins the JSON shape embedded in chain specs by chain-spec-builder:
+    // Checks the JSON format that chain-spec-builder embeds in chain specs:
     // camelCase keys and 0x-hex byte fields.
     let config = GenesisConfig::<Test> {
         buckets: vec![],

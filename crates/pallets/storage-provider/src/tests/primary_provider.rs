@@ -191,7 +191,7 @@ fn create_bucket_with_primary_rejects_replica_quote() {
         register_provider(2, 200);
 
         // Replica params on a primary redemption would leave the sync funding
-        // unheld, so the shared primary path rejects them.
+        // without a hold, so the shared primary path rejects them.
         let pair = provider_signer(2);
         let mut terms = primary_terms(1, BucketTarget::New, 50, 100, 0);
         terms.replica_params = Some(replica_params());

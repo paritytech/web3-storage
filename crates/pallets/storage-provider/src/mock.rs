@@ -96,20 +96,17 @@ impl pallet_storage_provider::Config for Test {
         StorageDepositReason,
         LinearStoragePrice<ConstU64<10>, ConstU64<0>, u64>,
     >;
-    type MinStakePerByte = ConstU64<1>; // 1 unit per byte
+    type MinStakePerByte = ConstU64<1>;
     type MaxMultiaddrLength = ConstU32<128>;
     type MaxMembers = ConstU32<100>;
     type MaxPrimaryProviders = ConstU32<5>;
     type MinProviderStake = ConstU64<100>;
     type MaxChunkSize = ConstU32<{ storage_primitives::DEFAULT_CHUNK_SIZE }>;
     type ChallengeTimeout = ChallengeTimeout;
-    type ChallengeDeposit = ConstU64<100>; // same value as pre-fix hardcoded constant — keeps existing tests' math intact
+    type ChallengeDeposit = ConstU64<100>;
     type SettlementTimeout = SettlementTimeout;
     type RequestTimeout = ConstU64<50>;
     type MaxBucketsPerMember = ConstU32<100>;
-    // Must be > ChallengeTimeout (100) per the pallet's `integrity_test`.
-    // 150 gives headroom beyond that; small enough that tests can advance
-    // past the period quickly.
     // Small cap so the cap-enforcement test can hit it without creating
     // thousands of challenges.
     type MaxChallengesPerDeadline = ConstU16<5>;
@@ -235,7 +232,7 @@ pub(crate) fn provider_signer(provider: u64) -> sp_core::sr25519::Pair {
 
 /// Helper: sign SCALE-encoded terms the way a provider quotes off-chain,
 /// with any scheme whose signature converts into a `MultiSignature`
-/// (`Eth`/`KeccakPair` has no such conversion — wrap it explicitly).
+/// (`Eth`/`KeccakPair` has no such conversion; wrap it explicitly).
 pub(crate) fn sign_terms_with<P: sp_core::Pair>(
     pair: &P,
     terms: &crate::AgreementTermsOf<Test>,
@@ -463,8 +460,8 @@ pub(crate) fn setup_agreement(provider: u64, client: u64, max_bytes: u64, durati
         provider,
         terms,
         sig,
-        // Public: preserves the open (pre-visibility) semantics the existing
-        // suite was written under; Private-bucket tests opt in explicitly.
+        // Most tests assume a public bucket. Private-bucket tests set
+        // `Private` explicitly.
         storage_primitives::Visibility::Public,
     ));
     last_created_bucket_id()

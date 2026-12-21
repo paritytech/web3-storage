@@ -33,8 +33,6 @@ impl<T: Config> Pallet<T> {
         max_bytes: u64,
         duration: BlockNumberFor<T>,
     ) -> Result<BalanceOf<T>, DispatchError> {
-        // payment = price_per_byte * max_bytes * duration
-        // Use saturated_from for type conversions
         let bytes_balance: BalanceOf<T> = max_bytes.saturated_into();
         let duration_u128: u128 = duration.saturated_into();
         let duration_balance: BalanceOf<T> = duration_u128.saturated_into();
@@ -56,7 +54,7 @@ impl<T: Config> Pallet<T> {
     ) -> Result<BalanceOf<T>, DispatchError> {
         let term = agreement.expires_at.saturating_sub(agreement.started_at);
         let elapsed = now.saturating_sub(agreement.started_at);
-        // Defensive: the error cannot occur when `started_at <= now <
+        // The error cannot occur when `started_at <= now <
         // expires_at`, because `term` is not zero and the result is at most
         // `payment_locked`.
         multiply_by_rational_with_rounding(
@@ -81,19 +79,17 @@ impl<T: Config> Pallet<T> {
             EndAction::Burn => (Zero::zero(), agreement.payment_locked),
         };
 
-        // One of the two is the whole `payment_locked`, so this drains the
-        // storage-fee part of the hold.
+        // One of the two amounts is the whole `payment_locked`, so these calls
+        // empty the storage-fee part of the hold.
         Self::settle_payment(&agreement.owner, provider, to_provider)?;
         Self::burn_payment(&agreement.owner, to_burn)?;
 
-        // A replica's unspent sync balance is escrowed alongside the fee; the
-        // agreement record is about to go, so return it to the owner rather
-        // than stranding it on hold.
+        // A replica's unspent sync balance is in the same hold as the fee.
+        // The agreement is removed below, so release it to the owner.
         if let ProviderRole::Replica { sync_balance, .. } = &agreement.role {
             Self::release_payment(&agreement.owner, *sync_balance)?;
         }
 
-        // Update provider stats
         Providers::<T>::mutate(provider, |maybe_provider| {
             if let Some(provider_info) = maybe_provider {
                 Self::subtract_committed_bytes(provider_info, agreement.max_bytes);
@@ -116,7 +112,6 @@ impl<T: Config> Pallet<T> {
             }
         });
 
-        // Remove from primary_providers if primary
         if matches!(agreement.role, ProviderRole::Primary) {
             Self::remove_primary_from_bucket(bucket_id, provider);
 
@@ -326,9 +321,8 @@ impl<T: Config> Pallet<T> {
             }
         };
 
-        // Signature over `blake2_256(context | SCALE(terms))`, then the nonce:
-        // it must match the owner's next expected value, and advancing it
-        // makes a signed quote redeemable at most once.
+        // The nonce must equal the owner's next expected value. Incrementing
+        // it makes each signed quote redeemable at most once.
         let provider_info = Providers::<T>::get(provider).ok_or(Error::<T>::ProviderNotFound)?;
         Self::verify_terms_signature(&provider_info, terms, sig, kind.context())?;
         AgreementNonces::<T>::try_mutate(owner, |next| -> DispatchResult {

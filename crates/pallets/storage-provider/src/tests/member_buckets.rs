@@ -18,7 +18,6 @@ fn member_buckets_index_on_set_member() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);
 
-        // Add account 2 as writer
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -29,7 +28,7 @@ fn member_buckets_index_on_set_member() {
         let member_buckets = MemberBuckets::<Test>::get(2);
         assert_eq!(member_buckets.to_vec(), vec![0]);
 
-        // Updating role (not a new member) should not duplicate entry
+        // Changing the role of an existing member does not add a second entry.
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -53,15 +52,14 @@ fn member_buckets_index_on_remove_member() {
             Role::Writer
         ));
 
-        // Remove account 2
         assert_ok!(StorageProvider::remove_member(
             RuntimeOrigin::signed(1),
             0,
             2
         ));
 
-        // The member deposit paid for this entry; once released, nothing
-        // pays for an empty vector, so the key must be gone.
+        // The member deposit paid for this entry. After its release no deposit
+        // pays for an empty vector, so the key must not exist.
         assert!(!MemberBuckets::<Test>::contains_key(2));
     });
 }
@@ -95,8 +93,8 @@ fn member_buckets_index_on_bucket_delete() {
         ));
         assert_ok!(StorageProvider::delete_bucket(RuntimeOrigin::signed(1), 0));
 
-        // The deleting member should have the bucket removed from its index, and
-        // nobody pays for an empty entry, so the keys must be gone.
+        // Deleting the bucket removes it from every member's index. No deposit
+        // pays for an empty entry, so the keys must not exist.
         assert!(!MemberBuckets::<Test>::contains_key(1));
         assert!(!MemberBuckets::<Test>::contains_key(2));
         assert!(!MemberBuckets::<Test>::contains_key(3));
@@ -111,7 +109,6 @@ fn member_buckets_multi_membership() {
         create_bucket(2, 1);
         create_bucket(3, 1);
 
-        // Add account 4 to all 3 buckets
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             0,
@@ -134,7 +131,6 @@ fn member_buckets_multi_membership() {
         let member_buckets = MemberBuckets::<Test>::get(4);
         assert_eq!(member_buckets.to_vec(), vec![0, 1, 2]);
 
-        // Remove from bucket 1 only
         assert_ok!(StorageProvider::remove_member(
             RuntimeOrigin::signed(2),
             1,

@@ -298,13 +298,10 @@ impl SubxtChainClient {
         };
 
         // Read current on-chain provider info
-        let our_account: sp_core::crypto::AccountId32 =
-            if let Ok(a) = Ss58Codec::from_ss58check(provider_id) {
-                a
-            } else {
-                tracing::warn!("Invalid provider SS58 address, skipping multiaddr sync");
-                return;
-            };
+        let Ok(our_account) = sp_core::crypto::AccountId32::from_ss58check(provider_id) else {
+            tracing::warn!("Invalid provider SS58 address, skipping multiaddr sync");
+            return;
+        };
         let storage_query = storage_subxt::api::storage()
             .storage_provider()
             .providers()

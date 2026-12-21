@@ -2,7 +2,7 @@
 
 //! # Storage Provider Pallet
 //!
-//! A pallet for scalable Web3 storage with game-theoretic guarantees.
+//! Bucket-based storage with staked providers, agreements and challenges.
 //!
 //! ## Overview
 //!
@@ -10,10 +10,10 @@
 //! - Providers register with stake and offer storage services
 //! - Clients create buckets to organize their data
 //! - Storage agreements bind providers to store data for agreed durations
-//! - Challenges enforce accountability through slashing
+//! - A provider that does not answer a challenge loses its stake
 //!
-//! The chain acts as a credible threat, not the hot path. Normal operations
-//! (reads, writes, storage) happen off-chain between clients and providers.
+//! Reads, writes and storage happen off-chain between clients and
+//! providers. The chain records agreements, checkpoints and challenges.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![warn(missing_docs)]
@@ -71,7 +71,8 @@ pub mod pallet {
         CloneNoBound, DebugNoBound, DefaultNoBound, EqNoBound, PartialEqNoBound,
     };
     /// The parachain block height. Re-exported so dependent pallets get the
-    /// same pair of names from one place; hooks-only — see [`BlockNumberFor`].
+    /// same pair of names from one place. Use it only in hooks; see
+    /// [`BlockNumberFor`].
     pub use frame_system::pallet_prelude::BlockNumberFor as SystemBlockNumberFor;
     use frame_system::pallet_prelude::*;
     use sp_core::H256;
@@ -90,12 +91,12 @@ pub mod pallet {
     #[pallet::storage_version(STORAGE_VERSION)]
     pub struct Pallet<T>(_);
 
-    /// Why this pallet is holding somebody's funds.
+    /// The reason for a hold this pallet places on an account.
     ///
-    /// Tagging each claim keeps them separable on one account: releasing or
-    /// slashing one can never reach another, and the bookkeeping in
-    /// [`Providers`] / [`StorageAgreements`] / [`Challenges`] stays checkable
-    /// against the balances pallet.
+    /// A separate reason per purpose keeps holds on one account apart:
+    /// releasing or slashing one does not affect another, and `try_state` can
+    /// check [`Providers`], [`StorageAgreements`] and [`Challenges`] against
+    /// the balances pallet.
     #[pallet::composite_enum]
     pub enum HoldReason {
         /// Provider collateral. A failed challenge slashes it.
@@ -196,13 +197,12 @@ pub mod pallet {
         #[pallet::constant]
         type ChallengeTimeout: Get<BlockNumberFor<Self>>;
 
-        /// Deposit required to open a challenge. Held from the challenger
-        /// on `challenge_*` and refunded (minus a response-time-proportional
-        /// cost share paid to the provider) when the provider successfully
-        /// defends, or returned in full — with no reward — when the provider
-        /// is slashed. Sets the floor on challenge spam economics — too low
-        /// and griefing is free; too high and legitimate challenges become
-        /// unaffordable.
+        /// Deposit required to open a challenge. `challenge_*` holds it from
+        /// the challenger. If the provider responds, the challenger gets it
+        /// back minus a share paid to the provider that depends on response
+        /// time. If the provider is slashed, the challenger gets it back in
+        /// full, with no reward. A low value makes challenge spam cheap; a
+        /// high value makes legitimate challenges expensive.
         #[pallet::constant]
         type ChallengeDeposit: Get<BalanceOf<Self>>;
 
@@ -231,8 +231,7 @@ pub mod pallet {
         /// (relay chain block). Bounds the per-deadline index allocator
         /// (`NextChallengeIndex`). Consecutive parachain blocks can share a
         /// relay parent, so challenges created in different parachain blocks
-        /// may share a deadline; the bound is this explicit cap, not block
-        /// co-location.
+        /// may share a deadline. This cap is the only bound.
         #[pallet::constant]
         type MaxChallengesPerDeadline: Get<u16>;
 
@@ -248,10 +247,10 @@ pub mod pallet {
             BlockNumber = SystemBlockNumberFor<Self>,
         >;
 
-        /// Milliseconds per anchor block — the tick of
+        /// Milliseconds per anchor block, the block time of
         /// [`Config::BlockNumberProvider`]. Exposed via the
-        /// `anchor_block_time_millis` runtime API so off-chain consumers can
-        /// humanize anchor-denominated durations.
+        /// `anchor_block_time_millis` runtime API so off-chain clients can
+        /// convert durations in anchor blocks to time.
         #[pallet::constant]
         type AnchorBlockTimeMillis: Get<u64>;
 
@@ -317,9 +316,7 @@ pub mod pallet {
     /// Pending challenges indexed by `(deadline block, stable per-deadline
     /// index)`. The index is allocated by [`NextChallengeIndex`] and never
     /// reused for a given deadline, so a `ChallengeId { deadline, index }`
-    /// stays valid even when sibling challenges sharing the same deadline are
-    /// resolved (the old `Vec`-backed layout shifted indices on removal,
-    /// making siblings unaddressable).
+    /// stays valid when other challenges with the same deadline are resolved.
     #[pallet::storage]
     #[pallet::getter(fn challenges)]
     pub type Challenges<T: Config> = StorageDoubleMap<
@@ -424,7 +421,8 @@ pub mod pallet {
                 .expect("genesis provider registration should not fail");
             }
             for (admin, min_providers) in &self.buckets {
-                // Genesis omits the choice, so the fail-safe wrapper default applies.
+                // The genesis config has no visibility field, so buckets are
+                // private.
                 Pallet::<T>::create_bucket_internal(
                     admin,
                     *min_providers,
@@ -694,9 +692,9 @@ pub mod pallet {
             /// Anchor block the response is due by.
             respond_by: BlockNumberFor<T>,
         },
-        /// The provider proved it holds the data. The two `*_cost` fields
-        /// say who pays which part of the response cost, not who receives
-        /// money — together they always sum to the deposit.
+        /// The provider proved it stores the data. The two `*_cost` fields
+        /// report who pays which part of the response cost. They always sum
+        /// to the deposit.
         ChallengeDefended {
             /// The challenge.
             challenge_id: ChallengeId<BlockNumberFor<T>>,
@@ -707,9 +705,9 @@ pub mod pallet {
             /// Part paid by the challenger: moved from their deposit to the
             /// provider to cover the cost of responding.
             challenger_cost: BalanceOf<T>,
-            /// Part paid by the provider itself: simply not refunded — no
-            /// funds move, and this amount of the deposit goes back to the
-            /// challenger.
+            /// Part paid by the provider: the provider does not receive this
+            /// part of the deposit, and it returns to the challenger. No funds
+            /// leave the provider's account.
             provider_cost: BalanceOf<T>,
         },
         /// A provider failed to respond before the deadline. Its whole stake
@@ -920,7 +918,7 @@ pub mod pallet {
         /// `leaf_index` below `leaf_count`.
         LeafNotInCommitment,
         /// A provider with unresolved challenges (`pending_challenges > 0`)
-        /// cannot deregister — they are still slashable. Resolve them with
+        /// cannot deregister, because it can still be slashed. Resolve them with
         /// `resolve_expired_challenge` once their deadline passes.
         ProviderHasPendingChallenges,
         /// `MaxChallengesPerDeadline` challenges have already been allocated
@@ -963,8 +961,8 @@ pub mod pallet {
         InvalidProviderSignature,
         /// Signed terms have passed their `valid_until` block.
         TermsExpired,
-        /// Signed terms' `valid_until` extends beyond `now + RequestTimeout` —
-        /// the provider-signed validity window cap enforced on-chain.
+        /// Signed terms' `valid_until` is later than `now + RequestTimeout`,
+        /// the maximum validity window for signed terms.
         TermsValidityTooLong,
         /// The terms' nonce does not match the owner's next expected
         /// [`AgreementNonces`] value. Read the current value and request a
@@ -983,7 +981,7 @@ pub mod pallet {
         /// `New` is redeemable only by the calls that create a bucket, and
         /// `Existing(id)` only against bucket `id`.
         TermsBucketMismatch,
-        /// Storage agreement requested 0 byte
+        /// The terms request 0 bytes.
         InvalidMaxBytesRequest,
         /// The terms' `max_bytes` is below the provider's `min_agreement_bytes`.
         /// Negotiate a quote with at least that many bytes.
@@ -1167,9 +1165,9 @@ pub mod pallet {
             Ok(())
         }
 
-        /// Provider only. Refuse (or allow again) extensions of the caller's
-        /// live agreement on `bucket_id`, so a provider can wind down one
-        /// agreement without leaving the network.
+        /// Provider only. Block or unblock extensions of the caller's
+        /// live agreement on `bucket_id`, so a provider can let one agreement
+        /// expire without deregistering.
         #[pallet::call_index(4)]
         #[pallet::weight(T::WeightInfo::block_extensions())]
         pub fn set_extensions_blocked(
@@ -1359,11 +1357,9 @@ pub mod pallet {
 
                 ensure!(bucket.frozen_start_seq.is_none(), Error::<T>::BucketFrozen);
 
-                // Require snapshot with min_providers
                 let snapshot = bucket.snapshot.as_ref().ok_or(Error::<T>::NoSnapshot)?;
 
-                // Count set bits in the bitfield. At least one, as in
-                // `checkpoint`.
+                // At least one signer, as in `checkpoint`.
                 let signer_count = snapshot.primary_signers.count_ones();
                 ensure!(
                     signer_count >= bucket.min_providers.max(1) as usize,
@@ -1383,10 +1379,10 @@ pub mod pallet {
 
         /// Set bucket read visibility (admin only).
         ///
-        /// Flips `Public` ⇄ `Private` unconditionally in both directions — a
-        /// precondition on existing replicas would hand third parties a veto
-        /// over the admin. Effects are asymmetric: privatizing does not recall
-        /// data already replicated, publicizing cannot be undone.
+        /// Switches between `Public` and `Private` in both directions without
+        /// preconditions. A precondition on existing replicas would let third
+        /// parties block the admin. Making a bucket private does not remove
+        /// data already replicated, so making it public cannot be undone.
         #[pallet::call_index(16)]
         #[pallet::weight(T::WeightInfo::set_bucket_visibility())]
         pub fn set_bucket_visibility(
@@ -1509,7 +1505,6 @@ pub mod pallet {
             let is_early_termination = anchor_block < agreement.expires_at;
 
             if is_early_termination {
-                // Only admin can early-terminate, and only primaries
                 ensure!(
                     Buckets::<T>::contains_key(bucket_id),
                     Error::<T>::BucketNotFound
@@ -1521,7 +1516,6 @@ pub mod pallet {
                     Error::<T>::CannotTerminateReplica
                 );
             } else {
-                // After expiry, only owner can end (within settlement window)
                 ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
 
                 let settlement_deadline = agreement
@@ -1617,7 +1611,6 @@ pub mod pallet {
 
                         Self::add_committed_bytes(provider_info, additional_bytes)?;
 
-                        // Calculate payment for additional bytes over remaining duration
                         let payment = Self::calculate_payment(
                             provider_info.settings.price_per_byte,
                             additional_bytes,
@@ -1626,12 +1619,11 @@ pub mod pallet {
 
                         ensure!(payment <= max_payment, Error::<T>::PaymentExceedsMax);
 
-                        // Owner-gated above, so `who == agreement.owner`; routed
-                        // through `hold_payment_from` anyway so every escrow in
-                        // the pallet reaches the owner by the same rule.
+                        // `who == agreement.owner` here. The call uses
+                        // `hold_payment_from` so that all escrow holds in the
+                        // pallet go through one function.
                         Self::hold_payment_from(&who, &agreement.owner, payment)?;
 
-                        // Update agreement
                         let new_max_bytes = agreement
                             .max_bytes
                             .checked_add(additional_bytes)
@@ -1659,8 +1651,8 @@ pub mod pallet {
         /// Transfer the agreement to `new_owner` (current owner only). The
         /// new owner can top up, extend, settle, or transfer it again.
         ///
-        /// The escrow — the prepaid fee plus, for a replica, the unspent sync
-        /// balance — moves to `new_owner` and stays on hold; every later
+        /// The escrow (the prepaid fee and, for a replica, the unspent sync
+        /// balance) moves to `new_owner` and stays on hold. Every later
         /// settlement and refund uses the new owner.
         ///
         /// The agreement's storage deposit stays on the account that opened
@@ -1706,8 +1698,8 @@ pub mod pallet {
         }
 
         /// Extend agreement duration (immediate, no provider approval needed).
-        /// Only while the agreement is live — an expired one settles via
-        /// `end_agreement` / `claim_expired_agreement`.
+        /// Only before expiry. An expired agreement settles through
+        /// `end_agreement` or `claim_expired_agreement`.
         ///
         /// This:
         /// 1. Settles current period: pays the provider `payment_locked × elapsed / term`, rounded
@@ -1726,8 +1718,8 @@ pub mod pallet {
         ///   (`NotAgreementOwner`)
         /// - For a replica the same rule also applies to the sync price
         ///
-        /// This enables permissionless persistence for frozen buckets while protecting
-        /// owners from unwanted price increases.
+        /// Anyone can keep a frozen bucket's agreements running, and only the
+        /// owner can accept a price increase.
         #[pallet::call_index(27)]
         #[pallet::weight(T::WeightInfo::extend_agreement())]
         pub fn extend_agreement(
@@ -1742,7 +1734,6 @@ pub mod pallet {
             let provider_info =
                 Providers::<T>::get(&provider).ok_or(Error::<T>::ProviderNotFound)?;
 
-            // Check provider is accepting extensions
             ensure!(
                 provider_info.settings.accepting_extensions,
                 Error::<T>::ProviderNotAcceptingExtensions
@@ -1756,7 +1747,6 @@ pub mod pallet {
                         .as_mut()
                         .ok_or(Error::<T>::AgreementNotFound)?;
 
-                    // Check per-agreement extension block
                     ensure!(
                         !agreement.extensions_blocked,
                         Error::<T>::AgreementExtensionsBlocked
@@ -1764,8 +1754,8 @@ pub mod pallet {
 
                     let anchor_block = Self::current_anchor_block();
 
-                    // Check if price increased. For a replica, the extension
-                    // also applies the provider's current sync price.
+                    // For a replica, the extension also applies the provider's
+                    // current sync price.
                     let sync_price_increased = matches!(
                         &agreement.role,
                         ProviderRole::Replica { sync_price, .. }
@@ -1774,15 +1764,15 @@ pub mod pallet {
                     let price_increased = sync_price_increased
                         || provider_info.settings.price_per_byte > agreement.price_per_byte;
 
-                    // If price increased, only owner can extend
+                    // Anyone can extend at the same or a lower price. Only the
+                    // owner can extend at a higher price.
                     if price_increased {
                         ensure!(agreement.owner == who, Error::<T>::NotAgreementOwner);
                     }
-                    // If price same or decreased, anyone can extend (permissionless persistence)
 
                     // An expired agreement settles via `end_agreement` /
-                    // `claim_expired_agreement`; extending it here would pay
-                    // the provider for time it was under no obligation.
+                    // `claim_expired_agreement`. Extending it here would pay
+                    // the provider for time after expiry.
                     ensure!(
                         anchor_block < agreement.expires_at,
                         Error::<T>::AgreementExpired
@@ -1807,11 +1797,11 @@ pub mod pallet {
 
                     let elapsed_payment = Self::elapsed_payment(agreement, anchor_block)?;
 
-                    // Pay the provider for the elapsed period straight out of
-                    // escrow — one atomic move, never briefly spendable.
+                    // Transfer the elapsed payment from the owner's hold to the
+                    // provider in one step, so the funds never become free
+                    // balance.
                     Self::settle_payment(&agreement.owner, &provider, elapsed_payment)?;
 
-                    // Calculate new payment for extension at current rate
                     let extension_payment = Self::calculate_payment(
                         provider_info.settings.price_per_byte,
                         agreement.max_bytes,
@@ -1823,36 +1813,27 @@ pub mod pallet {
                         Error::<T>::PaymentExceedsMax
                     );
 
-                    // Lock new payment from the caller (not necessarily the
-                    // owner); it is escrowed on the owner regardless.
+                    // The caller pays, and the hold is on the owner's account.
                     Self::hold_payment_from(&who, &agreement.owner, extension_payment)?;
 
-                    // Update agreement
                     agreement.expires_at = new_expires_at;
                     agreement.started_at = anchor_block;
                     agreement.price_per_byte = provider_info.settings.price_per_byte;
 
-                    // For replicas, also update sync_price and handle sync_balance
                     if let ProviderRole::Replica { sync_price, .. } = &mut agreement.role {
                         let new_sync_price = provider_info
                             .settings
                             .replica_sync_price
                             .ok_or(Error::<T>::ProviderNotAcceptingReplicas)?;
 
-                        // Update sync price
                         *sync_price = new_sync_price;
-
-                        // Note: Caller should top up sync_balance separately if needed
                     }
 
-                    // Subtract the settled amount from `payment_locked` and
-                    // add the extension payment.
                     agreement.payment_locked = agreement
                         .payment_locked
                         .saturating_sub(elapsed_payment)
                         .saturating_add(extension_payment);
 
-                    // Update provider stats
                     Providers::<T>::mutate(&provider, |maybe_provider| {
                         if let Some(provider_info) = maybe_provider {
                             provider_info.stats.agreements_extended =
@@ -1910,13 +1891,12 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                // Must be writer or admin
                 Self::ensure_writer_or_admin(&who, bucket_id)?;
 
-                // Frozen buckets are append-only: start_seq is pinned to the
-                // frozen value exactly — only leaf_count may grow. `>=` here
-                // would let a checkpoint advance start_seq and delete
-                // history, defeating the freeze.
+                // A frozen bucket is append-only: `start_seq` must equal the
+                // frozen value and only `leaf_count` can grow. A `>=` check
+                // would let a checkpoint advance `start_seq` and delete
+                // frozen history.
                 if let Some(frozen_start) = bucket.frozen_start_seq {
                     ensure!(
                         commitment.start_seq == frozen_start,
@@ -1931,8 +1911,7 @@ pub mod pallet {
                     );
                 }
 
-                // Verify signatures and build signer bitfield. Each provider
-                // signs the commitment under its own agreement id.
+                // Each provider signs the commitment under its own agreement id.
                 let mut primary_signers =
                     BitVec::<u8, Lsb0>::repeat(false, bucket.primary_providers.len());
                 let mut providers = Vec::new();
@@ -1963,9 +1942,9 @@ pub mod pallet {
                     }
                 }
 
-                // At least one signature even if `min_providers` is 0 in
-                // state written before the bound existed: a snapshot no
-                // provider signed is a snapshot no provider is liable for.
+                // Require at least one signature, also when `min_providers` is
+                // 0 in state written before that bound existed. Without a
+                // signature, no provider is liable for the snapshot.
                 ensure!(
                     primary_signers.count_ones() >= bucket.min_providers.max(1) as usize,
                     Error::<T>::InsufficientSignatures
@@ -2013,16 +1992,14 @@ pub mod pallet {
             Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| -> DispatchResult {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
-                // Must have existing snapshot
                 let snapshot = bucket.snapshot.as_mut().ok_or(Error::<T>::NoSnapshot)?;
 
-                // Verify and add signatures. A late signer signs the snapshot's
-                // commitment under its own agreement id.
+                // A late signer signs the snapshot's commitment under its own
+                // agreement id.
                 let mut primary_signers = snapshot.primary_signers.clone();
                 let mut added_providers = Vec::new();
 
                 for (signer, signature) in additional_signatures.iter() {
-                    // Find signer in primary_providers
                     let idx = bucket
                         .primary_providers
                         .iter()
@@ -2050,7 +2027,6 @@ pub mod pallet {
                     added_providers.push(signer.clone());
                 }
 
-                // Update snapshot
                 snapshot.primary_signers = primary_signers;
 
                 if !added_providers.is_empty() {
@@ -2064,6 +2040,7 @@ pub mod pallet {
                 Ok(())
             })
         }
+
         // ─────────────────────────────────────────────────────────────────────
         // Challenges
         // ─────────────────────────────────────────────────────────────────────
@@ -2072,9 +2049,9 @@ pub mod pallet {
         ///
         /// Provider must be in current snapshot's provider list.
         ///
-        /// NOTE: May race with new checkpoints in hot buckets. If the provider is
-        /// no longer in the snapshot when the transaction executes, this fails
-        /// with `ProviderNotInSnapshot`.
+        /// A new checkpoint can remove the provider from the snapshot before
+        /// the transaction executes. The call then fails with
+        /// `ProviderNotInSnapshot`.
         #[pallet::call_index(40)]
         #[pallet::weight(T::WeightInfo::challenge_checkpoint())]
         pub fn challenge_checkpoint(
@@ -2119,8 +2096,8 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            // Verify the bucket exists (loaded in full: the private-bucket
-            // gate and the challenger tier read its visibility and members).
+            // Load the full bucket: the private-bucket check and the
+            // challenger tier read its visibility and members.
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
 
             // The commitment is valid only under the agreement it names. A
@@ -2137,9 +2114,10 @@ pub mod pallet {
                 Error::<T>::AgreementExpired
             );
 
-            // The snapshot replaces a primary's other commitments for the
-            // leaves it covers: `challenge_checkpoint` challenges those. A
-            // replica is liable for its last sync: `challenge_replica`.
+            // For the leaves the snapshot covers, the snapshot replaces a
+            // primary's other commitments, and `challenge_checkpoint` applies.
+            // A replica is liable for its last sync through
+            // `challenge_replica`.
             if let Some(snapshot) = &bucket.snapshot {
                 let challenged_seq = commitment.start_seq.saturating_add(target.leaf_index);
                 ensure!(
@@ -2160,7 +2138,6 @@ pub mod pallet {
                 &provider_signature,
             )?;
 
-            // Create the challenge
             Self::create_challenge(
                 who,
                 bucket_id,
@@ -2188,12 +2165,11 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            // Get the agreement and verify it's a replica
             let agreement = StorageAgreements::<T>::get(bucket_id, &provider)
                 .ok_or(Error::<T>::AgreementNotFound)?;
 
-            // Challengeability tracks genuine obligation: only while the
-            // agreement is live (not into the settlement window).
+            // A replica can be challenged only before expiry, not during the
+            // settlement window.
             ensure!(
                 Self::current_anchor_block() < agreement.expires_at,
                 Error::<T>::AgreementExpired
@@ -2209,8 +2185,8 @@ pub mod pallet {
                 ProviderRole::Primary => return Err(Error::<T>::NotReplica.into()),
             };
 
-            // Needed for the challenger-tier snapshot (replicas are never
-            // gated by visibility, but the tier still applies).
+            // `create_challenge` reads the bucket to set the challenger tier.
+            // Visibility does not restrict replica challenges.
             let bucket = Buckets::<T>::get(bucket_id).ok_or(Error::<T>::BucketNotFound)?;
 
             Self::create_challenge(
@@ -2259,9 +2235,9 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            // Consume the challenge and its pending counter up front. Every
-            // error below rolls both back (the call runs in a storage layer),
-            // so a rejected response leaves the challenge pending.
+            // Remove the challenge and decrement its pending counter first.
+            // The call runs in a storage layer, so any error below reverts
+            // both and the challenge remains pending.
             let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
                 .ok_or(Error::<T>::ChallengeNotFound)?;
             Self::decrement_pending(&challenge.provider);
@@ -2331,7 +2307,9 @@ pub mod pallet {
                         Commitment {
                             mmr_root: new_mmr_root,
                             start_seq: new_start_seq,
-                            leaf_count: 0, // not needed for deletion proof
+                            // The admin signs deletion payloads with
+                            // `leaf_count` 0.
+                            leaf_count: 0,
                         },
                     );
                     ensure!(
@@ -2354,11 +2332,11 @@ pub mod pallet {
                         Error::<T>::InvalidSupersededClaim
                     );
 
-                    // Valid only when a newer canonical snapshot replaced the
-                    // challenged root and still covers the challenged seq. A
-                    // root equal to the canonical one means the data is live
-                    // and needs a `Proof`; a seq below `start_seq` needs the
-                    // admin-signed `Deleted` path.
+                    // Valid only when a newer snapshot replaced the challenged
+                    // root and still covers the challenged seq. If the roots
+                    // are equal, the data is current and the provider must
+                    // respond with `Proof`. A seq below `start_seq` requires
+                    // `Deleted` with an admin signature.
                     let snapshot = bucket
                         .as_ref()
                         .and_then(|bucket| bucket.snapshot.as_ref())
@@ -2375,22 +2353,18 @@ pub mod pallet {
                 }
             }
 
-            // Response time: blocks since the challenge was created.
             let response_time = anchor_block.saturating_sub(challenge.created_at);
 
-            // A valid response never touches the provider's stake — only the
-            // response cost (proxied by the deposit) is at issue, and the
-            // challenger's deposit reimburses it. How much of that cost the
-            // provider is made to bear depends on the tier snapshotted at
-            // creation:
-            // - General public pays in full — the provider bears nothing
-            //   (anti-DDoS: if strangers got the split, a crowd could each pay
-            //   little while collectively draining the provider).
-            // - Authorized challengers (members/agreement owners) get a split
-            //   by response time, floored at 50% — leverage, not cheap
-            //   recovery:
-            //   Block 1: 90/10, 2-5: 80/20, 6-24: 70/30, 25-95: 60/40,
-            //   96+: 50/50 (challenger/provider).
+            // A valid response does not touch the provider's stake. The
+            // deposit pays for the provider's response cost. The tier recorded
+            // at creation sets how the deposit is split:
+            // - Public challenger: the challenger pays the full deposit. A
+            //   split would let many accounts each pay a small amount while
+            //   the provider pays for every response.
+            // - Authorized challenger (member or agreement owner): the split
+            //   depends on response time, with a 50% minimum for the
+            //   challenger. Challenger/provider: block 1: 90/10, 2-5: 80/20,
+            //   6-24: 70/30, 25-95: 60/40, 96+: 50/50.
             let challenger_percent = if !challenge.authorized {
                 100u8
             } else if response_time <= BlockNumberFor::<T>::from(1u32) {
@@ -2408,22 +2382,20 @@ pub mod pallet {
             let challenger_share =
                 Percent::from_percent(challenger_percent).mul_floor(challenge.deposit);
 
-            // Pay the challenger's share to the provider for the work of
-            // responding and give the rest of the deposit back to the
-            // challenger. The event reports what actually moved (mirrors
-            // `ChallengeSlashed`).
+            // Transfer the challenger's share to the provider and refund the
+            // rest of the deposit to the challenger. As in `ChallengeSlashed`,
+            // the event reports the amounts transferred.
             let challenger_cost = Self::settle_challenge_deposit(
                 &challenge.challenger,
                 &challenge.provider,
                 challenge.deposit,
                 challenger_share,
             );
-            // The provider pays its share by simply not being refunded for it
-            // — no funds move from the provider, and its stake stays intact.
+            // The provider's cost is the part of the deposit it does not
+            // receive. No funds leave the provider's account.
             let provider_cost = challenge.deposit.saturating_sub(challenger_cost);
 
-            // Count the responded-to challenge per tier (resolution-time
-            // stats; creation leaves no trace).
+            // Challenge stats are counted at resolution, not at creation.
             Providers::<T>::mutate(&who, |maybe_provider| {
                 if let Some(provider) = maybe_provider {
                     if challenge.authorized {
@@ -2462,15 +2434,14 @@ pub mod pallet {
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
 
-            // Same shape as `respond_to_challenge`: `take` consumes exactly
-            // this challenge, and any error returned below reverts the `take`.
+            // As in `respond_to_challenge`, any error below reverts the `take`.
             let challenge = Challenges::<T>::take(challenge_id.deadline, challenge_id.index)
                 .ok_or(Error::<T>::ChallengeNotFound)?;
 
             ensure!(challenge.challenger == who, Error::<T>::NotChallengeCreator);
 
-            // Cancellation is a resolution: decrement the pending counter
-            // exactly once, mirroring the increment in `create_challenge`.
+            // Cancellation resolves the challenge, so decrement the counter
+            // that `create_challenge` incremented.
             Self::decrement_pending(&challenge.provider);
             Self::refund_cancelled_challenge(challenge, challenge_id);
 
@@ -2547,12 +2518,12 @@ pub mod pallet {
                         .as_mut()
                         .ok_or(Error::<T>::AgreementNotFound)?;
 
-                    // The replica attests which roots it has by signing them
-                    // with its registered key, for this agreement on this
-                    // chain. There is no nonce: a replayed confirmation
-                    // attests the same roots again. It is paid only if the
-                    // sync interval has passed and one of those roots is
-                    // newer than the last sync.
+                    // The replica signs the roots it stores with its
+                    // registered key, for this agreement on this chain. The
+                    // payload has no nonce: a replayed confirmation signs the
+                    // same roots again. The call pays only if the sync interval
+                    // has passed and one of the roots is newer than the last
+                    // sync.
                     let payload = ReplicaSyncPayload::new(
                         Self::genesis_hash(),
                         bucket_id,
@@ -2574,15 +2545,14 @@ pub mod pallet {
 
                     let anchor_block = Self::current_anchor_block();
 
-                    // `challenge_replica` rejects an expired agreement, so a
-                    // sync confirmed after expiry would be paid with no
-                    // liability behind it.
+                    // `challenge_replica` rejects an expired agreement, so the
+                    // replica is not liable for a sync confirmed after expiry,
+                    // and the call must not pay for it.
                     ensure!(
                         anchor_block < agreement.expires_at,
                         Error::<T>::AgreementExpired
                     );
 
-                    // Check sync interval
                     if let Some(record) = last_sync {
                         let min_next_block = record.block.saturating_add(*min_sync_interval);
                         ensure!(anchor_block >= min_next_block, Error::<T>::SyncTooFrequent);
@@ -2594,7 +2564,6 @@ pub mod pallet {
                         last_sync.as_ref().map(|record| &record.commitment),
                     )?;
 
-                    // Pay for sync
                     ensure!(
                         *sync_balance >= *sync_price,
                         Error::<T>::InsufficientSyncBalance
@@ -2606,7 +2575,7 @@ pub mod pallet {
                         block: anchor_block,
                     });
 
-                    // Pay the sync fee straight out of escrow.
+                    // Transfer the sync fee from the owner's hold.
                     let sync_payment = *sync_price;
                     Self::settle_payment(&agreement.owner, &who, sync_payment)?;
 
@@ -2652,8 +2621,7 @@ pub mod pallet {
                         .as_mut()
                         .ok_or(Error::<T>::AgreementNotFound)?;
 
-                    // Escrowed on the owner: `sync_balance` is settled from the
-                    // owner's hold, whoever paid to top it up.
+                    // The hold is on the owner's account, whoever pays.
                     Self::hold_payment_from(&who, &agreement.owner, amount)?;
 
                     let sync_balance = match &mut agreement.role {

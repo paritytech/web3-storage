@@ -11,13 +11,12 @@ fn provider_stake_is_held_under_its_own_reason() {
         register_provider(2, 200);
 
         assert_eq!(held(HoldReason::ProviderStake, 2), 200);
-        // Tagged, so it is not confusable with the other claims.
+        // The other hold reasons do not include the stake.
         assert_eq!(held(HoldReason::AgreementPayment, 2), 0);
         assert_eq!(held(HoldReason::ChallengeDeposit, 2), 0);
         assert_eq!(held(HoldReason::StorageDeposit, 2), 10);
-        // …and the claims still add up to the aggregate reserved figure, so
-        // nothing that reads `reserved_balance` (explorers, other pallets)
-        // regresses.
+        // The holds add up to `reserved_balance`, so code that reads it
+        // (explorers, other pallets) sees the same total.
         assert_eq!(Balances::reserved_balance(2), 210);
     });
 }
@@ -25,10 +24,9 @@ fn provider_stake_is_held_under_its_own_reason() {
 #[test]
 fn the_three_claims_coexist_on_one_account() {
     new_test_ext().execute_with(|| {
-        // Account 2 wears all three hats at once: a registered provider, the
-        // owner of an agreement it bought from another provider, and a
-        // challenger. Under reserves these would be one indistinguishable
-        // number; under holds each is separately accounted.
+        // Account 2 is a registered provider and the owner of an agreement
+        // with provider 4. Stake, escrow and storage deposit each use a
+        // separate hold reason.
         register_provider(2, 200);
         priced_provider(4, 200);
         let bucket_id = setup_agreement(4, 2, 50, 100);
@@ -49,9 +47,8 @@ fn the_three_claims_coexist_on_one_account() {
 #[test]
 fn releasing_stake_cannot_eat_into_escrow() {
     new_test_ext().execute_with(|| {
-        // The failure mode reserves permitted: account 2 holds both collateral
-        // and escrow, and a release of more stake than exists must fail rather
-        // than silently draining the escrow sitting next to it.
+        // Account 2 has both stake and escrow on hold. Releasing more stake
+        // than exists must fail and must not take funds from the escrow.
         register_provider(2, 200);
         priced_provider(4, 200);
         let bucket_id = setup_agreement(4, 2, 50, 100);
@@ -142,11 +139,11 @@ fn settling_an_agreement_clears_the_escrow_hold() {
 #[test]
 fn third_party_extension_escrows_on_the_owner() {
     new_test_ext().execute_with(|| {
-        // Extending is permissionless while the price has not risen — account 5
-        // keeps account 1's data alive. The escrow must still land on the
-        // owner, because that is the account settlement pays out from;
-        // escrowing it on the payer would leave `payment_locked` and the hold
-        // on two different accounts, and settlement would find nothing there.
+        // Any account can extend while the price has not risen. Here account 5
+        // extends account 1's agreement. The escrow must go on the owner,
+        // because settlement pays out from the owner. Escrow on the payer
+        // would put `payment_locked` and the hold on two different accounts,
+        // and settlement would find no funds on the owner.
         priced_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
         let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
@@ -166,12 +163,12 @@ fn third_party_extension_escrows_on_the_owner() {
         assert_eq!(
             held(HoldReason::AgreementPayment, 1),
             after.payment_locked,
-            "the whole escrow sits on the owner, matching payment_locked"
+            "the whole escrow is held on the owner, matching payment_locked"
         );
         assert_eq!(held(HoldReason::AgreementPayment, 5), 0);
         assert_eq!(Balances::free_balance(5), payer_free_before - added);
 
-        // The invariant check agrees, and settlement can now actually pay out.
+        // try_state passes, and settlement pays out the full escrow.
         assert_ok!(StorageProvider::do_try_state());
         let provider_before = Balances::free_balance(2);
         // The settlement window starts at the extended expiry.
@@ -196,8 +193,8 @@ fn try_state_catches_bookkeeping_with_no_funds_behind_it() {
         register_provider(2, 200);
         assert_ok!(StorageProvider::do_try_state());
 
-        // Inflate the recorded stake without holding anything more: exactly the
-        // drift that an opaque `reserved` figure could not have detected.
+        // Raise the recorded stake without adding to the hold. A single
+        // `reserved` total could not detect this mismatch.
         Providers::<Test>::mutate(2, |maybe_provider| {
             if let Some(info) = maybe_provider {
                 info.stake = 500;
@@ -255,7 +252,7 @@ fn ending_a_replica_agreement_releases_the_unspent_sync_balance() {
             "the unspent sync balance must not stay stranded on hold"
         );
         // The provider earned the fee out of escrow; the sync balance and the
-        // agreement's storage deposit came back to the owner.
+        // agreement's storage deposit returned to the owner.
         let released_deposit = owner_deposits - held(HoldReason::StorageDeposit, 1);
         assert_eq!(released_deposit, 10);
         assert_eq!(
@@ -342,12 +339,12 @@ fn extend_after_top_up_keeps_other_agreements_escrow() {
         ));
 
         // The provider earned 99/100 of agreement A's payment_locked, rounded
-        // down (2120 * 99 / 100 = 2098.8)…
+        // down (2120 * 99 / 100 = 2098.8).
         assert_eq!(
             Balances::free_balance(2),
             provider_free_before + locked_a * 99 / 100
         );
-        // …and the hold still matches the bookkeeping, B's escrow intact.
+        // The hold still equals A's payment_locked plus B's unchanged escrow.
         let after = StorageAgreements::<Test>::get(bucket_a, 2).unwrap();
         assert_eq!(
             held(HoldReason::AgreementPayment, 1),

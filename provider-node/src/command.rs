@@ -326,9 +326,7 @@ async fn start_replica_sync_coordinator(
         return None;
     }
 
-    let chain_client = if let Some(c) = chain_client {
-        c.clone()
-    } else {
+    let Some(chain_client) = chain_client.cloned() else {
         tracing::error!("Replica sync coordinator needs --keyfile. Skipping.");
         return None;
     };

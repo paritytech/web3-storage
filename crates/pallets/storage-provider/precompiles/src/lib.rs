@@ -4,7 +4,7 @@
 //! `pallet_storage_provider` to Solidity contracts.
 //!
 //! Address: `0x0000000000000000000000000000000009010000` (matcher
-//! `Fixed(0x0901)`; the u16 sits at bytes 16-17 with a `0x0000` suffix at
+//! `Fixed(0x0901)`; the u16 is at bytes 16-17 with a `0x0000` suffix at
 //! bytes 18-19, which are reserved for built-in precompiles). Pattern follows
 //! the XCM precompile reference (`polkadot/xcm/pallet-xcm/precompiles/src/lib.rs`
 //! in `polkadot-stable2606`).
@@ -41,7 +41,8 @@ fn revert(error: &impl fmt::Debug, message: &str) -> Error {
 }
 
 /// Decode a Solidity `bytes32` as a substrate `AccountId`. Our runtimes use
-/// `AccountId32`, whose SCALE encoding is the raw 32 bytes — `Decode` matches.
+/// `AccountId32`, whose SCALE encoding is the raw 32 bytes, so `Decode`
+/// reads them directly.
 fn decode_account<T>(bytes: &[u8; 32]) -> Result<T::AccountId, Error>
 where
     T: frame_system::Config,

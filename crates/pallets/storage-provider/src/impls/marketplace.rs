@@ -28,13 +28,9 @@ impl<T: Config> Pallet<T> {
             let min_dur: u32 = info.settings.min_duration.saturated_into();
             let max_dur: u32 = info.settings.max_duration.saturated_into();
 
-            // Determine match score and partial reason
             let mut score: u8 = 100;
             let mut partial_reason: Option<PartialMatchReason> = None;
 
-            // Check accepting status
-            // Primary required: must accept primary
-            // Replica acceptable: must accept primary OR have replica sync price
             let not_accepting = if requirements.primary_only {
                 !info.settings.accepting_primary
             } else {
@@ -45,7 +41,6 @@ impl<T: Config> Pallet<T> {
                 partial_reason = Some(PartialMatchReason::NotAccepting);
             }
 
-            // Check capacity
             if score > 0 && available < requirements.bytes_needed {
                 score = score.saturating_sub(50);
                 if partial_reason.is_none() {
@@ -53,7 +48,6 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Check minimum agreement size
             if score > 0 && requirements.bytes_needed < info.settings.min_agreement_bytes {
                 score = score.saturating_sub(50);
                 if partial_reason.is_none() {
@@ -61,7 +55,6 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Check price
             if score > 0 && price > requirements.max_price_per_byte {
                 score = score.saturating_sub(30);
                 if partial_reason.is_none() {
@@ -69,7 +62,6 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Check duration
             if score > 0
                 && (requirements.min_duration < min_dur || requirements.min_duration > max_dur)
             {
@@ -79,7 +71,6 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Build the available_capacity field
             let available_capacity = if max_capacity > 0 {
                 Some(available)
             } else {
@@ -115,7 +106,6 @@ impl<T: Config> Pallet<T> {
             });
         }
 
-        // Sort by score descending, then by price ascending for ties
         results.sort_by(|a, b| {
             b.match_score
                 .cmp(&a.match_score)
@@ -134,17 +124,14 @@ impl<T: Config> Pallet<T> {
     ) -> Vec<(T::AccountId, runtime_api::ProviderInfoResponse)> {
         Providers::<T>::iter()
             .filter(|(_, info)| {
-                // Check accepting status
                 if !info.settings.accepting_primary && info.settings.replica_sync_price.is_none() {
                     return false;
                 }
 
-                // Check minimum agreement size
                 if bytes_needed < info.settings.min_agreement_bytes {
                     return false;
                 }
 
-                // Check capacity and stake
                 Self::ensure_can_commit_bytes(info, bytes_needed).is_ok()
             })
             .skip(offset as usize)
@@ -203,8 +190,8 @@ impl<T: Config> Pallet<T> {
                 continue;
             }
 
-            // A provider with an agreement but no registration cannot be
-            // scored, and is not slashable either — skip it.
+            // Skip a provider with an agreement but no registration: it has
+            // no stats to score and no stake to slash.
             let Some(info) = Providers::<T>::get(&provider) else {
                 continue;
             };
