@@ -44,3 +44,6 @@ sp-runtime = { workspace = true, features = ["std"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

@@ -208,6 +208,32 @@ sp-keystore = { version = "0.50.0", default-features = false }
 tempfile = "3"
 
 
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(substrate_runtime)'] }
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+excessive_nesting = "warn"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
+needless_pass_by_value = "warn"
+panic = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+redundant_clone = "warn"
+redundant_closure_for_method_calls = "warn"
+single_match_else = "warn"
+todo = "warn"
+too_many_lines = "warn"
+uninlined_format_args = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+
 [profile.release]
 opt-level = 3
 panic = "unwind"
