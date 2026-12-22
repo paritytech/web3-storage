@@ -40,16 +40,16 @@ const MEMBERS_PAGE_LIMIT = 256;
 
 /**
  * Members of `bucketId` and their roles, paged through `bucket_members` until
- * an empty page. `memberCount` (the bucket's `member_count` at the block of
- * the pages) saves the request for that empty page. Throws if a page ends at
- * the cursor it started after.
+ * an empty page. `opts.memberCount` (the bucket's `member_count` at the block
+ * of the pages) saves the request for that empty page. Throws if a page ends
+ * at the cursor it started after.
  */
 export async function getBucketMembers(
   api: ParachainApi,
   bucketId: bigint,
-  readOpts: { at: string; signal?: AbortSignal } = { at: "finalized" },
-  memberCount?: number,
+  opts: { at: string; signal?: AbortSignal; memberCount?: number } = { at: "finalized" },
 ): Promise<BucketMember[]> {
+  const { memberCount, ...readOpts } = opts;
   const members: BucketMember[] = [];
   let startAfter: string | undefined;
   for (;;) {
@@ -97,7 +97,7 @@ export async function getBucketInfos(
     Promise.all(
       buckets.map((bucket, i) =>
         bucket
-          ? getBucketMembers(api, bucketIds[i]!, readOpts, bucket.member_count)
+          ? getBucketMembers(api, bucketIds[i]!, { ...readOpts, memberCount: bucket.member_count })
           : Promise.resolve([]),
       ),
     ),
