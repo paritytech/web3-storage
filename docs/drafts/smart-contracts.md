@@ -44,7 +44,7 @@ It uses `HAS_CONTRACT_INFO = false` (no storage deposits or contract metadata; p
 | `topUpAgreement(uint64 bucketId, bytes32 provider, uint64 additionalBytes, uint128 maxPayment)`                     | `top_up_agreement`                                  |
 | `extendAgreement(uint64 bucketId, bytes32 provider, uint32 additionalDuration, uint128 maxPayment)`                 | `extend_agreement`                                  |
 | `endAgreementPay(uint64 bucketId, bytes32 provider)`                                                                | `end_agreement` (action: `Pay`)                     |
-| `endAgreementBurn(uint64 bucketId, bytes32 provider, uint8 burnPercent)`                                            | `end_agreement` (action: `Burn { burn_percent }`)   |
+| `endAgreementBurn(uint64 bucketId, bytes32 provider)`                                                               | `end_agreement` (action: `Burn`)                    |
 | `challengeCheckpoint(uint64 bucketId, bytes32 provider, uint64 leafIndex, uint64 chunkIndex) → (uint32 deadline, uint16 index)` | `challenge_checkpoint`                 |
 | `resolveExpiredChallenge(uint32 deadline, uint16 index)`                                                            | `resolve_expired_challenge` (permissionless; gas is charged even though the native call is free) |
 
@@ -57,7 +57,7 @@ It uses `HAS_CONTRACT_INFO = false` (no storage deposits or contract metadata; p
 | `BalanceOf<T>` (`u128`)        | `uint128`  | Substrate atomic units — not eth wei.                                                                                              |
 | `AccountId` (`AccountId32`)    | `bytes32`  | Raw 32-byte `AccountId32` (the account id, not a public key). Substrate-only providers can't be safely round-tripped through `AccountId32Mapper.to_address()`. |
 | `Role`             | `uint8`    | 0 = Admin, 1 = Writer, 2 = Reader.                                                                                                 |
-| `EndAction`        | (split)    | `endAgreementPay` / `endAgreementBurn(uint8 burnPercent)` — cleaner Solidity than encoding the Rust enum directly.                 |
+| `EndAction`        | (split)    | `endAgreementPay` / `endAgreementBurn` — cleaner Solidity than encoding the Rust enum directly.                 |
 | `Option<u8>` (`min_providers`) | `uint8`    | `0` ⇒ `None` (use runtime default); `1..=255` ⇒ `Some(n)`.                                                                          |
 
 ## Payment flow

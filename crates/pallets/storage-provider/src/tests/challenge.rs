@@ -1224,7 +1224,7 @@ fn owner_burns_in_settlement_window_with_an_open_challenge() {
             RuntimeOrigin::signed(1),
             bucket_id,
             2,
-            storage_primitives::EndAction::Burn { burn_percent: 100 },
+            storage_primitives::EndAction::Burn,
         ));
         assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
         assert_eq!(Balances::free_balance(2), provider_free);

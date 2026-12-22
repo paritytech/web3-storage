@@ -105,11 +105,12 @@ async function main() {
   tests.push({
     name: "2.3 End agreement (Burn)",
     fn: async () => {
-      // Use larger max_bytes so payment_locked (= price_per_byte × max_bytes × duration)
-      // exceeds the existential deposit. With price_per_byte=1 and duration=10:
-      //   1 × 1_073_741_824 × 10 = 10,737,418,240 > ED (1,000,000,000)
-      // Otherwise the treasury transfer fails with Token::BelowMinimum when the
-      // treasury account doesn't exist yet.
+      // Use larger max_bytes so that the burned payment (= price_per_byte ×
+      // max_bytes × duration) and the 10% premium each exceed the existential
+      // deposit. With price_per_byte=1 and duration=10:
+      //   1 × 1_073_741_824 × 10 = 10,737,418,240, premium 1,073,741,824 > ED (1,000,000,000)
+      // The runtime drops a smaller amount when the destination account
+      // does not exist yet.
       const burnMaxBytes = 1_073_741_824n; // 1 GiB
       const { bucketId } = await negotiateAndEstablish(api, PROVIDER_URL, client, provider, {
         maxBytes: burnMaxBytes,
@@ -122,9 +123,7 @@ async function main() {
       ))!;
       console.log("    Waiting for expiry at block %d...", Number(agreement.expires_at));
       await waitForRelayBlock(papi, api, Number(agreement.expires_at));
-      const result = await endAgreement(api, client, provider, bucketId, "Burn", {
-        burn_percent: 100,
-      });
+      const result = await endAgreement(api, client, provider, bucketId, "Burn");
       const events = api.event.StorageProvider.AgreementEnded.filter(result.events as never);
       assert.strictEqual(events.length, 1, "Expected AgreementEnded event");
     },

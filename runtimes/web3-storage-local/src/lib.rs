@@ -194,8 +194,9 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
     // * 9 for the `agreement_id` argument of `challenge_offchain`, the
     //   `provider` argument of `claim_expired_agreement` and the removed
-    //   `remove_slashed`, `complete_deregister` and `cancel_deregister`.
-    transaction_version: 9,
+    //   `remove_slashed`, `complete_deregister` and `cancel_deregister`;
+    // * 10 for `EndAction::Burn`, which lost its `burn_percent` field.
+    transaction_version: 10,
     system_version: 1,
 };
 

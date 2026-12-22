@@ -133,8 +133,9 @@ interface IWeb3Storage {
     /// End an agreement, paying the provider in full.
     function endAgreementPay(uint64 bucketId, bytes32 provider) external;
 
-    /// End an agreement, burning `burnPercent` (0-100) and paying the rest.
-    function endAgreementBurn(uint64 bucketId, bytes32 provider, uint8 burnPercent) external;
+    /// End an agreement and burn its whole locked payment. The caller also
+    /// pays the burn premium from its balance.
+    function endAgreementBurn(uint64 bucketId, bytes32 provider) external;
 
     // --- Challenges ---------------------------------------------------------
 
