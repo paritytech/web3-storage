@@ -489,9 +489,9 @@ impl<T: Config> Pallet<T> {
         });
     }
 
-    /// Stores the agreement an accepted quote pays for under `agreement_id`,
-    /// an unused id of the bucket, holds its storage deposit on `owner` and
-    /// updates the provider's counters.
+    /// Stores the agreement an accepted quote pays for, holds its storage
+    /// deposit on `owner` and updates the provider's counters. `agreement_id`
+    /// must be unused in the bucket.
     fn insert_agreement(
         bucket_id: BucketId,
         agreement_id: AgreementId,

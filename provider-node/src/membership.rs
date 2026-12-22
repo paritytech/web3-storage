@@ -159,21 +159,7 @@ where
             .call(payload)
             .await
             .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
-        let last = page.last().map(|(account, _)| *account);
-        // The cursor is exclusive, so a page that ends at it would repeat.
-        if last.is_some() && last == start_after {
-            return Err(MembershipError::Unavailable(format!(
-                "bucket_members repeated a page for bucket {bucket_id}"
-            )));
-        }
-        start_after = last;
-        members.extend(
-            page.into_iter()
-                .map(|(account, role)| (AccountId32::new(account.0), role.into()).into()),
-        );
-        // The runtime can return fewer entries than requested, so only an
-        // empty page or `member_count` members end the paging.
-        if last.is_none() || members.len() == member_count as usize {
+        let Some(last) = page.last().map(|(account, _)| *account) else {
             if members.len() != member_count as usize {
                 tracing::warn!(
                     bucket_id,
@@ -183,7 +169,21 @@ where
                 );
             }
             return Ok(members);
+        };
+        // The cursor is exclusive, so a page that ends at it is a repeat.
+        if Some(last) == start_after {
+            return Err(MembershipError::Unavailable(format!(
+                "bucket_members repeated a page for bucket {bucket_id}"
+            )));
         }
+        members.extend(
+            page.into_iter()
+                .map(|(account, role)| (AccountId32::new(account.0), role.into()).into()),
+        );
+        if members.len() == member_count as usize {
+            return Ok(members);
+        }
+        start_after = Some(last);
     }
 }
 

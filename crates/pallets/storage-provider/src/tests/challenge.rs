@@ -3689,20 +3689,8 @@ mod challenge_tests {
     #[test]
     fn timeout_slashes_a_provider_that_joined_the_bucket_again() {
         new_test_ext().execute_with(|| {
-            System::set_block_number(1);
-            let (mmr_root, _, _) = single_chunk_proof(b"chunk-0");
-            setup_primary_with_snapshot(mmr_root, 0, 1);
+            let challenge_id = open_challenge();
             let ended_id = agreement_id_of(2, 0);
-
-            assert_ok!(StorageProvider::challenge_checkpoint(
-                RuntimeOrigin::signed(3),
-                0,
-                2,
-                ChunkLocation {
-                    leaf_index: 0,
-                    chunk_index: 0,
-                },
-            ));
             assert_ok!(StorageProvider::end_agreement(
                 RuntimeOrigin::signed(1),
                 0,
@@ -3721,10 +3709,7 @@ mod challenge_tests {
             System::set_block_number(102);
             assert_ok!(StorageProvider::resolve_expired_challenge(
                 RuntimeOrigin::signed(3),
-                ChallengeId {
-                    deadline: 101,
-                    index: 0,
-                }
+                challenge_id
             ));
             assert_eq!(pending_challenges(2), 0);
             assert_eq!(Providers::<Test>::get(2).unwrap().stake, 0);
@@ -4161,10 +4146,8 @@ fn challenge_offchain_rejects_a_commitment_of_an_ended_agreement() {
     });
 }
 
-/// `challenge_offchain` accepts only the provider's signature over the
-/// current `CommitmentPayload` of this chain. It rejects a signature made for
-/// another chain, one over another payload version, and a
-/// `ReplicaSyncPayload` signature over the same root.
+/// `challenge_offchain` rejects a signature over another chain's payload,
+/// another payload version, or a `ReplicaSyncPayload` with the same root.
 #[test]
 fn challenge_offchain_rejects_signatures_over_other_payloads() {
     new_test_ext().execute_with(|| {
@@ -4194,31 +4177,27 @@ fn challenge_offchain_rejects_signatures_over_other_payloads() {
             )
         };
 
-        let other_chain = storage_primitives::CommitmentPayload::new(
-            H256::repeat_byte(0x01),
-            bucket_id,
-            agreement_id,
-            commitment,
-        );
+        let payload = |genesis_hash| {
+            storage_primitives::CommitmentPayload::new(
+                genesis_hash,
+                bucket_id,
+                agreement_id,
+                commitment,
+            )
+        };
+        let sign = |payload: &storage_primitives::CommitmentPayload| {
+            sp_runtime::MultiSignature::Sr25519(provider_signer(2).sign(&payload.encode()))
+        };
+
         assert_noop!(
-            challenge(sp_runtime::MultiSignature::Sr25519(
-                provider_signer(2).sign(&other_chain.encode())
-            )),
+            challenge(sign(&payload(H256::repeat_byte(0x01)))),
             Error::<Test>::InvalidSignature
         );
 
-        // The same fields as the valid payload, with another layout version.
-        let mut other_version = storage_primitives::CommitmentPayload::new(
-            crate::Pallet::<Test>::genesis_hash(),
-            bucket_id,
-            agreement_id,
-            commitment,
-        );
+        let mut other_version = payload(crate::Pallet::<Test>::genesis_hash());
         other_version.version = other_version.version.wrapping_add(1);
         assert_noop!(
-            challenge(sp_runtime::MultiSignature::Sr25519(
-                provider_signer(2).sign(&other_version.encode())
-            )),
+            challenge(sign(&other_version)),
             Error::<Test>::InvalidSignature
         );
 

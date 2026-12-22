@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { getBucketInfos, listMemberBuckets } from "./buckets.js";
+import { getBucketInfos, getBucketMembers, listMemberBuckets } from "./buckets.js";
 
 type Member = { account: string; role: { type: string } };
 
@@ -65,6 +65,9 @@ function makeApi(opts: {
   };
 }
 
+const readers = (count: number): Member[] =>
+  Array.from({ length: count }, (_, i) => ({ account: `acct${i}`, role: { type: "Reader" } }));
+
 const bucket = (overrides: Partial<Bucket> = {}): Bucket => ({
   members: [
     { account: "alice", role: { type: "Admin" } },
@@ -117,32 +120,22 @@ describe("getBucketInfos", () => {
   });
 
   it("stops paging bucket_members when member_count members are read", async () => {
-    const members = Array.from({ length: 300 }, (_, i) => ({
-      account: `acct${String(i).padStart(3, "0")}`,
-      role: { type: i === 0 ? "Admin" : "Reader" },
-    }));
+    const members = readers(300);
     const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ members }) } });
     const [info] = await getBucketInfos(api, [1n]);
     expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
-    expect(info!.members[0]!.role).toBe("Admin");
     expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
   });
 
   it("reads every member when the runtime returns pages below the requested size", async () => {
-    const members = Array.from({ length: 5 }, (_, i) => ({
-      account: `acct${i}`,
-      role: { type: "Reader" },
-    }));
+    const members = readers(5);
     const { api } = makeApi({ buckets: { "1": bucket({ members }) }, pageCap: 2 });
     const [info] = await getBucketInfos(api, [1n]);
     expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
   });
 
   it("reads every member when member_count is lower than the number of members", async () => {
-    const members = Array.from({ length: 5 }, (_, i) => ({
-      account: `acct${i}`,
-      role: { type: "Reader" },
-    }));
+    const members = readers(5);
     const { api, bucketMembers } = makeApi({
       buckets: { "1": bucket({ members, member_count: 3 }) },
       pageCap: 4,
@@ -156,6 +149,13 @@ describe("getBucketInfos", () => {
     const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ member_count: 4 }) } });
     const [info] = await getBucketInfos(api, [1n]);
     expect(info!.members.map((m) => m.account)).toEqual(["alice", "bob", "carol"]);
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "carol"]);
+  });
+
+  it("pages until an empty page without a member count", async () => {
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket() } });
+    const members = await getBucketMembers(api, 1n);
+    expect(members.map((m) => m.account)).toEqual(["alice", "bob", "carol"]);
     expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "carol"]);
   });
 

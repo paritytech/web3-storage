@@ -40,9 +40,9 @@ const MEMBERS_PAGE_LIMIT = 256;
 
 /**
  * Members of `bucketId` and their roles, paged through `bucket_members` until
- * an empty page or, with `memberCount` (the bucket's `member_count`), until
- * that many members are read. Throws if a page ends at the cursor it started
- * after.
+ * an empty page. `memberCount` (the bucket's `member_count` at the block of
+ * the pages) saves the request for that empty page. Throws if a page ends at
+ * the cursor it started after.
  */
 export async function getBucketMembers(
   api: ParachainApi,
@@ -91,9 +91,16 @@ export async function getBucketInfos(
       (provider): [bigint, typeof provider] => [bucketIds[i]!, provider],
     ),
   );
-  const [agreements, providersByBucket] = await Promise.all([
+  const [agreements, providersByBucket, members] = await Promise.all([
     api.query.StorageProvider.StorageAgreements.getValues(agreementKeys, readOpts),
     resolveBucketProviders(api, buckets, readOpts),
+    Promise.all(
+      buckets.map((bucket, i) =>
+        bucket
+          ? getBucketMembers(api, bucketIds[i]!, readOpts, bucket.member_count)
+          : Promise.resolve([]),
+      ),
+    ),
   ]);
   const terms = new Map<bigint, { maxCapacity: bigint; expiresAt: number | null }>();
   agreementKeys.forEach(([bucketId], i) => {
@@ -106,14 +113,6 @@ export async function getBucketInfos(
       expiresAt: Math.max(current.expiresAt ?? 0, agreement.expires_at),
     });
   });
-
-  const members = await Promise.all(
-    buckets.map((bucket, i) =>
-      bucket
-        ? getBucketMembers(api, bucketIds[i]!, readOpts, bucket.member_count)
-        : Promise.resolve([]),
-    ),
-  );
 
   return buckets.map((bucket, i) => {
     if (!bucket) return null;

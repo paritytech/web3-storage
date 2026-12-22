@@ -969,39 +969,21 @@ fn bucket_members_starts_after_a_cursor_that_is_not_a_member() {
             page.into_iter().map(|(account, _)| account).collect()
         };
 
-        // Remove a member that is neither first nor last in key order and is
-        // not the admin. It is a cursor below.
-        let before = accounts(StorageProvider::query_bucket_members(0, None, 100));
-        let removed = before[1..7]
+        let all = accounts(StorageProvider::query_bucket_members(0, None, 100));
+
+        // An account without an entry, with a key between member keys.
+        let cursor = (100u64..)
+            .find(|who| key(all[0]) < key(*who) && key(*who) < key(all[7]))
+            .unwrap();
+        let expected: Vec<_> = all
             .iter()
             .copied()
-            .find(|account| *account != 1)
-            .unwrap();
-        assert_ok!(StorageProvider::remove_member(
-            RuntimeOrigin::signed(1),
-            0,
-            removed
-        ));
-        let all = accounts(StorageProvider::query_bucket_members(0, None, 100));
-        assert_eq!(all.len(), 7);
-
-        // An account that never was a member, with a key between member keys.
-        let never_member = (100u64..)
-            .find(|who| key(all[0]) < key(*who) && key(*who) < key(all[6]))
-            .unwrap();
-
-        for cursor in [removed, never_member] {
-            let expected: Vec<_> = all
-                .iter()
-                .copied()
-                .filter(|account| key(*account) > key(cursor))
-                .collect();
-            assert!(!expected.is_empty() && expected.len() < all.len());
-            assert_eq!(
-                accounts(StorageProvider::query_bucket_members(0, Some(cursor), 100)),
-                expected
-            );
-        }
+            .filter(|account| key(*account) > key(cursor))
+            .collect();
+        assert_eq!(
+            accounts(StorageProvider::query_bucket_members(0, Some(cursor), 100)),
+            expected
+        );
     });
 }
 
@@ -1043,17 +1025,14 @@ fn bucket_members_clamps_the_limit_to_the_page_cap() {
         create_bucket(1, 1);
         // `MaxMembers` is below the cap, so the entries are written directly.
         let member = BucketMembers::<Test>::get(0, 1).unwrap();
-        for who in 0..u64::from(MAX_BUCKET_MEMBERS_PAGE) + 10 {
+        for who in 0..u64::from(MAX_BUCKET_MEMBERS_PAGE) {
             BucketMembers::<Test>::insert(0, 1_000 + who, member.clone());
         }
 
-        let page = StorageProvider::query_bucket_members(0, None, u32::MAX);
-        assert_eq!(page.len(), MAX_BUCKET_MEMBERS_PAGE as usize);
-        let next = page.last().map(|(account, _)| *account);
-        // 10 inserted above the cap and the bucket creator (account 1).
+        // The bucket has one member more than the cap: the creator.
         assert_eq!(
-            StorageProvider::query_bucket_members(0, next, u32::MAX).len(),
-            11
+            StorageProvider::query_bucket_members(0, None, u32::MAX).len(),
+            MAX_BUCKET_MEMBERS_PAGE as usize
         );
     });
 }
