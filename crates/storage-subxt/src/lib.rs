@@ -26,4 +26,5 @@ pub use subxt_signer;
 pub mod storage_paseo_runtime;
 pub use storage_paseo_runtime::*;
 
+pub mod bucket_members;
 mod primitive_conversions;
