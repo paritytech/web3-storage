@@ -34,11 +34,9 @@ use crate::{
 parameter_types! {
     pub storage MinProviderStake: Balance = 1_000 * UNIT;  // 1000 tokens minimum stake
     pub storage ChallengeTimeout: BlockNumber = 48 * RC_HOURS;
-    // Reserved from the challenger when opening a challenge. 1 token at 12
-    // decimals = floor on spam economics. Previously hardcoded `100u32`
-    // (1e-10 of a token) which made challenge spam effectively free.
-    pub storage ChallengeDeposit: Balance = UNIT;
-    pub storage SettlementTimeout: BlockNumber = 24 * RC_HOURS;
+    // Held from the challenger when opening a challenge: 10 tokens.
+    pub storage ChallengeDeposit: Balance = 10 * UNIT;
+    pub storage SettlementTimeout: BlockNumber = 48 * RC_HOURS;
     pub storage RequestTimeout: BlockNumber = 6 * RC_HOURS;
     // 1 token (1e12) per 1 GB (1e9 bytes) = 1000 per byte
     pub storage MinStakePerByte: Balance = 1_000;
