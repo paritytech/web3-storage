@@ -477,7 +477,7 @@ impl AdminClient {
             .await?
             .ok_or_else(|| ClientError::Chain(format!("Bucket {bucket_id} not found")))?;
 
-        let members = fetch_bucket_members(&at, bucket_id, bucket.member_count)
+        let members = fetch_bucket_members(&at, bucket_id)
             .await?
             .into_iter()
             .map(|(account, role)| MemberInfo {

@@ -12,9 +12,7 @@ use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::str::FromStr;
 use storage_primitives::{AgreementId, ChunkLocation, Commitment};
-use storage_subxt::bucket_members::{
-    read_member_pages, MemberPagesError, BUCKET_MEMBERS_PAGE_LIMIT,
-};
+use storage_subxt::bucket_members::{read_member_pages, MemberPagesError};
 use subxt::{OnlineClient, PolkadotConfig};
 
 /// Substrate client for chain interactions.
@@ -527,22 +525,20 @@ where
 }
 
 /// Members of `bucket_id` and their roles, read through the `bucket_members`
-/// runtime API at `at`, page by page. `member_count` must be
-/// `Bucket::member_count` at the same block.
+/// runtime API at `at`, page by page.
 pub async fn fetch_bucket_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: storage_primitives::BucketId,
-    member_count: u32,
 ) -> Result<Vec<(AccountId32, storage_primitives::Role)>, ClientError>
 where
     C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
 {
-    let members = read_member_pages(bucket_id, member_count, |start_after| async move {
+    let members = read_member_pages(|start_after, limit| async move {
         at.runtime_apis()
             .call(
                 storage_subxt::api::runtime_apis()
                     .storage_provider_api()
-                    .bucket_members(bucket_id, start_after, BUCKET_MEMBERS_PAGE_LIMIT),
+                    .bucket_members(bucket_id, start_after, limit),
             )
             .await
     })

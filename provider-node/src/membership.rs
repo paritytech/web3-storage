@@ -12,9 +12,7 @@ use sp_core::crypto::AccountId32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use storage_primitives::{BucketId, Role};
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
-use storage_subxt::bucket_members::{
-    read_member_pages, MemberPagesError, BUCKET_MEMBERS_PAGE_LIMIT,
-};
+use storage_subxt::bucket_members::{read_member_pages, MemberPagesError};
 use subxt::{OnlineClient, PolkadotConfig};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -77,7 +75,7 @@ impl MembershipResolver for ChainMembershipResolver {
             reason: e.to_string(),
         })?;
 
-        let members = fetch_members(&at, bucket_id, bucket.member_count).await?;
+        let members = fetch_members(&at, bucket_id).await?;
 
         // `create_bucket` seeds an admin and `remove_member` refuses to drop the
         // last one, so zero members means something changed chain-side. The
@@ -136,20 +134,18 @@ impl MembershipResolver for ChainMembershipResolver {
     }
 }
 
-/// Members of `bucket_id` at `at`. `member_count` must be `Bucket::member_count`
-/// at the same block.
+/// Members of `bucket_id` at `at`.
 async fn fetch_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: BucketId,
-    member_count: u32,
 ) -> Result<Vec<Member>, MembershipError>
 where
     C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
 {
-    let pages = read_member_pages(bucket_id, member_count, |start_after| async move {
+    let pages = read_member_pages(|start_after, limit| async move {
         let payload = storage_subxt::api::runtime_apis()
             .storage_provider_api()
-            .bucket_members(bucket_id, start_after, BUCKET_MEMBERS_PAGE_LIMIT)
+            .bucket_members(bucket_id, start_after, limit)
             .unvalidated();
         at.runtime_apis().call(payload).await
     })
