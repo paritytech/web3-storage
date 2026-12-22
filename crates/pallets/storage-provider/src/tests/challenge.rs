@@ -4206,6 +4206,8 @@ fn challenge_offchain_rejects_signatures_over_other_payloads() {
         let sync_signature = sign_sync_roots(2, bucket_id, &roots);
         assert_noop!(challenge(sync_signature), Error::<Test>::InvalidSignature);
 
-        assert_ok!(challenge(sign_commitment_by(2, bucket_id, commitment)));
+        assert_ok!(challenge(sign(&payload(
+            crate::Pallet::<Test>::genesis_hash()
+        ))));
     });
 }
