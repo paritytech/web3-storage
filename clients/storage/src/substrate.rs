@@ -528,9 +528,8 @@ where
 const BUCKET_MEMBERS_PAGE_LIMIT: u32 = 256;
 
 /// Members of `bucket_id` and their roles, read through the `bucket_members`
-/// runtime API at `at`, page by page. Stops after `member_count` entries or
-/// an empty page. `member_count` must be `Bucket::member_count` at the same
-/// block.
+/// runtime API at `at`, page by page until [`all_members_read`].
+/// `member_count` must be `Bucket::member_count` at the same block.
 pub async fn fetch_bucket_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: storage_primitives::BucketId,
@@ -547,21 +546,25 @@ where
             .call(
                 storage_subxt::api::runtime_apis()
                     .storage_provider_api()
-                    .bucket_members(bucket_id, start_after.take(), BUCKET_MEMBERS_PAGE_LIMIT),
+                    .bucket_members(bucket_id, start_after, BUCKET_MEMBERS_PAGE_LIMIT),
             )
             .await
             .map_err(|e| ClientError::Chain(format!("bucket_members runtime API failed: {e}")))?;
-        let last_page = page.is_empty();
-        start_after = page.last().map(|(account, _)| *account);
+        let page_is_empty = page.is_empty();
+        let page_last = page.last().map(|(account, _)| *account);
+        if cursor_repeated(start_after.as_ref(), page_last.as_ref()) {
+            return Err(ClientError::Chain(format!(
+                "bucket_members repeated a page for bucket {bucket_id}"
+            )));
+        }
+        start_after = page_last;
         members.extend(page.into_iter().map(|(account, role)| {
             (
                 AccountId32::new(account.0),
                 storage_primitives::Role::from(role),
             )
         }));
-        // The page size is the runtime's choice, so a page shorter than
-        // `BUCKET_MEMBERS_PAGE_LIMIT` does not mean it is the last one.
-        if last_page || members.len() >= member_count as usize {
+        if all_members_read(page_is_empty, members.len(), member_count) {
             if members.len() != member_count as usize {
                 tracing::warn!(
                     bucket_id,
@@ -573,6 +576,27 @@ where
             return Ok(members);
         }
     }
+}
+
+/// Whether paging `bucket_members` is complete: the last page was empty, or
+/// the number of members read equals `member_count`.
+///
+/// The runtime can return fewer entries than requested, so a page shorter
+/// than the limit is not the last page. After reading more entries than
+/// `member_count`, only an empty page ends the paging. A `member_count` below
+/// the number of stored members is detected only when a page passes it; when
+/// a page ends exactly at `member_count`, the paging stops there.
+///
+/// `provider-node/src/membership.rs` has a copy of this function and of [`cursor_repeated`].
+fn all_members_read(page_is_empty: bool, read: usize, member_count: u32) -> bool {
+    page_is_empty || read == member_count as usize
+}
+
+/// Whether a page ends at the cursor it started after. The cursor is
+/// exclusive, so this means the runtime did not advance and the paging would
+/// not end.
+fn cursor_repeated<K: PartialEq>(start_after: Option<&K>, page_last: Option<&K>) -> bool {
+    page_last.is_some() && page_last == start_after
 }
 
 /// Ids of the buckets `account` is a member of, owned or shared, read from
@@ -632,6 +656,32 @@ pub fn h256_to_hex(hash: &H256) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_members_read_stops_at_member_count_or_an_empty_page() {
+        // A page that completes `member_count` ends the paging.
+        assert!(all_members_read(false, 3, 3));
+        // A page below `member_count` does not, whatever its size.
+        assert!(!all_members_read(false, 2, 3));
+        // More members than `member_count`: continue until an empty page.
+        assert!(!all_members_read(false, 4, 3));
+        assert!(all_members_read(true, 4, 3));
+        // Fewer members than `member_count`: an empty page ends the paging.
+        assert!(all_members_read(true, 2, 3));
+        // No members.
+        assert!(all_members_read(true, 0, 0));
+    }
+
+    #[test]
+    fn cursor_repeated_detects_a_page_that_ends_at_its_cursor() {
+        assert!(cursor_repeated(Some(&7), Some(&7)));
+        assert!(!cursor_repeated(Some(&7), Some(&8)));
+        // The first page has no cursor.
+        assert!(!cursor_repeated(None, Some(&7)));
+        // An empty page ends the paging; it is not a repeat.
+        assert!(!cursor_repeated(Some(&7), None));
+        assert!(!cursor_repeated::<u8>(None, None));
+    }
 
     #[test]
     fn parse_h256_rejects_a_hash_of_wrong_length() {

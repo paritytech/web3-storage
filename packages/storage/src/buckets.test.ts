@@ -8,6 +8,8 @@ type Member = { account: string; role: { type: string } };
 
 type Bucket = {
   members: Member[];
+  /** `member_count` of the fake bucket. Defaults to `members.length`. */
+  member_count?: number;
   visibility: { type: string };
   frozen_start_seq?: bigint;
   primary_providers: string[];
@@ -19,15 +21,23 @@ function makeApi(opts: {
   memberBuckets?: bigint[];
   /** Largest page the fake `bucket_members` returns. */
   pageCap?: number;
+  /** The fake `bucket_members` ignores `startAfter` and returns the first page again. */
+  ignoreCursor?: boolean;
 }) {
   const multiaddr = new TextEncoder().encode("/ip4/127.0.0.1/tcp/3333");
   const getBuckets = vi.fn(async (keys: [bigint][]) =>
-    keys.map(([id]) => opts.buckets[id.toString()]),
+    keys.map(([id]) => {
+      const found = opts.buckets[id.toString()];
+      return found && { ...found, member_count: found.member_count ?? found.members.length };
+    }),
   );
   const bucketMembers = vi.fn(
     async (bucketId: bigint, startAfter: string | undefined, limit: number) => {
       const all = opts.buckets[bucketId.toString()]?.members ?? [];
-      const from = startAfter === undefined ? 0 : all.findIndex((m) => m.account === startAfter) + 1;
+      const from =
+        startAfter === undefined || opts.ignoreCursor
+          ? 0
+          : all.findIndex((m) => m.account === startAfter) + 1;
       const size = Math.min(limit, opts.pageCap ?? limit);
       return all.slice(from, from + size).map((m) => [m.account, m.role] as const);
     },
@@ -106,7 +116,7 @@ describe("getBucketInfos", () => {
     expect(info!.expiresAt).toBeNull();
   });
 
-  it("pages bucket_members until an empty page", async () => {
+  it("stops paging bucket_members when member_count members are read", async () => {
     const members = Array.from({ length: 300 }, (_, i) => ({
       account: `acct${String(i).padStart(3, "0")}`,
       role: { type: i === 0 ? "Admin" : "Reader" },
@@ -115,7 +125,13 @@ describe("getBucketInfos", () => {
     const [info] = await getBucketInfos(api, [1n]);
     expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
     expect(info!.members[0]!.role).toBe("Admin");
-    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255", "acct299"]);
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
+  });
+
+  it("reads a bucket with up to one page of members in one request", async () => {
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket() } });
+    await getBucketInfos(api, [1n]);
+    expect(bucketMembers).toHaveBeenCalledTimes(1);
   });
 
   it("reads every member when the runtime returns pages below the requested size", async () => {
@@ -126,6 +142,37 @@ describe("getBucketInfos", () => {
     const { api } = makeApi({ buckets: { "1": bucket({ members }) }, pageCap: 2 });
     const [info] = await getBucketInfos(api, [1n]);
     expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
+  });
+
+  it("reads every member when member_count is lower than the number of members", async () => {
+    const members = Array.from({ length: 5 }, (_, i) => ({
+      account: `acct${i}`,
+      role: { type: "Reader" },
+    }));
+    const { api, bucketMembers } = makeApi({
+      buckets: { "1": bucket({ members, member_count: 3 }) },
+      pageCap: 4,
+    });
+    const [info] = await getBucketInfos(api, [1n]);
+    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct3", "acct4"]);
+  });
+
+  it("pages until an empty page when member_count is higher than the number of members", async () => {
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ member_count: 4 }) } });
+    const [info] = await getBucketInfos(api, [1n]);
+    expect(info!.members.map((m) => m.account)).toEqual(["alice", "bob", "carol"]);
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "carol"]);
+  });
+
+  it("throws when bucket_members returns the same page again", async () => {
+    const { api } = makeApi({
+      buckets: { "1": bucket({ member_count: 4 }) },
+      ignoreCursor: true,
+    });
+    await expect(getBucketInfos(api, [1n])).rejects.toThrow(
+      "bucket_members repeated the page after carol for bucket 1",
+    );
   });
 
   it("does not read members of a missing bucket", async () => {
