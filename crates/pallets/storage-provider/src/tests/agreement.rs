@@ -646,10 +646,23 @@ fn agreement_id_counter_does_not_wrap() {
                 RuntimeOrigin::signed(1),
                 bucket_id,
                 4,
-                terms,
-                sig
+                terms.clone(),
+                sig.clone()
             ),
             Error::<Test>::ArithmeticOverflow
         );
+
+        // The same call passes with one id left, so the error above comes
+        // from the counter.
+        Buckets::<Test>::mutate(bucket_id, |bucket| {
+            bucket.as_mut().unwrap().next_agreement_id = AgreementId(u32::MAX - 1);
+        });
+        assert_ok!(StorageProvider::add_replica_provider(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            4,
+            terms,
+            sig
+        ));
     });
 }

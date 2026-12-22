@@ -4162,10 +4162,11 @@ fn challenge_offchain_rejects_a_commitment_of_an_ended_agreement() {
 }
 
 /// `challenge_offchain` accepts only the provider's signature over the
-/// `CommitmentPayload` of this chain: a signature made for another chain and
-/// a `ReplicaSyncPayload` signature over the same root both fail.
+/// current `CommitmentPayload` of this chain. It rejects a signature made for
+/// another chain, one over another payload version, and a
+/// `ReplicaSyncPayload` signature over the same root.
 #[test]
-fn challenge_offchain_rejects_another_chain_and_a_replica_sync_signature() {
+fn challenge_offchain_rejects_signatures_over_other_payloads() {
     new_test_ext().execute_with(|| {
         use codec::Encode;
         use sp_core::Pair as _;
@@ -4202,6 +4203,21 @@ fn challenge_offchain_rejects_another_chain_and_a_replica_sync_signature() {
         assert_noop!(
             challenge(sp_runtime::MultiSignature::Sr25519(
                 provider_signer(2).sign(&other_chain.encode())
+            )),
+            Error::<Test>::InvalidSignature
+        );
+
+        // The same fields as the valid payload, with another layout version.
+        let mut other_version = storage_primitives::CommitmentPayload::new(
+            crate::Pallet::<Test>::genesis_hash(),
+            bucket_id,
+            agreement_id,
+            commitment,
+        );
+        other_version.version = other_version.version.wrapping_add(1);
+        assert_noop!(
+            challenge(sp_runtime::MultiSignature::Sr25519(
+                provider_signer(2).sign(&other_version.encode())
             )),
             Error::<Test>::InvalidSignature
         );

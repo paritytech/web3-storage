@@ -969,8 +969,8 @@ fn bucket_members_starts_after_a_cursor_that_is_not_a_member() {
             page.into_iter().map(|(account, _)| account).collect()
         };
 
-        // A member that is neither first nor last in key order, and not the
-        // admin, is removed after a page ended at it.
+        // Remove a member that is neither first nor last in key order and is
+        // not the admin. It is a cursor below.
         let before = accounts(StorageProvider::query_bucket_members(0, None, 100));
         let removed = before[1..7]
             .iter()
