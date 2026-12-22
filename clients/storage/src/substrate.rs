@@ -538,18 +538,36 @@ pub async fn fetch_bucket_members<C>(
 where
     C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
 {
-    let mut members = Vec::new();
-    let mut start_after = None;
-    loop {
-        let page = at
-            .runtime_apis()
+    read_member_pages(bucket_id, member_count, |start_after| async move {
+        at.runtime_apis()
             .call(
                 storage_subxt::api::runtime_apis()
                     .storage_provider_api()
                     .bucket_members(bucket_id, start_after, BUCKET_MEMBERS_PAGE_LIMIT),
             )
             .await
-            .map_err(|e| ClientError::Chain(format!("bucket_members runtime API failed: {e}")))?;
+            .map_err(|e| ClientError::Chain(format!("bucket_members runtime API failed: {e}")))
+    })
+    .await
+}
+
+/// Reads pages with `read_page`, which takes the exclusive cursor, until an
+/// empty page or until `member_count` members are read. Fails when a page
+/// ends at the cursor it started after.
+async fn read_member_pages<ReadPage, Page, R>(
+    bucket_id: storage_primitives::BucketId,
+    member_count: u32,
+    mut read_page: ReadPage,
+) -> Result<Vec<(AccountId32, storage_primitives::Role)>, ClientError>
+where
+    ReadPage: FnMut(Option<subxt::utils::AccountId32>) -> Page,
+    Page: std::future::Future<Output = Result<Vec<(subxt::utils::AccountId32, R)>, ClientError>>,
+    R: Into<storage_primitives::Role>,
+{
+    let mut members = Vec::new();
+    let mut start_after = None;
+    loop {
+        let page = read_page(start_after).await?;
         let Some(last) = page.last().map(|(account, _)| *account) else {
             if members.len() != member_count as usize {
                 tracing::warn!(
@@ -567,12 +585,10 @@ where
                 "bucket_members repeated a page for bucket {bucket_id}"
             )));
         }
-        members.extend(page.into_iter().map(|(account, role)| {
-            (
-                AccountId32::new(account.0),
-                storage_primitives::Role::from(role),
-            )
-        }));
+        members.extend(
+            page.into_iter()
+                .map(|(account, role)| (AccountId32::new(account.0), role.into())),
+        );
         if members.len() == member_count as usize {
             return Ok(members);
         }
@@ -645,5 +661,83 @@ mod tests {
             parse_h256(&format!("0x{}", "ab".repeat(32))).unwrap(),
             H256::repeat_byte(0xab)
         );
+    }
+    /// Runs [`read_member_pages`] over `stored` members in pages of at most
+    /// `page_size`. Returns the result and the cursor of every request.
+    /// `ignore_cursor` makes every request return the first page.
+    async fn read_members(
+        stored: u8,
+        page_size: usize,
+        member_count: u32,
+        ignore_cursor: bool,
+    ) -> (
+        Result<Vec<(AccountId32, storage_primitives::Role)>, ClientError>,
+        Vec<Option<u8>>,
+    ) {
+        let mut cursors = Vec::new();
+        let result = read_member_pages(1, member_count, |start_after| {
+            let cursor = start_after.map(|account| account.0[0]);
+            cursors.push(cursor);
+            let first = match cursor {
+                Some(last) if !ignore_cursor => last + 1,
+                _ => 0,
+            };
+            let page = (first..stored)
+                .take(page_size)
+                .map(|n| {
+                    (
+                        subxt::utils::AccountId32([n; 32]),
+                        storage_primitives::Role::Reader,
+                    )
+                })
+                .collect();
+            std::future::ready(Ok(page))
+        })
+        .await;
+        (result, cursors)
+    }
+
+    #[tokio::test]
+    async fn member_paging_stops_when_member_count_members_are_read() {
+        let (members, cursors) = read_members(5, 2, 5, false).await;
+        let members = members.unwrap();
+        assert_eq!(members.len(), 5);
+        assert_eq!(
+            members[4],
+            (AccountId32::new([4; 32]), storage_primitives::Role::Reader)
+        );
+        // No request for an empty page after the fifth member.
+        assert_eq!(cursors, [None, Some(1), Some(3)]);
+    }
+
+    #[tokio::test]
+    async fn member_paging_reads_to_an_empty_page_when_member_count_differs() {
+        // More members than `member_count`.
+        let (members, cursors) = read_members(5, 2, 3, false).await;
+        assert_eq!(members.unwrap().len(), 5);
+        assert_eq!(cursors, [None, Some(1), Some(3), Some(4)]);
+
+        // Fewer members than `member_count`.
+        let (members, cursors) = read_members(2, 2, 9, false).await;
+        assert_eq!(members.unwrap().len(), 2);
+        assert_eq!(cursors, [None, Some(1)]);
+    }
+
+    #[tokio::test]
+    async fn member_paging_fails_on_a_repeated_page() {
+        let (result, cursors) = read_members(5, 2, 5, true).await;
+        assert!(matches!(result, Err(ClientError::Chain(e)) if e.contains("repeated a page")));
+        assert_eq!(cursors, [None, Some(1)]);
+    }
+
+    #[tokio::test]
+    async fn member_paging_returns_a_read_error() {
+        let result = read_member_pages(1, 5, |_| {
+            std::future::ready(Err::<Vec<(_, storage_primitives::Role)>, _>(
+                ClientError::Chain("chain down".into()),
+            ))
+        })
+        .await;
+        assert!(matches!(result, Err(ClientError::Chain(e)) if e == "chain down"));
     }
 }
