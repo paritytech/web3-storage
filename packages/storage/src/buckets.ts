@@ -39,15 +39,10 @@ function toRole(role: { type?: string } | string | undefined): MemberRole {
 const MEMBERS_PAGE_LIMIT = 256;
 
 /**
- * Members of `bucketId` and their roles, paged through `bucket_members`.
- *
- * Paging ends at an empty page. With `memberCount` (the bucket's
- * `member_count`), it also ends when that many members are read, which saves
- * the request for the empty page. After reading more members than
- * `memberCount`, only an empty page ends it. A `memberCount` below the number
- * of stored members is detected only when a page passes it; when a page ends
- * exactly at `memberCount`, the paging stops there. Throws if a page ends at
- * the cursor it started after.
+ * Members of `bucketId` and their roles, paged through `bucket_members` until
+ * an empty page or, with `memberCount` (the bucket's `member_count`), until
+ * that many members are read. Throws if a page ends at the cursor it started
+ * after.
  */
 export async function getBucketMembers(
   api: ParachainApi,

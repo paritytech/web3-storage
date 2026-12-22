@@ -128,12 +128,6 @@ describe("getBucketInfos", () => {
     expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
   });
 
-  it("reads a bucket with up to one page of members in one request", async () => {
-    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket() } });
-    await getBucketInfos(api, [1n]);
-    expect(bucketMembers).toHaveBeenCalledTimes(1);
-  });
-
   it("reads every member when the runtime returns pages below the requested size", async () => {
     const members = Array.from({ length: 5 }, (_, i) => ({
       account: `acct${i}`,

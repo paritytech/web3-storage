@@ -218,8 +218,7 @@ impl<T: Config> Pallet<T> {
             BucketTarget::Existing(bucket_id),
             QuoteKind::Primary,
         )?;
-        // The id comes from the copy written below, so the bucket is read and
-        // written once.
+        // Advance the copy written below, not the stored bucket.
         let agreement_id = Self::advance_agreement_id(&mut bucket)?;
         Buckets::<T>::insert(bucket_id, bucket);
         Self::insert_primary_agreement(bucket_id, agreement_id, admin, provider, terms, accepted)
@@ -468,8 +467,7 @@ impl<T: Config> Pallet<T> {
     }
 
     /// [`Pallet::advance_agreement_id`] on the stored bucket. A caller that
-    /// has its own copy of the bucket advances that copy instead: writing the
-    /// copy after this call would reset the counter.
+    /// writes its own copy of the bucket afterwards advances that copy instead.
     fn take_agreement_id(bucket_id: BucketId) -> Result<AgreementId, DispatchError> {
         Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| {
             let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
@@ -492,10 +490,8 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Stores the agreement an accepted quote pays for under `agreement_id`,
-    /// holds its storage deposit on `owner` and updates the provider's
-    /// counters. `agreement_id` must come from
-    /// [`Pallet::advance_agreement_id`] or [`Pallet::take_agreement_id`] in
-    /// the same call.
+    /// an unused id of the bucket, holds its storage deposit on `owner` and
+    /// updates the provider's counters.
     fn insert_agreement(
         bucket_id: BucketId,
         agreement_id: AgreementId,

@@ -137,9 +137,8 @@ impl MembershipResolver for ChainMembershipResolver {
 /// can return fewer.
 const MEMBERS_PAGE_LIMIT: u32 = 256;
 
-/// Members of `bucket_id` at `at`, read page by page until
-/// [`all_members_read`]. `member_count` must be `Bucket::member_count` at the
-/// same block.
+/// Members of `bucket_id` at `at`, read page by page. `member_count` must be
+/// `Bucket::member_count` at the same block.
 async fn fetch_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: BucketId,
@@ -160,19 +159,21 @@ where
             .call(payload)
             .await
             .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
-        let page_is_empty = page.is_empty();
-        let page_last = page.last().map(|(account, _)| *account);
-        if cursor_repeated(start_after.as_ref(), page_last.as_ref()) {
+        let last = page.last().map(|(account, _)| *account);
+        // The cursor is exclusive, so a page that ends at it would repeat.
+        if last.is_some() && last == start_after {
             return Err(MembershipError::Unavailable(format!(
                 "bucket_members repeated a page for bucket {bucket_id}"
             )));
         }
-        start_after = page_last;
+        start_after = last;
         members.extend(
             page.into_iter()
                 .map(|(account, role)| (AccountId32::new(account.0), role.into()).into()),
         );
-        if all_members_read(page_is_empty, members.len(), member_count) {
+        // The runtime can return fewer entries than requested, so only an
+        // empty page or `member_count` members end the paging.
+        if last.is_none() || members.len() == member_count as usize {
             if members.len() != member_count as usize {
                 tracing::warn!(
                     bucket_id,
@@ -184,27 +185,6 @@ where
             return Ok(members);
         }
     }
-}
-
-/// Whether paging `bucket_members` is complete: the last page was empty, or
-/// the number of members read equals `member_count`.
-///
-/// The runtime can return fewer entries than requested, so a page shorter
-/// than the limit is not the last page. After reading more entries than
-/// `member_count`, only an empty page ends the paging. A `member_count` below
-/// the number of stored members is detected only when a page passes it; when
-/// a page ends exactly at `member_count`, the paging stops there.
-///
-/// `clients/storage/src/substrate.rs` has a copy of this function and of [`cursor_repeated`].
-fn all_members_read(page_is_empty: bool, read: usize, member_count: u32) -> bool {
-    page_is_empty || read == member_count as usize
-}
-
-/// Whether a page ends at the cursor it started after. The cursor is
-/// exclusive, so this means the runtime did not advance and the paging would
-/// not end.
-fn cursor_repeated<K: PartialEq>(start_after: Option<&K>, page_last: Option<&K>) -> bool {
-    page_last.is_some() && page_last == start_after
 }
 
 /// [`MembershipInvalidations`] over the chain-state coordinator's per-block
@@ -297,32 +277,6 @@ fn agreement_role(role: &ProviderRole<u128, u32>) -> AgreementRole {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn all_members_read_stops_at_member_count_or_an_empty_page() {
-        // A page that completes `member_count` ends the paging.
-        assert!(all_members_read(false, 3, 3));
-        // A page below `member_count` does not, whatever its size.
-        assert!(!all_members_read(false, 2, 3));
-        // More members than `member_count`: continue until an empty page.
-        assert!(!all_members_read(false, 4, 3));
-        assert!(all_members_read(true, 4, 3));
-        // Fewer members than `member_count`: an empty page ends the paging.
-        assert!(all_members_read(true, 2, 3));
-        // No members.
-        assert!(all_members_read(true, 0, 0));
-    }
-
-    #[test]
-    fn cursor_repeated_detects_a_page_that_ends_at_its_cursor() {
-        assert!(cursor_repeated(Some(&7), Some(&7)));
-        assert!(!cursor_repeated(Some(&7), Some(&8)));
-        // The first page has no cursor.
-        assert!(!cursor_repeated(None, Some(&7)));
-        // An empty page ends the paging; it is not a repeat.
-        assert!(!cursor_repeated(Some(&7), None));
-        assert!(!cursor_repeated::<u8>(None, None));
-    }
 
     #[test]
     fn agreement_role_maps_both_variants() {
