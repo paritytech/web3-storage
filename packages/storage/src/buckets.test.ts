@@ -32,7 +32,12 @@ function makeApi(opts: {
     }),
   );
   const bucketMembers = vi.fn(
-    async (bucketId: bigint, startAfter: string | undefined, limit: number) => {
+    async (
+      bucketId: bigint,
+      startAfter: string | undefined,
+      limit: number,
+      _readOpts?: unknown,
+    ) => {
       const all = opts.buckets[bucketId.toString()]?.members ?? [];
       const from =
         startAfter === undefined || opts.ignoreCursor
@@ -125,6 +130,9 @@ describe("getBucketInfos", () => {
     const [info] = await getBucketInfos(api, [1n]);
     expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
     expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
+    // `memberCount` is not passed to the chain client.
+    const readOpts = { at: "finalized" };
+    expect(bucketMembers.mock.calls.map((c) => c[3])).toEqual([readOpts, readOpts]);
   });
 
   it("reads every member when the runtime returns pages below the requested size", async () => {

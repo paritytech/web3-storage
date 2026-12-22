@@ -138,8 +138,8 @@ impl MembershipResolver for ChainMembershipResolver {
 /// can return fewer.
 const MEMBERS_PAGE_LIMIT: u32 = 256;
 
-/// Members of `bucket_id` at `at`. `member_count` must be
-/// `Bucket::member_count` at the same block.
+/// Members of `bucket_id` at `at`. `member_count` must be `Bucket::member_count`
+/// at the same block.
 async fn fetch_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: BucketId,
@@ -367,7 +367,9 @@ mod tests {
     #[tokio::test]
     async fn member_paging_fails_on_a_repeated_page() {
         let (result, cursors) = read_members(5, 2, 5, true).await;
-        assert!(matches!(result, Err(MembershipError::Unavailable(_))));
+        assert!(
+            matches!(result, Err(MembershipError::Unavailable(e)) if e.contains("repeated a page"))
+        );
         assert_eq!(cursors, [None, Some(1)]);
     }
 
