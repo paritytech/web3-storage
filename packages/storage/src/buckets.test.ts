@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   getBucketInfos,
-  getBucketMembers,
   listMemberBuckets,
   readAtOneBlock,
 } from "./buckets.js";
@@ -179,13 +178,6 @@ describe("getBucketInfos", () => {
     expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "carol"]);
   });
 
-  it("pages until an empty page without a member count", async () => {
-    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket() } });
-    const members = await getBucketMembers(api, 1n);
-    expect(members.map((m) => m.account)).toEqual(["alice", "bob", "carol"]);
-    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "carol"]);
-  });
-
   it("throws when bucket_members returns the same page again", async () => {
     const { api } = makeApi({
       buckets: { "1": bucket({ member_count: 4 }) },
@@ -225,15 +217,37 @@ describe("listMemberBuckets", () => {
 });
 
 describe("readAtOneBlock", () => {
+  const release = vi.fn();
   const client = (finalized: string[], best: string[] = []) => ({
     getFinalizedBlock: vi.fn(async () => ({ hash: finalized.shift()! }) as never),
     getBestBlocks: vi.fn(async () => best.map((hash) => ({ hash })) as never),
+    hodlBlock: vi.fn((_hash: string) => release),
   });
   const unpinned = () => new BlockNotPinnedError("0x01", "test");
 
   it("passes the finalized block hash to the read", async () => {
     const read = vi.fn(async (readOpts: { at: string }) => readOpts.at);
     expect(await readAtOneBlock(client(["0x01"]), "finalized", read)).toBe("0x01");
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins the block during the read and releases it after", async () => {
+    release.mockClear();
+    const blocks = client(["0x01"]);
+    await readAtOneBlock(blocks, "finalized", async () => {
+      expect(blocks.hodlBlock).toHaveBeenCalledWith("0x01");
+      expect(release).not.toHaveBeenCalled();
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts again when the block is unpinned before it is pinned", async () => {
+    const blocks = client(["0x01", "0x02"]);
+    blocks.hodlBlock.mockImplementationOnce(() => {
+      throw unpinned();
+    });
+    const read = vi.fn(async (readOpts: { at: string }) => readOpts.at);
+    expect(await readAtOneBlock(blocks, "finalized", read)).toBe("0x02");
     expect(read).toHaveBeenCalledTimes(1);
   });
 

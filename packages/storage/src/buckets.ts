@@ -74,7 +74,7 @@ export async function getBucketMembers(
 
 /** True when `at` is a block hash, false for the `"best"` and `"finalized"` views. */
 function isBlockHash(at: string): boolean {
-  return at !== "best" && at !== "finalized";
+  return at.startsWith("0x");
 }
 
 /**
@@ -161,17 +161,20 @@ export async function listMemberBuckets(
   return infos.filter((info): info is BucketInfo => info !== null);
 }
 
-/** Restarts of {@link readAtOneBlock} after PAPI unpinned the block of the read. */
+/**
+ * Restarts of {@link readAtOneBlock} after PAPI unpinned the block of the
+ * read. That can happen only between reading the hash and pinning the block.
+ */
 const MAX_UNPINNED_RETRIES = 2;
 
 /**
  * Run `read` with the hash of the current block of `view`, so every request
- * in it reads the same block. PAPI unpins a block when a newer one is
- * finalized and no read uses it; a read at an unpinned block fails with
- * `BlockNotPinnedError`, and `read` then starts again at the current block.
+ * in it reads the same block. The block stays pinned until `read` ends. When
+ * PAPI has already unpinned the block (`BlockNotPinnedError`), `read` starts
+ * again at the current block.
  */
 export async function readAtOneBlock<T>(
-  client: Pick<PolkadotClient, "getFinalizedBlock" | "getBestBlocks">,
+  client: Pick<PolkadotClient, "getFinalizedBlock" | "getBestBlocks" | "hodlBlock">,
   view: "best" | "finalized",
   read: (readOpts: { at: string }) => Promise<T>,
 ): Promise<T> {
@@ -179,10 +182,14 @@ export async function readAtOneBlock<T>(
     const block =
       view === "finalized" ? await client.getFinalizedBlock() : (await client.getBestBlocks())[0];
     if (!block) throw new Error("the chain client reports no best block");
+    let release: (() => void) | undefined;
     try {
+      release = client.hodlBlock(block.hash);
       return await read({ at: block.hash });
     } catch (e) {
       if (!(e instanceof BlockNotPinnedError) || attempt >= MAX_UNPINNED_RETRIES) throw e;
+    } finally {
+      release?.();
     }
   }
 }

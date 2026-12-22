@@ -78,8 +78,8 @@ export class Web3Storage {
   private readonly readOpts: { at: "best" | "finalized" };
   private readonly submitMode: "best" | "finalized";
   private readonly client?: PolkadotClient;
-  /** Connection opened by {@link connect}; {@link disconnect} closes it. */
-  private papi?: PolkadotClient;
+  /** True when {@link connect} opened `client`; {@link disconnect} then closes it. */
+  private ownsClient = false;
   /** One write queue per bucket, shared by every tree this instance opens. */
   private readonly writeQueues = new Map<bigint, WriteQueue>();
 
@@ -107,7 +107,7 @@ export class Web3Storage {
     const { papi, api } = connect(chainWs);
     if (opts.syncSs58 !== false) await syncSs58Prefix(api);
     const w3s = new Web3Storage({ ...opts, api, client: papi });
-    w3s.papi = papi;
+    w3s.ownsClient = true;
     return w3s;
   }
 
@@ -211,7 +211,7 @@ export class Web3Storage {
 
   /** Close the chain connection opened by {@link connect}. */
   disconnect(): void {
-    this.papi?.destroy();
+    if (this.ownsClient) this.client?.destroy();
   }
 
   /** Runs `read` at one block when the client is known, else at the read view. */
