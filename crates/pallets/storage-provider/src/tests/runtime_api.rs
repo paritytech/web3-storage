@@ -1015,24 +1015,29 @@ fn bucket_members_does_not_return_members_of_another_bucket() {
     });
 }
 
-/// A `limit` above `MAX_BUCKET_MEMBERS_PAGE` returns `MAX_BUCKET_MEMBERS_PAGE`
-/// members.
+/// A page has exactly `limit` members while more remain, so a page with fewer
+/// is the last one, for any `limit`.
 #[test]
-fn bucket_members_clamps_the_limit_to_the_page_cap() {
+fn bucket_members_returns_limit_members_while_more_remain() {
     new_test_ext().execute_with(|| {
-        use crate::runtime_api::MAX_BUCKET_MEMBERS_PAGE;
-
         create_bucket(1, 1);
-        // `MaxMembers` is below the cap, so the entries are written directly.
+        // More members than the mock's `MaxMembers`: written directly.
         let member = BucketMembers::<Test>::get(0, 1).unwrap();
-        for who in 0..u64::from(MAX_BUCKET_MEMBERS_PAGE) {
+        for who in 0..299 {
             BucketMembers::<Test>::insert(0, 1_000 + who, member.clone());
         }
 
-        // The bucket has one member more than the cap: the creator.
+        assert_eq!(
+            StorageProvider::query_bucket_members(0, None, 299).len(),
+            299
+        );
+        assert_eq!(
+            StorageProvider::query_bucket_members(0, None, 300).len(),
+            300
+        );
         assert_eq!(
             StorageProvider::query_bucket_members(0, None, u32::MAX).len(),
-            MAX_BUCKET_MEMBERS_PAGE as usize
+            300
         );
     });
 }

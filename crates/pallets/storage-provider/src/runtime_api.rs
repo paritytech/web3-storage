@@ -189,10 +189,6 @@ pub struct AgreementResponse {
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
 
-/// Upper bound on the number of members `bucket_members` returns per call, so
-/// a caller-supplied `limit` cannot ask for an unbounded response.
-pub const MAX_BUCKET_MEMBERS_PAGE: u32 = 256;
-
 /// Upper bound on the agreements of the provider in one
 /// `claimable_agreements` page, so a caller-supplied `limit` cannot ask for
 /// an unbounded page.
@@ -265,9 +261,10 @@ sp_api::decl_runtime_apis! {
         /// Get bucket information.
         fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse>;
 
-        /// A bucket's members and roles, at most `limit` (clamped to
-        /// [`MAX_BUCKET_MEMBERS_PAGE`]), in `BucketMembers` key order, starting
-        /// after `start_after`.
+        /// A bucket's members and roles, at most `limit`, in `BucketMembers`
+        /// key order, starting after `start_after`. For the next page, pass
+        /// the last account of this page as `start_after`. A page with fewer
+        /// than `limit` members is the last page.
         fn bucket_members(
             bucket_id: BucketId,
             start_after: Option<AccountId>,

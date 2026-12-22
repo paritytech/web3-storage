@@ -37,8 +37,9 @@ impl<T: Config> Pallet<T> {
     /// - `initial_primary`: Optional provider to seed as the bucket's
     ///   first `primary_providers` entry. Used by
     ///   `create_bucket_with_primary_internal` to atomically create the
-    ///   bucket together with its primary agreement; pass `None` for
-    ///   buckets that will register primaries later.
+    ///   bucket together with its primary agreement, which gets
+    ///   `AgreementId::default()`; pass `None` for buckets that will
+    ///   register primaries later.
     /// - `visibility`: Read visibility. Creation surfaces that omit the
     ///   choice must pass `Visibility::Private` (fail-safe default).
     ///
@@ -73,7 +74,8 @@ impl<T: Config> Pallet<T> {
         let bucket = Bucket {
             member_count: 1,
             admin_count: 1,
-            next_agreement_id: AgreementId::default(),
+            // The initial primary's agreement gets the first id.
+            next_agreement_id: AgreementId(u32::from(initial_primary.is_some())),
             frozen_start_seq: None,
             min_providers,
             primary_providers,

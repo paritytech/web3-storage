@@ -166,7 +166,8 @@ impl<T: Config> Pallet<T> {
         )?;
         // min_providers = 1: the single primary signs every checkpoint.
         let bucket_id = Self::create_bucket_internal(owner, 1, Some(provider), visibility)?;
-        let agreement_id = Self::take_agreement_id(bucket_id)?;
+        // `create_bucket_internal` reserved the bucket's first agreement id.
+        let agreement_id = AgreementId::default();
         Self::insert_primary_agreement(bucket_id, agreement_id, owner, provider, terms, accepted)?;
         Ok(bucket_id)
     }

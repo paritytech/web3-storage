@@ -79,7 +79,7 @@ impl pallet_storage_provider::Config for Runtime {
     type MinStakePerByte = MinStakePerByte;
     type MaxMultiaddrLength = ConstU32<128>;
     type MaxMembers = ConstU32<1000>;
-    type MaxPrimaryProviders = ConstU32<5>;
+    type MaxPrimaryProviders = ConstU32<8>;
     type MinProviderStake = MinProviderStake;
     type MaxChunkSize = ConstU32<{ storage_primitives::DEFAULT_CHUNK_SIZE }>;
     type ChallengeTimeout = ChallengeTimeout;
