@@ -357,6 +357,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 	/// Storage: `StorageProvider::AgreementOwners` (r:1 w:1)
 	/// Proof: `StorageProvider::AgreementOwners` (`max_values`: None, `max_size`: Some(76), added: 2551, mode: `MaxEncodedLen`)
 	fn add_primary_provider() -> Weight {
+		// TODO: needs re-benchmarking: the call does one `Buckets` read and write
+		// fewer than measured here.
 		// Proof Size summary in bytes:
 		//  Measured:  `1826`
 		//  Estimated: `5291`
