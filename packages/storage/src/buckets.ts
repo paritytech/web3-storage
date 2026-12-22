@@ -5,6 +5,8 @@
  * so a drive and an S3 bucket are both identified by the bucket id only.
  */
 
+import { BlockNotPinnedError, type PolkadotClient } from "polkadot-api";
+
 import type { ParachainApi } from "./address.js";
 import type { Visibility } from "./pallets/storage-provider.js";
 import { resolveBucketProviders, type PrimaryProviderInfo } from "./provider-url.js";
@@ -70,15 +72,26 @@ export async function getBucketMembers(
   }
 }
 
+/** True when `at` is a block hash, false for the `"best"` and `"finalized"` views. */
+function isBlockHash(at: string): boolean {
+  return at !== "best" && at !== "finalized";
+}
+
 /**
- * Read the given buckets in one batched query per storage map, plus the paged `bucket_members` runtime API per bucket. Returns an
- * array aligned with `bucketIds`; an entry is null when the bucket does not
- * exist.
+ * Read the given buckets in one batched query per storage map, plus the paged
+ * `bucket_members` runtime API per bucket. Returns an array aligned with
+ * `bucketIds`; an entry is null when the bucket does not exist.
+ *
+ * With a block hash in `readOpts.at` every value is from that block (see
+ * {@link readAtOneBlock}). With `"best"` or `"finalized"` each request reads
+ * the view's current block, so the values can be from different blocks; the
+ * member pages are then read to an empty page, because `member_count` can be
+ * from an older block than the pages.
  */
 export async function getBucketInfos(
   api: ParachainApi,
   bucketIds: bigint[],
-  readOpts: { at: "best" | "finalized" } = { at: "finalized" },
+  readOpts: { at: string } = { at: "finalized" },
 ): Promise<(BucketInfo | null)[]> {
   if (bucketIds.length === 0) return [];
   const buckets = await api.query.StorageProvider.Buckets.getValues(
@@ -97,7 +110,10 @@ export async function getBucketInfos(
     Promise.all(
       buckets.map((bucket, i) =>
         bucket
-          ? getBucketMembers(api, bucketIds[i]!, { ...readOpts, memberCount: bucket.member_count })
+          ? getBucketMembers(api, bucketIds[i]!, {
+              ...readOpts,
+              memberCount: isBlockHash(readOpts.at) ? bucket.member_count : undefined,
+            })
           : Promise.resolve([]),
       ),
     ),
@@ -130,14 +146,43 @@ export async function getBucketInfos(
   });
 }
 
-/** Every bucket `account` is a member of (any role), from `MemberBuckets`. */
+/**
+ * Every bucket `account` is a member of (any role), from `MemberBuckets`.
+ * `readOpts.at` as in {@link getBucketInfos}.
+ */
 export async function listMemberBuckets(
   api: ParachainApi,
   account: string,
-  readOpts: { at: "best" | "finalized" } = { at: "finalized" },
+  readOpts: { at: string } = { at: "finalized" },
 ): Promise<BucketInfo[]> {
   const ids = await api.query.StorageProvider.MemberBuckets.getValue(account, readOpts);
   if (!ids || ids.length === 0) return [];
   const infos = await getBucketInfos(api, ids, readOpts);
   return infos.filter((info): info is BucketInfo => info !== null);
+}
+
+/** Restarts of {@link readAtOneBlock} after PAPI unpinned the block of the read. */
+const MAX_UNPINNED_RETRIES = 2;
+
+/**
+ * Run `read` with the hash of the current block of `view`, so every request
+ * in it reads the same block. PAPI unpins a block when a newer one is
+ * finalized and no read uses it; a read at an unpinned block fails with
+ * `BlockNotPinnedError`, and `read` then starts again at the current block.
+ */
+export async function readAtOneBlock<T>(
+  client: Pick<PolkadotClient, "getFinalizedBlock" | "getBestBlocks">,
+  view: "best" | "finalized",
+  read: (readOpts: { at: string }) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const block =
+      view === "finalized" ? await client.getFinalizedBlock() : (await client.getBestBlocks())[0];
+    if (!block) throw new Error("the chain client reports no best block");
+    try {
+      return await read({ at: block.hash });
+    } catch (e) {
+      if (!(e instanceof BlockNotPinnedError) || attempt >= MAX_UNPINNED_RETRIES) throw e;
+    }
+  }
 }

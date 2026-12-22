@@ -16,6 +16,7 @@ import {
   getBucketInfos,
   listMemberBuckets,
   ProviderUrlResolver,
+  readAtOneBlock,
   removeMember,
   resolveCreationTerms,
   setMember,
@@ -34,6 +35,12 @@ import { FsTree, S3Bucket, providerBlobStore, type WriteQueue } from "@web3-stor
 
 export interface Web3StorageOptions {
   api: ParachainApi;
+  /**
+   * The client `api` is from. With it, {@link Web3Storage.getBucket} and
+   * {@link Web3Storage.listBuckets} read every value at one block. The caller
+   * closes it.
+   */
+  client?: PolkadotClient;
   signer?: ChainSigner | null;
   /** Provider URL for every bucket instead of the on-chain endpoint (dev, tests). */
   providerUrl?: string;
@@ -70,12 +77,15 @@ export class Web3Storage {
   private readonly onStatus: TxStatusListener | null;
   private readonly readOpts: { at: "best" | "finalized" };
   private readonly submitMode: "best" | "finalized";
+  private readonly client?: PolkadotClient;
+  /** Connection opened by {@link connect}; {@link disconnect} closes it. */
   private papi?: PolkadotClient;
   /** One write queue per bucket, shared by every tree this instance opens. */
   private readonly writeQueues = new Map<bigint, WriteQueue>();
 
   constructor(opts: Web3StorageOptions) {
     this.api = opts.api;
+    this.client = opts.client;
     this.currentSigner = opts.signer ?? null;
     this.providerUrl = opts.providerUrl;
     this.fetchImpl = opts.fetch;
@@ -96,7 +106,7 @@ export class Web3Storage {
   ): Promise<Web3Storage> {
     const { papi, api } = connect(chainWs);
     if (opts.syncSs58 !== false) await syncSs58Prefix(api);
-    const w3s = new Web3Storage({ ...opts, api });
+    const w3s = new Web3Storage({ ...opts, api, client: papi });
     w3s.papi = papi;
     return w3s;
   }
@@ -137,7 +147,7 @@ export class Web3Storage {
   }
 
   async getBucket(bucketId: bigint): Promise<BucketInfo | null> {
-    const [info] = await getBucketInfos(this.api, [bucketId], this.readOpts);
+    const [info] = await this.readBuckets((at) => getBucketInfos(this.api, [bucketId], at));
     return info ?? null;
   }
 
@@ -147,7 +157,8 @@ export class Web3Storage {
    * lists all of them.
    */
   listBuckets(account?: string): Promise<BucketInfo[]> {
-    return listMemberBuckets(this.api, account ?? this.requireSigner().address, this.readOpts);
+    const member = account ?? this.requireSigner().address;
+    return this.readBuckets((at) => listMemberBuckets(this.api, member, at));
   }
 
   /** Add `account` to the bucket with `role`, or change its role. Needs Admin. */
@@ -201,6 +212,11 @@ export class Web3Storage {
   /** Close the chain connection opened by {@link connect}. */
   disconnect(): void {
     this.papi?.destroy();
+  }
+
+  /** Runs `read` at one block when the client is known, else at the read view. */
+  private readBuckets<T>(read: (readOpts: { at: string }) => Promise<T>): Promise<T> {
+    return this.client ? readAtOneBlock(this.client, this.readOpts.at, read) : read(this.readOpts);
   }
 
   private writeQueue(bucketId: bigint): WriteQueue {

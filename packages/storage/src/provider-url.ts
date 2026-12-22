@@ -40,7 +40,7 @@ export interface PrimaryProviderInfo {
 export async function resolveBucketProviders(
   api: ParachainApi,
   buckets: ({ primary_providers: string[] } | undefined)[],
-  readOpts: { at: "best" | "finalized" } = { at: "finalized" },
+  readOpts: { at: string } = { at: "finalized" },
 ): Promise<PrimaryProviderInfo[][]> {
   if (buckets.length === 0) return [];
   const providerAccounts = [
