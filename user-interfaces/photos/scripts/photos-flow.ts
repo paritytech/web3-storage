@@ -94,7 +94,7 @@ async function main() {
   // Writes sign the provider requests as the user (a Writer on the bucket);
   // providerUrl is pinned so every request goes to this run's provider
   // without a chain lookup.
-  const w3s = new Web3Storage({ api, providerUrl, signer: user });
+  const w3s = new Web3Storage({ client: papi, providerUrl, signer: user });
   try {
     await waitForChainReady(api);
     await waitForNextBlock(papi);

@@ -73,15 +73,15 @@ export interface UploadOptions {
 
 export class DriveClient {
   private api: ParachainApi | null = null;
-  /** The client `api` is from; with it bucket reads use one block. */
-  private chainClient: PolkadotClient | undefined;
+  /** The client `api` is from. */
+  private chainClient: PolkadotClient | null = null;
   private signer: Signer | null = null;
   private signerAddress: string | null = null;
   private keypair: Keypair | null = null;
   private w3s: Web3Storage | null = null;
 
   private rebuild(): void {
-    if (!this.api) {
+    if (!this.api || !this.chainClient) {
       this.w3s = null;
       return;
     }
@@ -94,17 +94,13 @@ export class DriveClient {
         keypair: this.keypair ?? undefined,
       };
     }
-    this.w3s = new Web3Storage({
-      api: this.api,
-      client: this.chainClient,
-      signer: chainSigner,
-    });
+    this.w3s = new Web3Storage({ client: this.chainClient, signer: chainSigner });
   }
 
   setApi(api: ParachainApi | null, client: PolkadotClient | null): void {
     if (api !== this.api) {
       this.api = api;
-      this.chainClient = client ?? undefined;
+      this.chainClient = client;
       this.rebuild();
     }
   }

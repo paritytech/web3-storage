@@ -37,21 +37,19 @@ function toRole(role: { type?: string } | string | undefined): MemberRole {
   return type === "Admin" || type === "Writer" ? type : "Reader";
 }
 
-/** Page size requested from the `bucket_members` runtime API. The runtime can return fewer. */
+/** Page size requested from the `bucket_members` runtime API. */
 const MEMBERS_PAGE_LIMIT = 256;
 
 /**
  * Members of `bucketId` and their roles, paged through `bucket_members` until
- * an empty page. `opts.memberCount` (the bucket's `member_count` at the block
- * of the pages) saves the request for that empty page. Throws if a page ends
- * at the cursor it started after.
+ * a page has fewer members than requested. Throws if a page ends at the
+ * cursor it started after.
  */
 export async function getBucketMembers(
   api: ParachainApi,
   bucketId: bigint,
-  opts: { at: string; signal?: AbortSignal; memberCount?: number } = { at: "finalized" },
+  readOpts: { at: string; signal?: AbortSignal } = { at: "finalized" },
 ): Promise<BucketMember[]> {
-  const { memberCount, ...readOpts } = opts;
   const members: BucketMember[] = [];
   let startAfter: string | undefined;
   for (;;) {
@@ -61,20 +59,14 @@ export async function getBucketMembers(
       MEMBERS_PAGE_LIMIT,
       readOpts,
     );
-    const last = page[page.length - 1];
-    if (!last) return members;
-    if (last[0] === startAfter) {
+    const last = page[page.length - 1]?.[0];
+    if (last !== undefined && last === startAfter) {
       throw new Error(`bucket_members repeated the page after ${startAfter} for bucket ${bucketId}`);
     }
     for (const [account, role] of page) members.push({ account, role: toRole(role) });
-    if (members.length === memberCount) return members;
-    startAfter = last[0];
+    if (page.length < MEMBERS_PAGE_LIMIT) return members;
+    startAfter = last;
   }
-}
-
-/** True when `at` is a block hash, false for the `"best"` and `"finalized"` views. */
-function isBlockHash(at: string): boolean {
-  return at.startsWith("0x");
 }
 
 /**
@@ -84,14 +76,12 @@ function isBlockHash(at: string): boolean {
  *
  * With a block hash in `readOpts.at` every value is from that block (see
  * {@link readAtOneBlock}). With `"best"` or `"finalized"` each request reads
- * the view's current block, so the values can be from different blocks; the
- * member pages are then read to an empty page, because `member_count` can be
- * from an older block than the pages.
+ * the view's current block, so the values can be from different blocks.
  */
 export async function getBucketInfos(
   api: ParachainApi,
   bucketIds: bigint[],
-  readOpts: { at: string } = { at: "finalized" },
+  readOpts: { at: string; signal?: AbortSignal } = { at: "finalized" },
 ): Promise<(BucketInfo | null)[]> {
   if (bucketIds.length === 0) return [];
   const buckets = await api.query.StorageProvider.Buckets.getValues(
@@ -109,12 +99,7 @@ export async function getBucketInfos(
     resolveBucketProviders(api, buckets, readOpts),
     Promise.all(
       buckets.map((bucket, i) =>
-        bucket
-          ? getBucketMembers(api, bucketIds[i]!, {
-              ...readOpts,
-              memberCount: isBlockHash(readOpts.at) ? bucket.member_count : undefined,
-            })
-          : Promise.resolve([]),
+        bucket ? getBucketMembers(api, bucketIds[i]!, readOpts) : Promise.resolve([]),
       ),
     ),
   ]);
@@ -153,7 +138,7 @@ export async function getBucketInfos(
 export async function listMemberBuckets(
   api: ParachainApi,
   account: string,
-  readOpts: { at: string } = { at: "finalized" },
+  readOpts: { at: string; signal?: AbortSignal } = { at: "finalized" },
 ): Promise<BucketInfo[]> {
   const ids = await api.query.StorageProvider.MemberBuckets.getValue(account, readOpts);
   if (!ids || ids.length === 0) return [];
@@ -170,25 +155,28 @@ const MAX_UNPINNED_RETRIES = 2;
 /**
  * Run `read` with the hash of the current block of `view`, so every request
  * in it reads the same block. The block stays pinned until `read` ends. When
- * PAPI has already unpinned the block (`BlockNotPinnedError`), `read` starts
- * again at the current block.
+ * PAPI has already unpinned the block (`BlockNotPinnedError`), the requests
+ * of `read` that use `readOpts.signal` are aborted and `read` starts again at
+ * the current block.
  */
 export async function readAtOneBlock<T>(
   client: Pick<PolkadotClient, "getFinalizedBlock" | "getBestBlocks" | "hodlBlock">,
   view: "best" | "finalized",
-  read: (readOpts: { at: string }) => Promise<T>,
+  read: (readOpts: { at: string; signal: AbortSignal }) => Promise<T>,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const block =
       view === "finalized" ? await client.getFinalizedBlock() : (await client.getBestBlocks())[0];
     if (!block) throw new Error("the chain client reports no best block");
+    const abort = new AbortController();
     let release: (() => void) | undefined;
     try {
       release = client.hodlBlock(block.hash);
-      return await read({ at: block.hash });
+      return await read({ at: block.hash, signal: abort.signal });
     } catch (e) {
       if (!(e instanceof BlockNotPinnedError) || attempt >= MAX_UNPINNED_RETRIES) throw e;
     } finally {
+      abort.abort();
       release?.();
     }
   }

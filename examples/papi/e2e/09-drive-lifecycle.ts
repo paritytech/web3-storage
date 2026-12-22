@@ -49,8 +49,8 @@ async function main() {
   await ensureProviderRegistered(api, provider, PROVIDER_URL);
   const restore = await ensureSoleAcceptingProvider(api, provider);
 
-  const ownerStorage = storageFor(api, owner, PROVIDER_URL);
-  const memberStorage = storageFor(api, member, PROVIDER_URL);
+  const ownerStorage = storageFor(papi, owner, PROVIDER_URL);
+  const memberStorage = storageFor(papi, member, PROVIDER_URL);
   const createOpts = {
     maxCapacity: 1_048_576n,
     duration: 100,

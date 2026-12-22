@@ -12,6 +12,7 @@
  */
 
 import { BlockNotPinnedError } from 'polkadot-api'
+import { readAtOneBlock } from '@web3-storage/sdk'
 import { requireApi, requireClient } from '@/lib/chain-client'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -209,32 +210,15 @@ async function fetchProviders(opts: ReadOptions): Promise<ProviderRow[]> {
 }
 
 /**
- * Retries of a whole snapshot after PAPI unpinned the block it was reading.
- *
- * PAPI unpins a finalized block as soon as no read holds it and a newer block
- * is finalized. The exposed windows are the gap between `getFinalizedBlock()`
- * and the first read, and the gaps between provider pages — each a few
- * milliseconds against a block time of seconds, so two retries are ample.
- */
-const MAX_UNPINNED_RETRIES = 2
-
-/**
  * Load every section at one finalized block, so an agreement in the snapshot
  * never references a provider the same snapshot does not contain.
  *
  * A read at a hash PAPI has unpinned fails with `BlockNotPinnedError` unless
- * the node serves `archive_*`. That is not a section failure: the load
- * restarts at the current finalized block.
+ * the node serves `archive_*`. That is not a section failure: `readAtOneBlock`
+ * restarts the load at the current finalized block.
  */
-export async function loadNetworkSnapshot(): Promise<NetworkSnapshot> {
-  for (let attempt = 0; ; attempt++) {
-    const at = (await requireClient().getFinalizedBlock()).hash
-    try {
-      return await loadNetworkSnapshotAt(at)
-    } catch (e) {
-      if (!(e instanceof BlockNotPinnedError) || attempt >= MAX_UNPINNED_RETRIES) throw e
-    }
-  }
+export function loadNetworkSnapshot(): Promise<NetworkSnapshot> {
+  return readAtOneBlock(requireClient(), 'finalized', ({ at }) => loadNetworkSnapshotAt(at))
 }
 
 async function loadNetworkSnapshotAt(at: string): Promise<NetworkSnapshot> {

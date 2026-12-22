@@ -16,8 +16,6 @@ type Member = { account: string; role: { type: string } };
 
 type Bucket = {
   members: Member[];
-  /** `member_count` of the fake bucket. Defaults to `members.length`. */
-  member_count?: number;
   visibility: { type: string };
   frozen_start_seq?: bigint;
   primary_providers: string[];
@@ -27,8 +25,6 @@ function makeApi(opts: {
   buckets: Record<string, Bucket>;
   agreements?: Record<string, { max_bytes: bigint; expires_at: number }>;
   memberBuckets?: bigint[];
-  /** Largest page the fake `bucket_members` returns. */
-  pageCap?: number;
   /** The fake `bucket_members` ignores `startAfter` and returns the first page again. */
   ignoreCursor?: boolean;
 }) {
@@ -36,7 +32,7 @@ function makeApi(opts: {
   const getBuckets = vi.fn(async (keys: [bigint][]) =>
     keys.map(([id]) => {
       const found = opts.buckets[id.toString()];
-      return found && { ...found, member_count: found.member_count ?? found.members.length };
+      return found;
     }),
   );
   const bucketMembers = vi.fn(
@@ -51,8 +47,7 @@ function makeApi(opts: {
         startAfter === undefined || opts.ignoreCursor
           ? 0
           : all.findIndex((m) => m.account === startAfter) + 1;
-      const size = Math.min(limit, opts.pageCap ?? limit);
-      return all.slice(from, from + size).map((m) => [m.account, m.role] as const);
+      return all.slice(from, from + limit).map((m) => [m.account, m.role] as const);
     },
   );
   return {
@@ -132,59 +127,37 @@ describe("getBucketInfos", () => {
     expect(info!.expiresAt).toBeNull();
   });
 
-  it("at a block hash, stops paging bucket_members when member_count members are read", async () => {
+  it("pages bucket_members until a page below the requested size", async () => {
     const members = readers(300);
     const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ members }) } });
     const [info] = await getBucketInfos(api, [1n], AT_BLOCK);
     expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
     expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
-    // `memberCount` is not passed to the chain client.
     expect(bucketMembers.mock.calls.map((c) => c[3])).toEqual([AT_BLOCK, AT_BLOCK]);
   });
 
-  it("at the finalized view, ignores member_count and pages until an empty page", async () => {
-    const members = readers(300);
-    // A `member_count` from an older block than the pages.
-    const { api, bucketMembers } = makeApi({
-      buckets: { "1": bucket({ members, member_count: 256 }) },
-    });
+  it("reads the members of a small bucket in one request", async () => {
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket() } });
     const [info] = await getBucketInfos(api, [1n]);
-    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
-    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255", "acct299"]);
-  });
-
-  it("reads every member when the runtime returns pages below the requested size", async () => {
-    const members = readers(5);
-    const { api } = makeApi({ buckets: { "1": bucket({ members }) }, pageCap: 2 });
-    const [info] = await getBucketInfos(api, [1n]);
-    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
-  });
-
-  it("reads every member when member_count is lower than the number of members", async () => {
-    const members = readers(5);
-    const { api, bucketMembers } = makeApi({
-      buckets: { "1": bucket({ members, member_count: 3 }) },
-      pageCap: 4,
-    });
-    const [info] = await getBucketInfos(api, [1n], AT_BLOCK);
-    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
-    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct3", "acct4"]);
-  });
-
-  it("pages until an empty page when member_count is higher than the number of members", async () => {
-    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ member_count: 4 }) } });
-    const [info] = await getBucketInfos(api, [1n], AT_BLOCK);
     expect(info!.members.map((m) => m.account)).toEqual(["alice", "bob", "carol"]);
-    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "carol"]);
+    expect(bucketMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads an empty page after a full last page", async () => {
+    const members = readers(256);
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ members }) } });
+    const [info] = await getBucketInfos(api, [1n]);
+    expect(info!.members).toHaveLength(256);
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
   });
 
   it("throws when bucket_members returns the same page again", async () => {
     const { api } = makeApi({
-      buckets: { "1": bucket({ member_count: 4 }) },
+      buckets: { "1": bucket({ members: readers(300) }) },
       ignoreCursor: true,
     });
     await expect(getBucketInfos(api, [1n])).rejects.toThrow(
-      "bucket_members repeated the page after carol for bucket 1",
+      "bucket_members repeated the page after acct255 for bucket 1",
     );
   });
 
@@ -263,11 +236,15 @@ describe("readAtOneBlock", () => {
   });
 
   it("starts again at the current block after BlockNotPinnedError", async () => {
-    const read = vi.fn(async (readOpts: { at: string }) => {
+    const signals: AbortSignal[] = [];
+    const read = vi.fn(async (readOpts: { at: string; signal: AbortSignal }) => {
+      signals.push(readOpts.signal);
       if (readOpts.at === "0x01") throw unpinned();
       return readOpts.at;
     });
     expect(await readAtOneBlock(client(["0x01", "0x02"]), "finalized", read)).toBe("0x02");
+    // The requests of the first attempt are aborted.
+    expect(signals[0]!.aborted).toBe(true);
   });
 
   it("stops after two restarts", async () => {
