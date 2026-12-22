@@ -22,7 +22,7 @@ import {
   type Visibility,
 } from "@/lib/s3-client";
 import { EncryptionKey, hexToBytes } from "@/lib/encryption";
-import { api$$, getApi } from "@/state/chain.state";
+import { api$$, getApi, getClient as getChainClient } from "@/state/chain.state";
 import { signer$$, keypair$$, signerAddress$$, getSignerAddress, refreshBalance } from "@/state/wallet.state";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -85,7 +85,7 @@ function readCurrentPrefix(): string {
 const client = new S3Client();
 
 api$$.subscribe((api) => {
-  client.setApi(api);
+  client.setApi(api, getChainClient());
 });
 
 combineLatest([signer$$, signerAddress$$, keypair$$]).subscribe(

@@ -10,7 +10,7 @@
 
 import { type ParachainApi } from '@web3-storage/papi'
 import { Web3Storage, type ChainSigner, type FsTree } from '@web3-storage/sdk'
-import { requireApi } from '@/lib/chain-client'
+import { requireApi, requireClient } from '@/lib/chain-client'
 
 let storage: Web3Storage | null = null
 let storageApi: ParachainApi | null = null
@@ -20,7 +20,7 @@ let fsSigner: ChainSigner | null = null
 function getStorage(): Web3Storage {
   const api = requireApi()
   if (!storage || storageApi !== api) {
-    storage = new Web3Storage({ api, signer: fsSigner })
+    storage = new Web3Storage({ api, client: requireClient(), signer: fsSigner })
     storageApi = api
   }
   return storage

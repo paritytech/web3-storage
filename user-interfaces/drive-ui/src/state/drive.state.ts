@@ -22,7 +22,7 @@ import {
   type Visibility,
 } from "@/lib/drive-client";
 import { isSameAddress } from "@web3-storage/sdk";
-import { api$$, getApi } from "@/state/chain.state";
+import { api$$, getApi, getClient as getChainClient } from "@/state/chain.state";
 import { signer$$, keypair$$, signerAddress$$, getSignerAddress, refreshBalance } from "@/state/wallet.state";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -86,7 +86,7 @@ function readCurrentPath(): string {
 const client = new DriveClient();
 
 api$$.subscribe((api) => {
-  client.setApi(api);
+  client.setApi(api, getChainClient());
 });
 
 combineLatest([signer$$, signerAddress$$, keypair$$]).subscribe(
