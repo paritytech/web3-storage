@@ -125,7 +125,7 @@ export interface ChallengeCancelResult {
 
 export class S3Client {
   private api: ParachainApi | null = null;
-  /** The client `api` is from. */
+  /** The chain client; `api` is its typed API. */
   private chainClient: PolkadotClient | null = null;
   private signer: Signer | null = null;
   private signerAddress: string | null = null;
@@ -152,10 +152,10 @@ export class S3Client {
     this.w3s = new Web3Storage({ client: this.chainClient, signer: chainSigner });
   }
 
-  setApi(api: ParachainApi | null, client: PolkadotClient | null): void {
-    if (api !== this.api) {
-      this.api = api;
+  setClient(client: PolkadotClient | null): void {
+    if (client !== this.chainClient) {
       this.chainClient = client;
+      this.api = client ? client.getTypedApi(parachain) : null;
       this.rebuild();
     }
   }
