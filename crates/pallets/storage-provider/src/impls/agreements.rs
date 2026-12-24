@@ -166,7 +166,8 @@ impl<T: Config> Pallet<T> {
         )?;
         // min_providers = 1: the single primary signs every checkpoint.
         let bucket_id = Self::create_bucket_internal(owner, 1, Some(provider), visibility)?;
-        // `create_bucket_internal` reserved the bucket's first agreement id.
+        // `create_bucket_internal` advanced the new bucket's counter past its
+        // first agreement id.
         let agreement_id = AgreementId::default();
         Self::insert_primary_agreement(bucket_id, agreement_id, owner, provider, terms, accepted)?;
         Ok(bucket_id)
@@ -456,7 +457,9 @@ impl<T: Config> Pallet<T> {
     /// Returns `bucket`'s next agreement id and advances the counter. Fails
     /// instead of wrapping: a reused id would make the commitments of the
     /// earlier agreement valid again. The caller writes `bucket` to storage.
-    fn advance_agreement_id(bucket: &mut Bucket<T>) -> Result<AgreementId, DispatchError> {
+    pub(crate) fn advance_agreement_id(
+        bucket: &mut Bucket<T>,
+    ) -> Result<AgreementId, DispatchError> {
         let agreement_id = bucket.next_agreement_id;
         bucket.next_agreement_id = AgreementId(
             agreement_id

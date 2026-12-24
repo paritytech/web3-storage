@@ -71,11 +71,10 @@ impl<T: Config> Pallet<T> {
                 .map_err(|_| Error::<T>::MaxPrimaryProvidersReached)?;
         }
 
-        let bucket = Bucket {
+        let mut bucket = Bucket {
             member_count: 1,
             admin_count: 1,
-            // The initial primary's agreement gets the first id.
-            next_agreement_id: AgreementId(u32::from(initial_primary.is_some())),
+            next_agreement_id: AgreementId::default(),
             frozen_start_seq: None,
             min_providers,
             primary_providers,
@@ -86,6 +85,12 @@ impl<T: Config> Pallet<T> {
             creator: admin.clone(),
             deposit: T::StorageDeposit::new(admin, Self::bucket_footprint())?,
         };
+
+        // The initial primary's agreement gets the first id,
+        // `AgreementId::default()`.
+        if initial_primary.is_some() {
+            Self::advance_agreement_id(&mut bucket)?;
+        }
 
         Buckets::<T>::insert(bucket_id, bucket);
         BucketMembers::<T>::insert(bucket_id, admin, admin_member);
