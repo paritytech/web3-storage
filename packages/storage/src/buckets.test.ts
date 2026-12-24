@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { BlockNotPinnedError } from "polkadot-api";
 import { describe, expect, it, vi } from "vitest";
 
-import { getBucketInfos, listMemberBuckets } from "./buckets.js";
+import {
+  getBucketInfos,
+  listMemberBuckets,
+  readAtOneBlock,
+} from "./buckets.js";
+
+/** Read options with a block hash: every value is from one block. */
+const AT_BLOCK = { at: "0xb10c" };
 
 type Member = { account: string; role: { type: string } };
 
@@ -17,15 +25,28 @@ function makeApi(opts: {
   buckets: Record<string, Bucket>;
   agreements?: Record<string, { max_bytes: bigint; expires_at: number }>;
   memberBuckets?: bigint[];
+  /** The fake `bucket_members` ignores `startAfter` and returns the first page again. */
+  ignoreCursor?: boolean;
 }) {
   const multiaddr = new TextEncoder().encode("/ip4/127.0.0.1/tcp/3333");
   const getBuckets = vi.fn(async (keys: [bigint][]) =>
-    keys.map(([id]) => opts.buckets[id.toString()]),
+    keys.map(([id]) => {
+      const found = opts.buckets[id.toString()];
+      return found;
+    }),
   );
   const bucketMembers = vi.fn(
-    async (bucketId: bigint, startAfter: string | undefined, limit: number) => {
+    async (
+      bucketId: bigint,
+      startAfter: string | undefined,
+      limit: number,
+      _readOpts?: unknown,
+    ) => {
       const all = opts.buckets[bucketId.toString()]?.members ?? [];
-      const from = startAfter === undefined ? 0 : all.findIndex((m) => m.account === startAfter) + 1;
+      const from =
+        startAfter === undefined || opts.ignoreCursor
+          ? 0
+          : all.findIndex((m) => m.account === startAfter) + 1;
       return all.slice(from, from + limit).map((m) => [m.account, m.role] as const);
     },
   );
@@ -51,6 +72,9 @@ function makeApi(opts: {
     } as never,
   };
 }
+
+const readers = (count: number): Member[] =>
+  Array.from({ length: count }, (_, i) => ({ account: `acct${i}`, role: { type: "Reader" } }));
 
 const bucket = (overrides: Partial<Bucket> = {}): Bucket => ({
   members: [
@@ -103,16 +127,38 @@ describe("getBucketInfos", () => {
     expect(info!.expiresAt).toBeNull();
   });
 
-  it("pages bucket_members until a short page", async () => {
-    const members = Array.from({ length: 300 }, (_, i) => ({
-      account: `acct${String(i).padStart(3, "0")}`,
-      role: { type: i === 0 ? "Admin" : "Reader" },
-    }));
+  it("pages bucket_members until a page below the requested size", async () => {
+    const members = readers(300);
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ members }) } });
+    const [info] = await getBucketInfos(api, [1n], AT_BLOCK);
+    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
+    expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
+    expect(bucketMembers.mock.calls.map((c) => c[3])).toEqual([AT_BLOCK, AT_BLOCK]);
+  });
+
+  it("reads the members of a small bucket in one request", async () => {
+    const { api, bucketMembers } = makeApi({ buckets: { "1": bucket() } });
+    const [info] = await getBucketInfos(api, [1n]);
+    expect(info!.members.map((m) => m.account)).toEqual(["alice", "bob", "carol"]);
+    expect(bucketMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads an empty page after a full last page", async () => {
+    const members = readers(256);
     const { api, bucketMembers } = makeApi({ buckets: { "1": bucket({ members }) } });
     const [info] = await getBucketInfos(api, [1n]);
-    expect(info!.members.map((m) => m.account)).toEqual(members.map((m) => m.account));
-    expect(info!.members[0]!.role).toBe("Admin");
+    expect(info!.members).toHaveLength(256);
     expect(bucketMembers.mock.calls.map((c) => c[1])).toEqual([undefined, "acct255"]);
+  });
+
+  it("throws when bucket_members returns the same page again", async () => {
+    const { api } = makeApi({
+      buckets: { "1": bucket({ members: readers(300) }) },
+      ignoreCursor: true,
+    });
+    await expect(getBucketInfos(api, [1n])).rejects.toThrow(
+      "bucket_members repeated the page after acct255 for bucket 1",
+    );
   });
 
   it("does not read members of a missing bucket", async () => {
@@ -140,5 +186,85 @@ describe("listMemberBuckets", () => {
     const { api } = makeApi({ buckets: { "2": bucket() }, memberBuckets: [1n, 2n] });
     const infos = await listMemberBuckets(api, "alice");
     expect(infos.map((i) => i.bucketId)).toEqual([2n]);
+  });
+});
+
+describe("readAtOneBlock", () => {
+  const release = vi.fn();
+  const client = (finalized: string[], best: string[] = []) => ({
+    getFinalizedBlock: vi.fn(async () => ({ hash: finalized.shift()! }) as never),
+    getBestBlocks: vi.fn(async () => best.map((hash) => ({ hash })) as never),
+    hodlBlock: vi.fn((_hash: string) => release),
+  });
+  const unpinned = () => new BlockNotPinnedError("0x01", "test");
+
+  it("passes the finalized block hash to the read", async () => {
+    const read = vi.fn(async (readOpts: { at: string }) => readOpts.at);
+    expect(await readAtOneBlock(client(["0x01"]), "finalized", read)).toBe("0x01");
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins the block during the read and releases it after", async () => {
+    release.mockClear();
+    const blocks = client(["0x01"]);
+    await readAtOneBlock(blocks, "finalized", async () => {
+      expect(blocks.hodlBlock).toHaveBeenCalledWith("0x01");
+      expect(release).not.toHaveBeenCalled();
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts again when the block is unpinned before it is pinned", async () => {
+    const blocks = client(["0x01", "0x02"]);
+    blocks.hodlBlock.mockImplementationOnce(() => {
+      throw unpinned();
+    });
+    const read = vi.fn(async (readOpts: { at: string }) => readOpts.at);
+    expect(await readAtOneBlock(blocks, "finalized", read)).toBe("0x02");
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the first best block hash to the read", async () => {
+    const read = async (readOpts: { at: string }) => readOpts.at;
+    expect(await readAtOneBlock(client([], ["0x0b", "0x0a"]), "best", read)).toBe("0x0b");
+  });
+
+  it("fails when the client reports no best block", async () => {
+    await expect(readAtOneBlock(client([]), "best", async () => 0)).rejects.toThrow(
+      "the chain client reports no best block",
+    );
+  });
+
+  it("starts again at the current block after BlockNotPinnedError", async () => {
+    const signals: AbortSignal[] = [];
+    const read = vi.fn(async (readOpts: { at: string; signal: AbortSignal }) => {
+      signals.push(readOpts.signal);
+      if (readOpts.at === "0x01") throw unpinned();
+      return readOpts.at;
+    });
+    expect(await readAtOneBlock(client(["0x01", "0x02"]), "finalized", read)).toBe("0x02");
+    // The requests of the first attempt are aborted.
+    expect(signals[0]!.aborted).toBe(true);
+  });
+
+  it("stops after two restarts", async () => {
+    const read = vi.fn(async () => {
+      throw unpinned();
+    });
+    const blocks = client(["0x01", "0x02", "0x03", "0x04"]);
+    await expect(readAtOneBlock(blocks, "finalized", read)).rejects.toBeInstanceOf(
+      BlockNotPinnedError,
+    );
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not restart on another error", async () => {
+    const read = vi.fn(async () => {
+      throw new Error("chain down");
+    });
+    await expect(readAtOneBlock(client(["0x01", "0x02"]), "finalized", read)).rejects.toThrow(
+      "chain down",
+    );
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

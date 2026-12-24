@@ -17,3 +17,6 @@ serde = { workspace = true, features = ["derive", "std"] }
 storage-primitives = { workspace = true, features = ["std"] }
 subxt = { workspace = true, features = ["jsonrpsee", "native"] }
 subxt-signer = { workspace = true, features = ["ecdsa", "sr25519", "subxt"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

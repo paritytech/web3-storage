@@ -524,6 +524,34 @@ fn quote_redeemed_before_a_reap_expires_within_request_timeout() {
     });
 }
 
+/// A bucket created without a primary gives id 0 to its first agreement.
+#[test]
+fn first_agreement_of_a_bucket_without_primary_gets_id_zero() {
+    use storage_primitives::AgreementId;
+
+    new_test_ext().execute_with(|| {
+        run_to_block(1);
+        register_provider(3, 200);
+        let bucket_id = crate::NextBucketId::<Test>::get();
+        assert_ok!(StorageProvider::create_bucket(
+            RuntimeOrigin::signed(1),
+            1,
+            storage_primitives::Visibility::Private
+        ));
+        assert_eq!(
+            Buckets::<Test>::get(bucket_id).unwrap().next_agreement_id,
+            AgreementId(0)
+        );
+
+        setup_added_primary(3, 1, bucket_id, 50, 100);
+        assert_eq!(agreement_id_of(3, bucket_id), AgreementId(0));
+        assert_eq!(
+            Buckets::<Test>::get(bucket_id).unwrap().next_agreement_id,
+            AgreementId(1)
+        );
+    });
+}
+
 /// Agreement ids count up within a bucket, the events report them, and a
 /// later agreement never gets the id of an ended one.
 #[test]
@@ -631,5 +659,38 @@ fn agreement_id_counter_does_not_wrap() {
             ),
             Error::<Test>::ArithmeticOverflow
         );
+
+        register_provider_with_settings(
+            4,
+            200,
+            ProviderSettings {
+                replica_sync_price: Some(10),
+                ..Default::default()
+            },
+        );
+        let (terms, sig) = signed_replica_terms(4, 1, bucket_id, 50, 100, replica_params());
+        assert_noop!(
+            StorageProvider::add_replica_provider(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                4,
+                terms.clone(),
+                sig.clone()
+            ),
+            Error::<Test>::ArithmeticOverflow
+        );
+
+        // The same call passes with one id left, so the error above comes
+        // from the counter.
+        Buckets::<Test>::mutate(bucket_id, |bucket| {
+            bucket.as_mut().unwrap().next_agreement_id = AgreementId(u32::MAX - 1);
+        });
+        assert_ok!(StorageProvider::add_replica_provider(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            4,
+            terms,
+            sig
+        ));
     });
 }

@@ -37,8 +37,9 @@ impl<T: Config> Pallet<T> {
     /// - `initial_primary`: Optional provider to seed as the bucket's
     ///   first `primary_providers` entry. Used by
     ///   `create_bucket_with_primary_internal` to atomically create the
-    ///   bucket together with its primary agreement; pass `None` for
-    ///   buckets that will register primaries later.
+    ///   bucket together with its primary agreement, which gets
+    ///   `AgreementId::default()`; pass `None` for buckets that will
+    ///   register primaries later.
     /// - `visibility`: Read visibility. Creation surfaces that omit the
     ///   choice must pass `Visibility::Private` (fail-safe default).
     ///
@@ -70,7 +71,7 @@ impl<T: Config> Pallet<T> {
                 .map_err(|_| Error::<T>::MaxPrimaryProvidersReached)?;
         }
 
-        let bucket = Bucket {
+        let mut bucket = Bucket {
             member_count: 1,
             admin_count: 1,
             next_agreement_id: AgreementId::default(),
@@ -84,6 +85,12 @@ impl<T: Config> Pallet<T> {
             creator: admin.clone(),
             deposit: T::StorageDeposit::new(admin, Self::bucket_footprint())?,
         };
+
+        // The initial primary's agreement gets the first id,
+        // `AgreementId::default()`.
+        if initial_primary.is_some() {
+            Self::advance_agreement_id(&mut bucket)?;
+        }
 
         Buckets::<T>::insert(bucket_id, bucket);
         BucketMembers::<T>::insert(bucket_id, admin, admin_member);

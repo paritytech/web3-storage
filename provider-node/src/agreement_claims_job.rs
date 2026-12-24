@@ -46,10 +46,13 @@ pub(crate) fn start(chain_client: SubxtChainClient, interval: Duration) {
 /// The client submits one transaction at a time, so one claim delays a
 /// challenge response or a sync confirmation by at most one submission.
 ///
-/// The client resubmits once after a lost transaction watch. If the first
-/// submission was on the chain, the chain rejects the second one with
-/// `AgreementNotFound` and the job logs it as a rejected claim, although the
-/// agreement is claimed.
+/// The chain rejects a claim with `AgreementNotFound` when the agreement is
+/// already claimed, and the job logs it as a rejected claim. This happens in
+/// two cases:
+/// - any account can call `claim_expired_agreement`, and another submission
+///   claimed between the page read and this submission;
+/// - the client resubmits once after a lost transaction watch, and the first
+///   submission was on the chain.
 async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientError> {
     claim_pages(
         |start_after| async move {

@@ -166,7 +166,10 @@ impl<T: Config> Pallet<T> {
         )?;
         // min_providers = 1: the single primary signs every checkpoint.
         let bucket_id = Self::create_bucket_internal(owner, 1, Some(provider), visibility)?;
-        Self::insert_primary_agreement(bucket_id, owner, provider, terms, accepted)?;
+        // `create_bucket_internal` advanced the new bucket's counter past its
+        // first agreement id.
+        let agreement_id = AgreementId::default();
+        Self::insert_primary_agreement(bucket_id, agreement_id, owner, provider, terms, accepted)?;
         Ok(bucket_id)
     }
 
@@ -217,8 +220,10 @@ impl<T: Config> Pallet<T> {
             BucketTarget::Existing(bucket_id),
             QuoteKind::Primary,
         )?;
+        // Advance the copy written below, not the stored bucket.
+        let agreement_id = Self::advance_agreement_id(&mut bucket)?;
         Buckets::<T>::insert(bucket_id, bucket);
-        Self::insert_primary_agreement(bucket_id, admin, provider, terms, accepted)
+        Self::insert_primary_agreement(bucket_id, agreement_id, admin, provider, terms, accepted)
     }
 
     /// Opens a replica agreement on an existing bucket. Anyone the provider
@@ -240,7 +245,9 @@ impl<T: Config> Pallet<T> {
             BucketTarget::Existing(bucket_id),
             QuoteKind::Replica,
         )?;
-        let opened = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
+        let agreement_id = Self::take_agreement_id(bucket_id)?;
+        let opened =
+            Self::insert_agreement(bucket_id, agreement_id, owner, provider, &terms, accepted)?;
 
         Self::deposit_event(Event::ReplicaAgreementEstablished {
             bucket_id,
@@ -447,20 +454,28 @@ impl<T: Config> Pallet<T> {
         agreement.deposit.drop(&agreement.depositor)
     }
 
-    /// Takes the bucket's next agreement id and advances the counter. Fails
+    /// Returns `bucket`'s next agreement id and advances the counter. Fails
     /// instead of wrapping: a reused id would make the commitments of the
-    /// earlier agreement valid again.
+    /// earlier agreement valid again. The caller writes `bucket` to storage.
+    pub(crate) fn advance_agreement_id(
+        bucket: &mut Bucket<T>,
+    ) -> Result<AgreementId, DispatchError> {
+        let agreement_id = bucket.next_agreement_id;
+        bucket.next_agreement_id = AgreementId(
+            agreement_id
+                .0
+                .checked_add(1)
+                .ok_or(Error::<T>::ArithmeticOverflow)?,
+        );
+        Ok(agreement_id)
+    }
+
+    /// [`Pallet::advance_agreement_id`] on the stored bucket. A caller that
+    /// writes its own copy of the bucket afterwards advances that copy instead.
     fn take_agreement_id(bucket_id: BucketId) -> Result<AgreementId, DispatchError> {
         Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| {
             let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
-            let agreement_id = bucket.next_agreement_id;
-            bucket.next_agreement_id = AgreementId(
-                agreement_id
-                    .0
-                    .checked_add(1)
-                    .ok_or(Error::<T>::ArithmeticOverflow)?,
-            );
-            Ok(agreement_id)
+            Self::advance_agreement_id(bucket)
         })
     }
 
@@ -479,9 +494,11 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Stores the agreement an accepted quote pays for, holds its storage
-    /// deposit on `owner` and updates the provider's counters.
+    /// deposit on `owner` and updates the provider's counters. `agreement_id`
+    /// must be unused in the bucket.
     fn insert_agreement(
         bucket_id: BucketId,
+        agreement_id: AgreementId,
         owner: &T::AccountId,
         provider: &T::AccountId,
         terms: &AgreementTermsOf<T>,
@@ -507,7 +524,6 @@ impl<T: Config> Pallet<T> {
             Ok(())
         })?;
 
-        let agreement_id = Self::take_agreement_id(bucket_id)?;
         StorageAgreements::<T>::insert(
             bucket_id,
             provider,
@@ -537,12 +553,14 @@ impl<T: Config> Pallet<T> {
     /// `ProviderAddedToBucket` then `StorageAgreementEstablished`.
     fn insert_primary_agreement(
         bucket_id: BucketId,
+        agreement_id: AgreementId,
         owner: &T::AccountId,
         provider: &T::AccountId,
         terms: AgreementTermsOf<T>,
         accepted: AcceptedQuote<T>,
     ) -> DispatchResult {
-        let opened = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
+        let opened =
+            Self::insert_agreement(bucket_id, agreement_id, owner, provider, &terms, accepted)?;
         Self::deposit_event(Event::ProviderAddedToBucket {
             bucket_id,
             provider: provider.clone(),

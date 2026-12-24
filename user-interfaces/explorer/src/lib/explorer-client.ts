@@ -12,6 +12,7 @@
  */
 
 import { BlockNotPinnedError } from 'polkadot-api'
+import { readAtOneBlock } from '@web3-storage/sdk'
 import { requireApi, requireClient } from '@/lib/chain-client'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -209,41 +210,21 @@ async function fetchProviders(opts: ReadOptions): Promise<ProviderRow[]> {
 }
 
 /**
- * Retries of a whole snapshot after PAPI unpinned the block it was reading.
- *
- * PAPI unpins a finalized block as soon as no read holds it and a newer block
- * is finalized. The exposed windows are the gap between `getFinalizedBlock()`
- * and the first read, and the gaps between provider pages — each a few
- * milliseconds against a block time of seconds, so two retries are ample.
- */
-const MAX_UNPINNED_RETRIES = 2
-
-/**
  * Load every section at one finalized block, so an agreement in the snapshot
  * never references a provider the same snapshot does not contain.
  *
- * A read at a hash PAPI has unpinned fails with `BlockNotPinnedError` unless
- * the node serves `archive_*`. That is not a section failure: the load
- * restarts at the current finalized block.
+ * `readAtOneBlock` keeps the block pinned for the load. When PAPI unpinned it
+ * before the pin (`BlockNotPinnedError`), that is not a section failure:
+ * `readAtOneBlock` aborts the load and restarts it at the current finalized
+ * block.
  */
-export async function loadNetworkSnapshot(): Promise<NetworkSnapshot> {
-  for (let attempt = 0; ; attempt++) {
-    const at = (await requireClient().getFinalizedBlock()).hash
-    try {
-      return await loadNetworkSnapshotAt(at)
-    } catch (e) {
-      if (!(e instanceof BlockNotPinnedError) || attempt >= MAX_UNPINNED_RETRIES) throw e
-    }
-  }
+export function loadNetworkSnapshot(): Promise<NetworkSnapshot> {
+  return readAtOneBlock(requireClient(), 'finalized', loadNetworkSnapshotAt)
 }
 
-async function loadNetworkSnapshotAt(at: string): Promise<NetworkSnapshot> {
+async function loadNetworkSnapshotAt(opts: ReadOptions): Promise<NetworkSnapshot> {
   const api = requireApi()
   const failedSections: Section[] = []
-  // One block for every read; aborted as a whole once any read finds the
-  // block unpinned, so the discarded snapshot stops loading.
-  const abort = new AbortController()
-  const opts = { at, signal: abort.signal }
 
   // A query failing (most likely a storage item missing on an older live
   // runtime) degrades its own section instead of blanking the whole app.
@@ -251,14 +232,11 @@ async function loadNetworkSnapshotAt(at: string): Promise<NetworkSnapshot> {
     try {
       return await run()
     } catch (e) {
-      // The block is gone for every section, not just this one; the caller
-      // restarts the whole snapshot.
-      if (e instanceof BlockNotPinnedError) {
-        abort.abort()
-        throw e
-      }
+      // The block is unpinned for every section; `readAtOneBlock` aborts the
+      // other reads and restarts the whole snapshot.
+      if (e instanceof BlockNotPinnedError) throw e
       // This snapshot is already discarded; the error that aborted it wins.
-      if (abort.signal.aborted) throw e
+      if (opts.signal.aborted) throw e
       console.warn(`explorer: failed to load ${section}:`, e)
       failedSections.push(section)
       return fallback
