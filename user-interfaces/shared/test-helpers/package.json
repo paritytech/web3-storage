@@ -12,13 +12,13 @@
   "scripts": {},
   "dependencies": {
     "@polkadot-api/descriptors": "workspace:*",
-    "@polkadot-api/substrate-bindings": "^0.21.3",
-    "@polkadot-labs/hdkd-helpers": "^0.0.35",
+    "@polkadot-api/substrate-bindings": "^0.21.4",
+    "@polkadot-labs/hdkd-helpers": "^0.0.36",
     "@web3-storage/sdk": "workspace:*",
-    "polkadot-api": "^3.3.1"
+    "polkadot-api": "^3.3.2"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12"
   },
   "peerDependencies": {
