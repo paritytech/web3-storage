@@ -29,7 +29,8 @@ pub enum SigningRefused {
 /// The extrinsic-submission account stays sr25519 regardless (see
 /// `ProviderState::with_seed_scheme`). `Eth` is ecdsa over keccak digests
 /// with revive-style account derivation — what Ethereum wallets produce.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum KeyScheme {
     #[default]
