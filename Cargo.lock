@@ -9862,6 +9862,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "toml",
  "tracing-subscriber 0.3.23",
 ]
 
@@ -10117,6 +10118,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber 0.3.23",
 ]
