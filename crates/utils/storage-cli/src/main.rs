@@ -15,7 +15,6 @@ mod prepare;
 mod provider;
 
 use anyhow::bail;
-use clap::Parser;
 
 use crate::cli::{Cli, Command};
 use crate::commands::stress_test::StressTest;
@@ -26,7 +25,7 @@ use crate::prepare::PreparationReport;
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
 
-    let cli = Cli::parse();
+    let cli = Cli::parse_args();
 
     match cli.command {
         Command::StressTest(StressTest::ProviderUpload(args)) => {

@@ -303,6 +303,51 @@ pub fn node_config(
     Ok(NodeConfig { command, flags })
 }
 
+/// The values of a config file that `register`, `update-settings` and
+/// `deregister` use. A value is `None` when the file does not set it.
+#[derive(Debug, Default, PartialEq)]
+pub struct CliDefaults {
+    /// `chain_rpc`.
+    pub chain_rpc: Option<String>,
+    /// `keyfile`, as an absolute path or relative to the working directory.
+    pub keyfile: Option<PathBuf>,
+    /// `key_scheme`, as written.
+    pub key_scheme: Option<String>,
+    /// `public_multiaddr`.
+    pub public_multiaddr: Option<String>,
+}
+
+/// The [`CliDefaults`] in `settings`, expanded as `run` expands them: only
+/// these four keys are read, so an unset `{{VAR}}` in another key does not
+/// stop the command. `keyfile` resolves against `base`, the file's directory.
+pub fn cli_defaults(
+    settings: &[Setting],
+    base: &Path,
+    home: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<CliDefaults> {
+    let string = |name: &str| -> Result<Option<String>> {
+        let Some(setting) = settings
+            .iter()
+            .find(|s| s.key == name && s.table.as_deref() != Some(SETTINGS_TABLE))
+        else {
+            return Ok(None);
+        };
+        match &setting.value {
+            Value::String(text) => Ok(Some(
+                expand_vars(text, env).with_context(|| format!("in key `{name}`"))?,
+            )),
+            other => bail!("key `{name}` must be a string, got {other}"),
+        }
+    };
+    Ok(CliDefaults {
+        chain_rpc: string("chain_rpc")?,
+        keyfile: string("keyfile")?.map(|value| base.join(expand_tilde(&value, home))),
+        key_scheme: string("key_scheme")?,
+        public_multiaddr: string("public_multiaddr")?,
+    })
+}
+
 /// The node binary: `command` when it has a directory part (relative to
 /// `config_dir`, where the node runs), else the first directory of `exe_dir`
 /// and then `path_var` that contains it. Without `command`, [`NODE_BINARY`].
@@ -900,5 +945,67 @@ no_prometheus = false
             prepare_generate(&file, "{{RPC_HOST}}.json", home.path(), &env).unwrap(),
             Some(dir.path().join("rpc.example.org.json"))
         );
+    }
+
+    /// `register`, `update-settings` and `deregister` read four keys, from
+    /// any table, expanded like `run` expands them. The unset variable of
+    /// another key does not stop them.
+    #[test]
+    fn cli_defaults_read_the_account_keys() {
+        let settings = parse(
+            r#"
+[chain]
+chain_rpc = "wss://{{RPC_HOST}}:443"
+relay_chain_spec = "{{NOT_SET}}"
+
+[identity]
+keyfile = "~/.capacity/key.json"
+key_scheme = "ecdsa"
+
+[http]
+public_multiaddr = "/dns4/{{DOMAIN}}/tcp/443"
+"#,
+            Format::Toml,
+        )
+        .unwrap();
+        let defaults =
+            cli_defaults(&settings, Path::new("/etc/node"), Path::new(HOME), &env).unwrap();
+        assert_eq!(
+            defaults,
+            CliDefaults {
+                chain_rpc: Some("wss://rpc.example.org:443".to_string()),
+                keyfile: Some(PathBuf::from("/home/op/.capacity/key.json")),
+                key_scheme: Some("ecdsa".to_string()),
+                public_multiaddr: Some("/dns4/provider.example.com/tcp/443".to_string()),
+            }
+        );
+    }
+
+    /// A keyfile path in the file resolves like `run` resolves it: a relative
+    /// path against the file's directory, `~/` against the home directory.
+    #[test]
+    fn cli_defaults_resolve_relative_keyfile_against_the_file() {
+        let settings = parse("keyfile = \"keys/p.json\"\n", Format::Toml).unwrap();
+        let defaults =
+            cli_defaults(&settings, Path::new("/etc/node"), Path::new(HOME), &env).unwrap();
+        assert_eq!(
+            defaults.keyfile,
+            Some(PathBuf::from("/etc/node/keys/p.json"))
+        );
+        assert_eq!(defaults.chain_rpc, None);
+    }
+
+    /// A key the commands read must be a string, and its unset variable
+    /// stops them with the key's name.
+    #[test]
+    fn cli_defaults_reject_bad_values() {
+        let read = |text: &str| {
+            let settings = parse(text, Format::Toml).unwrap();
+            cli_defaults(&settings, Path::new("/"), Path::new(HOME), &env)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(read("chain_rpc = 5\n").contains("chain_rpc"));
+        assert!(read("chain_rpc = \"{{NOT_SET}}\"\n").contains("chain_rpc"));
     }
 }
