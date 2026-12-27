@@ -38,15 +38,14 @@ pub fn account_hex(a: &subxt::utils::AccountId32) -> String {
 /// than failing the whole listing, matching how `substrate::decoded_key`
 /// treats an undecodable storage key.
 pub fn account_from_runtime_api(bytes: &[u8], field: &str) -> Option<subxt::utils::AccountId32> {
-    match <[u8; 32]>::try_from(bytes) {
-        Ok(a) => Some(subxt::utils::AccountId32(a)),
-        Err(_) => {
-            tracing::warn!(
-                "Skipping runtime API row: {field} account must be 32 bytes, got {}",
-                bytes.len()
-            );
-            None
-        }
+    if let Ok(a) = <[u8; 32]>::try_from(bytes) {
+        Some(subxt::utils::AccountId32(a))
+    } else {
+        tracing::warn!(
+            "Skipping runtime API row: {field} account must be 32 bytes, got {}",
+            bytes.len()
+        );
+        None
     }
 }
 

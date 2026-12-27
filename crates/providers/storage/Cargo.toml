@@ -23,3 +23,6 @@ test-helpers = ["dep:tempfile"]
 [dev-dependencies]
 array-bytes = { workspace = true }
 tempfile = { workspace = true }
+
+[lints]
+workspace = true

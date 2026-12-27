@@ -125,6 +125,8 @@ design doc.
   reader needs, once. No fluff, no restating the code or the diff, no
   boilerplate sections, no marketing tone.
 - Public APIs need rustdoc.
+- Do not write any code comments, including doc comments (`//`, `///`,
+  `//!`, `/* */`, `#`). Put explanations in your reply instead.
 
 ## Minimize AI slop; use plain, simple language
 

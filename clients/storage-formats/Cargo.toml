@@ -58,3 +58,6 @@ sp-runtime = { workspace = true, features = ["std"] }
 subxt-signer = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

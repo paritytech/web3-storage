@@ -18,21 +18,17 @@ fn create_bucket_with_primary_works() {
             storage_primitives::Visibility::Public
         ));
 
-        // Bucket created with owner as sole admin and provider as the
-        // single primary.
         let bucket = Buckets::<Test>::get(0).unwrap();
         assert_eq!(bucket.member_count, 1);
         assert_eq!(bucket.admin_count, 1);
         assert_eq!(BucketMembers::<Test>::get(0, 1).unwrap().role, Role::Admin);
         assert_eq!(bucket.primary_providers.to_vec(), vec![2]);
 
-        // Agreement opened at the signed terms.
         let agreement = StorageAgreements::<Test>::get(0, 2).unwrap();
         assert_eq!(agreement.owner, 1);
         assert_eq!(agreement.max_bytes, 100);
         assert!(matches!(agreement.role, ProviderRole::Primary));
 
-        // Provider stats updated.
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(provider.committed_bytes, 100);
         assert_eq!(provider.stats.agreements_total, 1);
@@ -180,7 +176,7 @@ fn create_bucket_with_primary_fails_with_invalid_signature() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
 
-        // Stamp the provider's real key, then sign with a different key.
+        // Register the provider's real key, then sign with a different key.
         provider_signer(2);
         let wrong_pair = sp_core::sr25519::Pair::from_seed(&[99u8; 32]);
         let terms = primary_terms(1, BucketTarget::New, 100, 100, 0);
@@ -348,8 +344,8 @@ fn create_bucket_with_primary_fails_when_terms_validity_too_long() {
 
 #[test]
 fn fresh_quote_with_consumed_nonce_is_rejected() {
-    // A newly signed, unexpired quote still fails when its nonce is already
-    // consumed: the nonce, not quote expiry, blocks the replay.
+    // A new, unexpired quote fails when its nonce is already used. The nonce
+    // check rejects the replay.
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
         setup_agreement(2, 1, 50, 100);
@@ -420,7 +416,7 @@ fn early_terminated_agreement_nonce_not_reusable() {
 
         let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::New, 50, 100);
 
-        // Redeem the quote — the owner's nonce advances past it.
+        // Redeeming the quote advances the owner's nonce past it.
         assert_ok!(StorageProvider::create_bucket_with_primary(
             RuntimeOrigin::signed(1),
             2,
@@ -560,7 +556,7 @@ fn agreement_ids_are_unique_within_a_bucket() {
         assert_eq!(agreement_id_of(3, bucket_id), AgreementId(1));
         assert_eq!(agreement_id_of(4, bucket_id), AgreementId(2));
 
-        // Provider 3 leaves and joins again: a new id, not 1.
+        // Provider 3 leaves and joins again and gets a new id (3).
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,

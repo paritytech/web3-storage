@@ -1,6 +1,7 @@
 ---
 name: design-alignment
 description: Verify changes stay aligned with the core design docs (docs/design); any deviation from the documented design must be explicitly flagged
+model: haiku
 ---
 
 The documents under `docs/design/` are the **core design** of this project

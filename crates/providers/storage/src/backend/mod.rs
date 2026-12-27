@@ -310,7 +310,7 @@ pub trait StorageBackend: Send + Sync {
             }
             if count > 1 {
                 let ChunkTreeNode::Internal { left, right } = node_at(self, &hash)? else {
-                    return Err(Error::NonCanonicalTree(format!("{:#x}", root)));
+                    return Err(Error::NonCanonicalTree(format!("{root:#x}")));
                 };
                 let split = 1u64 << (count - 1).ilog2();
                 stack.push((right, count - split));
@@ -388,7 +388,7 @@ pub trait StorageBackend: Send + Sync {
         let chunk_count = chunk_count(self, data_root)?;
         let chunk_size = first_chunk_size(self, data_root)?;
         if chunk_size == 0 && chunk_count > 1 {
-            return Err(Error::NonCanonicalTree(format!("{:#x}", data_root)));
+            return Err(Error::NonCanonicalTree(format!("{data_root:#x}")));
         }
         let chunk_size = chunk_size.max(1);
         let start = offset / chunk_size;
@@ -474,7 +474,7 @@ pub trait StorageBackend: Send + Sync {
     fn get_mmr_proof_for_commitment(
         &self,
         bucket_id: BucketId,
-        commitment: &storage_primitives::Commitment,
+        commitment: &Commitment,
         leaf_index: u64,
     ) -> Result<storage_primitives::MmrProof, Error>;
 
@@ -496,7 +496,7 @@ pub(crate) fn canonical_size(root: H256, leaves: &[(H256, usize)]) -> Result<u64
         }
     };
     if !fixed_sizes || merkle_root(&chunk_hashes) != root {
-        return Err(Error::NonCanonicalTree(format!("{:#x}", root)));
+        return Err(Error::NonCanonicalTree(format!("{root:#x}")));
     }
     Ok(chunk_sizes.iter().map(|size| *size as u64).sum())
 }
@@ -523,17 +523,17 @@ fn chunk_count<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Result<u6
             NodeShape::Chunk { .. } => {
                 return count
                     .checked_add(1)
-                    .ok_or_else(|| Error::NonCanonicalTree(format!("{:#x}", root)))
+                    .ok_or_else(|| Error::NonCanonicalTree(format!("{root:#x}")))
             }
             NodeShape::Internal { left, right } => {
                 count = count
                     .checked_add(left_child_chunks(backend, left, root)?)
-                    .ok_or_else(|| Error::NonCanonicalTree(format!("{:#x}", root)))?;
+                    .ok_or_else(|| Error::NonCanonicalTree(format!("{root:#x}")))?;
                 hash = right;
             }
         }
     }
-    Err(Error::NonCanonicalTree(format!("{:#x}", root)))
+    Err(Error::NonCanonicalTree(format!("{root:#x}")))
 }
 
 /// Size of the first chunk under `root`, from the nodes down its left edge.
@@ -546,7 +546,7 @@ fn first_chunk_size<B: StorageBackend + ?Sized>(backend: &B, root: H256) -> Resu
             NodeShape::Internal { left, .. } => hash = left,
         }
     }
-    Err(Error::NonCanonicalTree(format!("{:#x}", root)))
+    Err(Error::NonCanonicalTree(format!("{root:#x}")))
 }
 
 /// Chunks under `left`, a left child: `2^h` for `h` nodes down its left edge.
@@ -562,7 +562,7 @@ fn left_child_chunks<B: StorageBackend + ?Sized>(
             NodeShape::Internal { left, .. } => hash = left,
         }
     }
-    Err(Error::NonCanonicalTree(format!("{:#x}", root)))
+    Err(Error::NonCanonicalTree(format!("{root:#x}")))
 }
 
 /// [`StorageBackend::read_chunks`] for a tree of `chunk_count` chunks. One
@@ -676,7 +676,7 @@ fn locate_chunk<B: StorageBackend + ?Sized>(
                     (hash, count, index) = (right, count - split, index - split);
                 }
             }
-            _ => return Err(Error::NonCanonicalTree(format!("{:#x}", root))),
+            _ => return Err(Error::NonCanonicalTree(format!("{root:#x}"))),
         }
     }
 }
@@ -689,7 +689,7 @@ fn chunk_data<B: StorageBackend + ?Sized>(
 ) -> Result<Vec<u8>, Error> {
     match node_at(backend, hash)? {
         ChunkTreeNode::Chunk(data) => Ok(data),
-        ChunkTreeNode::Internal { .. } => Err(Error::NonCanonicalTree(format!("{:#x}", root))),
+        ChunkTreeNode::Internal { .. } => Err(Error::NonCanonicalTree(format!("{root:#x}"))),
     }
 }
 
@@ -754,7 +754,7 @@ mod tests {
             .map(|data| {
                 let hash = hash_leaf(data);
                 storage
-                    .store_node(1, hash, ChunkTreeNode::Chunk(data.clone()))
+                    .store_node(1, hash, &ChunkTreeNode::Chunk(data.clone()))
                     .unwrap();
                 hash
             })
@@ -772,7 +772,7 @@ mod tests {
             let (_dir, storage, leaves) = storage_with_chunks(1024 * 1024, &chunks(n));
             assert_eq!(
                 build_merkle_tree(&storage, 1, &leaves).unwrap(),
-                storage_primitives::merkle_root(&leaves),
+                merkle_root(&leaves),
                 "{n} leaves"
             );
         }

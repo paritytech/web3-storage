@@ -2,6 +2,8 @@
 
 //! Shared test helpers for integration tests.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use provider_auth::{Authenticator, StaticMembershipResolver};
 use provider_http::{create_router, ProviderDeps, ProviderState};
 use provider_storage::temp_rocksdb;

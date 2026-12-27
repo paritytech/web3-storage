@@ -4,6 +4,8 @@
 //! test member, the auth header and the chain state a node needs before it
 //! serves requests.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use provider_auth::build_auth_header;
 use provider_http::{create_router, ProviderState};
 use sp_core::{sr25519, Pair};
@@ -17,7 +19,7 @@ type AccountId32 = sp_core::crypto::AccountId32;
 /// Publish a non-zero anchor block, as the chain-state coordinator does on its
 /// first chain read. Before that the node rejects writes with
 /// `503 chain_state_not_ready`.
-pub fn publish_anchor_block(state: &ProviderState) {
+pub(crate) fn publish_anchor_block(state: &ProviderState) {
     state
         .chain_state()
         .current_anchor_block
@@ -28,7 +30,7 @@ pub fn publish_anchor_block(state: &ProviderState) {
 /// own signing key, as the chain-state coordinator would once the provider
 /// is registered on chain — signing endpoints refuse otherwise. Skipped for
 /// a keyless state, which has no key to register.
-pub fn publish_matching_registration(state: &ProviderState) {
+pub(crate) fn publish_matching_registration(state: &ProviderState) {
     let Some(signer) = state.signer() else {
         return;
     };
@@ -58,25 +60,25 @@ pub fn publish_matching_registration(state: &ProviderState) {
 }
 
 /// The account every test signs as.
-pub const TEST_MEMBER_SEED: &str = "//Alice";
+pub(crate) const TEST_MEMBER_SEED: &str = "//Alice";
 
 /// Derived once per test thread: `//Alice` is a dev *phrase*, so each call
 /// would otherwise run PBKDF2 2048 times — tens of ms in a debug build, and
 /// this is called several times per test case.
-pub fn test_member_pair() -> sr25519::Pair {
+pub(crate) fn test_member_pair() -> sr25519::Pair {
     thread_local! {
         static PAIR: sr25519::Pair =
             sr25519::Pair::from_string(TEST_MEMBER_SEED, None).expect("//Alice is a valid SURI");
     }
-    PAIR.with(|pair| pair.clone())
+    PAIR.with(Clone::clone)
 }
 
-pub fn test_member_account() -> AccountId32 {
+pub(crate) fn test_member_account() -> AccountId32 {
     AccountId32::new(test_member_pair().public().0)
 }
 
 /// Spawn the provider on a random port and return its address.
-pub async fn serve(state: ProviderState) -> SocketAddr {
+pub(crate) async fn serve(state: ProviderState) -> SocketAddr {
     let app = create_router(Arc::new(state), None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -91,7 +93,7 @@ pub async fn serve(state: ProviderState) -> SocketAddr {
     addr
 }
 
-pub fn current_timestamp() -> u64 {
+pub(crate) fn current_timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock is after the Unix epoch")
@@ -100,7 +102,7 @@ pub fn current_timestamp() -> u64 {
 
 /// `Authorization` value signed by `keypair` over
 /// `web3storage:<method>:<bucket_id>:<timestamp>`.
-pub fn make_auth_header(
+pub(crate) fn make_auth_header(
     keypair: &sr25519::Pair,
     method: &str,
     bucket_id: u64,

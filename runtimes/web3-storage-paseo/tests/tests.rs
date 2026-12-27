@@ -65,7 +65,7 @@ fn advance_block() {
 }
 
 fn construct_extrinsic(
-    sender: Option<sp_core::sr25519::Pair>,
+    sender: Option<&sp_core::sr25519::Pair>,
     call: RuntimeCall,
 ) -> Result<UncheckedExtrinsic, transaction_validity::TransactionValidityError> {
     // provide a known block hash for the immortal era check
@@ -113,7 +113,7 @@ fn construct_extrinsic(
 }
 
 fn construct_and_apply_extrinsic(
-    account: Option<sp_core::sr25519::Pair>,
+    account: Option<&sp_core::sr25519::Pair>,
     call: RuntimeCall,
 ) -> ApplyExtrinsicResult {
     let dispatch_info = call.get_dispatch_info();
@@ -154,7 +154,7 @@ fn register_provider_for(account: Sr25519Keyring, stake: Balance) {
     let _ = Balances::deposit_creating(&who, stake.saturating_mul(2));
 
     assert_ok_ok(construct_and_apply_extrinsic(
-        Some(account.pair()),
+        Some(&account.pair()),
         RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::register_provider {
             multiaddr: b"/ip4/127.0.0.1/tcp/3000".to_vec().try_into().unwrap(),
             public_key: to_provider_public_key(account),
@@ -209,7 +209,7 @@ fn alice_on_sibling_parachain(para_id: u32) -> Location {
         1,
         [
             Parachain(para_id),
-            Junction::AccountId32 {
+            AccountId32 {
                 network: None,
                 id: Sr25519Keyring::Alice.to_raw_public(),
             },
@@ -236,6 +236,7 @@ fn xcm_test_ext() -> sp_io::TestExternalities {
 // ===============================
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one case per location kind")]
 fn location_conversion_works() {
     // the purpose of hardcoded values is to catch an unintended location conversion logic change.
     struct TestCase {
@@ -272,7 +273,7 @@ fn location_conversion_works() {
             description: "DescribeAccountId32Terminal Parent",
             location: Location::new(
                 1,
-                [Junction::AccountId32 {
+                [AccountId32 {
                     network: None,
                     id: AccountId::from(ALICE).into(),
                 }],
@@ -285,7 +286,7 @@ fn location_conversion_works() {
                 1,
                 [
                     Parachain(1111),
-                    Junction::AccountId32 {
+                    AccountId32 {
                         network: None,
                         id: AccountId::from(ALICE).into(),
                     },
@@ -414,7 +415,7 @@ fn should_register_provider() {
         let _ = Balances::deposit_creating(&who, stake_amount.saturating_mul(2));
 
         assert_ok_ok(construct_and_apply_extrinsic(
-            Some(account.pair()),
+            Some(&account.pair()),
             RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::register_provider {
                 multiaddr: multiaddr.clone().try_into().unwrap(),
                 public_key: public_key.clone(),
@@ -440,7 +441,7 @@ fn should_fail_register_provider_with_insufficient_stake() {
         let _ = Balances::deposit_creating(&who, default_stake().saturating_mul(2));
 
         let result = construct_and_apply_extrinsic(
-            Some(account.pair()),
+            Some(&account.pair()),
             RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::register_provider {
                 multiaddr: b"/ip4/127.0.0.1/tcp/3000".to_vec().try_into().unwrap(),
                 public_key: to_provider_public_key(account),
@@ -471,7 +472,7 @@ fn should_add_stake_to_existing_provider() {
         let _ = Balances::deposit_creating(&who, extra.saturating_mul(2));
 
         assert_ok_ok(construct_and_apply_extrinsic(
-            Some(account.pair()),
+            Some(&account.pair()),
             RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::add_stake {
                 amount: extra,
             }),
@@ -493,7 +494,7 @@ fn should_deregister_provider() {
         assert_eq!(stake_on_hold(&who), stake);
 
         assert_ok_ok(construct_and_apply_extrinsic(
-            Some(account.pair()),
+            Some(&account.pair()),
             RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::deregister_provider {}),
         ));
         assert!(StorageProvider::providers(&who).is_none());
@@ -558,7 +559,7 @@ fn should_update_provider_settings() {
         };
 
         assert_ok_ok(construct_and_apply_extrinsic(
-            Some(account.pair()),
+            Some(&account.pair()),
             RuntimeCall::StorageProvider(
                 StorageProviderCall::<Runtime>::update_provider_settings {
                     settings: new_settings.clone(),
@@ -584,7 +585,7 @@ fn response_to_missing_challenge_is_rejected_without_fee() {
         let balance_before = Balances::free_balance(&who);
 
         let result = construct_and_apply_extrinsic(
-            Some(account.pair()),
+            Some(&account.pair()),
             RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::respond_to_challenge {
                 challenge_id: pallet_storage_provider::ChallengeId {
                     deadline: 1,
@@ -644,7 +645,7 @@ fn should_register_provider_via_xcm() {
             // so `register_provider` registers Alice herself.
             let alice_location = Location::new(
                 0,
-                [Junction::AccountId32 {
+                [AccountId32 {
                     network: None,
                     id: account.to_raw_public(),
                 }],
@@ -832,7 +833,7 @@ fn should_fail_xcm_unpaid_execution_from_unauthorized_origin() {
     // message from here.
     let alice_on_relay = Location::new(
         1,
-        [Junction::AccountId32 {
+        [AccountId32 {
             network: None,
             id: Sr25519Keyring::Alice.to_raw_public(),
         }],
@@ -871,7 +872,7 @@ fn should_fail_xcm_unpaid_execution_from_unauthorized_origin() {
 fn register_accepting_provider_for(account: Sr25519Keyring, stake: Balance) {
     register_provider_for(account, stake);
     assert_ok_ok(construct_and_apply_extrinsic(
-        Some(account.pair()),
+        Some(&account.pair()),
         RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::update_provider_settings {
             settings: pallet_storage_provider::ProviderSettings {
                 min_duration: 1,
@@ -910,7 +911,7 @@ fn bucket_lifecycle_e2e() {
         let sig = sign_primary_terms(provider, &terms);
 
         assert_ok_ok(construct_and_apply_extrinsic(
-            Some(owner.pair()),
+            Some(&owner.pair()),
             RuntimeCall::StorageProvider(
                 StorageProviderCall::<Runtime>::create_bucket_with_primary {
                     provider: provider.to_account_id(),
@@ -938,7 +939,7 @@ fn bucket_lifecycle_e2e() {
 
         // 3. Add Charlie as Reader, then remove him.
         assert_ok_ok(construct_and_apply_extrinsic(
-            Some(owner.pair()),
+            Some(&owner.pair()),
             RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::set_member {
                 bucket_id,
                 member: member_id.clone(),
@@ -957,7 +958,7 @@ fn bucket_lifecycle_e2e() {
         );
 
         assert_ok_ok(construct_and_apply_extrinsic(
-            Some(owner.pair()),
+            Some(&owner.pair()),
             RuntimeCall::StorageProvider(StorageProviderCall::<Runtime>::remove_member {
                 bucket_id,
                 member: member_id.clone(),
@@ -1028,7 +1029,7 @@ fn bucket_lifecycle_via_xcm_e2e() {
         System::assert_has_event(RuntimeEvent::StorageProvider(
             pallet_storage_provider::Event::BucketCreated {
                 bucket_id,
-                admin: derived.clone(),
+                admin: derived,
             },
         ));
 

@@ -9,9 +9,9 @@ use sp_runtime::traits::SaturatedConversion;
 impl<T: Config> Pallet<T> {
     /// Find providers matching the given storage requirements.
     pub fn query_find_matching_providers(
-        requirements: crate::runtime_api::StorageRequirements,
+        requirements: &runtime_api::StorageRequirements,
         limit: u32,
-    ) -> Vec<crate::runtime_api::MatchedProvider> {
+    ) -> Vec<runtime_api::MatchedProvider> {
         use crate::runtime_api::{MatchedProvider, PartialMatchReason};
 
         let mut results: Vec<MatchedProvider> = Vec::new();
@@ -28,13 +28,9 @@ impl<T: Config> Pallet<T> {
             let min_dur: u32 = info.settings.min_duration.saturated_into();
             let max_dur: u32 = info.settings.max_duration.saturated_into();
 
-            // Determine match score and partial reason
             let mut score: u8 = 100;
             let mut partial_reason: Option<PartialMatchReason> = None;
 
-            // Check accepting status
-            // Primary required: must accept primary
-            // Replica acceptable: must accept primary OR have replica sync price
             let not_accepting = if requirements.primary_only {
                 !info.settings.accepting_primary
             } else {
@@ -45,7 +41,6 @@ impl<T: Config> Pallet<T> {
                 partial_reason = Some(PartialMatchReason::NotAccepting);
             }
 
-            // Check capacity
             if score > 0 && available < requirements.bytes_needed {
                 score = score.saturating_sub(50);
                 if partial_reason.is_none() {
@@ -53,7 +48,6 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Check minimum agreement size
             if score > 0 && requirements.bytes_needed < info.settings.min_agreement_bytes {
                 score = score.saturating_sub(50);
                 if partial_reason.is_none() {
@@ -61,7 +55,6 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Check price
             if score > 0 && price > requirements.max_price_per_byte {
                 score = score.saturating_sub(30);
                 if partial_reason.is_none() {
@@ -69,7 +62,6 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Check duration
             if score > 0
                 && (requirements.min_duration < min_dur || requirements.min_duration > max_dur)
             {
@@ -79,14 +71,13 @@ impl<T: Config> Pallet<T> {
                 }
             }
 
-            // Build the available_capacity field
             let available_capacity = if max_capacity > 0 {
                 Some(available)
             } else {
                 None
             };
 
-            let provider_response = crate::runtime_api::ProviderInfoResponse {
+            let provider_response = runtime_api::ProviderInfoResponse {
                 multiaddr: info.multiaddr.to_vec(),
                 public_key: info.public_key.to_vec(),
                 stake: info.stake.saturated_into::<u128>(),
@@ -98,12 +89,12 @@ impl<T: Config> Pallet<T> {
                 replica_sync_price: info
                     .settings
                     .replica_sync_price
-                    .map(|p| p.saturated_into::<u128>()),
+                    .map(SaturatedConversion::saturated_into::<u128>),
                 accepting_extensions: info.settings.accepting_extensions,
                 max_capacity,
                 min_agreement_bytes: info.settings.min_agreement_bytes,
                 available_capacity,
-                stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
+                stats: runtime_api::ProviderStatsInfo::from(&info.stats),
             };
 
             results.push(MatchedProvider {
@@ -115,7 +106,6 @@ impl<T: Config> Pallet<T> {
             });
         }
 
-        // Sort by score descending, then by price ascending for ties
         results.sort_by(|a, b| {
             b.match_score
                 .cmp(&a.match_score)
@@ -131,20 +121,17 @@ impl<T: Config> Pallet<T> {
         bytes_needed: u64,
         offset: u32,
         limit: u32,
-    ) -> Vec<(T::AccountId, crate::runtime_api::ProviderInfoResponse)> {
+    ) -> Vec<(T::AccountId, runtime_api::ProviderInfoResponse)> {
         Providers::<T>::iter()
             .filter(|(_, info)| {
-                // Check accepting status
                 if !info.settings.accepting_primary && info.settings.replica_sync_price.is_none() {
                     return false;
                 }
 
-                // Check minimum agreement size
                 if bytes_needed < info.settings.min_agreement_bytes {
                     return false;
                 }
 
-                // Check capacity and stake
                 Self::ensure_can_commit_bytes(info, bytes_needed).is_ok()
             })
             .skip(offset as usize)
@@ -159,7 +146,7 @@ impl<T: Config> Pallet<T> {
 
                 (
                     account,
-                    crate::runtime_api::ProviderInfoResponse {
+                    runtime_api::ProviderInfoResponse {
                         multiaddr: info.multiaddr.to_vec(),
                         public_key: info.public_key.to_vec(),
                         stake: info.stake.saturated_into::<u128>(),
@@ -171,12 +158,12 @@ impl<T: Config> Pallet<T> {
                         replica_sync_price: info
                             .settings
                             .replica_sync_price
-                            .map(|p| p.saturated_into::<u128>()),
+                            .map(SaturatedConversion::saturated_into::<u128>),
                         accepting_extensions: info.settings.accepting_extensions,
                         max_capacity,
                         min_agreement_bytes: info.settings.min_agreement_bytes,
                         available_capacity,
-                        stats: crate::runtime_api::ProviderStatsInfo::from(&info.stats),
+                        stats: runtime_api::ProviderStatsInfo::from(&info.stats),
                     },
                 )
             })
@@ -192,7 +179,7 @@ impl<T: Config> Pallet<T> {
     pub fn query_challenge_candidates(
         max_reputation: u8,
         limit: u32,
-    ) -> Vec<crate::runtime_api::ChallengeCandidate> {
+    ) -> Vec<runtime_api::ChallengeCandidate> {
         use crate::runtime_api::ChallengeCandidate;
 
         let mut seen = BTreeSet::new();
@@ -203,8 +190,8 @@ impl<T: Config> Pallet<T> {
                 continue;
             }
 
-            // A provider with an agreement but no registration cannot be
-            // scored, and is not slashable either — skip it.
+            // Skip a provider with an agreement but no registration: it has
+            // no stats to score and no stake to slash.
             let Some(info) = Providers::<T>::get(&provider) else {
                 continue;
             };
@@ -226,7 +213,7 @@ impl<T: Config> Pallet<T> {
         }
 
         candidates.sort_by_key(|c| c.reputation);
-        candidates.truncate(limit.min(crate::runtime_api::MAX_CHALLENGE_CANDIDATES) as usize);
+        candidates.truncate(limit.min(runtime_api::MAX_CHALLENGE_CANDIDATES) as usize);
         candidates
     }
 }

@@ -206,7 +206,7 @@ impl ProviderClient {
             .map_err(|e| ClientError::Chain(format!("Failed to read RequestTimeout: {e}")))?
             .constants()
             .entry(
-                storage_subxt::api::constants()
+                api::constants()
                     .storage_provider()
                     .request_timeout()
                     .unvalidated(),

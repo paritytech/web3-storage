@@ -3,6 +3,8 @@
 //! Shared harness for the crate's integration tests: a storage fixture and a
 //! mock primary provider.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use axum::extract::Query;
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -16,35 +18,35 @@ use std::sync::Arc;
 /// One canned answer from the mock primary: a status and a body. Tests serve
 /// bodies a real primary could not produce, so this is a raw string rather
 /// than a typed response.
-pub type Reply = (StatusCode, String);
+pub(crate) type Reply = (StatusCode, String);
 
 /// A non-success answer with an empty body.
-pub fn status(status: StatusCode) -> Reply {
+pub(crate) fn status(status: StatusCode) -> Reply {
     (status, String::new())
 }
 
 /// A 200 answer with this body, valid JSON or not.
-pub fn body(body: impl Into<String>) -> Reply {
+pub(crate) fn body(body: impl Into<String>) -> Reply {
     (StatusCode::OK, body.into())
 }
 
 /// `0x`-prefixed hex, the form both provider endpoints use for hashes.
-pub fn hex_hash(hash: H256) -> String {
+pub(crate) fn hex_hash(hash: H256) -> String {
     format!("{hash:#x}")
 }
 
-pub fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }
 
 /// A `/mmr_peaks` body naming `mmr_root` and `peaks` verbatim.
-pub fn peaks_body(mmr_root: &str, peaks: &[String]) -> Reply {
+pub(crate) fn peaks_body(mmr_root: &str, peaks: &[String]) -> Reply {
     body(serde_json::json!({ "bucket_id": 1, "mmr_root": mmr_root, "peaks": peaks }).to_string())
 }
 
 /// A `/node` body carrying `data` and `children` verbatim. A `None` field is
 /// left out, as a real provider leaves it out.
-pub fn node_body(hash: &str, data: Option<&str>, children: Option<Vec<String>>) -> Reply {
+pub(crate) fn node_body(hash: &str, data: Option<&str>, children: Option<Vec<String>>) -> Reply {
     let mut node = serde_json::json!({ "hash": hash });
     if let Some(data) = data {
         node["data"] = data.into();
@@ -56,12 +58,12 @@ pub fn node_body(hash: &str, data: Option<&str>, children: Option<Vec<String>>) 
 }
 
 /// A `/node` body for a chunk.
-pub fn chunk_body(hash: H256, data: &[u8]) -> Reply {
+pub(crate) fn chunk_body(hash: H256, data: &[u8]) -> Reply {
     node_body(&hex_hash(hash), Some(&base64(data)), None)
 }
 
 /// A `/node` body for an internal node.
-pub fn internal_body(hash: H256, left: H256, right: H256) -> Reply {
+pub(crate) fn internal_body(hash: H256, left: H256, right: H256) -> Reply {
     node_body(
         &hex_hash(hash),
         None,
@@ -86,14 +88,17 @@ fn render(reply: &Reply) -> Response {
 }
 
 /// Mock primary serving only `/mmr_peaks`.
-pub async fn spawn_primary(peaks: Reply) -> String {
+pub(crate) async fn spawn_primary(peaks: Reply) -> String {
     spawn_primary_with_nodes(peaks, HashMap::new()).await
 }
 
 /// Mock primary: `/mmr_peaks` always answers `peaks`; `/node` answers the
 /// entry keyed by the requested `0x`-prefixed hash, or 404 for a hash it was
 /// not given - as a real primary does for a hash it never stored.
-pub async fn spawn_primary_with_nodes(peaks: Reply, nodes: HashMap<String, Reply>) -> String {
+pub(crate) async fn spawn_primary_with_nodes(
+    peaks: Reply,
+    nodes: HashMap<String, Reply>,
+) -> String {
     let nodes = Arc::new(nodes);
     let app = Router::new()
         .route(
@@ -126,7 +131,7 @@ pub async fn spawn_primary_with_nodes(peaks: Reply, nodes: HashMap<String, Reply
 }
 
 /// An address with nothing listening on it: bind a port, then release it.
-pub async fn dead_address() -> String {
+pub(crate) async fn dead_address() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     drop(listener);

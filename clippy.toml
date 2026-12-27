@@ -1,0 +1,7 @@
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true
+excessive-nesting-threshold = 6
+too-many-lines-threshold = 100

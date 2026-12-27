@@ -272,8 +272,6 @@ impl RpcParams {
                      for dev, a ws:// node URL to fetch it from)"
                         .to_string(),
                 )?;
-                // Fetching from --chain-rpc trusts that node, so it is the
-                // default only when the relay spec is fetched as well.
                 let para_spec = match (self.para_chain_spec.as_deref(), &relay_spec) {
                     (Some(value), _) => spec_source(value),
                     (None, SpecSource::FetchFromRpc(_)) => {
@@ -589,8 +587,6 @@ mod tests {
     #[test]
     fn default_values() {
         let cli = Cli::try_parse_from(["storage-provider-node"]).unwrap();
-        // Persistence is the default: an operator who passes no storage flags
-        // must not silently get a backend that drops everything on restart.
         assert!(matches!(
             cli.storage.storage_backend,
             StorageBackendKind::RocksDb
@@ -805,7 +801,6 @@ mod tests {
 
     #[test]
     fn light_transport_resolves_spec_sources() {
-        // Spec files win over RPC fetching.
         let cli = Cli::try_parse_from([
             "storage-provider-node",
             "--chain-transport",
@@ -830,8 +825,6 @@ mod tests {
             matches!(para_spec, SpecSource::File(p) if p == PathBuf::from("/specs/para.json").as_path())
         );
 
-        // A ws:// spec argument means "fetch from this node"; without a para
-        // spec at all, the para spec fetches from --chain-rpc.
         let cli = Cli::try_parse_from([
             "storage-provider-node",
             "--chain-transport",

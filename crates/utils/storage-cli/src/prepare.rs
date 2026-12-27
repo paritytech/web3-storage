@@ -21,7 +21,7 @@ use crate::common::BucketId;
 
 /// Where `stress-test upload` takes its target buckets from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum BucketSource {
+pub(crate) enum BucketSource {
     /// Only buckets the account already has an agreement with the provider for.
     Discover,
     /// Only buckets prepared by this run (`--prepare-buckets` required).
@@ -42,7 +42,7 @@ impl BucketSource {
 
     /// Resolve the effective source. Without an explicit `--bucket-source`,
     /// `--prepare-buckets N` means `create`, otherwise `discover`.
-    pub fn resolve(explicit: Option<Self>, prepare_buckets: usize) -> Result<Self> {
+    pub(crate) fn resolve(explicit: Option<Self>, prepare_buckets: usize) -> Result<Self> {
         match (explicit, prepare_buckets) {
             (None, 0) | (Some(Self::Discover), 0) => Ok(Self::Discover),
             (None, _) => Ok(Self::Create),
@@ -60,7 +60,7 @@ impl BucketSource {
 
 /// The target set of a run: buckets already usable, plus how many to prepare.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TargetPlan {
+pub(crate) struct TargetPlan {
     pub existing: Vec<BucketId>,
     pub to_prepare: usize,
 }
@@ -69,7 +69,7 @@ pub struct TargetPlan {
 ///
 /// `--max-buckets-to-write` is applied here, before anything is created, so a
 /// bucket this run pays to open is never truncated away afterwards.
-pub fn plan_targets(
+pub(crate) fn plan_targets(
     source: BucketSource,
     requested: usize,
     mut discovered: Vec<BucketId>,
@@ -117,7 +117,7 @@ pub fn plan_targets(
 /// Bytes the configured load writes to the busiest bucket. Uploads are
 /// assigned round-robin, so a bucket receives at most
 /// `ceil(total_uploads / bucket_count)` payloads.
-pub fn bytes_per_bucket(
+pub(crate) fn bytes_per_bucket(
     total_uploads: usize,
     payload_size: usize,
     bucket_count: usize,
@@ -134,7 +134,7 @@ pub fn bytes_per_bucket(
 
 /// Default agreement quota: the per-bucket load plus 10% headroom for the
 /// Merkle tree nodes the provider stores next to the chunks.
-pub fn default_max_bytes(needed: u64) -> Result<u64> {
+pub(crate) fn default_max_bytes(needed: u64) -> Result<u64> {
     needed
         .checked_add(needed / 10)
         .context("agreement quota overflows u64")
@@ -142,7 +142,7 @@ pub fn default_max_bytes(needed: u64) -> Result<u64> {
 
 /// `--prepare-max-bytes` without `--prepare-buckets` would be ignored; reject
 /// it, like `--bucket-source create` without `--prepare-buckets`.
-pub fn check_prepare_flags(
+pub(crate) fn check_prepare_flags(
     prepare_buckets: usize,
     prepare_max_bytes: Option<NonZeroU64>,
 ) -> Result<()> {
@@ -155,7 +155,7 @@ pub fn check_prepare_flags(
 /// The quota to negotiate: the explicit `--prepare-max-bytes` if it covers the
 /// per-bucket load, else the default. Checked up front because the provider
 /// would accept the agreement and then reject uploads past the quota.
-pub fn resolve_max_bytes(given: Option<NonZeroU64>, needed: u64) -> Result<u64> {
+pub(crate) fn resolve_max_bytes(given: Option<NonZeroU64>, needed: u64) -> Result<u64> {
     match given {
         Some(given) if given.get() < needed => bail!(
             "--prepare-max-bytes {given} is below the {needed} bytes this run writes to a \
@@ -167,7 +167,7 @@ pub fn resolve_max_bytes(given: Option<NonZeroU64>, needed: u64) -> Result<u64> 
 }
 
 /// Terms of the agreements to open.
-pub struct PrepareParams<'a> {
+pub(crate) struct PrepareParams<'a> {
     /// Account that pays for and owns the prepared buckets.
     pub owner: AccountId32,
     /// Provider account as given on the command line (SS58 or `0x`-hex).
@@ -183,7 +183,7 @@ pub struct PrepareParams<'a> {
 /// What preparation created. Serialized as its own `preparation` object in the
 /// JSON output; `results` covers uploads only.
 #[derive(Debug, Clone, Serialize)]
-pub struct PreparationReport {
+pub(crate) struct PreparationReport {
     pub buckets: Vec<BucketId>,
     pub max_bytes: u64,
     pub duration: u32,
@@ -201,7 +201,7 @@ fn u128_as_string<S: Serializer>(value: &u128, s: S) -> Result<S::Ok, S::Error> 
 /// Negotiate terms with the provider node and redeem them on-chain, once per
 /// bucket. Same SDK path as the `complete_workflow` example. `admin` must be
 /// connected.
-pub async fn prepare_buckets(
+pub(crate) async fn prepare_buckets(
     admin: &AdminClient,
     params: PrepareParams<'_>,
 ) -> Result<PreparationReport> {

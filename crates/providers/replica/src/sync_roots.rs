@@ -149,7 +149,7 @@ mod tests {
         )
         .unwrap();
         let chain_state = std::sync::Arc::new(provider_types::ChainState::default());
-        let signer = ProviderSigner::new(keypair, chain_state.clone());
+        let signer = ProviderSigner::new(keypair, std::sync::Arc::clone(&chain_state));
         let payload = ReplicaSyncPayload::new(
             H256::repeat_byte(1),
             5,

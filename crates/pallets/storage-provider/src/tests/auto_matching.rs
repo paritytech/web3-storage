@@ -44,7 +44,7 @@ fn find_matching_providers_returns_perfect_match() {
         register_provider_for_matching(2, 0, 200);
 
         let matches =
-            StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+            StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].account, 2u64.encode());
@@ -58,7 +58,7 @@ fn find_matching_providers_returns_perfect_match() {
 fn find_matching_providers_returns_empty_without_providers() {
     new_test_ext().execute_with(|| {
         let matches =
-            StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+            StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
         assert!(matches.is_empty());
     });
 }
@@ -73,7 +73,7 @@ fn find_matching_providers_flags_not_accepting() {
                 min_duration: 10u64,
                 max_duration: 1000u64,
                 price_per_byte: 1u64,
-                accepting_primary: false, // Not accepting
+                accepting_primary: false,
                 replica_sync_price: None,
                 accepting_extensions: true,
                 max_capacity: 200,
@@ -82,7 +82,7 @@ fn find_matching_providers_flags_not_accepting() {
         );
 
         let matches =
-            StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+            StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].match_score, 0);
@@ -100,7 +100,7 @@ fn find_matching_providers_flags_price_too_high() {
         register_provider_for_matching(2, 100, 200);
 
         let matches =
-            StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+            StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].match_score, 70);
@@ -118,7 +118,7 @@ fn find_matching_providers_flags_insufficient_capacity() {
         register_provider_for_matching(2, 1, 50);
 
         let matches =
-            StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+            StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].match_score, 50);
@@ -136,7 +136,7 @@ fn find_matching_providers_flags_duration_mismatch() {
             2,
             200,
             ProviderSettings {
-                min_duration: 500u64, // Minimum 500 blocks
+                min_duration: 500u64,
                 max_duration: 1000u64,
                 price_per_byte: 1u64,
                 accepting_primary: true,
@@ -149,7 +149,7 @@ fn find_matching_providers_flags_duration_mismatch() {
 
         // Requirement asks for 100 blocks, below provider's min of 500.
         let matches =
-            StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+            StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].match_score, 80);
@@ -163,12 +163,11 @@ fn find_matching_providers_flags_duration_mismatch() {
 #[test]
 fn find_matching_providers_ranks_cheapest_first() {
     new_test_ext().execute_with(|| {
-        // Provider 2: expensive (price = 5) - but still affordable
+        // Provider 2: price 5, within the max price of 10.
         register_provider_for_matching(2, 5, 200);
-        // Provider 3: cheap (price = 0)
         register_provider_for_matching(3, 0, 200);
 
-        let matches = StorageProvider::query_find_matching_providers(requirements(10, 10, 10), 10);
+        let matches = StorageProvider::query_find_matching_providers(&requirements(10, 10, 10), 10);
 
         // Both are perfect matches; ties are broken by ascending price.
         assert_eq!(matches.len(), 2);
@@ -187,22 +186,19 @@ fn matched_provider_redeems_signed_terms() {
         // Client-side flow: query for a match, then redeem the provider's
         // signed quote, which creates the bucket + primary agreement.
         let matches =
-            StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+            StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
         assert_eq!(matches[0].account, 2u64.encode());
 
         let bucket_id = setup_agreement(2, 1, 100, 100);
 
-        // Verify bucket was created
         let bucket = Buckets::<Test>::get(bucket_id).unwrap();
         assert_eq!(bucket.min_providers, 1);
         assert_eq!(bucket.primary_providers.to_vec(), vec![2]);
 
-        // Verify agreement was created
         let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         assert_eq!(agreement.max_bytes, 100);
         assert_eq!(agreement.owner, 1);
 
-        // Verify provider's committed_bytes was updated
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(provider.committed_bytes, 100);
     });
@@ -226,7 +222,7 @@ fn find_matching_providers_penalises_requests_below_min_agreement_bytes() {
     new_test_ext().execute_with(|| {
         register_provider_with_min_agreement_bytes(2, 100);
 
-        let below = StorageProvider::query_find_matching_providers(requirements(99, 100, 10), 10);
+        let below = StorageProvider::query_find_matching_providers(&requirements(99, 100, 10), 10);
         assert_eq!(below[0].match_score, 50);
         assert_eq!(
             below[0].partial_reason,
@@ -235,7 +231,7 @@ fn find_matching_providers_penalises_requests_below_min_agreement_bytes() {
         assert_eq!(below[0].info.min_agreement_bytes, 100);
 
         // Exactly the minimum matches fully.
-        let at = StorageProvider::query_find_matching_providers(requirements(100, 100, 10), 10);
+        let at = StorageProvider::query_find_matching_providers(&requirements(100, 100, 10), 10);
         assert_eq!(at[0].match_score, 100);
         assert!(at[0].partial_reason.is_none());
     });

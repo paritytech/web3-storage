@@ -346,7 +346,7 @@ impl ReplicaSyncCoordinator {
         signer: Option<Arc<dyn SyncRootsSigner>>,
         genesis_hash: H256,
     ) -> Self {
-        let replica_sync = ReplicaSync::new(storage.clone());
+        let replica_sync = ReplicaSync::new(Arc::clone(&storage));
 
         Self {
             config,
@@ -372,7 +372,7 @@ impl ReplicaSyncCoordinator {
     ) -> Result<ReplicaSyncCoordinatorHandle, Error> {
         let (command_tx, command_rx) = mpsc::channel::<SyncCommand>(32);
         let running = Arc::new(AtomicBool::new(true));
-        let running_clone = running.clone();
+        let running_clone = Arc::clone(&running);
 
         tokio::spawn(async move {
             self.run_loop(command_rx, events_rx, running_clone, callback)

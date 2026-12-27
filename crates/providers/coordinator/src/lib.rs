@@ -585,7 +585,7 @@ mod tests {
         let coordinator = ChainStateCoordinator::new(
             Arc::new(NeverConnectFollower),
             provider_account(),
-            chain_state.clone(),
+            Arc::clone(&chain_state),
             events_tx,
         );
 
@@ -674,7 +674,7 @@ mod tests {
 
         for (events, expected_reads) in cases {
             let client = MockChainClient::default();
-            let reads = client.provider_info_reads.clone();
+            let reads = Arc::clone(&client.provider_info_reads);
 
             let (_chain_state, events) = run_follow(client, vec![block(1, Some(1), events)]).await;
 
@@ -691,7 +691,7 @@ mod tests {
     #[tokio::test]
     async fn follow_reads_provider_state_once_at_the_block_after_a_runtime_upgrade() {
         let client = MockChainClient::default();
-        let reads = client.provider_info_reads.clone();
+        let reads = Arc::clone(&client.provider_info_reads);
         let blocks = vec![
             block(
                 1,
@@ -857,10 +857,10 @@ mod tests {
             Arc::new(ScriptedChain {
                 blocks,
                 delivered_blocks: Arc::new(AtomicUsize::new(0)),
-                connects: connects.clone(),
+                connects: Arc::clone(&connects),
             }),
             provider_account(),
-            chain_state.clone(),
+            Arc::clone(&chain_state),
             events_tx,
         )
         .start();
@@ -946,7 +946,7 @@ mod tests {
 
         let attempts = Arc::new(AtomicUsize::new(0));
         let follower: Arc<dyn ChainFollower> = Arc::new(AlwaysFailFollower {
-            attempts: attempts.clone(),
+            attempts: Arc::clone(&attempts),
         });
         let chain_state = ChainState::default();
         let coordinator = ChainStateCoordinator::new(
@@ -979,7 +979,7 @@ mod tests {
         let expected = H256::repeat_byte(1);
         let connected = H256::repeat_byte(2);
         let follower: Arc<dyn ChainFollower> = Arc::new(MismatchFollower {
-            attempts: attempts.clone(),
+            attempts: Arc::clone(&attempts),
             expected,
             connected,
         });

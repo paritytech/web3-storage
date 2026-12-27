@@ -19,7 +19,7 @@ impl<T: Config> Pallet<T> {
             Error::<T>::MinDurationExceedsMaxDuration
         );
 
-        // Validate max_capacity >= committed_bytes (unless 0 = unlimited)
+        // A `max_capacity` of 0 means unlimited.
         if settings.max_capacity > 0 {
             ensure!(
                 settings.max_capacity >= committed_bytes,
@@ -31,7 +31,6 @@ impl<T: Config> Pallet<T> {
                 Error::<T>::MinAgreementBytesExceedsMaxCapacity
             );
 
-            // Validate stake backs declared capacity
             use sp_runtime::traits::SaturatedConversion;
             let capacity_as_balance: BalanceOf<T> = settings.max_capacity.saturated_into();
             let required_stake = T::MinStakePerByte::get()
@@ -68,17 +67,15 @@ impl<T: Config> Pallet<T> {
             Error::<T>::InsufficientStake
         );
 
-        // Validate public key length: 32 bytes (Sr25519/Ed25519) or 33
-        // (compressed Ecdsa/Eth). The BoundedVec keeps 64 bytes of capacity
-        // reserved for future schemes, but no supported scheme verifies
-        // against a longer key, so anything else would register a provider
-        // that can never pass signature verification (#274, #300).
+        // 32 bytes for Sr25519/Ed25519, 33 for compressed Ecdsa/Eth. The
+        // `BoundedVec` allows 64 bytes for future schemes, but no supported
+        // scheme verifies against another length, so a provider with such a
+        // key could never pass signature verification (#274, #300).
         let key_len = public_key.len();
         ensure!(key_len == 32 || key_len == 33, Error::<T>::InvalidPublicKey);
 
         Self::validate_settings(&settings, 0, stake)?;
 
-        // Hold stake as collateral
         Self::hold_stake(who, stake)?;
 
         let anchor_block = Self::current_anchor_block();

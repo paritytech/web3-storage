@@ -146,7 +146,7 @@ impl AdminClient {
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
         let tx = extrinsics::create_bucket_with_primary(
-            provider_account,
+            &provider_account,
             &terms,
             &signature,
             visibility,
@@ -178,7 +178,7 @@ impl AdminClient {
         let SignedTerms { terms, signature } = signed_terms;
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
-        let tx = extrinsics::add_primary_provider(bucket_id, provider_account, &terms, &signature);
+        let tx = extrinsics::add_primary_provider(bucket_id, &provider_account, &terms, &signature);
         self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
@@ -198,7 +198,7 @@ impl AdminClient {
     ) -> ClientResult<()> {
         let member_account = SubstrateClient::parse_account(&member)?;
 
-        let tx = extrinsics::set_member(bucket_id, member_account, role);
+        let tx = extrinsics::set_member(bucket_id, &member_account, role);
         self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
@@ -214,7 +214,7 @@ impl AdminClient {
     pub async fn remove_member(&self, bucket_id: BucketId, member: String) -> ClientResult<()> {
         let member_account = SubstrateClient::parse_account(&member)?;
 
-        let tx = extrinsics::remove_bucket_member(bucket_id, member_account);
+        let tx = extrinsics::remove_bucket_member(bucket_id, &member_account);
         self.base.chain()?.submit(&tx).await?;
 
         tracing::info!("Removed member {} from bucket {}", member, bucket_id);
@@ -230,7 +230,7 @@ impl AdminClient {
     ) -> ClientResult<()> {
         let member_account = SubstrateClient::parse_account(&member)?;
 
-        let tx = extrinsics::set_member(bucket_id, member_account, new_role);
+        let tx = extrinsics::set_member(bucket_id, &member_account, new_role);
         self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
@@ -293,7 +293,7 @@ impl AdminClient {
 
         let tx = extrinsics::extend_agreement(
             bucket_id,
-            provider_account,
+            &provider_account,
             additional_duration,
             max_payment,
         );
@@ -320,7 +320,7 @@ impl AdminClient {
 
         let tx = extrinsics::top_up_agreement(
             bucket_id,
-            provider_account,
+            &provider_account,
             additional_bytes,
             max_payment,
         );
@@ -347,8 +347,8 @@ impl AdminClient {
 
         let tx = extrinsics::transfer_agreement_ownership(
             bucket_id,
-            provider_account,
-            new_owner_account,
+            &provider_account,
+            &new_owner_account,
         );
         self.base.chain()?.submit(&tx).await?;
 
@@ -373,7 +373,7 @@ impl AdminClient {
     ) -> ClientResult<()> {
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
-        let tx = extrinsics::end_agreement(bucket_id, provider_account, action);
+        let tx = extrinsics::end_agreement(bucket_id, &provider_account, action);
         self.base.chain()?.submit(&tx).await?;
 
         tracing::info!(
@@ -444,7 +444,7 @@ impl AdminClient {
         commitment: Commitment,
         signatures: Vec<(String, sp_runtime::MultiSignature)>, // (provider SS58, signature)
     ) -> ClientResult<()> {
-        let parsed_sigs: Vec<(sp_runtime::AccountId32, sp_runtime::MultiSignature)> = signatures
+        let parsed_sigs: Vec<(AccountId32, sp_runtime::MultiSignature)> = signatures
             .into_iter()
             .map(|(account_str, sig)| {
                 let account = SubstrateClient::parse_account(&account_str)?;

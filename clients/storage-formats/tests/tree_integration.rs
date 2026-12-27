@@ -3,6 +3,8 @@
 //! The file tree against an in-process provider node, over the blob routes
 //! only. No chain is needed.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use client_test_support::{make_client, start_test_provider};
 use storage_formats::format::{compute_cid, DirectoryNode, DEFAULT_MIME_TYPE};
 use storage_formats::{EmptyParents, FsClientError, Tree};
@@ -121,7 +123,7 @@ async fn fresh_client_reads_files_through_the_last_leaf() {
         .await
         .unwrap()
         .iter()
-        .map(|e| e.name_str())
+        .map(storage_formats::format::DirectoryEntry::name_str)
         .collect();
     assert_eq!(names, ["docs", "empty", "empty.txt"]);
 

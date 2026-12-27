@@ -61,8 +61,6 @@ fn provider_info_from_runtime(info: RuntimeProviderInfo) -> ProviderInfo {
     }
 }
 
-// ── chain reads ───────────────────────────────────────────────────────────────
-
 /// Production [`ChainStateChainClient`] running typed storage queries —
 /// through the generated `storage-subxt` bindings — on the coordinator's own
 /// subxt connection (shared with the block subscription).
@@ -76,7 +74,6 @@ impl ChainStateChainClient for SubxtChainStateClient {
         &self,
         who: &AccountId32,
     ) -> Result<Option<ProviderInfo>, ChainClientError> {
-        // `unvalidated`: see the `storage-subxt` crate docs.
         let addr = storage_subxt::api::storage()
             .storage_provider()
             .providers()
@@ -107,7 +104,6 @@ impl ChainStateChainClient for SubxtChainStateClient {
             .await
             .map_err(|e| ChainClientError::query("current block", e))?;
 
-        // `unvalidated`: see the `storage-subxt` crate docs.
         match at.constants().entry(
             storage_subxt::api::constants()
                 .storage_provider()
@@ -115,21 +111,14 @@ impl ChainStateChainClient for SubxtChainStateClient {
                 .unvalidated(),
         ) {
             Ok(timeout) => Ok(Some(timeout)),
-            // A runtime without the constant is a different thing from a failed
-            // read: the caller logs it as a metadata gap and leaves the pallet
-            // constants unset, rather than treating it as a chain error.
             Err(
                 subxt::error::ConstantError::PalletNameNotFound(_)
                 | subxt::error::ConstantError::ConstantNameNotFound { .. },
             ) => Ok(None),
-            // The constant comes from the local metadata copy, so every other
-            // failure is a metadata or decode mismatch.
             Err(e) => Err(ChainClientError::decode("RequestTimeout", e)),
         }
     }
 }
-
-// ── chain follower ───────────────────────────────────────────────────────────
 
 /// [`ChainFollower`] over a subxt connection to `transport`. Publishes each
 /// new connection through `chain_tx`.
@@ -173,8 +162,6 @@ impl SubxtChainFollower {
             .await
             .map_err(|e| ChainClientError::query("finalized block subscription", e))?;
 
-        // Publish the new connection only after the block stream is up, so
-        // consumers never observe a handle whose backend failed immediately.
         self.chain_tx.send_replace(Some(handle));
 
         Ok(ChainConnection {
@@ -225,7 +212,6 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
 
         tracing::debug!("Finalized block: {}", number);
 
-        // One block-scoped handle drives both reads below.
         let at = match block.at().await {
             Ok(at) => at,
             Err(e) => {
@@ -240,10 +226,6 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
             }
         };
 
-        // Track the pallet's anchor block (the clock all on-chain durations
-        // are measured against) at this finalized block, via its runtime
-        // API — so the provider never needs to know which block notion the
-        // pallet uses. A failed read keeps the coordinator's previous value.
         let anchor_block = match fetch_current_anchor_block(&at).await {
             Ok(anchor_block) => Some(anchor_block),
             Err(e) => {
@@ -273,13 +255,6 @@ impl FinalizedBlocks for SubxtFinalizedBlocks {
     }
 }
 
-// ── tests ─────────────────────────────────────────────────────────────────────
-//
-// These run the subxt decode paths through a real `OnlineClient` over canned
-// RPC responses and the tracked runtime metadata snapshot, with values encoded
-// against the actual runtime types. A runtime upgrade that renames or reshapes
-// a field these read fails here. `provider-coordinator` tests its own loop
-// against a mock `ChainFollower`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,7 +502,7 @@ mod tests {
     /// value served for reads under it; unmapped keys read as absent. Every
     /// mocked header carries block number 42; the runtime API always answers
     /// `4242` for the anchor block, so a test can tell the two apart.
-    async fn mock_api(storage: Vec<(String, String)>) -> subxt::OnlineClient<PolkadotConfig> {
+    async fn mock_api(storage: Vec<(String, String)>) -> OnlineClient<PolkadotConfig> {
         mock_api_with_metadata(METADATA.to_vec(), storage).await
     }
 
@@ -535,7 +510,7 @@ mod tests {
     async fn mock_api_with_metadata(
         metadata: Vec<u8>,
         storage: Vec<(String, String)>,
-    ) -> subxt::OnlineClient<PolkadotConfig> {
+    ) -> OnlineClient<PolkadotConfig> {
         let metadata_hex = array_bytes::bytes2hex("0x", &metadata);
         let metadata = Arc::new(metadata);
         let mock = MockRpcClient::builder()
@@ -553,26 +528,19 @@ mod tests {
                         .and_then(|p| p.first().and_then(|f| f.as_str().map(str::to_string)))
                         .unwrap_or_default();
                     let response = match function.as_str() {
-                        // The runtime metadata version(s) this "node" serves:
-                        // exactly the tracked snapshot's version.
                         "Metadata_metadata_versions" => vec![u32::from(metadata[4])].encode(),
                         "Metadata_metadata_at_version" => Some(metadata.to_vec()).encode(),
                         "Metadata_metadata" => metadata.to_vec().encode(),
-                        // Anchor block the follower reads per finalized block.
-                        // Deliberately distinct from the mocked header number (42)
-                        // so a test fails if a decode ever regresses to reading
-                        // the parachain height instead of the runtime API.
                         "StorageProviderApi_current_anchor_block" => 4242u32.encode(),
-                        // sp_version::RuntimeVersion, field by field.
                         "Core_version" => (
-                            "test".to_string(),           // spec_name
-                            "test".to_string(),           // impl_name
-                            1u32,                         // authoring_version
-                            1u32,                         // spec_version
-                            1u32,                         // impl_version
-                            Vec::<([u8; 8], u32)>::new(), // apis
-                            1u32,                         // transaction_version
-                            1u8,                          // system_version
+                            "test".to_string(),
+                            "test".to_string(),
+                            1u32,
+                            1u32,
+                            1u32,
+                            Vec::<([u8; 8], u32)>::new(),
+                            1u32,
+                            1u8,
                         )
                             .encode(),
                         other => panic!("mock RPC: unhandled state_call {other}"),
@@ -620,18 +588,18 @@ mod tests {
             })
             .method_fallback(|name, _params| async move {
                 panic!("mock RPC: unhandled method {name}");
-                #[allow(unreachable_code)]
+                #[expect(unreachable_code, reason = "gives the closure its return type")]
                 Json(serde_json::Value::Null)
             })
             .subscription_fallback(|name, _params, _unsub| async move {
                 panic!("mock RPC: unhandled subscription {name}");
-                #[allow(unreachable_code)]
+                #[expect(unreachable_code, reason = "gives the closure its return type")]
                 Vec::<Json<serde_json::Value>>::new()
             })
             .build();
 
         let backend = LegacyBackend::builder().build(RpcClient::new(mock));
-        subxt::OnlineClient::<PolkadotConfig>::from_backend(Arc::new(backend))
+        OnlineClient::<PolkadotConfig>::from_backend(Arc::new(backend))
             .await
             .expect("client over mock RPC")
     }
@@ -649,8 +617,6 @@ mod tests {
             .expect("constant fetch succeeds")
             .expect("RequestTimeout present in metadata");
 
-        // Self-consistency: the dynamic lookup must agree with the raw
-        // constant bytes in the same metadata.
         let expected = {
             use codec::Decode;
             let constant = md
@@ -724,8 +690,6 @@ mod tests {
         assert_eq!(info.stake, 1_000);
         assert_eq!(info.settings.max_capacity, 10_000);
         assert_eq!(info.settings.replica_sync_price, Some(7));
-        // Every `stats` counter is carried across, not just the two the node
-        // reads today - a dropped field here is a silent zero.
         assert_eq!(info.stats.registered_at, 1);
         assert_eq!(info.stats.agreements_total, 3);
         assert_eq!(info.stats.total_bytes_committed, 500);
@@ -808,9 +772,9 @@ mod tests {
         let code_updated = EventRecord {
             phase: Phase::Initialization,
             event: RuntimeEvent::System(SystemEvent::CodeUpdated {
-                hash: subxt::utils::H256([1u8; 32]),
+                hash: H256([1u8; 32]),
             }),
-            topics: Vec::<subxt::utils::H256>::new(),
+            topics: Vec::<H256>::new(),
         };
         let events_ty = storage_value_type(&md, "System", "Events");
         let events_bytes = encode_value(&md, events_ty, &vec![code_updated]);
@@ -843,14 +807,12 @@ mod tests {
         let code_updated = EventRecord {
             phase: Phase::Initialization,
             event: RuntimeEvent::System(SystemEvent::CodeUpdated {
-                hash: subxt::utils::H256([1u8; 32]),
+                hash: H256([1u8; 32]),
             }),
-            topics: Vec::<subxt::utils::H256>::new(),
+            topics: Vec::<H256>::new(),
         };
         let events_ty = storage_value_type(&md, "System", "Events");
         let mut events_bytes = encode_value(&md, events_ty, &vec![code_updated]);
-        // The length prefix now announces two events, and the second one
-        // starts with a byte that is no `Phase` variant.
         assert_eq!(events_bytes[0], 1 << 2);
         events_bytes[0] = 2 << 2;
         events_bytes.push(0xff);
@@ -878,9 +840,6 @@ mod tests {
         let at = api.at_current_block().await.expect("block handle");
         let events = at.events().fetch().await.expect("events fetch");
 
-        // Every membership-changing event contributes its bucket, duplicates
-        // included (invalidation is idempotent); the provider-lifecycle event
-        // carries no bucket and must be skipped.
         assert_eq!(membership_changed_bucket_ids(&events), vec![9, 7, 7, 8]);
     }
 
@@ -1077,9 +1036,6 @@ mod tests {
         )
         .await;
 
-        // The event passes the relevance check and then fails to decode, so
-        // `decode_block_events` takes its decode-failure branch, not the
-        // skip.
         let registered = events
             .iter()
             .next()
@@ -1178,9 +1134,8 @@ mod tests {
             SubxtChainFollower::new(unused_transport(), Duration::from_secs(1), chain_tx, other);
 
         let handle = ChainHandle::from_api(mock_api(vec![]).await);
-        let err = match follower.accept(handle).await {
-            Err(e) => e,
-            Ok(_) => panic!("a connection to another chain must be rejected"),
+        let Err(err) = follower.accept(handle).await else {
+            panic!("a connection to another chain must be rejected")
         };
 
         assert!(matches!(
@@ -1203,9 +1158,8 @@ mod tests {
             H256::zero(),
         );
 
-        let err = match follower.connect().await {
-            Err(e) => e,
-            Ok(_) => panic!("connect to a closed port must fail, not hang"),
+        let Err(err) = follower.connect().await else {
+            panic!("connect to a closed port must fail, not hang")
         };
         assert!(
             err.to_string().contains("Failed to connect to chain"),
@@ -1227,9 +1181,8 @@ mod tests {
             H256::zero(),
         );
 
-        let err = match follower.connect().await {
-            Err(e) => e,
-            Ok(_) => panic!("a node that never answers must not connect"),
+        let Err(err) = follower.connect().await else {
+            panic!("a node that never answers must not connect")
         };
         assert!(
             err.to_string().contains("timed out after 1s"),

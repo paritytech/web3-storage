@@ -8,6 +8,8 @@
 //! membership cache lookup, and role check are exercised as a single
 //! end-to-end path.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 mod common;
 
 use axum::http::StatusCode;
@@ -81,7 +83,7 @@ impl AuthTestServer {
         // The 300s skew keeps the default the `*_expired_timestamp` tests assume.
         let (storage, dir) = temp_rocksdb();
         let deps = ProviderDeps {
-            storage: storage.clone(),
+            storage: Arc::clone(&storage),
             auth: Arc::new(authenticator),
             version: "test",
             genesis_hash: Default::default(),
@@ -89,7 +91,7 @@ impl AuthTestServer {
         let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is valid");
         common::publish_matching_registration(&state);
         common::publish_anchor_block(&state);
-        let chain_state = state.chain_state().clone();
+        let chain_state = Arc::clone(state.chain_state());
 
         let addr = common::serve(state).await;
 
@@ -376,8 +378,8 @@ async fn switchable_server(
     let calls = Arc::new(AtomicUsize::new(0));
     let changed = ChangedBuckets::default();
     let auth = Authenticator::new(SwitchableResolver {
-        access: access.clone(),
-        calls: calls.clone(),
+        access: Arc::clone(&access),
+        calls: Arc::clone(&calls),
     })
     .with_ttl(Duration::from_secs(300))
     .with_invalidations(changed.clone());

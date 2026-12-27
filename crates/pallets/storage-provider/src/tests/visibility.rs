@@ -68,7 +68,7 @@ fn set_bucket_visibility_is_admin_only_and_flips_both_ways() {
             },
         ));
 
-        // Unconditionally reversible.
+        // The admin can always set it back to Public.
         assert_ok!(StorageProvider::set_bucket_visibility(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -120,7 +120,8 @@ fn private_bucket_gates_primary_challenges() {
             CHUNK
         ));
 
-        // Flipping back to Public reopens primary challenges to everyone.
+        // After removing account 3 as a member, setting the bucket back to
+        // Public lets account 3 challenge primaries again.
         assert_ok!(StorageProvider::remove_member(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -151,9 +152,9 @@ fn private_bucket_gates_offchain_challenges() {
             Visibility::Private
         ));
 
-        // A genuine provider-signed off-chain commitment: the gate must fire
-        // even when everything else about the challenge is valid. The
-        // challenged leaf is past the snapshot's end (seq 10).
+        // A valid provider-signed off-chain commitment: the visibility check
+        // must reject the call even when the rest of the challenge is valid.
+        // The challenged leaf is past the snapshot's end (seq 10).
         let commitment = Commitment {
             mmr_root: H256::repeat_byte(0xAB),
             start_seq: 0,
@@ -174,7 +175,7 @@ fn private_bucket_gates_offchain_challenges() {
             Error::<Test>::NotAuthorizedForPrivateBucket
         );
 
-        // The same call from the agreement owner passes the gate.
+        // The same call from the agreement owner passes the visibility check.
         assert_ok!(StorageProvider::challenge_offchain(
             RuntimeOrigin::signed(1),
             bucket_id,
@@ -191,10 +192,10 @@ fn private_bucket_gates_offchain_challenges() {
 /// `challenge_replica` has an on-chain commitment to challenge.
 pub(super) fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
     register_provider(provider, 200);
-    crate::StorageAgreements::<Test>::insert(
+    StorageAgreements::<Test>::insert(
         bucket_id,
         provider,
-        crate::StorageAgreement::<Test> {
+        StorageAgreement::<Test> {
             agreement_id: Default::default(),
             owner,
             max_bytes: 50,
@@ -209,7 +210,7 @@ pub(super) fn add_synced_replica(bucket_id: u64, provider: u64, owner: u64) {
                 sync_price: 0,
                 min_sync_interval: 0,
                 last_sync: Some(ReplicaSyncRecord {
-                    commitment: storage_primitives::Commitment {
+                    commitment: Commitment {
                         mmr_root: H256::repeat_byte(0xAB),
                         start_seq: 0,
                         leaf_count: 10,
@@ -242,15 +243,15 @@ fn private_bucket_replica_challenges_stay_open_and_replica_owners_stay_gated() {
             Error::<Test>::NotAuthorizedForPrivateBucket
         );
 
-        // But the replica itself is challengeable by anyone, even a stranger —
-        // the anti-censorship guarantee.
+        // Anyone, including a stranger, can still challenge the replica. This
+        // is the anti-censorship guarantee.
         assert_ok!(StorageProvider::challenge_replica(
             RuntimeOrigin::signed(3),
             bucket_id,
             5,
             CHUNK
         ));
-        // The stranger's challenge is snapshotted as public tier.
+        // The stranger's challenge records the public tier.
         let (_, _, ch) = Challenges::<Test>::iter().next().expect("challenge exists");
         assert!(!ch.authorized);
     });
@@ -263,7 +264,7 @@ fn agreement_owner_is_authorized_tier_without_membership() {
         let bucket_id = setup_with_snapshot(2, 1);
         add_synced_replica(bucket_id, 5, 4);
 
-        // Account 4 owns the replica agreement but is no member: authorized
+        // Account 4 owns the replica agreement but is not a member: authorized
         // tier for the fee split (any agreement owner counts).
         assert_ok!(StorageProvider::challenge_checkpoint(
             RuntimeOrigin::signed(4),
@@ -286,7 +287,7 @@ fn tier_is_snapshotted_at_creation() {
         assert_ok!(challenge_offchain_past_snapshot(3, bucket_id, 2));
 
         // Becoming a member after creation does not upgrade the open
-        // challenge: settlement still uses the snapshotted public tier.
+        // challenge: settlement still uses the public tier recorded at creation.
         assert_ok!(StorageProvider::set_member(
             RuntimeOrigin::signed(1),
             bucket_id,

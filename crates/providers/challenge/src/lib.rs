@@ -976,7 +976,7 @@ mod tests {
             Box::new(chain),
         );
         let results = Arc::new(Mutex::new(Vec::new()));
-        let sink = results.clone();
+        let sink = Arc::clone(&results);
         let (events_tx, events_rx) = broadcast::channel(16);
         let handle = responder.start(
             events_rx,
@@ -1009,7 +1009,7 @@ mod tests {
         let mut responder = ChallengeResponder::new(
             ChallengeResponderConfig::new(AccountId32::new([1u8; 32])),
             Arc::new(MockProofSource { mmr, chunk }),
-            Box::new(chain.clone()),
+            Box::new(Arc::clone(&chain)),
         );
         let result = responder.respond_to_challenge(c).await;
         let submitted = chain.submitted.lock().expect("lock").clone();
@@ -1093,7 +1093,7 @@ mod tests {
                 mmr: Lookup::Found,
                 chunk: Lookup::Found,
             }),
-            Box::new(chain.clone()),
+            Box::new(Arc::clone(&chain)),
         );
         let (events_tx, events_rx) = broadcast::channel(16);
         let handle = responder.start(events_rx, None);
@@ -1145,7 +1145,7 @@ mod tests {
                 mmr: Lookup::Found,
                 chunk: Lookup::Found,
             }),
-            Box::new(chain.clone()),
+            Box::new(Arc::clone(&chain)),
         );
         let (events_tx, events_rx) = broadcast::channel(16);
         let handle = responder.start(events_rx, None);
@@ -1188,8 +1188,8 @@ mod tests {
                 proof_timeout: Duration::from_millis(10),
                 ..ChallengeResponderConfig::new(AccountId32::new([1u8; 32]))
             },
-            source.clone(),
-            Box::new(chain.clone()),
+            Arc::<SlowProofSource>::clone(&source),
+            Box::new(Arc::clone(&chain)),
         );
 
         let first = responder.respond_to_challenge(&challenge(1)).await;
@@ -1232,7 +1232,7 @@ mod tests {
                 mmr: Lookup::Found,
                 chunk: Lookup::Found,
             }),
-            chain.clone(),
+            Arc::clone(&chain),
             10 * config.retry_interval,
         )
         .await;
@@ -1265,7 +1265,7 @@ mod tests {
                 mmr: Lookup::Found,
                 chunk: Lookup::Found,
             }),
-            Box::new(chain.clone()),
+            Box::new(Arc::clone(&chain)),
         );
         let (_events_tx, events_rx) = broadcast::channel(16);
         let handle = responder.start(events_rx, None);
@@ -1293,7 +1293,7 @@ mod tests {
                 mmr: Lookup::Found,
                 chunk: Lookup::Found,
             }),
-            Box::new(chain.clone()),
+            Box::new(Arc::clone(&chain)),
         );
 
         responder.respond_to_challenge(&challenge(1)).await;

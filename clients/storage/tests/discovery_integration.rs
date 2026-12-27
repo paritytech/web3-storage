@@ -25,12 +25,9 @@ use storage_client::StorageRequirements;
 async fn test_list_providers() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_list_providers");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_list_providers");
+        return;
     };
 
     let discovery = dev_discovery()
@@ -69,12 +66,9 @@ async fn test_list_providers() {
 async fn test_list_providers_pagination() {
     let _guard = chain_guard().await;
 
-    let _setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_list_providers_pagination");
-            return;
-        }
+    let Some(_setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_list_providers_pagination");
+        return;
     };
 
     let discovery = dev_discovery()
@@ -110,12 +104,9 @@ async fn test_list_providers_pagination() {
 async fn test_get_provider_info() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_get_provider_info");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_get_provider_info");
+        return;
     };
 
     let discovery = dev_discovery()
@@ -155,12 +146,9 @@ async fn test_get_provider_info() {
 async fn test_can_provider_accept() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_can_provider_accept");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_can_provider_accept");
+        return;
     };
 
     let discovery = dev_discovery()
@@ -201,12 +189,9 @@ async fn test_can_provider_accept() {
 async fn test_providers_with_capacity() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_providers_with_capacity");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_providers_with_capacity");
+        return;
     };
 
     let discovery = dev_discovery()
@@ -255,12 +240,9 @@ async fn test_providers_with_capacity() {
 async fn test_find_providers_sorted_by_score() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_find_providers_sorted_by_score");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_find_providers_sorted_by_score");
+        return;
     };
 
     let discovery = dev_discovery()
@@ -308,14 +290,9 @@ async fn test_find_providers_sorted_by_score() {
 async fn test_find_providers_price_filter_excludes_alice() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!(
-                "Chain not reachable — skipping test_find_providers_price_filter_excludes_alice"
-            );
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_find_providers_price_filter_excludes_alice");
+        return;
     };
 
     let discovery = dev_discovery()

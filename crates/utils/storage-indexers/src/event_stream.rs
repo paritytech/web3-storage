@@ -9,6 +9,7 @@
 use crate::event_filter::{BlockEvent, EventFilter};
 use crate::{BlockStream, IndexerError};
 use futures::{Stream, StreamExt};
+use std::ops::{ControlFlow, Range};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use subxt::{OnlineClient, OnlineClientAtBlock, PolkadotConfig};
@@ -129,28 +130,11 @@ impl EventStream {
                              skipping blocks {next}..{start}"
                         );
                     }
-                    let api = at.online_client();
-                    for missed in start..block_number {
-                        // A long catch-up with a narrow filter may never send,
-                        // so a departed consumer must be noticed here too.
-                        if tx.is_closed() {
-                            return;
-                        }
-                        let missed_at = match api.at_block(missed).await {
-                            Ok(at) => at,
-                            Err(e) => {
-                                tracing::warn!(
-                                    "Cannot backfill block {missed} (state pruned?): {e}"
-                                );
-                                continue;
-                            }
-                        };
-                        if matches!(
-                            forward_block_events(&missed_at, &filter, &tx).await,
-                            Forwarded::ConsumerGone
-                        ) {
-                            return;
-                        }
+                    if backfill(&at.online_client(), start..block_number, &filter, &tx)
+                        .await
+                        .is_break()
+                    {
+                        return;
                     }
                 }
 
@@ -176,6 +160,35 @@ enum Forwarded {
     Skipped,
     /// The consumer dropped the stream; stop the task.
     ConsumerGone,
+}
+
+async fn backfill(
+    api: &OnlineClient<PolkadotConfig>,
+    blocks: Range<u64>,
+    filter: &EventFilter,
+    tx: &mpsc::Sender<BlockEvent>,
+) -> ControlFlow<()> {
+    for missed in blocks {
+        // A long catch-up with a narrow filter may never send,
+        // so a departed consumer must be noticed here too.
+        if tx.is_closed() {
+            return ControlFlow::Break(());
+        }
+        let missed_at = match api.at_block(missed).await {
+            Ok(at) => at,
+            Err(e) => {
+                tracing::warn!("Cannot backfill block {missed} (state pruned?): {e}");
+                continue;
+            }
+        };
+        if matches!(
+            forward_block_events(&missed_at, filter, tx).await,
+            Forwarded::ConsumerGone
+        ) {
+            return ControlFlow::Break(());
+        }
+    }
+    ControlFlow::Continue(())
 }
 
 /// Fetch one resolved block's events and send every one that passes the

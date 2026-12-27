@@ -4,6 +4,8 @@
 //! reacting to [`BlockEvent`]s fanned out by the chain-state coordinator,
 //! including the bootstrap scan on `Resubscribed` and lag recovery.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use super::{alice_account, proof_source, test_storage_with_data, wait_for, ALICE_SS58};
 use provider_events::BlockEvent;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
@@ -21,8 +23,6 @@ use storage_provider_node::{
     DetectedChallenge, ReplicaSyncChainClient, ReplicaSyncCoordinator,
     ReplicaSyncCoordinatorConfig,
 };
-
-// ── challenge responder ───────────────────────────────────────────────────────
 
 /// Mock recording which challenges were point-fetched and responded to.
 struct MockChallengeClient {
@@ -145,7 +145,7 @@ async fn foreign_challenge_event_is_ignored() {
             deadline,
             index,
             bucket_id,
-            provider: AccountId32::new([9u8; 32]), // someone else's challenge
+            provider: AccountId32::new([9u8; 32]),
         })
         .unwrap();
 
@@ -192,10 +192,6 @@ async fn resubscribe_triggers_bootstrap_scan() {
 
 #[tokio::test]
 async fn membership_scope_unknown_does_not_trigger_bootstrap_scan() {
-    // `MembershipScopeUnknown` is the auth cache's own escalation (an
-    // undecodable or unreachable membership event) - it says nothing about
-    // whether the challenge responder's view of chain state is stale, so it
-    // must not cost this coordinator a full scan the way `Resubscribed` does.
     let (storage, challenge, _dir) = test_storage_with_data();
     let mock = MockChallengeClient::new(challenge);
     let responder = ChallengeResponder::new(
@@ -220,8 +216,6 @@ async fn membership_scope_unknown_does_not_trigger_bootstrap_scan() {
 
     handle.stop().await.unwrap();
 }
-
-// ── replica sync coordinator ──────────────────────────────────────────────────
 
 /// Mock counting duty passes (each pass calls `fetch_replica_agreements`),
 /// optionally serving one agreement + bucket snapshot so a duty reaches
@@ -289,14 +283,13 @@ async fn replica_agreement_event_triggers_duty_pass() {
         snapshot_root: H256::zero(),
     });
     let config = ReplicaSyncCoordinatorConfig {
-        // Periodic pass disabled: only the event path may trigger duty passes.
         poll_interval: Duration::ZERO,
         ..Default::default()
     };
     let (storage, _dir) = temp_rocksdb();
     let coordinator = ReplicaSyncCoordinator::new(
         config,
-        storage.clone(),
+        Arc::clone(&storage),
         ALICE_SS58.to_string(),
         Box::new(Arc::clone(&mock)),
         None,
@@ -306,7 +299,6 @@ async fn replica_agreement_event_triggers_duty_pass() {
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
     let handle = coordinator.start(events_rx, None).await.unwrap();
 
-    // An agreement for another provider is irrelevant and must not trigger.
     events_tx
         .send(BlockEvent::ReplicaAgreementEstablished {
             bucket_id: 7,
@@ -316,7 +308,6 @@ async fn replica_agreement_event_triggers_duty_pass() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(mock.duty_passes.load(Ordering::SeqCst), 0);
 
-    // Our own replica agreement triggers a duty pass.
     events_tx
         .send(BlockEvent::ReplicaAgreementEstablished {
             bucket_id: 7,
@@ -338,9 +329,6 @@ async fn replica_agreement_event_triggers_duty_pass() {
 
 #[tokio::test]
 async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
-    // A client checkpoint on a bucket we hold locally must trigger a duty pass, and
-    // the resulting duty (new root, no reachable primaries) must surface as
-    // SourcesUnavailable through the callback — all without any network.
     let (storage, _dir) = temp_rocksdb();
     storage
         .init_bucket(7, 1024 * 1024)
@@ -364,7 +352,7 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
     };
     let coordinator = ReplicaSyncCoordinator::new(
         config,
-        storage.clone(),
+        Arc::clone(&storage),
         ALICE_SS58.to_string(),
         Box::new(Arc::clone(&mock)),
         None,
@@ -385,14 +373,12 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
         .await
         .unwrap();
 
-    // A client checkpoint on a bucket we do NOT hold is irrelevant.
     events_tx
         .send(BlockEvent::BucketCheckpointed { bucket_id: 999 })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(mock.duty_passes.load(Ordering::SeqCst), 0);
 
-    // One on bucket 7 drives the full duty pass.
     events_tx
         .send(BlockEvent::BucketCheckpointed { bucket_id: 7 })
         .unwrap();

@@ -424,7 +424,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let auth = Authenticator::new(AgreementResolver {
             max_bytes: 5,
-            calls: calls.clone(),
+            calls: Arc::clone(&calls),
         });
 
         auth.require_agreement(1, Role::Reader, 0).await.unwrap();
@@ -681,7 +681,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let auth = Authenticator::new(FlakyResolver {
             account: account.clone(),
-            calls: calls.clone(),
+            calls: Arc::clone(&calls),
         })
         .with_ttl(Duration::ZERO)
         .with_max_stale(Duration::ZERO);
@@ -716,7 +716,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let auth = Authenticator::new(FlakyResolver {
             account: account.clone(),
-            calls: calls.clone(),
+            calls: Arc::clone(&calls),
         })
         .with_ttl(Duration::ZERO)
         .with_max_stale(Duration::from_secs(300));

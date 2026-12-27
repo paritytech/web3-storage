@@ -152,7 +152,7 @@ impl BaseClient {
     pub(crate) fn chain(&self) -> Result<&SubstrateClient, ClientError> {
         self.chain_client
             .as_ref()
-            .map(|c| c.as_ref())
+            .map(AsRef::as_ref)
             .ok_or_else(|| {
                 ClientError::Config(
                     "Not connected to chain. Call connect_chain() first.".to_string(),
@@ -180,7 +180,7 @@ impl BaseClient {
         self.config
             .provider_urls
             .first()
-            .map(|s| s.as_str())
+            .map(String::as_str)
             .ok_or_else(|| ClientError::Config("No provider URLs configured".to_string()))
     }
 }

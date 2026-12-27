@@ -19,3 +19,6 @@ sp-runtime = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 serde_json = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

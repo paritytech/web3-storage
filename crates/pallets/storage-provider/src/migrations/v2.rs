@@ -67,7 +67,7 @@ pub(crate) mod v1 {
     use super::*;
 
     #[derive(Encode, Decode)]
-    pub struct ProviderInfo<T: Config> {
+    pub(crate) struct ProviderInfo<T: Config> {
         pub multiaddr: BoundedVec<u8, T::MaxMultiaddrLength>,
         pub public_key: BoundedVec<u8, ConstU32<64>>,
         pub stake: BalanceOf<T>,
@@ -80,7 +80,7 @@ pub(crate) mod v1 {
 
     /// `ProviderStats` of storage version 1, without `amount_burned`.
     #[derive(Encode, Decode)]
-    pub struct ProviderStats<T: Config> {
+    pub(crate) struct ProviderStats<T: Config> {
         pub registered_at: BlockNumberFor<T>,
         pub agreements_total: u32,
         pub agreements_extended: u32,
@@ -95,7 +95,7 @@ pub(crate) mod v1 {
 
     /// `StorageAgreement` of storage version 1.
     #[derive(Encode, Decode)]
-    pub struct StorageAgreement<T: Config> {
+    pub(crate) struct StorageAgreement<T: Config> {
         pub owner: T::AccountId,
         pub max_bytes: u64,
         pub payment_locked: BalanceOf<T>,
@@ -110,7 +110,7 @@ pub(crate) mod v1 {
 
     /// `Challenge` of storage version 1.
     #[derive(Encode, Decode)]
-    pub struct Challenge<T: Config> {
+    pub(crate) struct Challenge<T: Config> {
         pub bucket_id: BucketId,
         pub provider: T::AccountId,
         pub challenger: T::AccountId,
@@ -123,7 +123,7 @@ pub(crate) mod v1 {
 
     /// `Member` of storage version 1, stored inside [`Bucket`].
     #[derive(Encode, Decode)]
-    pub struct Member<T: Config> {
+    pub(crate) struct Member<T: Config> {
         pub account: T::AccountId,
         pub role: Role,
         pub depositor: T::AccountId,
@@ -132,7 +132,7 @@ pub(crate) mod v1 {
 
     /// `Bucket` of storage version 1, with its members inline.
     #[derive(Encode, Decode)]
-    pub struct Bucket<T: Config> {
+    pub(crate) struct Bucket<T: Config> {
         pub members: BoundedVec<Member<T>, T::MaxMembers>,
         pub visibility: Visibility,
         pub frozen_start_seq: Option<u64>,
@@ -184,6 +184,10 @@ type PreUpgradeState<T> = (
 pub struct InnerMigrateV1ToV2<T>(PhantomData<T>);
 
 impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "existing function written before the too_many_lines lint"
+    )]
     fn on_runtime_upgrade() -> Weight {
         let mut providers: u64 = 0;
         Providers::<T>::translate::<v1::ProviderInfo<T>, _>(|who, old| {

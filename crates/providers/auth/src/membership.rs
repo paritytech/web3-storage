@@ -98,7 +98,7 @@ impl BucketAccess {
     pub fn serves_as_replica(&self) -> bool {
         self.local_agreement
             .as_ref()
-            .is_some_and(|agreement| agreement.is_replica_agreement())
+            .is_some_and(LocalBucketAgreement::is_replica_agreement)
     }
 }
 
@@ -388,7 +388,7 @@ impl<'a> FetchSlot<'a> {
         Self {
             locks,
             bucket_id,
-            lock: entry.lock.clone(),
+            lock: Arc::clone(&entry.lock),
         }
     }
 }
@@ -568,7 +568,7 @@ impl MembershipCache {
                 // free to resurrect the revoked member set for a full
                 // `max_stale`.
                 if self.epoch.load(Ordering::SeqCst) == epoch_before {
-                    self.cache.insert(bucket_id, entry.clone()).await;
+                    self.cache.insert(bucket_id, Arc::clone(&entry)).await;
                     if self.epoch.load(Ordering::SeqCst) != epoch_before {
                         self.cache.invalidate(&bucket_id).await;
                         tracing::debug!(
@@ -692,7 +692,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let cache = MembershipCache::new(AgreementResolver {
             max_bytes: 7,
-            calls: calls.clone(),
+            calls: Arc::clone(&calls),
         });
 
         let entry = cache.lookup(1).await.unwrap();
@@ -730,9 +730,9 @@ mod tests {
         let cache = MembershipCache::new(Gated {
             inner: AgreementResolver {
                 max_bytes: 7,
-                calls: calls.clone(),
+                calls: Arc::clone(&calls),
             },
-            proceed: proceed.clone(),
+            proceed: Arc::clone(&proceed),
         });
 
         let (first, second) = two_gated_lookups(&cache, &proceed).await;
@@ -768,10 +768,10 @@ mod tests {
         let proceed = Arc::new(AtomicBool::new(false));
         let cache = MembershipCache::new(Gated {
             inner: FailsFirst {
-                calls: calls.clone(),
+                calls: Arc::clone(&calls),
                 failures: usize::MAX,
             },
-            proceed: proceed.clone(),
+            proceed: Arc::clone(&proceed),
         });
 
         let (first, second) = two_gated_lookups(&cache, &proceed).await;
@@ -789,10 +789,10 @@ mod tests {
         let proceed = Arc::new(AtomicBool::new(false));
         let cache = MembershipCache::new(Gated {
             inner: FailsFirst {
-                calls: calls.clone(),
+                calls: Arc::clone(&calls),
                 failures: 1,
             },
-            proceed: proceed.clone(),
+            proceed: Arc::clone(&proceed),
         });
         let first_done = AtomicBool::new(false);
 
@@ -835,9 +835,9 @@ mod tests {
         let cache = MembershipCache::new(Gated {
             inner: AgreementResolver {
                 max_bytes: 7,
-                calls: calls.clone(),
+                calls: Arc::clone(&calls),
             },
-            proceed: proceed.clone(),
+            proceed: Arc::clone(&proceed),
         });
         let mut first = Box::pin(cache.lookup(1));
         let mut second = Box::pin(cache.lookup(1));
@@ -882,7 +882,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn fetch_without_an_answer_fails_after_the_timeout() {
         let calls = Arc::new(AtomicUsize::new(0));
-        let cache = MembershipCache::new(Hangs(calls.clone()));
+        let cache = MembershipCache::new(Hangs(Arc::clone(&calls)));
         let started = tokio::time::Instant::now();
 
         // The outer timeout turns a missing fetch timeout into a failure, not a
@@ -965,7 +965,7 @@ mod tests {
         let feed = QueuedInvalidations::new();
         let cache = MembershipCache::new(CountingResolver {
             account: account.clone(),
-            calls: calls.clone(),
+            calls: Arc::clone(&calls),
         })
         .with_ttl(Duration::from_secs(300))
         .with_invalidations(feed.clone());
@@ -1005,9 +1005,9 @@ mod tests {
             MembershipCache::new(Gated {
                 inner: CountingResolver {
                     account: account.clone(),
-                    calls: calls.clone(),
+                    calls: Arc::clone(&calls),
                 },
-                proceed: proceed.clone(),
+                proceed: Arc::clone(&proceed),
             })
             .with_ttl(Duration::ZERO),
         );
@@ -1020,7 +1020,7 @@ mod tests {
         // inside `fetch_access` until `proceed` flips.
         proceed.store(false, Ordering::SeqCst);
         let in_flight = {
-            let cache = cache.clone();
+            let cache = Arc::clone(&cache);
             let account = account.clone();
             tokio::spawn(async move { cache.get_role(1, &account).await })
         };
@@ -1070,9 +1070,9 @@ mod tests {
             MembershipCache::new(Gated {
                 inner: CountingResolver {
                     account: account.clone(),
-                    calls: calls.clone(),
+                    calls: Arc::clone(&calls),
                 },
-                proceed: proceed.clone(),
+                proceed: Arc::clone(&proceed),
             })
             .with_ttl(Duration::ZERO),
         );
@@ -1082,7 +1082,7 @@ mod tests {
 
         proceed.store(false, Ordering::SeqCst);
         let in_flight = {
-            let cache = cache.clone();
+            let cache = Arc::clone(&cache);
             let account = account.clone();
             tokio::spawn(async move { cache.get_role(1, &account).await })
         };
@@ -1126,16 +1126,16 @@ mod tests {
             MembershipCache::new(Gated {
                 inner: CountingResolver {
                     account: account.clone(),
-                    calls: calls.clone(),
+                    calls: Arc::clone(&calls),
                 },
-                proceed: proceed.clone(),
+                proceed: Arc::clone(&proceed),
             })
             .with_ttl(Duration::from_secs(300)),
         );
 
         // No seed lookup: bucket 1 has never been cached.
         let in_flight = {
-            let cache = cache.clone();
+            let cache = Arc::clone(&cache);
             let account = account.clone();
             tokio::spawn(async move { cache.get_role(1, &account).await })
         };
@@ -1180,9 +1180,9 @@ mod tests {
             MembershipCache::new(Gated {
                 inner: FlakyResolver {
                     account: account.clone(),
-                    calls: calls.clone(),
+                    calls: Arc::clone(&calls),
                 },
-                proceed: proceed.clone(),
+                proceed: Arc::clone(&proceed),
             })
             .with_ttl(Duration::ZERO)
             .with_max_stale(Duration::from_secs(300)),
@@ -1198,7 +1198,7 @@ mod tests {
 
         // Second lookup refetches (TTL zero) and blocks before failing.
         let in_flight = {
-            let cache = cache.clone();
+            let cache = Arc::clone(&cache);
             let account = account.clone();
             tokio::spawn(async move { cache.get_role(1, &account).await })
         };
@@ -1235,9 +1235,9 @@ mod tests {
             MembershipCache::new(Gated {
                 inner: FlakyResolver {
                     account: account.clone(),
-                    calls: calls.clone(),
+                    calls: Arc::clone(&calls),
                 },
-                proceed: proceed.clone(),
+                proceed: Arc::clone(&proceed),
             })
             .with_ttl(Duration::ZERO)
             .with_max_stale(Duration::from_secs(300))
@@ -1252,7 +1252,7 @@ mod tests {
         proceed.store(false, Ordering::SeqCst);
 
         let in_flight = {
-            let cache = cache.clone();
+            let cache = Arc::clone(&cache);
             let account = account.clone();
             tokio::spawn(async move { cache.get_role(1, &account).await })
         };
@@ -1288,7 +1288,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let cache = MembershipCache::new(FlakyResolver {
             account: account.clone(),
-            calls: calls.clone(),
+            calls: Arc::clone(&calls),
         })
         .with_ttl(Duration::ZERO) // force every lookup to attempt a refetch
         .with_max_stale(Duration::from_secs(300)); // generously within bound
@@ -1316,7 +1316,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let cache = MembershipCache::new(FlakyResolver {
             account: account.clone(),
-            calls: calls.clone(),
+            calls: Arc::clone(&calls),
         })
         .with_ttl(Duration::ZERO) // force every lookup to attempt a refetch
         .with_max_stale(Duration::from_millis(50));

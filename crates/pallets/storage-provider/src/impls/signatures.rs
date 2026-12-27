@@ -27,8 +27,9 @@ pub(crate) fn plain_account_verifies(
 impl<T: Config> Pallet<T> {
     /// Derive the `AccountId32` that `MultiSignature::verify` compares
     /// against, from the provider's registered raw public key. The signature
-    /// variant picks the derivation — `Eth` uses the revive-style keccak
-    /// address mapping, not blake2, so it must not share the Ecdsa arm.
+    /// variant selects the derivation. `Eth` uses the revive keccak address
+    /// mapping instead of blake2, so it needs its own match arm, separate
+    /// from Ecdsa.
     fn expected_signer_account(
         public_key_bytes: &[u8],
         signature: &sp_runtime::MultiSignature,
@@ -125,9 +126,9 @@ impl<T: Config> Pallet<T> {
     /// `blake2_256(context | terms.encode())`, where `context` is the
     /// domain-separation prefix for the redemption path
     /// ([`storage_primitives::PRIMARY_TERM_CONTEXT`] or
-    /// [`storage_primitives::REPLICA_TERM_CONTEXT`]) — the caller, not
-    /// the terms, decides it, so a quote signed for one flavour can
-    /// never be redeemed as the other.
+    /// [`storage_primitives::REPLICA_TERM_CONTEXT`]). The caller selects the
+    /// context, not the terms, so a quote signed for one path cannot be
+    /// redeemed on the other.
     pub(crate) fn verify_terms_signature(
         provider_info: &ProviderInfo<T>,
         terms: &AgreementTermsOf<T>,

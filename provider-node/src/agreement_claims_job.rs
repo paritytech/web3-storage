@@ -103,8 +103,6 @@ where
                 Ok(()) => tracing::info!(bucket_id, "claimed expired agreement"),
                 Err(e @ ChainClientError::TxRejected { .. }) => tracing::warn!(bucket_id, "{e}"),
                 Err(e) => {
-                    // The claim can be on the chain although the node has no
-                    // result for it, so the log names the bucket.
                     tracing::warn!(bucket_id, "claim without a result, the pass ends");
                     return Err(e);
                 }
@@ -213,7 +211,6 @@ mod tests {
     async fn every_page_is_read_and_a_rejected_claim_does_not_stop_the_pass() {
         let pages = [
             (None, (vec![1, 2], Some(2))),
-            // An empty page before the last page.
             (Some(2), (vec![], Some(7))),
             (Some(7), (vec![9], None)),
         ];

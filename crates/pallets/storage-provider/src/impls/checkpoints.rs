@@ -50,8 +50,7 @@ impl<T: Config> Pallet<T> {
             }
         }
 
-        // A zero root is an entry no checkpoint has written yet, not a
-        // commitment a replica can sync to.
+        // A zero root marks an entry that no checkpoint has written yet.
         for i in 0..6 {
             let entry = bucket.historical_roots[i].1;
             if entry.mmr_root != H256::zero()

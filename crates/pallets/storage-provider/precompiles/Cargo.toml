@@ -43,3 +43,6 @@ try-runtime = [
 	"pallet-storage-provider/try-runtime",
 	"sp-runtime/try-runtime",
 ]
+
+[lints]
+workspace = true

@@ -256,7 +256,6 @@ fn extend_agreement_fails_extensions_blocked() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
 
-        // Provider blocks extensions on this agreement
         assert_ok!(StorageProvider::set_extensions_blocked(
             RuntimeOrigin::signed(2),
             bucket_id,
@@ -276,7 +275,6 @@ fn extend_agreement_fails_provider_not_accepting_extensions() {
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
 
-        // Provider disables extensions globally
         assert_ok!(StorageProvider::update_provider_settings(
             RuntimeOrigin::signed(2),
             ProviderSettings {
@@ -315,7 +313,7 @@ fn extend_agreement_fails_payment_too_low() {
                 bucket_id,
                 2,
                 50,
-                1 // way too low
+                1 // below the required payment
             ),
             Error::<Test>::PaymentExceedsMax
         );
@@ -392,7 +390,6 @@ fn top_up_agreement_works() {
 
         let agreement_after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
         assert_eq!(agreement_after.max_bytes, agreement_before.max_bytes + 20);
-        // Provider committed_bytes should increase
         let provider = Providers::<Test>::get(2).unwrap();
         assert_eq!(provider.committed_bytes, 50 + 20);
     });
@@ -449,7 +446,7 @@ fn top_up_agreement_fails_payment_exceeds_max() {
                 bucket_id,
                 2,
                 20,
-                1 // way too low
+                1 // below the required payment
             ),
             Error::<Test>::PaymentExceedsMax
         );
@@ -477,7 +474,7 @@ fn extend_agreement_fails_after_expiry() {
         run_to_block(agreement.expires_at);
 
         // Expired agreements settle via end_agreement /
-        // claim_expired_agreement; extending would pay for dead time.
+        // claim_expired_agreement; extending would pay for blocks after expiry.
         assert_noop!(
             StorageProvider::extend_agreement(RuntimeOrigin::signed(1), bucket_id, 2, 50, 10_000),
             Error::<Test>::AgreementExpired

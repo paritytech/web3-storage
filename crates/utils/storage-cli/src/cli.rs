@@ -11,7 +11,7 @@ use clap::{Args, Parser, Subcommand};
 /// storage operations from a single tool.
 #[derive(Debug, Parser)]
 #[command(name = "storage-cli", version, about)]
-pub struct Cli {
+pub(crate) struct Cli {
     #[clap(flatten)]
     pub global: GlobalArgs,
 
@@ -22,7 +22,7 @@ pub struct Cli {
 /// Connection and output flags shared by every subcommand. Each subcommand
 /// takes the secret of the account it signs as.
 #[derive(Debug, Args)]
-pub struct GlobalArgs {
+pub(crate) struct GlobalArgs {
     /// WebSocket URL for the parachain RPC.
     #[arg(
         long,
@@ -48,7 +48,7 @@ pub struct GlobalArgs {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Stress-test operations against a provider.
     #[command(subcommand)]
     StressTest(StressTest),

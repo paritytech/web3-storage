@@ -249,8 +249,7 @@ impl ClientVerifier {
                 && stats.spot_check_success_rate() > 98.0
                 && stats
                     .last_success
-                    .map(|t| t.elapsed() < Duration::from_secs(3600))
-                    .unwrap_or(false)
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(3600))
         } else {
             false
         }

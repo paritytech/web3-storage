@@ -179,7 +179,7 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         .layer(cors)
         // Last layer, so latency includes the body limit, tracing and CORS.
         .layer(from_fn_with_state(
-            state.clone(),
+            Arc::clone(&state),
             crate::metrics::track_http_metrics,
         ))
         .with_state(state)
@@ -331,7 +331,7 @@ async fn get_node(
 
 async fn upload_node(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Json(request): Json<UploadNodeRequest>,
 ) -> Result<Json<UploadNodeResponse>, Error> {
     require_role(&state, &headers, "PUT", request.bucket_id, Role::Writer).await?;
@@ -363,7 +363,7 @@ async fn upload_node(
 
 async fn check_exists(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Json(request): Json<ExistsRequest>,
 ) -> Result<Json<ExistsResponse>, Error> {
     require_role(&state, &headers, "POST", request.bucket_id, Role::Reader).await?;
@@ -389,7 +389,7 @@ async fn check_exists(
 
 async fn commit(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Json(request): Json<CommitRequest>,
 ) -> Result<Json<CommitResponse>, Error> {
     require_role(&state, &headers, "POST", request.bucket_id, Role::Writer).await?;
@@ -474,7 +474,7 @@ async fn read_chunks(
 
 async fn get_commitment(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Query(query): Query<CommitmentQuery>,
 ) -> Result<Json<CommitmentResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
@@ -506,7 +506,7 @@ async fn get_commitment(
 /// `checkpoint` extrinsic.
 async fn get_checkpoint_signature(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Query(query): Query<CommitmentQuery>,
 ) -> Result<Json<CheckpointSignatureResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
@@ -539,7 +539,7 @@ async fn get_checkpoint_signature(
 
 async fn get_mmr_proof(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Query(query): Query<MmrProofQuery>,
 ) -> Result<Json<storage_primitives::MmrProof>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
@@ -592,7 +592,7 @@ async fn get_chunk_proof(
 
 async fn delete_data(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Json(request): Json<DeleteRequest>,
 ) -> Result<Json<DeleteResponse>, Error> {
     // Admin-only: this prune rewrites the MMR (drops every leaf below
@@ -628,7 +628,7 @@ async fn delete_data(
 
 async fn get_mmr_peaks(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Query(query): Query<MmrPeaksQuery>,
 ) -> Result<Json<MmrPeaksResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
@@ -684,7 +684,7 @@ async fn fetch_nodes(
 /// Note: Provider nodes don't track historical roots; only the chain does.
 async fn get_historical_roots(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Query(query): Query<HistoricalRootsQuery>,
 ) -> Result<Json<HistoricalRootsResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;
@@ -742,8 +742,7 @@ async fn negotiate_terms(
         .constants
         .read()
         .as_ref()
-        .map(|c| c.request_timeout)
-        .unwrap_or(0);
+        .map_or(0, |c| c.request_timeout);
     if anchor_block == 0 || request_timeout == 0 {
         return Err(Error::ChainStateNotReady);
     }
@@ -783,7 +782,7 @@ async fn negotiate_terms(
 /// Returns the local MMR state and sync status.
 async fn get_replica_sync_status(
     State(state): State<Arc<ProviderState>>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     Query(query): Query<BucketSyncStatusQuery>,
 ) -> Result<Json<BucketSyncStatusResponse>, Error> {
     require_role(&state, &headers, "GET", query.bucket_id, Role::Reader).await?;

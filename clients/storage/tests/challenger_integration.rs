@@ -21,12 +21,9 @@ use client_test_support::{alice_challenger, chain_guard, chain_setup};
 async fn test_list_my_challenges_empty() {
     let _guard = chain_guard().await;
 
-    let challenger = match alice_challenger().await {
-        Some(c) => c,
-        None => {
-            eprintln!("Chain not reachable — skipping test_list_my_challenges_empty");
-            return;
-        }
+    let Some(challenger) = alice_challenger().await else {
+        eprintln!("Chain not reachable — skipping test_list_my_challenges_empty");
+        return;
     };
 
     let challenges = challenger
@@ -51,12 +48,9 @@ async fn test_list_my_challenges_empty() {
 async fn test_find_challenge_targets() {
     let _guard = chain_guard().await;
 
-    let challenger = match alice_challenger().await {
-        Some(c) => c,
-        None => {
-            eprintln!("Chain not reachable — skipping test_find_challenge_targets");
-            return;
-        }
+    let Some(challenger) = alice_challenger().await else {
+        eprintln!("Chain not reachable — skipping test_find_challenge_targets");
+        return;
     };
 
     let targets = challenger
@@ -85,12 +79,9 @@ async fn test_find_challenge_targets() {
 async fn test_auto_challenge_strategy_no_crash() {
     let _guard = chain_guard().await;
 
-    let challenger = match alice_challenger().await {
-        Some(c) => c,
-        None => {
-            eprintln!("Chain not reachable — skipping test_auto_challenge_strategy_no_crash");
-            return;
-        }
+    let Some(challenger) = alice_challenger().await else {
+        eprintln!("Chain not reachable — skipping test_auto_challenge_strategy_no_crash");
+        return;
     };
 
     let submitted = challenger
@@ -112,12 +103,9 @@ async fn test_auto_challenge_strategy_no_crash() {
 async fn test_analyze_provider() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_analyze_provider");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_analyze_provider");
+        return;
     };
 
     let challenger = alice_challenger()
@@ -157,12 +145,9 @@ async fn test_unknown_challenge_is_settled() {
 
     let _guard = chain_guard().await;
 
-    let challenger = match alice_challenger().await {
-        Some(c) => c,
-        None => {
-            eprintln!("Chain not reachable — skipping test_unknown_challenge_is_settled");
-            return;
-        }
+    let Some(challenger) = alice_challenger().await else {
+        eprintln!("Chain not reachable — skipping test_unknown_challenge_is_settled");
+        return;
     };
 
     let fake_id = ChallengeId {

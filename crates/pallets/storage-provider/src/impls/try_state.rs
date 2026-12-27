@@ -247,14 +247,10 @@ impl<T: Config> Pallet<T> {
     /// `MemberBuckets` is the correct and complete reverse index of
     /// bucket membership, with no duplicates.
     fn check_buckets_and_membership() -> Result<(), TryRuntimeError> {
-        // Decode the reverse index once, up front, rejecting duplicate bucket
-        // ids as we build it. The forward check below looks up each bucket
-        // member's entry: calling `MemberBuckets::get` per member would
-        // re-decode a member's (potentially large) bucket list once per bucket
-        // it belongs to — an N+1 with quadratic decode cost. The reverse check
-        // already needs a full pass over `MemberBuckets`, so materialising the
-        // map here is effectively free, and both directions then check against
-        // it in memory.
+        // Decode `MemberBuckets` once into memory and reject duplicate bucket
+        // ids. Calling `MemberBuckets::get` for each bucket member would
+        // decode the same list once per bucket, with quadratic cost. The
+        // reverse check needs a full pass over `MemberBuckets` anyway.
         let mut member_index: BTreeMap<T::AccountId, BTreeSet<BucketId>> = BTreeMap::new();
         for (account, buckets) in MemberBuckets::<T>::iter() {
             let mut indexed = BTreeSet::new();

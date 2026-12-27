@@ -16,7 +16,7 @@ use crate::common::{account_ss58, build_config, signer_from_suri, ProviderKey};
 const STAKE: u128 = 1_000_000_000_000_000;
 
 #[derive(Debug, Subcommand)]
-pub enum Provider {
+pub(crate) enum Provider {
     /// Register the provider account as a storage provider that accepts
     /// primary agreements at 1 per byte-block. Does nothing if the account is
     /// already registered with the same signing key. The provider node can start
@@ -25,7 +25,7 @@ pub enum Provider {
 }
 
 #[derive(Debug, Args)]
-pub struct RegisterArgs {
+pub(crate) struct RegisterArgs {
     #[command(flatten)]
     pub provider: ProviderKey,
 
@@ -42,7 +42,7 @@ pub struct RegisterArgs {
 
 /// Register the `--provider-suri`/`--provider-keyfile` account as a provider
 /// and open it for primary agreements.
-pub async fn register(global: &GlobalArgs, args: &RegisterArgs) -> Result<()> {
+pub(crate) async fn register(global: &GlobalArgs, args: &RegisterArgs) -> Result<()> {
     let suri = args.provider.suri()?;
     let signer = signer_from_suri(&suri)?;
     let provider_ss58 = account_ss58(&signer);

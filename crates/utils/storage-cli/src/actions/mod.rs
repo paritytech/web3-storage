@@ -8,4 +8,4 @@
 //! primitives under load; a future `read`/`delete` action is a sibling module
 //! here, usable by any scenario without touching the metrics layer.
 
-pub mod upload;
+pub(crate) mod upload;

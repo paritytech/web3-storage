@@ -17,7 +17,7 @@ use crate::challenge_responder::{
 use crate::runtime_conversions::{
     bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
     provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
-    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
+    to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
@@ -70,7 +70,7 @@ enum Attempt {
 /// background coordinator gets its own copy; each operation borrows the
 /// current connection, which survives follower reconnects transparently.
 #[derive(Clone)]
-pub struct SubxtChainClient {
+pub(crate) struct SubxtChainClient {
     chain_rx: ChainWatch,
     signer: subxt_signer::sr25519::Keypair,
     /// Serializes transaction submission across all clones. subxt 0.50 reads
@@ -78,7 +78,6 @@ pub struct SubxtChainClient {
     /// two concurrent submissions from the same signer would pick the same
     /// nonce and one would be rejected. Held until finalization for the same
     /// reason: the nonce only advances once the first transaction lands.
-    // ponytail: per-node serialization; a real nonce manager if duty-tx volume ever grows.
     submit_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -88,7 +87,7 @@ impl SubxtChainClient {
     /// reproduces the provider's registered account — the identity every
     /// on-chain action must be signed by. Fails if the seed does not sign as
     /// `provider_id`.
-    pub fn new(
+    pub(crate) fn new(
         chain_rx: ChainWatch,
         seed: &str,
         provider_id: &str,
@@ -108,7 +107,7 @@ impl SubxtChainClient {
     }
 
     /// The account this client signs extrinsics with.
-    pub fn account(&self) -> sp_core::crypto::AccountId32 {
+    pub(crate) fn account(&self) -> sp_core::crypto::AccountId32 {
         sp_core::crypto::AccountId32::from(self.signer.public_key().0)
     }
 
@@ -187,7 +186,6 @@ impl SubxtChainClient {
     ) -> Result<Option<H256>, ChainClientError> {
         const RETRY_DELAY: Duration = Duration::from_secs(6);
 
-        // One transaction at a time across every clone (see `submit_lock`).
         let _guard = self.submit_lock.lock().await;
 
         let first_failure = match self.try_submit(tx, what, false).await {
@@ -251,9 +249,6 @@ impl SubxtChainClient {
             Err(e) => return Attempt::Retryable(e),
         };
 
-        // `wait_for_finalized_success` is split into its two stages so the block
-        // hash is available before the dispatch outcome is known; both stage
-        // errors convert into the combined type the classifiers below match on.
         let finalized = async {
             let in_block = progress.wait_for_finalized().await?;
             let block_hash = in_block.block_hash();
@@ -268,9 +263,6 @@ impl SubxtChainClient {
                 tracing::info!("{what}: duplicate rejected on retry ({e}); first attempt landed");
                 Attempt::Landed(None)
             }
-            // Non-dispatch failure (e.g. the watch subscription died): the tx
-            // may or may not have landed, so resubmit and let the duplicate
-            // classification above decide.
             Err(e) if !Self::is_dispatch_failure(&e) => Attempt::Retryable(
                 ChainClientError::tx_submit(what, format!("tx watch failed: {e}")),
             ),
@@ -286,7 +278,7 @@ impl SubxtChainClient {
     /// dev). If the provider is registered and its recorded multiaddr differs,
     /// submit an `update_provider_multiaddr` transaction. Reuses this client's
     /// existing connection and signer rather than opening a new one.
-    pub async fn sync_multiaddr(
+    pub(crate) async fn sync_multiaddr(
         &self,
         provider_id: &str,
         bind_addr: &str,
@@ -297,15 +289,10 @@ impl SubxtChainClient {
             None => bind_addr_to_multiaddr(bind_addr),
         };
 
-        // Read current on-chain provider info
-        let our_account: sp_core::crypto::AccountId32 =
-            match sp_core::crypto::Ss58Codec::from_ss58check(provider_id) {
-                Ok(a) => a,
-                Err(_) => {
-                    tracing::warn!("Invalid provider SS58 address, skipping multiaddr sync");
-                    return;
-                }
-            };
+        let Ok(our_account) = sp_core::crypto::AccountId32::from_ss58check(provider_id) else {
+            tracing::warn!("Invalid provider SS58 address, skipping multiaddr sync");
+            return;
+        };
         let storage_query = storage_subxt::api::storage()
             .storage_provider()
             .providers()
@@ -451,8 +438,6 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         provider_account: &str,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
-        // Accepts both SS58 and 0x-prefixed hex, the two forms `--provider-id`
-        // is given in.
         let account = sp_core::crypto::AccountId32::from_str(provider_account)
             .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
 
@@ -539,7 +524,7 @@ impl ReplicaSyncChainClient for SubxtChainClient {
             .storage_provider()
             .confirm_replica_sync(
                 bucket_id,
-                attestation.roots.map(|root| root.map(to_runtime_hash)),
+                attestation.roots,
                 to_runtime_signature(&attestation.signature),
             );
 
@@ -557,7 +542,7 @@ impl ReplicaSyncChainClient for SubxtChainClient {
             bucket_id
         );
 
-        Ok((0, 0)) // Position 0, payment extracted from events in production
+        Ok((0, 0))
     }
 }
 
@@ -610,7 +595,7 @@ impl ChallengeChainClient for SubxtChainClient {
                 reason: format!("provider_challenges runtime API call failed: {e}"),
             })?;
 
-        Ok(challenges.into_iter().map(detected_from_response).collect())
+        Ok(challenges.iter().map(detected_from_response).collect())
     }
 
     /// Point-read a single challenge at `(deadline, index)`.
@@ -648,12 +633,11 @@ impl ChallengeChainClient for SubxtChainClient {
             return Ok(None);
         };
 
-        // The chain answered, but the value it returned couldn't be decoded.
         let challenge = value.decode().map_err(|e| ChallengeError::Chain {
             reason: format!("Failed to decode challenge at {deadline}/{index}: {e}"),
         })?;
 
-        Ok(detected_challenge(deadline, index, challenge, &our_bytes))
+        Ok(detected_challenge(deadline, index, &challenge, &our_bytes))
     }
 
     async fn submit_response(
@@ -670,7 +654,7 @@ impl ChallengeChainClient for SubxtChainClient {
             } => RuntimeChallengeResponse::Proof {
                 chunk_data: BoundedVec(chunk_data),
                 mmr_proof: to_runtime_mmr_proof(mmr_proof),
-                chunk_proof: chunk_proof.into_iter().map(to_runtime_hash).collect(),
+                chunk_proof,
             },
             ChallengeResponse::ChunkOutOfRange { mmr_proof } => {
                 RuntimeChallengeResponse::ChunkOutOfRange {
@@ -683,8 +667,6 @@ impl ChallengeChainClient for SubxtChainClient {
             .storage_provider()
             .respond_to_challenge(RuntimeChallengeId { deadline, index }, response);
 
-        // Zero only when success was inferred from a duplicate rejection, where
-        // the block that took the response is genuinely unknown.
         let block_hash = self
             .submit_and_finalize(&tx, "respond_to_challenge")
             .await

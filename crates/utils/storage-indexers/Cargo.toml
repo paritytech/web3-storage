@@ -14,3 +14,6 @@ subxt = { workspace = true, features = ["jsonrpsee", "native", "reconnecting-rpc
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+
+[lints]
+workspace = true

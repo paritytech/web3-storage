@@ -138,7 +138,7 @@ fn extend_checkpoint_works_after_initial_checkpoint() {
         ));
         assert!(System::events().is_empty());
 
-        // The same holds when every submitted signer is already recorded.
+        // The same applies when every submitted signer already signed.
         let signers = || {
             Buckets::<Test>::get(bucket_id)
                 .unwrap()
@@ -505,7 +505,7 @@ fn checkpoint_on_frozen_bucket_accepts_append_only() {
         assert_ok!(StorageProvider::freeze_bucket(RuntimeOrigin::signed(1), 0));
 
         assert_ok!(checkpoint_range(0xBB, 4, 21));
-        // The frozen start is kept, but the end does not advance.
+        // 4..25 again keeps the frozen start but does not advance the end.
         assert_noop!(
             checkpoint_range(0xCC, 4, 21),
             Error::<Test>::SnapshotNotForward

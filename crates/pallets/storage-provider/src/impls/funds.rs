@@ -41,10 +41,10 @@ impl<T: Config> Pallet<T> {
 
     /// Escrow for an agreement on behalf of `payer`.
     ///
-    /// `extend_agreement` and `top_up_replica_sync_balance` are permissionless,
-    /// but settlement always pays out of the owner's hold — so a third party's
-    /// funds move to the owner first. Otherwise the hold and `payment_locked`
-    /// would sit on different accounts.
+    /// Anyone can call `extend_agreement` and `top_up_replica_sync_balance`,
+    /// but settlement always pays from the owner's hold. A third party's funds
+    /// therefore move to the owner first, so the hold and `payment_locked`
+    /// are on the same account.
     pub(crate) fn hold_payment_from(
         payer: &T::AccountId,
         owner: &T::AccountId,
@@ -56,7 +56,8 @@ impl<T: Config> Pallet<T> {
         if payer == owner {
             return Self::hold_payment(owner, amount);
         }
-        // One step: never briefly spendable on the owner's account.
+        // One call, so the amount never becomes free balance on the owner's
+        // account.
         T::Currency::transfer_and_hold(
             &HoldReason::AgreementPayment.into(),
             payer,

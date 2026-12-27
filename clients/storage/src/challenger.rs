@@ -116,7 +116,7 @@ impl ChallengerClient {
         let provider_account = SubstrateClient::parse_account(&provider)?;
 
         // Create and submit the extrinsic
-        let tx = extrinsics::challenge_checkpoint(bucket_id, provider_account, target);
+        let tx = extrinsics::challenge_checkpoint(bucket_id, &provider_account, target);
 
         // Wait for finalization and extract challenge ID from events
         let events = chain.submit(&tx).await?;
@@ -174,7 +174,7 @@ impl ChallengerClient {
         // Create and submit the extrinsic
         let tx = extrinsics::challenge_offchain(
             bucket_id,
-            provider_account,
+            &provider_account,
             agreement_id,
             commitment,
             target,
@@ -215,7 +215,7 @@ impl ChallengerClient {
         );
 
         let provider_account = SubstrateClient::parse_account(&provider)?;
-        let tx = extrinsics::challenge_replica(bucket_id, provider_account, target);
+        let tx = extrinsics::challenge_replica(bucket_id, &provider_account, target);
 
         let events = chain.submit(&tx).await?;
 
@@ -442,7 +442,7 @@ impl ChallengerClient {
             // Challenge leaf 0, chunk 0 as a basic liveness check
             let tx = extrinsics::challenge_checkpoint(
                 *bucket_id,
-                provider_account.clone(),
+                provider_account,
                 ChunkLocation {
                     leaf_index: 0,
                     chunk_index: 0,

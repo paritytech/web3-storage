@@ -1,6 +1,7 @@
 ---
 name: review
 description: Review local changes or a pull request (authoritative review criteria)
+model: opus
 ---
 
 This skill is the single source of truth for code review criteria in this repository.

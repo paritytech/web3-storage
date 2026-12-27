@@ -36,19 +36,13 @@ async fn test_bucket_lifecycle() {
     // `chain_setup` registers Alice as a provider, signs primary terms with
     // her keypair, and redeems them via `create_bucket_with_primary` to
     // create a fresh bucket. Returns `None` when the chain isn't reachable.
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_bucket_lifecycle");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_bucket_lifecycle");
+        return;
     };
-    let admin = match alice_admin().await {
-        Some(c) => c,
-        None => {
-            eprintln!("Chain not reachable — skipping test_bucket_lifecycle");
-            return;
-        }
+    let Some(admin) = alice_admin().await else {
+        eprintln!("Chain not reachable — skipping test_bucket_lifecycle");
+        return;
     };
 
     let bob_ss58 = dev_ss58("bob");
@@ -178,12 +172,9 @@ async fn test_bucket_lifecycle() {
 async fn test_list_bucket_agreements_empty() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_list_bucket_agreements_empty");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_list_bucket_agreements_empty");
+        return;
     };
 
     let admin = alice_admin()
@@ -216,12 +207,9 @@ async fn test_list_bucket_agreements_empty() {
 async fn test_list_my_buckets_contains_setup_bucket() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_list_my_buckets_contains_setup_bucket");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_list_my_buckets_contains_setup_bucket");
+        return;
     };
 
     let admin = alice_admin()
@@ -251,12 +239,9 @@ async fn test_list_my_buckets_contains_setup_bucket() {
 async fn test_delete_before_returns_error() {
     let _guard = chain_guard().await;
 
-    let setup = match chain_setup().await {
-        Some(s) => s,
-        None => {
-            eprintln!("Chain not reachable — skipping test_delete_before_returns_error");
-            return;
-        }
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_delete_before_returns_error");
+        return;
     };
 
     let admin = alice_admin()

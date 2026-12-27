@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn test_health_history_conversion() {
         let account_id = AccountId32::new([1u8; 32]);
-        let mut history = ProviderHealthHistory::new(account_id.clone());
+        let mut history = ProviderHealthHistory::new(account_id);
         history.record_success(100);
         history.record_success(150);
         history.record_failure("timeout".to_string());

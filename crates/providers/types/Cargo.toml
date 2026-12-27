@@ -24,3 +24,6 @@ clap = ["dep:clap"]
 
 [dev-dependencies]
 codec = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

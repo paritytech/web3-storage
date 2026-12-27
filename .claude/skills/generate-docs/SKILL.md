@@ -1,6 +1,7 @@
 ---
 name: generate-docs
 description: Update docs/site/ (architecture and workflow diagrams built with archify, plus the dApp developer guide) from docs/design/. Use when docs/design/ changed, when the "Docs Site" CI check fails, or when the user asks to update, add or regenerate a diagram or the dApp guide.
+model: haiku
 ---
 
 `docs/site/` is a static site derived from `docs/design/`. It is not a source

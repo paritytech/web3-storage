@@ -93,7 +93,7 @@ interface IWeb3Storage {
         bytes calldata signature
     ) external;
 
-    /// Freeze a bucket — append-only, irreversible.
+    /// Freeze a bucket. The bucket becomes append-only, and the freeze cannot be undone.
     function freezeBucket(uint64 bucketId) external;
 
     /// Delete a bucket with no agreements (admin only); releases its

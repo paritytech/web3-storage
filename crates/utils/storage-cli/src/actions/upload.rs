@@ -10,7 +10,7 @@ use crate::common::BucketId;
 use crate::metrics::{OpLabels, OpOutcome, Operation};
 
 /// Off-chain HTTP upload to a provider.
-pub struct Upload;
+pub(crate) struct Upload;
 
 impl Operation for Upload {
     fn labels(&self) -> OpLabels {
@@ -23,7 +23,7 @@ impl Operation for Upload {
 }
 
 /// Perform one upload of `payload` to `bucket`, returning the measured outcome.
-pub async fn upload_once(
+pub(crate) async fn upload_once(
     client: &StorageUserClient,
     bucket: BucketId,
     payload: &[u8],
