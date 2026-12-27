@@ -165,10 +165,13 @@ impl<T: Config> Pallet<T> {
             QuoteKind::Primary,
         )?;
         // min_providers = 1: the single primary signs every checkpoint.
-        let bucket_id = Self::create_bucket_internal(owner, 1, Some(provider), visibility)?;
-        // `create_bucket_internal` advanced the new bucket's counter past its
-        // first agreement id.
-        let agreement_id = AgreementId::default();
+        let (bucket_id, agreement_id) = Self::insert_bucket(owner, 1, visibility, |bucket| {
+            bucket
+                .primary_providers
+                .try_push(provider.clone())
+                .map_err(|_| Error::<T>::MaxPrimaryProvidersReached)?;
+            Self::advance_agreement_id(bucket)
+        })?;
         Self::insert_primary_agreement(bucket_id, agreement_id, owner, provider, terms, accepted)?;
         Ok(bucket_id)
     }

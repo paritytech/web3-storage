@@ -431,13 +431,8 @@ pub mod pallet {
             }
             for (admin, min_providers) in &self.buckets {
                 // Genesis omits the choice, so the fail-safe wrapper default applies.
-                Pallet::<T>::create_bucket_internal(
-                    admin,
-                    *min_providers,
-                    None,
-                    Visibility::Private,
-                )
-                .expect("genesis bucket creation should not fail");
+                Pallet::<T>::create_bucket_internal(admin, *min_providers, Visibility::Private)
+                    .expect("genesis bucket creation should not fail");
             }
         }
     }
@@ -1241,7 +1236,7 @@ pub mod pallet {
             visibility: Visibility,
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
-            Self::create_bucket_internal(&who, min_providers, None, visibility)?;
+            Self::create_bucket_internal(&who, min_providers, visibility)?;
             Ok(())
         }
 
