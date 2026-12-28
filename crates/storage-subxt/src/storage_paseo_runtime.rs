@@ -1397,9 +1397,10 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " A bucket's members and roles, at most `limit` (clamped to"]
-                #[doc = " [`MAX_BUCKET_MEMBERS_PAGE`]), in `BucketMembers` key order, starting"]
-                #[doc = " after `start_after`."]
+                #[doc = " A bucket's members and roles, at most `limit`, in `BucketMembers`"]
+                #[doc = " key order, starting after `start_after`. For the next page, pass"]
+                #[doc = " the last account of this page as `start_after`. A page with fewer"]
+                #[doc = " than `limit` members is the last page."]
                 pub fn bucket_members(
                     &self,
                     bucket_id: bucket_members::BucketId,
@@ -4247,9 +4248,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                154u8, 57u8, 158u8, 37u8, 21u8, 140u8, 247u8, 148u8, 36u8, 222u8, 93u8, 217u8,
-                13u8, 161u8, 1u8, 208u8, 49u8, 63u8, 15u8, 36u8, 174u8, 165u8, 53u8, 184u8, 216u8,
-                120u8, 167u8, 162u8, 167u8, 141u8, 241u8, 245u8,
+                245u8, 30u8, 75u8, 150u8, 143u8, 118u8, 95u8, 1u8, 200u8, 136u8, 187u8, 21u8, 12u8,
+                235u8, 79u8, 210u8, 197u8, 107u8, 121u8, 2u8, 16u8, 170u8, 5u8, 8u8, 34u8, 212u8,
+                201u8, 165u8, 55u8, 126u8, 134u8, 144u8,
             ]
     }
     pub mod system {
@@ -21094,9 +21095,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            191u8, 4u8, 102u8, 110u8, 200u8, 40u8, 49u8, 157u8, 116u8, 225u8, 59u8,
-                            64u8, 19u8, 106u8, 76u8, 129u8, 155u8, 76u8, 133u8, 26u8, 241u8, 3u8,
-                            116u8, 81u8, 152u8, 121u8, 215u8, 246u8, 170u8, 43u8, 165u8, 5u8,
+                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
+                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
+                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
                         ],
                     )
                 }

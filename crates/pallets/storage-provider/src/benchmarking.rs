@@ -85,7 +85,7 @@ fn create_provider<T: Config>(index: u32) -> T::AccountId {
 }
 
 fn setup_bucket<T: Config>(admin: &T::AccountId) -> BucketId {
-    Pallet::<T>::create_bucket_internal(admin, 1, None, Visibility::Private)
+    Pallet::<T>::create_bucket_internal(admin, 1, Visibility::Private)
         .expect("create_bucket_internal succeeds")
 }
 
