@@ -513,6 +513,100 @@ fn top_up_rounds_the_elapsed_payment_down() {
 }
 
 #[test]
+fn zero_byte_top_up_pays_the_elapsed_period_and_changes_nothing_else() {
+    new_test_ext().execute_with(|| {
+        priced_provider(2, 200);
+        let bucket_id = setup_agreement(2, 1, 10, 100); // payment = 1 * 10 * 100 = 1000
+        let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        let provider_free_before = Balances::free_balance(2);
+        let owner_free_before = Balances::free_balance(1);
+        let committed_before = Providers::<Test>::get(2).unwrap().committed_bytes;
+
+        run_to_block(before.started_at + 60);
+        assert_ok!(StorageProvider::top_up_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            0,
+            0
+        ));
+
+        System::assert_last_event(
+            Event::<Test>::AgreementToppedUp {
+                bucket_id,
+                provider: 2,
+                amount: 0,
+                new_max_bytes: 10,
+            }
+            .into(),
+        );
+        let after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(after.started_at, before.started_at + 60);
+        assert_eq!(after.expires_at, before.expires_at);
+        assert_eq!(after.max_bytes, before.max_bytes);
+        // 60 of the 100 blocks elapsed: 1000 * 60 / 100 = 600 paid, 400
+        // remains locked.
+        assert_eq!(after.payment_locked, 400);
+        assert_eq!(Balances::free_balance(2), provider_free_before + 600);
+        assert_eq!(
+            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue,
+            600
+        );
+        assert_eq!(Balances::free_balance(1), owner_free_before);
+        assert_eq!(
+            Providers::<Test>::get(2).unwrap().committed_bytes,
+            committed_before
+        );
+        assert_eq!(held(HoldReason::AgreementPayment, 1), after.payment_locked);
+        assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
+#[test]
+fn top_up_of_a_replica_agreement_pays_the_elapsed_period_and_keeps_the_sync_balance() {
+    new_test_ext().execute_with(|| {
+        replica_provider(2, 200);
+        let bucket_id = create_bucket(1, 1);
+        // fee = 1 * 50 * 100 = 5000, plus the sync balance
+        let params = replica_params();
+        let sync_balance = params.sync_balance;
+        setup_replica_agreement(2, 1, bucket_id, 50, 100, params);
+        let before = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(before.payment_locked, 5000);
+        let provider_free_before = Balances::free_balance(2);
+
+        // The top-up pays the provider for 60 blocks at 50 bytes. Its own
+        // payment covers 10 bytes over the remaining 40 blocks.
+        run_to_block(before.started_at + 60);
+        assert_ok!(StorageProvider::top_up_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            10,
+            10_000
+        ));
+
+        let after = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+        assert_eq!(after.started_at, before.started_at + 60);
+        assert_eq!(after.expires_at, before.expires_at);
+        assert_eq!(after.max_bytes, 60);
+        assert_eq!(after.payment_locked, 60 * 40);
+        assert_eq!(after.role, before.role);
+        assert_eq!(Balances::free_balance(2), provider_free_before + 50 * 60);
+        assert_eq!(
+            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue,
+            50 * 60
+        );
+        // The hold is the fee plus the unspent sync balance.
+        assert_eq!(
+            held(HoldReason::AgreementPayment, 1),
+            after.payment_locked + sync_balance
+        );
+        assert_ok!(StorageProvider::do_try_state());
+    });
+}
+
+#[test]
 fn top_up_agreement_fails_expired() {
     new_test_ext().execute_with(|| {
         register_provider(2, 200);
