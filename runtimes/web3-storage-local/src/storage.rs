@@ -4,10 +4,12 @@
 
 use frame_support::{
     parameter_types,
-    traits::{fungible::HoldConsideration, ConstU32, Get, LinearStoragePrice},
+    traits::{
+        fungible::HoldConsideration, tokens::imbalance::ResolveTo, ConstU32, LinearStoragePrice,
+    },
     PalletId,
 };
-use sp_runtime::traits::AccountIdConversion;
+use sp_runtime::{traits::AccountIdConversion, Permill};
 
 use crate::{
     constants::{
@@ -25,16 +27,11 @@ use crate::{
 parameter_types! {
     pub const MinProviderStake: Balance = 1_000 * UNIT;  // 1000 tokens minimum stake
     pub const ChallengeTimeout: BlockNumber = 48 * RC_HOURS;  // 48 hours to respond
-    // Reserved from the challenger when opening a challenge. 1 token at 12
-    // decimals = floor on spam economics. Previously hardcoded `100u32`
-    // (1e-10 of a token) which made challenge spam effectively free.
-    // DRIFT-046: the design's values table has `ChallengeDeposit` 10 * UNIT, `SettlementTimeout`
-    // 48 * RC_HOURS, `MaxMembers` 1000, `MaxPrimarySlots` 8 (replaces `MaxPrimaryProviders`). The
-    // same values are in the paseo runtime. Proposal: change the code.
-    pub const ChallengeDeposit: Balance = UNIT;
+    // Held from the challenger when opening a challenge: 10 tokens.
+    pub const ChallengeDeposit: Balance = 10 * UNIT;
     // Storage-backed: sudo can change it with `System.set_storage`. The
     // declared value is the default.
-    pub storage SettlementTimeout: BlockNumber = 24 * RC_HOURS;
+    pub storage SettlementTimeout: BlockNumber = 48 * RC_HOURS;
     pub const RequestTimeout: BlockNumber = 6 * RC_HOURS;
     // 1 token (1e12) per 1 GB (1e9 bytes) = 1000 per byte
     pub const MinStakePerByte: Balance = 1_000;
@@ -53,15 +50,14 @@ parameter_types! {
     pub const AnchorBlockTimeMillis: u64 = RELAY_CHAIN_SLOT_DURATION_MILLIS as u64;
 }
 
-/// Treasury account that receives slashed funds.
-///
-/// Derived from a well-known `PalletId`. In production this would be backed by a
-/// proper treasury pallet.
-pub struct TreasuryAccount;
-impl Get<AccountId> for TreasuryAccount {
-    fn get() -> AccountId {
-        AccountIdConversion::<AccountId>::into_account_truncating(&PalletId(*b"py/trsry"))
-    }
+parameter_types! {
+    /// Account that receives slashed stake, burned payments and burn
+    /// premiums. Derived from a well-known `PalletId`. In production this
+    /// would be backed by a proper treasury pallet.
+    pub TreasuryAccount: AccountId = PalletId(*b"py/trsry").into_account_truncating();
+    /// Share of a burned payment that the caller of `end_agreement` pays on
+    /// top.
+    pub const BurnPremium: Permill = Permill::from_percent(10);
 }
 
 // --------------------------------
@@ -71,7 +67,9 @@ impl Get<AccountId> for TreasuryAccount {
 impl pallet_storage_provider::Config for Runtime {
     type Currency = Balances;
     type RuntimeHoldReason = RuntimeHoldReason;
-    type Treasury = TreasuryAccount;
+    type OnSlash = ResolveTo<TreasuryAccount, Balances>;
+    type OnBurn = ResolveTo<TreasuryAccount, Balances>;
+    type BurnPremium = BurnPremium;
     type StorageDeposit = HoldConsideration<
         AccountId,
         Balances,
@@ -80,8 +78,10 @@ impl pallet_storage_provider::Config for Runtime {
     >;
     type MinStakePerByte = MinStakePerByte;
     type MaxMultiaddrLength = ConstU32<128>;
-    type MaxMembers = ConstU32<100>;
-    type MaxPrimaryProviders = ConstU32<5>;
+    type MaxMembers = ConstU32<1000>;
+    // DRIFT-046: the design names this constant `MaxPrimarySlots`. The paseo runtime has the
+    // same name as here. Proposal: rename in the code.
+    type MaxPrimaryProviders = ConstU32<8>;
     type MinProviderStake = MinProviderStake;
     type MaxChunkSize = ConstU32<{ storage_primitives::DEFAULT_CHUNK_SIZE }>;
     type ChallengeTimeout = ChallengeTimeout;

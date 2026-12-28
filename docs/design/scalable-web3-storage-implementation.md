@@ -229,10 +229,6 @@ pub trait Config: frame_system::Config<RuntimeEvent: From<Event<Self>>> {
     /// The runtime's overarching hold reason.
     type RuntimeHoldReason: From<HoldReason>;
 
-    // DRIFT-028: the code has one `Config::Treasury` account for slashes and
-    // burns, no `OnSlash` / `OnBurn` / `BurnPremium`. `EndAction::Burn {
-    // burn_percent }` burns a part and takes no premium. `ProviderStats` has
-    // no `amount_burned`. Proposal: change the code (#673, open).
     /// Receives slashed stake. The runtime decides the destination; on a
     /// Polkadot system parachain the convention is
     /// `pallet_accumulate_and_forward`, which forwards to the DAP on Asset Hub.
@@ -338,9 +334,8 @@ Reference runtime values (see `runtimes/web3-storage-local/src/storage.rs`).
 All durations are in anchor (relay-chain) blocks — `RC_HOURS`, not the
 parachain `HOURS`:
 
-<!-- DRIFT-046: both runtimes differ: `MaxMembers` 100, `MaxPrimaryProviders` 5
-(design: `MaxPrimarySlots` 8), `ChallengeDeposit` UNIT, `SettlementTimeout` 24
-* RC_HOURS. Proposal: change the code. -->
+<!-- DRIFT-046: both runtimes name `MaxPrimarySlots` `MaxPrimaryProviders`; the
+values are the same. Proposal: rename in the code. -->
 
 | Constant | Value |
 |---|---|
@@ -1764,8 +1759,8 @@ sp_api::decl_runtime_apis! {
     // DRIFT-045: the code still has `can_accept_bytes`,
     // `find_matching_providers`, `providers_with_capacity` and
     // `challenge_candidates`. Its response types use `Vec<u8>` accounts,
-    // `u128` and `u32`; `BucketResponse` contains the member list;
-    // `ProviderInfoResponse` has no `version` or `locked_stake`. This listing
+    // `u128` and `u32`; `ProviderInfoResponse` has no `version` or
+    // `locked_stake`. This listing
     // omits `current_anchor_block` and `anchor_block_time_millis`, which the
     // code has and "Anchor clock" refers to. Proposal: change the code; add
     // the two anchor methods to this listing.

@@ -79,7 +79,7 @@ fn slashing_stake_leaves_escrow_and_deposits_untouched() {
             .payment_locked;
 
         // Slashing targets the ProviderStake hold specifically.
-        let slashed = StorageProvider::slash_stake_to_treasury(&2, 200);
+        let slashed = StorageProvider::slash_stake(&2, 200);
 
         assert_eq!(slashed, 200);
         assert_eq!(held(HoldReason::ProviderStake, 2), 0);

@@ -65,6 +65,8 @@ pub struct ProviderStatsInfo {
     pub agreements_not_extended: u32,
     /// Agreements the owner closed with a burn.
     pub agreements_burned: u32,
+    /// Total payment burned in those agreements, without the burn premiums.
+    pub amount_burned: u128,
     /// Lifetime cumulative quota ever committed — NOT current usage.
     pub total_bytes_committed: u64,
     /// Successfully defended challenges from authorized challengers
@@ -187,10 +189,6 @@ pub struct AgreementResponse {
 /// a caller-supplied `limit` cannot ask for an unbounded response.
 pub const MAX_CHALLENGE_CANDIDATES: u32 = 256;
 
-/// Upper bound on the number of members `bucket_members` returns per call, so
-/// a caller-supplied `limit` cannot ask for an unbounded response.
-pub const MAX_BUCKET_MEMBERS_PAGE: u32 = 256;
-
 /// Upper bound on the agreements of the provider in one
 /// `claimable_agreements` page, so a caller-supplied `limit` cannot ask for
 /// an unbounded page.
@@ -247,7 +245,7 @@ pub struct ChallengeResponse {
 
 sp_api::decl_runtime_apis! {
     /// Runtime API for the storage provider pallet.
-    #[api_version(6)]
+    #[api_version(2)]
     pub trait StorageProviderApi<AccountId, BlockNumber, Balance>
     where
         AccountId: Encode + Decode,
@@ -263,9 +261,10 @@ sp_api::decl_runtime_apis! {
         /// Get bucket information.
         fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse>;
 
-        /// A bucket's members and roles, at most `limit` (clamped to
-        /// [`MAX_BUCKET_MEMBERS_PAGE`]), in `BucketMembers` key order, starting
-        /// after `start_after`.
+        /// A bucket's members and roles, at most `limit`, in `BucketMembers`
+        /// key order, starting after `start_after`. For the next page, pass
+        /// the last account of this page as `start_after`. A page with fewer
+        /// than `limit` members is the last page.
         fn bucket_members(
             bucket_id: BucketId,
             start_after: Option<AccountId>,
@@ -325,9 +324,8 @@ sp_api::decl_runtime_apis! {
         /// Find providers matching the given storage requirements.
         /// Returns up to `limit` providers, sorted by match score (best first).
         // DRIFT-045: the design has no provider search in the runtime API and adds
-        // `bucket_members`, `member_buckets`, `provider_buckets` and a paged
-        // `provider_agreements`. Proposal: remove the four search methods and their types; add the
-        // paged methods.
+        // `member_buckets`, `provider_buckets` and a paged `provider_agreements`. Proposal: remove
+        // the four search methods and their types; add the paged methods.
         fn find_matching_providers(requirements: StorageRequirements, limit: u32) -> Vec<MatchedProvider>;
 
         /// Get providers with sufficient capacity for the given bytes (paginated).

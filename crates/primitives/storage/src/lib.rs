@@ -137,13 +137,11 @@ pub enum Visibility {
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum EndAction {
-    /// Pay provider in full
+    /// Pay the provider the whole locked payment.
     Pay,
-    /// Burn portion, pay rest (0-100%)
-    Burn {
-        /// Percentage to burn (0-100)
-        burn_percent: u8,
-    },
+    /// Burn the whole locked payment. The caller also pays the burn premium
+    /// from its free balance.
+    Burn,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
