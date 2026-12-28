@@ -93,14 +93,9 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Per-bucket pending-challenge counters and reverse-index vectors are
-    /// deleted when they reach zero or empty. A leftover entry is state nobody paid for,
-    /// and a stale pending entry would block its bucket's deletion.
+    /// Reverse-index vectors are deleted when they become empty. A leftover
+    /// entry is state nobody paid for.
     fn check_no_empty_index_entries() -> Result<(), TryRuntimeError> {
-        ensure!(
-            PendingChallengesByBucket::<T>::iter_values().all(|count| count > 0),
-            "PendingChallengesByBucket entry with a zero count"
-        );
         ensure!(
             MemberBuckets::<T>::iter_values().all(|buckets| !buckets.is_empty()),
             "MemberBuckets entry with no buckets"
@@ -245,7 +240,8 @@ impl<T: Config> Pallet<T> {
 
     /// Per bucket, `primary_providers` has no duplicates and equals
     /// exactly the set of `Primary`-role agreement providers, and the
-    /// snapshot signer bitfield has one bit per primary provider.
+    /// snapshot signer bitfield has one bit per primary provider. The
+    /// bucket's agreement ids are distinct and below `next_agreement_id`.
     /// `member_count` and `admin_count` equal the bucket's `BucketMembers`
     /// entries, with at least one admin and at most `MaxMembers` members.
     /// `MemberBuckets` is the correct and complete reverse index of
@@ -287,6 +283,17 @@ impl<T: Config> Pallet<T> {
                 declared == primaries,
                 "primary_providers does not match Primary-role agreements for bucket"
             );
+            let mut agreement_ids = BTreeSet::new();
+            for (_provider, agreement) in StorageAgreements::<T>::iter_prefix(bucket_id) {
+                ensure!(
+                    agreement.agreement_id < bucket.next_agreement_id,
+                    "agreement id is not below the bucket's next_agreement_id"
+                );
+                ensure!(
+                    agreement_ids.insert(agreement.agreement_id),
+                    "two agreements of a bucket have the same id"
+                );
+            }
             if let Some(snapshot) = bucket.snapshot.as_ref() {
                 ensure!(
                     snapshot.primary_signers.len() == bucket.primary_providers.len(),

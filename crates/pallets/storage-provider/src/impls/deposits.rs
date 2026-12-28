@@ -6,7 +6,7 @@
 
 use crate::{Member, *};
 use frame_support::{pallet_prelude::*, traits::Footprint};
-use storage_primitives::{BucketId, Commitment, Visibility};
+use storage_primitives::{AgreementId, BucketId, Commitment, Visibility};
 
 impl<T: Config> Pallet<T> {
     /// A provider record.
@@ -38,6 +38,7 @@ impl<T: Config> Pallet<T> {
         let empty_primary_providers = 1;
         let no_snapshot = 1;
         let size = 2 * u32::max_encoded_len()
+            + AgreementId::max_encoded_len()
             + Visibility::max_encoded_len()
             + no_frozen_start_seq
             + u32::max_encoded_len()

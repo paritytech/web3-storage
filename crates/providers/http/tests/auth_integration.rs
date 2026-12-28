@@ -25,7 +25,7 @@ use sp_core::{sr25519, Pair};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use storage_primitives::{BucketId, Commitment, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, Commitment, Role, Visibility};
 
 type AccountId32 = sp_core::crypto::AccountId32;
 
@@ -65,6 +65,7 @@ impl AuthTestServer {
             visibility: Visibility::Public,
             local_agreement: Some(LocalBucketAgreement {
                 role: AgreementRole::Primary,
+                agreement_id: AgreementId(7),
                 max_bytes: u64::MAX,
                 expires_at: u32::MAX,
             }),
@@ -83,6 +84,7 @@ impl AuthTestServer {
             storage: storage.clone(),
             auth: Arc::new(authenticator),
             version: "test",
+            genesis_hash: Default::default(),
         };
         let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is valid");
         common::publish_matching_registration(&state);
@@ -235,6 +237,59 @@ async fn upload_and_commit(
         leaf_count: body["leaf_count"].as_u64().unwrap(),
     };
     (hash_hex, commitment)
+}
+
+/// The commit response names the id of the node's agreement on the bucket,
+/// and the signature is over the commitment under that id.
+#[tokio::test]
+async fn commit_signs_under_the_nodes_agreement_id() {
+    use codec::{Decode, Encode};
+
+    let server = AuthTestServer::public_with_role(Role::Writer).await;
+    let alice = test_member_pair();
+    let data = b"agreement id payload";
+    let header = make_auth_header(&alice, "PUT", 1, current_timestamp());
+    assert_eq!(
+        put_node(&server, Some(header), data).await.status(),
+        StatusCode::OK
+    );
+
+    let header = make_auth_header(&alice, "POST", 1, current_timestamp());
+    let hash_hex = format!("{:#x}", storage_primitives::hash_leaf(data));
+    let body: Value = server
+        .client
+        .post(server.url("/commit"))
+        .header("Authorization", &header)
+        .json(&serde_json::json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    assert_eq!(body["agreement_id"], 7);
+    let payload = storage_primitives::CommitmentPayload::new(
+        Default::default(),
+        1,
+        AgreementId(7),
+        Commitment {
+            mmr_root: body["mmr_root"].as_str().unwrap().parse().unwrap(),
+            start_seq: body["start_seq"].as_u64().unwrap(),
+            leaf_count: body["leaf_count"].as_u64().unwrap(),
+        },
+    );
+    let signature = array_bytes::hex2bytes(body["provider_signature"].as_str().unwrap()).unwrap();
+    let sp_runtime::MultiSignature::Sr25519(signature) =
+        sp_runtime::MultiSignature::decode(&mut &signature[..]).unwrap()
+    else {
+        panic!("the test node signs with sr25519");
+    };
+    assert!(sr25519::Pair::verify(
+        &signature,
+        payload.encode(),
+        &alice.public()
+    ));
 }
 
 #[tokio::test]

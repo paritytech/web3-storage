@@ -7,7 +7,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use provider_storage::ChunkTreeNode;
 use serde::{Deserialize, Serialize};
 use sp_core::H256;
-use storage_primitives::BucketId;
+use storage_primitives::{AgreementId, BucketId};
 
 pub use provider_types::ProviderInfo;
 
@@ -106,6 +106,10 @@ pub struct CommitRequest {
 /// Response from commit operation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitResponse {
+    /// Id of this provider's agreement on the bucket. `provider_signature`
+    /// is over the commitment under this id; pass both to
+    /// `challenge_offchain` unchanged.
+    pub agreement_id: AgreementId,
     pub mmr_root: H256,
     pub start_seq: u64,
     /// Leaf count of the MMR after this commit (signed into the commitment).
@@ -165,6 +169,10 @@ pub struct CommitmentQuery {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitmentResponse {
     pub bucket_id: BucketId,
+    /// Id of this provider's agreement on the bucket. `provider_signature`
+    /// is over the commitment under this id; pass both to
+    /// `challenge_offchain` unchanged.
+    pub agreement_id: AgreementId,
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,
@@ -175,6 +183,10 @@ pub struct CommitmentResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckpointSignatureResponse {
     pub bucket_id: BucketId,
+    /// Id of this provider's agreement on the bucket. `provider_signature`
+    /// is over the commitment under this id; pass both to
+    /// `challenge_offchain` unchanged.
+    pub agreement_id: AgreementId,
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,
@@ -233,6 +245,10 @@ pub struct DeleteRequest {
 /// Response from delete operation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteResponse {
+    /// Id of this provider's agreement on the bucket. `provider_signature`
+    /// is over the commitment under this id; pass both to
+    /// `challenge_offchain` unchanged.
+    pub agreement_id: AgreementId,
     pub mmr_root: H256,
     pub start_seq: u64,
     pub leaf_count: u64,

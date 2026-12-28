@@ -31,6 +31,7 @@ fn agreement_to_response<T: Config>(
 ) -> crate::runtime_api::AgreementResponse {
     crate::runtime_api::AgreementResponse {
         bucket_id,
+        agreement_id: agreement.agreement_id,
         owner: agreement.owner.encode(),
         provider: provider.encode(),
         max_bytes: agreement.max_bytes,
@@ -176,28 +177,24 @@ impl<T: Config> Pallet<T> {
         })
     }
 
-    /// Query a bucket's members, at most `limit` (clamped to
-    /// `MAX_BUCKET_MEMBERS_PAGE`), in `BucketMembers` key order, starting after
-    /// `start_after`.
+    /// Query a bucket's members, at most `limit`, in `BucketMembers` key order,
+    /// starting after `start_after`. `MaxMembers` bounds the result.
     pub fn query_bucket_members(
         bucket_id: BucketId,
         start_after: Option<T::AccountId>,
         limit: u32,
     ) -> Vec<(T::AccountId, storage_primitives::Role)> {
-        let limit = limit.min(crate::runtime_api::MAX_BUCKET_MEMBERS_PAGE) as usize;
-        match start_after {
+        let members = match start_after {
             Some(account) => BucketMembers::<T>::iter_prefix_from(
                 bucket_id,
                 BucketMembers::<T>::hashed_key_for(bucket_id, account),
-            )
-            .take(limit)
+            ),
+            None => BucketMembers::<T>::iter_prefix(bucket_id),
+        };
+        members
+            .take(limit as usize)
             .map(|(account, member)| (account, member.role))
-            .collect(),
-            None => BucketMembers::<T>::iter_prefix(bucket_id)
-                .take(limit)
-                .map(|(account, member)| (account, member.role))
-                .collect(),
-        }
+            .collect()
     }
 
     /// Query bucket providers.
@@ -250,17 +247,10 @@ impl<T: Config> Pallet<T> {
             .collect()
     }
 
-    /// Check that `provider` can claim `agreement` on `bucket_id` now: the
-    /// owner's settlement window has passed and no challenge against the
-    /// provider is pending for the bucket.
-    pub(crate) fn ensure_claimable(
-        bucket_id: BucketId,
-        provider: &T::AccountId,
-        agreement: &StorageAgreement<T>,
-    ) -> DispatchResult {
+    /// Check that `agreement` can be claimed now: the owner's settlement
+    /// window has passed. An open challenge does not block the claim.
+    pub(crate) fn ensure_claimable(agreement: &StorageAgreement<T>) -> DispatchResult {
         Self::ensure_claimable_at(
-            bucket_id,
-            provider,
             agreement,
             Self::current_anchor_block(),
             T::SettlementTimeout::get(),
@@ -271,17 +261,10 @@ impl<T: Config> Pallet<T> {
     /// `settlement_timeout`. A caller that checks many agreements reads both
     /// values once and passes them in.
     fn ensure_claimable_at(
-        bucket_id: BucketId,
-        provider: &T::AccountId,
         agreement: &StorageAgreement<T>,
         anchor_block: BlockNumberFor<T>,
         settlement_timeout: BlockNumberFor<T>,
     ) -> DispatchResult {
-        // The provider must not claim and leave while it can still be slashed.
-        ensure!(
-            PendingChallengesByBucket::<T>::get(bucket_id, provider) == 0,
-            Error::<T>::AgreementHasPendingChallenge
-        );
         let settlement_deadline = agreement.expires_at.saturating_add(settlement_timeout);
         ensure!(
             anchor_block > settlement_deadline,
@@ -326,15 +309,8 @@ impl<T: Config> Pallet<T> {
         let settlement_timeout = T::SettlementTimeout::get();
         let claimable = page
             .into_iter()
-            .filter(|(bucket_id, _, agreement)| {
-                Self::ensure_claimable_at(
-                    *bucket_id,
-                    provider,
-                    agreement,
-                    anchor_block,
-                    settlement_timeout,
-                )
-                .is_ok()
+            .filter(|(_, _, agreement)| {
+                Self::ensure_claimable_at(agreement, anchor_block, settlement_timeout).is_ok()
             })
             .map(|(bucket_id, _, _)| bucket_id)
             .collect();

@@ -8,8 +8,9 @@
  * The provider node claims its agreements past `expires_at +
  * SettlementTimeout` on its own. The test shortens `SettlementTimeout` with
  * sudo, opens a short agreement that the owner never ends, and waits until
- * the agreement no longer exists on chain. Only the provider can claim, so
- * the removal shows that the node submitted `claim_expired_agreement`.
+ * the agreement no longer exists on chain. No other account in the test
+ * claims, so the removal shows that the node submitted
+ * `claim_expired_agreement`.
  *
  * The test uses the second provider node, because //Alice signs the sudo
  * calls and a node that signs with the same account would use the same

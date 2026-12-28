@@ -179,6 +179,7 @@ export class FakeProvider {
       leaves.push({ dataRoot, dataSize: this.treeSize(dataRoot) });
     }
     return json(200, {
+      agreement_id: 0,
       mmr_root: toHex(this.mmrRoot(leaves)),
       start_seq: 0,
       leaf_count: leaves.length,
@@ -269,6 +270,7 @@ export class FakeProvider {
     const leaves = this.buckets.get(bucketId)!;
     return json(200, {
       bucket_id: Number(bucketId),
+      agreement_id: 0,
       mmr_root: toHex(this.mmrRoot(leaves)),
       start_seq: 0,
       leaf_count: leaves.length,

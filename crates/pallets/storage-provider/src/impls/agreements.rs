@@ -8,9 +8,9 @@ use frame_support::{
 use sp_runtime::{
     helpers_128bit::multiply_by_rational_with_rounding,
     traits::{CheckedAdd, CheckedMul, SaturatedConversion, Saturating, Zero},
-    Percent, Rounding,
+    Rounding,
 };
-use storage_primitives::{BucketId, BucketTarget, EndAction, Visibility};
+use storage_primitives::{AgreementId, BucketId, BucketTarget, EndAction, Visibility};
 
 impl<T: Config> Pallet<T> {
     pub(crate) fn validate_duration(
@@ -94,18 +94,13 @@ impl<T: Config> Pallet<T> {
     ) -> DispatchResult {
         let (to_provider, to_burn) = match action {
             EndAction::Pay => (agreement.payment_locked, Zero::zero()),
-            EndAction::Burn { burn_percent } => {
-                let burn_amount =
-                    Percent::from_percent(burn_percent).mul_floor(agreement.payment_locked);
-                let pay_amount = agreement.payment_locked.saturating_sub(burn_amount);
-                (pay_amount, burn_amount)
-            }
+            EndAction::Burn => (Zero::zero(), agreement.payment_locked),
         };
 
-        // Both arms above split `payment_locked` exactly, so these two drain
-        // the storage-fee part of the hold.
+        // One of the two is the whole `payment_locked`, so this drains the
+        // storage-fee part of the hold.
         Self::settle_payment(&agreement.owner, provider, to_provider)?;
-        Self::settle_payment(&agreement.owner, &T::Treasury::get(), to_burn)?;
+        Self::burn_payment(&agreement.owner, to_burn)?;
 
         // A replica's unspent sync balance is escrowed alongside the fee; the
         // agreement record is about to go, so return it to the owner rather
@@ -126,6 +121,8 @@ impl<T: Config> Pallet<T> {
                 if to_burn > Zero::zero() {
                     provider_info.stats.agreements_burned =
                         provider_info.stats.agreements_burned.saturating_add(1);
+                    provider_info.stats.amount_burned =
+                        provider_info.stats.amount_burned.saturating_add(to_burn);
                 } else {
                     provider_info.stats.agreements_not_extended = provider_info
                         .stats
@@ -184,8 +181,14 @@ impl<T: Config> Pallet<T> {
             QuoteKind::Primary,
         )?;
         // min_providers = 1: the single primary signs every checkpoint.
-        let bucket_id = Self::create_bucket_internal(owner, 1, Some(provider), visibility)?;
-        Self::insert_primary_agreement(bucket_id, owner, provider, terms, accepted)?;
+        let (bucket_id, agreement_id) = Self::insert_bucket(owner, 1, visibility, |bucket| {
+            bucket
+                .primary_providers
+                .try_push(provider.clone())
+                .map_err(|_| Error::<T>::MaxPrimaryProvidersReached)?;
+            Self::advance_agreement_id(bucket)
+        })?;
+        Self::insert_primary_agreement(bucket_id, agreement_id, owner, provider, terms, accepted)?;
         Ok(bucket_id)
     }
 
@@ -236,8 +239,10 @@ impl<T: Config> Pallet<T> {
             BucketTarget::Existing(bucket_id),
             QuoteKind::Primary,
         )?;
+        // Advance the copy written below, not the stored bucket.
+        let agreement_id = Self::advance_agreement_id(&mut bucket)?;
         Buckets::<T>::insert(bucket_id, bucket);
-        Self::insert_primary_agreement(bucket_id, admin, provider, terms, accepted)
+        Self::insert_primary_agreement(bucket_id, agreement_id, admin, provider, terms, accepted)
     }
 
     /// Opens a replica agreement on an existing bucket. Anyone the provider
@@ -259,14 +264,18 @@ impl<T: Config> Pallet<T> {
             BucketTarget::Existing(bucket_id),
             QuoteKind::Replica,
         )?;
-        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
+        let agreement_id = Self::take_agreement_id(bucket_id)?;
+        let opened =
+            Self::insert_agreement(bucket_id, agreement_id, owner, provider, &terms, accepted)?;
 
         Self::deposit_event(Event::ReplicaAgreementEstablished {
             bucket_id,
+            agreement_id: opened.agreement_id,
             provider: provider.clone(),
             owner: owner.clone(),
             terms,
-            expires_at,
+            payment_locked: opened.payment_locked,
+            expires_at: opened.expires_at,
         });
         Ok(())
     }
@@ -464,6 +473,31 @@ impl<T: Config> Pallet<T> {
         agreement.deposit.drop(&agreement.depositor)
     }
 
+    /// Returns `bucket`'s next agreement id and advances the counter. Fails
+    /// instead of wrapping: a reused id would make the commitments of the
+    /// earlier agreement valid again. The caller writes `bucket` to storage.
+    pub(crate) fn advance_agreement_id(
+        bucket: &mut Bucket<T>,
+    ) -> Result<AgreementId, DispatchError> {
+        let agreement_id = bucket.next_agreement_id;
+        bucket.next_agreement_id = AgreementId(
+            agreement_id
+                .0
+                .checked_add(1)
+                .ok_or(Error::<T>::ArithmeticOverflow)?,
+        );
+        Ok(agreement_id)
+    }
+
+    /// [`Pallet::advance_agreement_id`] on the stored bucket. A caller that
+    /// writes its own copy of the bucket afterwards advances that copy instead.
+    fn take_agreement_id(bucket_id: BucketId) -> Result<AgreementId, DispatchError> {
+        Buckets::<T>::try_mutate(bucket_id, |maybe_bucket| {
+            let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
+            Self::advance_agreement_id(bucket)
+        })
+    }
+
     /// Counts one more agreement of `owner` on `bucket_id`.
     pub(crate) fn add_agreement_owner(bucket_id: BucketId, owner: &T::AccountId) {
         AgreementOwners::<T>::mutate(bucket_id, owner, |count| *count = count.saturating_add(1));
@@ -479,15 +513,16 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Stores the agreement an accepted quote pays for, holds its storage
-    /// deposit on `owner` and updates the provider's counters. Returns the
-    /// agreement's `expires_at`.
+    /// deposit on `owner` and updates the provider's counters. `agreement_id`
+    /// must be unused in the bucket.
     fn insert_agreement(
         bucket_id: BucketId,
+        agreement_id: AgreementId,
         owner: &T::AccountId,
         provider: &T::AccountId,
         terms: &AgreementTermsOf<T>,
         accepted: AcceptedQuote<T>,
-    ) -> Result<BlockNumberFor<T>, DispatchError> {
+    ) -> Result<OpenedAgreement<T>, DispatchError> {
         let AcceptedQuote {
             anchor_block,
             payment,
@@ -512,6 +547,7 @@ impl<T: Config> Pallet<T> {
             bucket_id,
             provider,
             StorageAgreement {
+                agreement_id,
                 owner: owner.clone(),
                 depositor: owner.clone(),
                 max_bytes: terms.max_bytes,
@@ -525,29 +561,37 @@ impl<T: Config> Pallet<T> {
             },
         );
         Self::add_agreement_owner(bucket_id, owner);
-        Ok(expires_at)
+        Ok(OpenedAgreement {
+            agreement_id,
+            payment_locked: payment,
+            expires_at,
+        })
     }
 
     /// [`Pallet::insert_agreement`] plus the primary events,
     /// `ProviderAddedToBucket` then `StorageAgreementEstablished`.
     fn insert_primary_agreement(
         bucket_id: BucketId,
+        agreement_id: AgreementId,
         owner: &T::AccountId,
         provider: &T::AccountId,
         terms: AgreementTermsOf<T>,
         accepted: AcceptedQuote<T>,
     ) -> DispatchResult {
-        let expires_at = Self::insert_agreement(bucket_id, owner, provider, &terms, accepted)?;
+        let opened =
+            Self::insert_agreement(bucket_id, agreement_id, owner, provider, &terms, accepted)?;
         Self::deposit_event(Event::ProviderAddedToBucket {
             bucket_id,
             provider: provider.clone(),
         });
         Self::deposit_event(Event::StorageAgreementEstablished {
             bucket_id,
+            agreement_id: opened.agreement_id,
             provider: provider.clone(),
             owner: owner.clone(),
             terms,
-            expires_at,
+            payment_locked: opened.payment_locked,
+            expires_at: opened.expires_at,
         });
         Ok(())
     }
@@ -568,6 +612,13 @@ impl QuoteKind {
             Self::Replica => storage_primitives::REPLICA_TERM_CONTEXT,
         }
     }
+}
+
+/// What `insert_agreement` stored, for the `*AgreementEstablished` events.
+struct OpenedAgreement<T: Config> {
+    agreement_id: AgreementId,
+    payment_locked: BalanceOf<T>,
+    expires_at: BlockNumberFor<T>,
 }
 
 /// Output of `accept_quote`, input to `insert_agreement`.

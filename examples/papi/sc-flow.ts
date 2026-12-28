@@ -186,6 +186,7 @@ async function main() {
       startSeq: upload.commit.start_seq,
       leafCount: upload.commit.leaf_count,
       leafIndex: upload.commit.leaf_indices[0],
+      agreementId: upload.commit.agreement_id,
       providerSignature: upload.commit.provider_signature,
     });
     await waitForChallengeDefended(api, offchainId);
