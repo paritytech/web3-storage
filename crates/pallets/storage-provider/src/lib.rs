@@ -1588,7 +1588,6 @@ pub mod pallet {
         /// provider's capacity or stake does not cover the added bytes, and
         /// with `ArithmeticOverflow` if its `committed_bytes` would overflow.
         #[pallet::call_index(28)]
-        // TODO: needs re-benchmarking
         #[pallet::weight(T::WeightInfo::top_up_agreement())]
         pub fn top_up_agreement(
             origin: OriginFor<T>,
