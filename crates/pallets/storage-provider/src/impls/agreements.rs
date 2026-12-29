@@ -69,6 +69,22 @@ impl<T: Config> Pallet<T> {
         .ok_or(Error::<T>::ArithmeticOverflow.into())
     }
 
+    /// Pays the provider `elapsed_payment` out of the owner's escrow and
+    /// starts a new payment period at `now`. Returns the amount paid; the
+    /// caller adds it to the provider's `lifetime_revenue`. The caller must
+    /// ensure `now < expires_at`.
+    pub(crate) fn settle_elapsed_period(
+        provider: &T::AccountId,
+        agreement: &mut StorageAgreement<T>,
+        now: BlockNumberFor<T>,
+    ) -> Result<BalanceOf<T>, DispatchError> {
+        let payment = Self::elapsed_payment(agreement, now)?;
+        Self::settle_payment(&agreement.owner, provider, payment)?;
+        agreement.payment_locked = agreement.payment_locked.saturating_sub(payment);
+        agreement.started_at = now;
+        Ok(payment)
+    }
+
     pub(crate) fn finalize_agreement(
         bucket_id: BucketId,
         provider: &T::AccountId,
