@@ -157,12 +157,15 @@ pub struct ProviderStats<T: Config> {
     /// Number of `extend_agreement` calls on this provider's agreements, by any
     /// caller.
     pub agreements_extended: u32,
-    /// Agreements settled after expiry, claimed with
-    /// `claim_expired_agreement`, or ended early with `EndAction::Pay`, with
-    /// nothing burned.
+    /// Agreements that ended with nothing burned: ended with
+    /// `EndAction::Pay`, claimed with `claim_expired_agreement`, or ended
+    /// with `EndAction::Burn` while nothing was locked.
     pub agreements_not_extended: u32,
-    /// Agreements that ended with part of the payment burned.
+    /// Agreements that ended with the payment burned.
     pub agreements_burned: u32,
+    /// Total payment burned on this provider's agreements, without the burn
+    /// premiums.
+    pub amount_burned: BalanceOf<T>,
     /// Sum of `max_bytes` at creation over all agreements ever created with
     /// this provider.
     pub total_bytes_committed: u64,
@@ -178,9 +181,9 @@ pub struct ProviderStats<T: Config> {
     /// unauthorized challengers.
     pub challenges_failed: u32,
     /// Total payment this provider received for storage service: agreement
-    /// settlements, the elapsed-period payment that `extend_agreement`
-    /// settles, and replica sync payments. The pallet never decreases or
-    /// resets this value.
+    /// settlements, the elapsed-period payments of `extend_agreement` and
+    /// `top_up_agreement`, and replica sync payments. The pallet never
+    /// decreases or resets this value.
     pub lifetime_revenue: BalanceOf<T>,
 }
 
@@ -217,6 +220,7 @@ impl<T: Config> From<&ProviderStats<T>> for crate::runtime_api::ProviderStatsInf
             agreements_extended: stats.agreements_extended,
             agreements_not_extended: stats.agreements_not_extended,
             agreements_burned: stats.agreements_burned,
+            amount_burned: stats.amount_burned.saturated_into::<u128>(),
             total_bytes_committed: stats.total_bytes_committed,
             challenges_received_authorized: stats.challenges_received_authorized,
             challenges_received_public: stats.challenges_received_public,
@@ -427,8 +431,8 @@ pub struct StorageAgreement<T: Config> {
     pub extensions_blocked: bool,
     /// Provider role for this bucket.
     pub role: ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
-    /// Block at which the current payment period started: agreement creation
-    /// or the last extension.
+    /// Block at which the current payment period started: agreement creation,
+    /// or the last extension or top-up.
     pub started_at: BlockNumberFor<T>,
     /// The account that opened the agreement and paid `deposit`. Fixed at
     /// creation: a transfer moves `owner`, not the deposit, so `new_owner`
@@ -542,26 +546,14 @@ pub enum ChallengeResponse<T: Config> {
         /// Proves the leaf is part of the committed MMR.
         mmr_proof: MmrProof,
     },
-    /// The bucket admin signed a commitment that starts after the challenged
-    /// sequence number.
+    /// The bucket's current snapshot starts after the challenged sequence
+    /// number, so the leaf was deleted. A deletion is a checkpoint by a
+    /// bucket admin that raises `start_seq`; the response needs no payload
+    /// and no signature, because the chain checks the snapshot itself.
     /// Not valid for a `challenge_replica` challenge
     /// (`InvalidDeletionClaim`): a replica is liable for its last sync.
     /// Not valid after `delete_bucket` (`InvalidDeletionClaim`).
-    Deleted {
-        /// Root of the newer commitment that no longer contains the
-        /// challenged sequence number.
-        new_mmr_root: H256,
-        /// Start sequence number of that commitment; must be greater than
-        /// the challenged sequence number.
-        new_start_seq: u64,
-        /// Bucket admin who authorized the deletion.
-        admin: T::AccountId,
-        /// The admin's signature over the SCALE-encoded `CommitmentPayload`
-        /// with this chain's genesis hash, the challenge's `bucket_id` and
-        /// `agreement_id`, and `Commitment { mmr_root: new_mmr_root,
-        /// start_seq: new_start_seq, leaf_count: 0 }`.
-        admin_signature: sp_runtime::MultiSignature,
-    },
+    Deleted,
     /// The bucket's current snapshot has a different root from the challenged
     /// commitment and covers the challenged sequence number.
     /// Valid only for a `challenge_offchain` challenge
@@ -570,8 +562,9 @@ pub enum ChallengeResponse<T: Config> {
     /// newer than the challenge. The commitment of a `challenge_checkpoint`
     /// challenge was the snapshot. `Proof` against that commitment answers
     /// after any later checkpoint, so the provider keeps the leaves of a
-    /// snapshot it signed while a challenge on it is open. If a later
-    /// checkpoint deletes the leaf, `Deleted` also answers.
+    /// snapshot it signed while a challenge on it is open. A snapshot whose
+    /// `start_seq` is past the leaf is a deletion, and `Deleted` answers
+    /// instead.
     /// Not valid after `delete_bucket` (`InvalidSupersededClaim`).
     Superseded,
 }

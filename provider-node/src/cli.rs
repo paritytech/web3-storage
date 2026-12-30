@@ -167,6 +167,20 @@ pub struct RpcParams {
     )]
     pub trusted_proxies: Vec<std::net::IpAddr>,
 
+    /// Most client connections the HTTP server serves at once. Further
+    /// clients wait until a connection closes. Each connection takes one file
+    /// descriptor: the node needs this count plus 640 descriptors for the
+    /// RocksDB store and its other connections, and warns at start-up when
+    /// the limit on open file descriptors is lower.
+    #[arg(
+        long,
+        value_name = "COUNT",
+        env = "HTTP_MAX_CONNECTIONS",
+        default_value_t = provider_http::server::ServeConfig::DEFAULT_MAX_CONNECTIONS as u32,
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
+    pub http_max_connections: u32,
+
     /// Comma-separated list of browser origins allowed via CORS
     /// (e.g. "https://app.example.com,http://localhost:5174").
     /// A `*` entry allows any origin. When unset, all origins are allowed
@@ -496,6 +510,19 @@ pub struct ReplicaSyncParams {
     pub replica_poll_interval: u64,
 }
 
+/// Descriptors for the chain connection, replica fetches, the metrics
+/// endpoint and the standard streams.
+const FD_RESERVE: u64 = 128;
+
+impl Cli {
+    /// File descriptors the node needs: the HTTP connections
+    /// (`--http-max-connections`), the files of the selected storage backend
+    /// and [`FD_RESERVE`].
+    pub(crate) fn needed_fds(&self) -> u64 {
+        u64::from(self.rpc.http_max_connections) + self.storage.spec().max_open_files() + FD_RESERVE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,6 +550,36 @@ mod tests {
         assert!(error.to_string().contains("--keyfile"), "{error}");
     }
 
+    /// The help of `--http-max-connections` states "this count plus 640
+    /// descriptors for the RocksDB store". Update that text when this test
+    /// fails.
+    #[test]
+    fn needed_fds_is_the_connection_count_plus_640_with_rocksdb() {
+        let needed_fds = |args: &[&str]| parse(args.iter().copied()).unwrap().needed_fds();
+        assert_eq!(needed_fds(&[]), 512 + 640);
+        assert_eq!(needed_fds(&["--http-max-connections", "1"]), 1 + 640);
+        assert_eq!(
+            needed_fds(&[
+                "--storage-backend",
+                "rocksdb",
+                "--http-max-connections",
+                "2000"
+            ]),
+            2000 + 640
+        );
+    }
+
+    /// With no connection slot the server would accept no client.
+    #[test]
+    fn http_max_connections_parses_a_count_and_rejects_zero() {
+        let with_connections = |count| parse(["--http-max-connections", count]);
+        assert!(with_connections("0").is_err());
+        assert_eq!(
+            with_connections("2000").unwrap().rpc.http_max_connections,
+            2000
+        );
+    }
+
     #[test]
     fn default_values() {
         let cli = parse([]).unwrap();
@@ -536,6 +593,10 @@ mod tests {
         assert_eq!(cli.rpc.bind_addr, "0.0.0.0:3333");
         assert_eq!(cli.rpc.chain_rpc, "ws://127.0.0.1:2222");
         assert_eq!(cli.rpc.chain_connect_timeout, 300);
+        assert_eq!(
+            cli.rpc.http_max_connections as usize,
+            provider_http::server::ServeConfig::DEFAULT_MAX_CONNECTIONS
+        );
         assert_eq!(
             cli.prometheus.listen_addr(),
             Some(SocketAddr::from(([127, 0, 0, 1], 9620)))

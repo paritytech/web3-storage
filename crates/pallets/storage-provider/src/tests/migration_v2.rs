@@ -8,7 +8,8 @@
 //! accepts the responses version 1 accepted for it. Buckets stored with inline
 //! members move their members into `BucketMembers` without losing a member, a
 //! role, a depositor or a deposit ticket. Every agreement gets an id that is
-//! unique within its bucket.
+//! unique within its bucket. Every provider keeps its statistics and starts
+//! with nothing burned.
 
 use super::*;
 use crate::migrations::v2::{v1, MigrateV1ToV2};
@@ -55,7 +56,7 @@ fn v1_provider(
             max_capacity: 9_999,
             min_agreement_bytes: 5,
         },
-        stats: ProviderStats {
+        stats: v1::ProviderStats {
             registered_at: 7,
             agreements_total: 11,
             agreements_extended: 12,
@@ -69,6 +70,22 @@ fn v1_provider(
         },
         deregister_at,
         deposit,
+    }
+}
+
+/// `stats` in the version 1 layout.
+fn v1_stats(stats: ProviderStats<Test>) -> v1::ProviderStats<Test> {
+    v1::ProviderStats {
+        registered_at: stats.registered_at,
+        agreements_total: stats.agreements_total,
+        agreements_extended: stats.agreements_extended,
+        agreements_not_extended: stats.agreements_not_extended,
+        agreements_burned: stats.agreements_burned,
+        total_bytes_committed: stats.total_bytes_committed,
+        challenges_received_authorized: stats.challenges_received_authorized,
+        challenges_received_public: stats.challenges_received_public,
+        challenges_failed: stats.challenges_failed,
+        lifetime_revenue: stats.lifetime_revenue,
     }
 }
 
@@ -120,7 +137,8 @@ fn providers_decode_with_pending_challenges_from_the_old_map() {
             assert_eq!(new.stake, old.stake);
             assert_eq!(new.committed_bytes, old.committed_bytes);
             assert_eq!(new.settings, old.settings);
-            assert_eq!(new.stats, old.stats);
+            assert_eq!(new.stats.amount_burned, 0);
+            assert_eq!(v1_stats(new.stats.clone()).encode(), old.stats.encode());
             assert_eq!(new.deposit.encode(), old.deposit.encode());
         }
     });
@@ -479,7 +497,7 @@ fn put_v1_providers() {
                 stake: info.stake,
                 committed_bytes: info.committed_bytes,
                 settings: info.settings,
-                stats: info.stats,
+                stats: v1_stats(info.stats),
                 deregister_at: None,
                 deposit: info.deposit,
             },
