@@ -795,4 +795,8 @@ impl<T: frame_system::Config> pallet_storage_provider::WeightInfo for WeightInfo
 			.saturating_add(T::DbWeight::get().reads(9))
 			.saturating_add(T::DbWeight::get().writes(8))
 	}
+	// TODO: needs re-benchmarking
+	fn check_challenge_response() -> Weight {
+		T::DbWeight::get().reads(2)
+	}
 }

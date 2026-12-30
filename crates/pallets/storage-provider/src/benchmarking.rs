@@ -6,12 +6,15 @@
 use super::{Pallet as StorageProvider, *};
 use frame_benchmarking::v2::*;
 use frame_support::{
+    dispatch::{DispatchInfo, PostDispatchInfo},
     pallet_prelude::*,
-    traits::{fungible::Mutate, Consideration},
+    traits::{fungible::Mutate, Consideration, IsSubType},
 };
 use frame_system::{Pallet as System, RawOrigin};
 use sp_core::H256;
-use sp_runtime::traits::{Bounded, SaturatedConversion};
+use sp_runtime::traits::{
+    AsSystemOriginSigner, Bounded, DispatchTransaction, Dispatchable, SaturatedConversion,
+};
 use sp_runtime::Saturating;
 use storage_primitives::{
     AgreementId, AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms,
@@ -375,7 +378,15 @@ fn checkpoint_signed_by<T: Config>(
     .expect("checkpoint succeeds");
 }
 
-#[benchmarks]
+// Bounds required by `CheckChallengeResponse`, `DispatchTransaction::test_run`
+// and the body of the `check_challenge_response` benchmark.
+#[benchmarks(where
+    T: Send + Sync,
+    T::RuntimeCall: Dispatchable<Info = DispatchInfo, PostInfo = PostDispatchInfo>
+        + IsSubType<Call<T>>
+        + From<Call<T>>,
+    T::RuntimeOrigin: AsSystemOriginSigner<T::AccountId>,
+)]
 mod benchmarks {
     use super::*;
 
@@ -1410,6 +1421,60 @@ mod benchmarks {
             Providers::<T>::get(&provider).unwrap().stake,
             BalanceOf::<T>::default()
         );
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Transaction Extension
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// `CheckChallengeResponse` for a valid `respond_to_challenge`: `validate`
+    /// reads the anchor block and `Challenges`, compares the signer and builds
+    /// the `provides` tag. The extension does not read the response, so the
+    /// benchmark uses the smallest variant.
+    #[benchmark]
+    fn check_challenge_response() {
+        let admin = funded_account::<T>("admin", 0);
+        let provider = create_provider::<T>(0);
+        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
+        // Set the anchor block as a live chain does before any transaction.
+        // Without it, the runtimes' anchor block provider reads a second
+        // storage item, which does not occur on a live chain.
+        set_block_number::<T>(1u32.into());
+        let challenge_id = insert_challenge::<T>(
+            bucket_id,
+            &provider,
+            &admin,
+            Commitment {
+                mmr_root: H256::zero(),
+                start_seq: 0,
+                leaf_count: 1,
+            },
+            ChunkLocation {
+                leaf_index: 0,
+                chunk_index: 0,
+            },
+        );
+        let call: T::RuntimeCall = Call::<T>::respond_to_challenge {
+            challenge_id,
+            response: ChallengeResponse::Superseded,
+        }
+        .into();
+        let info = DispatchInfo::default();
+
+        #[block]
+        {
+            CheckChallengeResponse::<T>::new()
+                .test_run(
+                    RawOrigin::Signed(provider).into(),
+                    &call,
+                    &info,
+                    0,
+                    0,
+                    |_| Ok(().into()),
+                )
+                .unwrap()
+                .unwrap();
+        }
     }
 
     impl_benchmark_test_suite!(Pallet, crate::mock::new_test_ext(), crate::mock::Test);

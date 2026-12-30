@@ -90,6 +90,7 @@ pub trait WeightInfo {
 	fn confirm_replica_sync() -> Weight;
 	fn top_up_replica_sync_balance() -> Weight;
 	fn resolve_expired_challenge() -> Weight;
+	fn check_challenge_response() -> Weight;
 }
 
 /// Weights for `pallet_storage_provider` using the Substrate node and recommended hardware.
@@ -866,6 +867,10 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 			.saturating_add(T::DbWeight::get().reads(9_u64))
 			.saturating_add(T::DbWeight::get().writes(8_u64))
 	}
+	// TODO: needs re-benchmarking
+	fn check_challenge_response() -> Weight {
+		T::DbWeight::get().reads(2_u64)
+	}
 }
 
 // For backwards compatibility and tests.
@@ -1640,5 +1645,9 @@ impl WeightInfo for () {
 		Weight::from_parts(118_876_000, 8799)
 			.saturating_add(RocksDbWeight::get().reads(9_u64))
 			.saturating_add(RocksDbWeight::get().writes(8_u64))
+	}
+	// TODO: needs re-benchmarking
+	fn check_challenge_response() -> Weight {
+		RocksDbWeight::get().reads(2_u64)
 	}
 }
