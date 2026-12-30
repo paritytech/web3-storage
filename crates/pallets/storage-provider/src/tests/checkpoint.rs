@@ -591,3 +591,121 @@ fn extend_checkpoint_rejects_a_signature_under_another_agreement_id() {
         assert_ok!(extend(sign_commitment_by(3, bucket_id, commitment)));
     });
 }
+
+/// Only a bucket admin can raise `start_seq`: a writer cannot, also on the
+/// first checkpoint, and a provider that is no member gets
+/// `NotBucketWriter` first.
+#[test]
+fn only_an_admin_can_raise_start_seq() {
+    new_test_ext().execute_with(|| {
+        System::set_block_number(1);
+        register_provider(2, 200);
+        assert_eq!(setup_agreement(2, 1, 50, 200), 0);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            5,
+            Role::Writer
+        ));
+
+        // No snapshot yet counts as `start_seq` 0.
+        let jump = Commitment {
+            mmr_root: H256::repeat_byte(0xAB),
+            start_seq: 1000,
+            leaf_count: 0,
+        };
+        assert_noop!(
+            StorageProvider::checkpoint(
+                RuntimeOrigin::signed(5),
+                0,
+                jump,
+                sign_commitment(0, jump, &[2])
+            ),
+            Error::<Test>::NotBucketAdmin
+        );
+
+        // A writer can append with the same start.
+        let first = Commitment {
+            mmr_root: H256::repeat_byte(0xAA),
+            start_seq: 0,
+            leaf_count: 15,
+        };
+        assert_ok!(StorageProvider::checkpoint(
+            RuntimeOrigin::signed(5),
+            0,
+            first,
+            sign_commitment(0, first, &[2])
+        ));
+
+        let deletion = Commitment {
+            mmr_root: H256::repeat_byte(0xBB),
+            start_seq: 10,
+            leaf_count: 5,
+        };
+        assert_noop!(
+            StorageProvider::checkpoint(
+                RuntimeOrigin::signed(5),
+                0,
+                deletion,
+                sign_commitment(0, deletion, &[2])
+            ),
+            Error::<Test>::NotBucketAdmin
+        );
+        assert_noop!(
+            StorageProvider::checkpoint(
+                RuntimeOrigin::signed(2),
+                0,
+                deletion,
+                sign_commitment(0, deletion, &[2])
+            ),
+            Error::<Test>::NotBucketWriter
+        );
+        assert_ok!(StorageProvider::checkpoint(
+            RuntimeOrigin::signed(1),
+            0,
+            deletion,
+            sign_commitment(0, deletion, &[2])
+        ));
+    });
+}
+
+/// The admin rule compares against the snapshot's `start_seq`, not 0:
+/// after a deletion a writer appends at the snapshot's start, also when
+/// the deletion left no leaves, and cannot raise the start.
+#[test]
+fn a_writer_appends_at_the_snapshot_start_after_a_deletion() {
+    new_test_ext().execute_with(|| {
+        System::set_block_number(1);
+        register_provider(2, 200);
+        assert_eq!(setup_agreement(2, 1, 50, 200), 0);
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            0,
+            5,
+            Role::Writer
+        ));
+        let checkpoint = |who: u64, start_seq: u64, leaf_count: u64| {
+            let commitment = Commitment {
+                mmr_root: H256::repeat_byte(leaf_count as u8),
+                start_seq,
+                leaf_count,
+            };
+            StorageProvider::checkpoint(
+                RuntimeOrigin::signed(who),
+                0,
+                commitment,
+                sign_commitment(0, commitment, &[2]),
+            )
+        };
+
+        // The admin's first checkpoint starts at seq 10.
+        assert_ok!(checkpoint(1, 10, 5));
+        assert_ok!(checkpoint(5, 10, 6));
+        assert_noop!(checkpoint(5, 11, 6), Error::<Test>::NotBucketAdmin);
+
+        // The admin deletes every leaf.
+        assert_ok!(checkpoint(1, 16, 0));
+        assert_ok!(checkpoint(5, 16, 3));
+        assert_noop!(checkpoint(5, 17, 3), Error::<Test>::NotBucketAdmin);
+    });
+}
