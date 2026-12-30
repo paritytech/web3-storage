@@ -2574,6 +2574,47 @@ mod challenge_tests {
         });
     }
 
+    /// The admin rule compares against the snapshot's `start_seq`, not 0:
+    /// after a deletion a writer appends at the snapshot's start, also when
+    /// the deletion left no leaves, and cannot raise the start.
+    #[test]
+    fn a_writer_appends_at_the_snapshot_start_after_a_deletion() {
+        new_test_ext().execute_with(|| {
+            System::set_block_number(1);
+            register_provider(2, 200);
+            assert_eq!(setup_agreement(2, 1, 50, 200), 0);
+            assert_ok!(StorageProvider::set_member(
+                RuntimeOrigin::signed(1),
+                0,
+                5,
+                Role::Writer
+            ));
+            let checkpoint = |who: u64, start_seq: u64, leaf_count: u64| {
+                let commitment = Commitment {
+                    mmr_root: H256::repeat_byte(leaf_count as u8),
+                    start_seq,
+                    leaf_count,
+                };
+                StorageProvider::checkpoint(
+                    RuntimeOrigin::signed(who),
+                    0,
+                    commitment,
+                    sign_commitment(0, commitment, &[2]),
+                )
+            };
+
+            // The admin's first checkpoint starts at seq 10.
+            assert_ok!(checkpoint(1, 10, 5));
+            assert_ok!(checkpoint(5, 10, 6));
+            assert_noop!(checkpoint(5, 11, 6), Error::<Test>::NotBucketAdmin);
+
+            // The admin deletes every leaf.
+            assert_ok!(checkpoint(1, 16, 0));
+            assert_ok!(checkpoint(5, 16, 3));
+            assert_noop!(checkpoint(5, 17, 3), Error::<Test>::NotBucketAdmin);
+        });
+    }
+
     /// `Deleted` encodes as the single byte 0x02: its index stays between
     /// `ChunkOutOfRange` and `Superseded`.
     #[test]
