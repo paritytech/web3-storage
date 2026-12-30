@@ -294,7 +294,16 @@ impl SubxtChainClient {
     ) {
         let expected_multiaddr = match public_multiaddr {
             Some(addr) => addr.to_string(),
-            None => bind_addr_to_multiaddr(bind_addr),
+            None => match bind_addr_to_multiaddr(bind_addr) {
+                Some(multiaddr) => multiaddr,
+                None => {
+                    tracing::warn!(
+                        "Cannot derive a multiaddr from bind address {bind_addr}, \
+                         skipping multiaddr sync"
+                    );
+                    return;
+                }
+            },
         };
 
         // Read current on-chain provider info

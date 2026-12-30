@@ -9,6 +9,7 @@ use crate::challenge_responder::DetectedChallenge;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use sp_core::H256;
 use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use storage_primitives::multiaddr::{multiaddr_to_http_url, MultiaddrError};
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
@@ -148,18 +149,30 @@ pub(crate) fn bucket_snapshot(checkpoint: Option<RuntimeCommitment>) -> BucketSn
     }
 }
 
-/// Convert a bind address (e.g. "0.0.0.0:3333") to a multiaddr string
-/// (e.g. "/ip4/127.0.0.1/tcp/3333").
-pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
-    let parts: Vec<&str> = bind_addr.split(':').collect();
-    let (host, port) = if parts.len() == 2 {
-        (parts[0], parts[1])
-    } else {
-        ("127.0.0.1", "3333")
-    };
-    // 0.0.0.0 isn't useful as a client-facing address
-    let host = if host == "0.0.0.0" { "127.0.0.1" } else { host };
-    format!("/ip4/{host}/tcp/{port}")
+/// Convert a bind address (e.g. `0.0.0.0:3333` or `[::]:3333`) to the
+/// multiaddr the node advertises (e.g. `/ip4/127.0.0.1/tcp/3333`). `None`
+/// when `bind_addr` is not `<host>:<port>`, or when the port is 0: the
+/// operating system then picks the port and this function does not know it.
+pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> Option<String> {
+    if let Ok(addr) = bind_addr.parse::<SocketAddr>() {
+        let port = addr.port();
+        if port == 0 {
+            return None;
+        }
+        // No client can connect to the unspecified address (`0.0.0.0`, `::`).
+        // Advertise loopback for it.
+        return Some(match addr.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => format!("/ip4/127.0.0.1/tcp/{port}"),
+            IpAddr::V4(ip) => format!("/ip4/{ip}/tcp/{port}"),
+            IpAddr::V6(ip) if ip.is_unspecified() => format!("/ip6/::1/tcp/{port}"),
+            IpAddr::V6(ip) => format!("/ip6/{ip}/tcp/{port}"),
+        });
+    }
+    // A host name, e.g. `localhost:3333`.
+    let (host, port) = bind_addr.rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    let is_host_name = !host.is_empty() && !host.contains(['/', ':', '[', ']']);
+    (is_host_name && port != 0).then(|| format!("/dns/{host}/tcp/{port}"))
 }
 
 /// HTTP endpoint for a provider's on-chain multiaddr. `Ok(None)` when the
@@ -468,7 +481,7 @@ mod tests {
 
     #[test]
     fn advertised_multiaddr_resolves_to_the_bind_address() {
-        let multiaddr = bind_addr_to_multiaddr("192.168.1.5:4000");
+        let multiaddr = bind_addr_to_multiaddr("192.168.1.5:4000").unwrap();
 
         assert_eq!(multiaddr, "/ip4/192.168.1.5/tcp/4000");
         assert_eq!(
@@ -481,10 +494,59 @@ mod tests {
     #[test]
     fn wildcard_bind_address_is_advertised_as_loopback() {
         assert_eq!(
-            bind_addr_to_multiaddr("0.0.0.0:3333"),
-            "/ip4/127.0.0.1/tcp/3333",
+            bind_addr_to_multiaddr("0.0.0.0:3333").as_deref(),
+            Some("/ip4/127.0.0.1/tcp/3333"),
             "no client can connect to 0.0.0.0"
         );
+        assert_eq!(
+            bind_addr_to_multiaddr("[::]:4000").as_deref(),
+            Some("/ip6/::1/tcp/4000"),
+            "no client can connect to ::"
+        );
+    }
+
+    #[test]
+    fn ipv6_bind_address_is_advertised_with_its_host_and_port() {
+        let multiaddr = bind_addr_to_multiaddr("[2001:db8::7]:4000").unwrap();
+
+        assert_eq!(multiaddr, "/ip6/2001:db8::7/tcp/4000");
+        assert_eq!(
+            provider_endpoint(multiaddr.as_bytes()),
+            Ok(Some("http://[2001:db8::7]:4000".to_string())),
+            "replicas reach this node through the multiaddr it registers"
+        );
+    }
+
+    #[test]
+    fn host_name_bind_address_is_advertised_as_dns() {
+        let multiaddr = bind_addr_to_multiaddr("localhost:3333").unwrap();
+
+        assert_eq!(multiaddr, "/dns/localhost/tcp/3333");
+        assert_eq!(
+            provider_endpoint(multiaddr.as_bytes()),
+            Ok(Some("http://localhost:3333".to_string()))
+        );
+    }
+
+    #[test]
+    fn bind_address_without_a_host_and_port_has_no_multiaddr() {
+        for bind_addr in [
+            "",
+            "3333",
+            "localhost",
+            ":3333",
+            "localhost:http",
+            "::1:3333",
+            "127.0.0.1:0",
+            "[::1]:0",
+            "localhost:0",
+        ] {
+            assert_eq!(
+                bind_addr_to_multiaddr(bind_addr),
+                None,
+                "{bind_addr:?} must not be advertised as a default address"
+            );
+        }
     }
 
     #[test]
