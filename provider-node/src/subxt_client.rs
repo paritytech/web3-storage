@@ -379,7 +379,8 @@ impl SubxtChainClient {
     }
 
     /// Resolve each account to its HTTP endpoint from its on-chain multiaddr.
-    /// Skips accounts with no registration or an empty multiaddr.
+    /// Skips accounts with no registration, an empty multiaddr, or a multiaddr
+    /// that does not convert to an HTTP URL.
     async fn endpoints_for_accounts(
         &self,
         accounts: Vec<subxt::utils::AccountId32>,
@@ -405,7 +406,13 @@ impl SubxtChainClient {
             let provider = value
                 .decode()
                 .map_err(|e| ChainClientError::decode("provider", e))?;
-            endpoints.extend(provider_endpoint(&provider.multiaddr.0));
+            match provider_endpoint(&provider.multiaddr.0) {
+                Ok(endpoint) => endpoints.extend(endpoint),
+                Err(e) => tracing::warn!(
+                    provider = %account,
+                    "Skipping a provider with an unusable multiaddr: {e}"
+                ),
+            }
         }
 
         Ok(endpoints)

@@ -9,6 +9,7 @@ use crate::challenge_responder::DetectedChallenge;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use sp_core::H256;
 use std::collections::HashSet;
+use storage_primitives::multiaddr::{multiaddr_to_http_url, MultiaddrError};
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use storage_subxt::api::runtime_types::sp_runtime::MultiSignature as RuntimeMultiSignature;
@@ -147,49 +148,6 @@ pub(crate) fn bucket_snapshot(checkpoint: Option<RuntimeCommitment>) -> BucketSn
     }
 }
 
-/// Convert a multiaddr string to an HTTP endpoint.
-fn multiaddr_to_http_endpoint(multiaddr: &str) -> String {
-    let parts: Vec<&str> = multiaddr.split('/').filter(|s| !s.is_empty()).collect();
-
-    let mut host = "127.0.0.1".to_string();
-    let mut port = "3333".to_string();
-
-    let mut i = 0;
-    while i < parts.len() {
-        match parts[i] {
-            "ip4" | "ip6" => {
-                if i + 1 < parts.len() {
-                    host = parts[i + 1].to_string();
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            "dns4" | "dns6" | "dns" => {
-                if i + 1 < parts.len() {
-                    host = parts[i + 1].to_string();
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            "tcp" => {
-                if i + 1 < parts.len() {
-                    port = parts[i + 1].to_string();
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-
-    format!("http://{host}:{port}")
-}
-
 /// Convert a bind address (e.g. "0.0.0.0:3333") to a multiaddr string
 /// (e.g. "/ip4/127.0.0.1/tcp/3333").
 pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
@@ -204,15 +162,14 @@ pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
     format!("/ip4/{host}/tcp/{port}")
 }
 
-/// HTTP endpoint for a provider's on-chain multiaddr, or `None` when the
-/// provider has none.
-pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Option<String> {
+/// HTTP endpoint for a provider's on-chain multiaddr. `Ok(None)` when the
+/// provider registered no multiaddr, `Err` when it registered one that does
+/// not convert to an HTTP URL.
+pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Result<Option<String>, MultiaddrError> {
     if multiaddr.is_empty() {
-        return None;
+        return Ok(None);
     }
-    Some(multiaddr_to_http_endpoint(&String::from_utf8_lossy(
-        multiaddr,
-    )))
+    multiaddr_to_http_url(multiaddr).map(Some)
 }
 
 /// One agreement as returned by the `provider_agreements` runtime API.
@@ -515,8 +472,8 @@ mod tests {
 
         assert_eq!(multiaddr, "/ip4/192.168.1.5/tcp/4000");
         assert_eq!(
-            multiaddr_to_http_endpoint(&multiaddr),
-            "http://192.168.1.5:4000",
+            provider_endpoint(multiaddr.as_bytes()),
+            Ok(Some("http://192.168.1.5:4000".to_string())),
             "replicas reach this node through the multiaddr it registers"
         );
     }
@@ -531,11 +488,25 @@ mod tests {
     }
 
     #[test]
-    fn dns_multiaddr_resolves_to_its_host_and_port() {
+    fn hosted_multiaddr_resolves_to_its_https_url() {
+        // The example in the `--public-multiaddr` help text.
         assert_eq!(
-            multiaddr_to_http_endpoint("/dns4/provider.example/tcp/8080"),
-            "http://provider.example:8080",
-            "a provider can register a DNS name instead of an IP address"
+            provider_endpoint(
+                b"/dns4/example.com/tcp/443/tls/http/http-path/web3-storage-provider"
+            ),
+            Ok(Some(
+                "https://example.com/web3-storage-provider".to_string()
+            )),
+            "replica sync reaches a hosted provider over TLS and under its path"
+        );
+    }
+
+    #[test]
+    fn multiaddr_that_does_not_convert_has_no_endpoint() {
+        assert_eq!(
+            provider_endpoint(b"/dns4/example.com/udp/443"),
+            Err(MultiaddrError::UnsupportedTransport("udp".to_string())),
+            "replica sync must not use a default URL for a multiaddr that does not convert"
         );
     }
 
@@ -543,12 +514,12 @@ mod tests {
     fn provider_without_a_multiaddr_has_no_endpoint() {
         assert_eq!(
             provider_endpoint(b""),
-            None,
+            Ok(None),
             "replica sync skips a provider that registered no address"
         );
         assert_eq!(
             provider_endpoint(b"/ip4/10.0.0.7/tcp/3333"),
-            Some("http://10.0.0.7:3333".to_string())
+            Ok(Some("http://10.0.0.7:3333".to_string()))
         );
     }
 

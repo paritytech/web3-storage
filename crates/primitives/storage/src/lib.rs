@@ -4,6 +4,9 @@
 //!
 //! This crate contains types and structures shared between the on-chain pallet
 //! and off-chain provider node.
+//!
+//! The [`multiaddr`] module is for off-chain code only: the provider node and
+//! `storage-client`. It requires the `std` feature.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -18,6 +21,8 @@ use scale_info::TypeInfo;
 pub mod agreement_term;
 pub mod merkle;
 pub mod mmr;
+#[cfg(feature = "std")]
+pub mod multiaddr;
 
 pub use agreement_term::*;
 pub use merkle::*;
