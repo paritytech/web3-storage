@@ -194,8 +194,9 @@ impl Commitment {
     /// forward. A deletion moves the start forward and keeps the end, so with
     /// a later start the end must not move back.
     // DRIFT-033: the design accepts an identical commitment, an append with a verified
-    // `MmrConsistencyProof`, or a deletion by an admin that starts exactly at the snapshot's end;
-    // it rejects overflow and a wrong empty root (`checkpoint` in the implementation doc).
+    // `MmrConsistencyProof`, or a deletion that starts exactly at the snapshot's end; it rejects
+    // overflow and a wrong empty root (`checkpoint` in the implementation doc). The pallet's
+    // `checkpoint` already requires an admin for a later `start_seq`.
     // Proposal: change the code (#721, open, covers all but the deletion start at the snapshot's
     // end, which needs DRIFT-050).
     pub fn moves_forward_from(&self, current: &Commitment) -> bool {

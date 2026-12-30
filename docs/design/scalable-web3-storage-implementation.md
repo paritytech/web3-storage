@@ -2620,13 +2620,13 @@ impl<T: Config> Pallet<T> {
     // ─────────────────────────────────────────────────────────────
 
     // DRIFT-033: the code accepts any commitment for which
-    // `Commitment::moves_forward_from` holds: it rejects an identical
-    // commitment, accepts a later `start_seq` from a Writer, takes no
-    // consistency proof (`MmrConsistencyProof` does not exist), checks nothing
-    // when the bucket has no snapshot, does not check the empty root, and
-    // saturates `start_seq + leaf_count`. `leaf_count` is a plain `u64` (no
-    // `LeafCount` cap). Proposal: change the code (#721, open, covers all but
-    // the deletion start at the snapshot's end, which needs DRIFT-050).
+    // `Commitment::moves_forward_from` holds and requires an admin only for a
+    // later `start_seq`: it rejects an identical commitment, takes no
+    // consistency proof (`MmrConsistencyProof` does not exist), checks no
+    // range when the bucket has no snapshot, does not check the empty root,
+    // and saturates `start_seq + leaf_count`. `leaf_count` is a plain `u64`
+    // (no `LeafCount` cap). Proposal: change the code (#721, open, covers all
+    // but the deletion start at the snapshot's end, which needs DRIFT-050).
     /// Submit a new checkpoint with provider signatures (writers/admin only;
     /// admin for a deletion or an activation).
     /// 
@@ -3149,11 +3149,8 @@ pub enum ChallengeResponse<T: Config> {
     ChunkOutOfRange {
         mmr_proof: MmrProof,
     },
-    // DRIFT-038: in the code `Deleted` contains `{ new_mmr_root,
-    // new_start_seq, admin, admin_signature }` and is verified against the
-    // admin signature, not against the on-chain snapshot. `Superseded`
-    // compares only `mmr_root`.
-    // `Proof` has no chunk length check and `chunk_proof` is an unbounded
+    // DRIFT-038: in the code `Superseded` compares only `mmr_root`. `Proof`
+    // has no chunk length check and `chunk_proof` is an unbounded
     // `Vec<H256>`. Proposal: change the code.
     /// Data was deleted: the current snapshot's `start_seq` is past the
     /// challenged leaf. Only an admin's checkpoint raises `start_seq`
