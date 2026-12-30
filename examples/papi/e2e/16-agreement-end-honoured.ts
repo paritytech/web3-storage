@@ -233,7 +233,7 @@ async function main() {
       const read = await readCommitment(primaryBucket, owner);
       assert.strictEqual(read.status, 404, "the bucket has no local data yet");
 
-      await endAgreement(api, owner, first, primaryBucket, "Pay", undefined, {
+      await endAgreement(api, owner, first, primaryBucket, "Pay", {
         mode: "finalized",
       });
       await providerHasCaughtUp();
@@ -329,7 +329,7 @@ async function main() {
       assert.notStrictEqual((await readCommitment(replicaBucket)).status, 401);
 
       // A replica agreement can only end after expiry, by its owner.
-      await endAgreement(api, owner, first, replicaBucket, "Pay", undefined, {
+      await endAgreement(api, owner, first, replicaBucket, "Pay", {
         mode: "finalized",
       });
       await providerHasCaughtUp();
@@ -362,7 +362,7 @@ async function main() {
       await storeAndCommit(owner, dataBucket, "kept after the agreement ended");
       assert.strictEqual((await readCommitment(dataBucket, owner)).status, 200);
 
-      await endAgreement(api, owner, first, dataBucket, "Pay", undefined, {
+      await endAgreement(api, owner, first, dataBucket, "Pay", {
         mode: "finalized",
       });
       await providerHasCaughtUp();

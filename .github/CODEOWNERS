@@ -8,8 +8,8 @@
 #
 # See: https://docs.github.com/articles/about-code-owners
 
-# Canonical documentation — docs/design is the core design and requires
-# @eskimor's review.
+# Canonical documentation — docs/design is the core design and requires a
+# review from @bkontur or @ilchu.
 # `/**` matches every file under the preceding directory recursively — all
 # subdirectories, all file types, no exceptions.
-/docs/design/**              @eskimor
+/docs/design/**              @bkontur @ilchu

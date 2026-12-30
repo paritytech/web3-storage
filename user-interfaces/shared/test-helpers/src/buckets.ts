@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { Web3Storage } from "@web3-storage/sdk";
-import { getApi } from "./chain-api";
+import { getClient } from "./chain-api";
 import type { DevSigner } from "./signers";
 
 // Dev provider HTTP endpoint. The local provider node registers its multiaddr
@@ -43,8 +43,7 @@ export async function createBucketViaApi(
   signer: DevSigner,
   opts: CreateBucketOptions = {},
 ): Promise<BucketHandle> {
-  const api = getApi();
-  const storage = new Web3Storage({ api, signer, providerUrl: DEV_PROVIDER_URL });
+  const storage = new Web3Storage({ client: getClient(), signer, providerUrl: DEV_PROVIDER_URL });
   const { bucketId } = await storage.createBucket({
     maxCapacity: opts.maxCapacity ?? DEFAULT_MAX_BYTES,
     duration: opts.duration ?? DEFAULT_DURATION,

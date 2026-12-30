@@ -76,7 +76,30 @@ async fn read_body(request: Request, next: Next) -> Result<Response, StatusCode>
         .await)
 }
 
-/// Every route except `/negotiate`.
+/// `/negotiate` with a per-IP rate limit. A caller needs no authentication
+/// and the provider signs the terms of every valid request, so without the
+/// limit one client could request signatures at any rate.
+///
+/// The rate limit runs before [`read_body`]: the node does not read the body
+/// of a request over the limit.
+fn routes_negotiate_with_rate_limit() -> Router<Arc<ProviderState>> {
+    let limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
+        NEGOTIATE_RATE_LIMIT_BURST,
+        NEGOTIATE_RATE_LIMIT_PER_SEC,
+        NEGOTIATE_RATE_LIMIT_IDLE_TTL,
+    )));
+    // Layers on the route, not on the router: router layers also apply to
+    // paths that no route matches. The layer added last runs first.
+    Router::new().route(
+        "/negotiate",
+        post(negotiate_terms)
+            .layer(from_fn(read_body))
+            .layer(from_fn_with_state(limiter, rate_limit_by_ip_middleware)),
+    )
+}
+
+/// Every other route. [`read_body`] applies to each of them and to paths that
+/// no route matches.
 fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
     Router::new()
         // Health and info
@@ -101,6 +124,7 @@ fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
         // Replica sync status
         .route("/replica/historical_roots", get(get_historical_roots))
         .route("/replica/sync_status", get(get_replica_sync_status))
+        .layer(from_fn(read_body))
 }
 
 /// Create the API router with all endpoints.
@@ -110,13 +134,6 @@ fn routes_without_rate_limit() -> Router<Arc<ProviderState>> {
 ///
 /// `/negotiate` works only when [`crate::server::serve`] serves the router.
 pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[String]>) -> Router {
-    // Per-IP token-bucket limiter for `/negotiate`.
-    let negotiate_limiter = Arc::new(RateLimiter::from_algorithm(TokenBucket::with_ttl(
-        NEGOTIATE_RATE_LIMIT_BURST,
-        NEGOTIATE_RATE_LIMIT_PER_SEC,
-        NEGOTIATE_RATE_LIMIT_IDLE_TTL,
-    )));
-
     // Restrict CORS to the configured origins, or stay permissive when unset.
     let cors = match cors_allowed_origins {
         Some(origins) if !origins.is_empty() => {
@@ -143,21 +160,11 @@ pub fn create_router(state: Arc<ProviderState>, cors_allowed_origins: Option<&[S
         _ => CorsLayer::permissive(),
     };
 
-    routes_without_rate_limit()
-        .layer(from_fn(read_body))
-        // Off-chain term negotiation: signed AgreementTerms the caller redeems
-        // on-chain (create_bucket_with_primary / add_primary_provider /
-        // add_replica_provider). Added after `read_body` so the rate limit
-        // applies before the body is read.
-        .route(
-            "/negotiate",
-            post(negotiate_terms)
-                .layer(from_fn(read_body))
-                .layer(from_fn_with_state(
-                    negotiate_limiter,
-                    rate_limit_by_ip_middleware,
-                )),
-        )
+    // `routes_without_rate_limit` is merged last, so `read_body` also
+    // applies to paths that no route matches (test:
+    // `unmatched_paths_do_not_use_the_negotiate_rate_limit`).
+    routes_negotiate_with_rate_limit()
+        .merge(routes_without_rate_limit())
         // Log the route template, not the URI: query strings carry content
         // hashes that act as read capabilities.
         .layer(
@@ -187,13 +194,15 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies
     if !trusted_proxies.contains(peer) {
         return peer;
     }
-    let entries: Vec<&str> = headers
+    // Lossy: a client can write bytes that are not UTF-8 into its part of
+    // the header. The entries that the proxies appended must stay readable.
+    let values: Vec<_> = headers
         .get_all("x-forwarded-for")
         .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
+        .map(|value| String::from_utf8_lossy(value.as_bytes()))
         .collect();
-    for entry in entries.into_iter().rev() {
+    let entries = values.iter().flat_map(|value| value.split(','));
+    for entry in entries.rev() {
         let Some(ip) = forwarded_ip(entry) else {
             return peer;
         };
@@ -206,10 +215,14 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &TrustedProxies
 }
 
 /// The IP address of one `X-Forwarded-For` entry. Some proxies write the
-/// entry as `ip:port`.
+/// entry as `ip:port`, or an IPv6 address as `[ip]`.
 fn forwarded_ip(entry: &str) -> Option<IpAddr> {
     let entry = entry.trim();
-    entry
+    let unbracketed = entry
+        .strip_prefix('[')
+        .and_then(|entry| entry.strip_suffix(']'))
+        .unwrap_or(entry);
+    unbracketed
         .parse()
         .or_else(|_| entry.parse::<SocketAddr>().map(|address| address.ip()))
         .ok()
@@ -885,7 +898,30 @@ mod tests {
             forwarded("[2001:db8::1]:443"),
             "2001:db8::1".parse::<IpAddr>().unwrap()
         );
+        assert_eq!(
+            forwarded("[2001:db8::1]"),
+            "2001:db8::1".parse::<IpAddr>().unwrap()
+        );
         assert_eq!(forwarded("unknown"), proxy);
+        assert_eq!(forwarded("[2001:db8::1"), proxy);
+        assert_eq!(forwarded("[]"), proxy);
+    }
+
+    /// A client writes bytes that are not UTF-8 into `X-Forwarded-For` and
+    /// the proxy appends the client's address. The client must not get the
+    /// proxy's rate-limit bucket.
+    #[test]
+    fn client_ip_reads_the_proxy_entry_after_non_utf8_bytes() {
+        let proxy: IpAddr = "10.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_bytes(b"\xff, 1.1.1.1").unwrap(),
+        );
+        assert_eq!(
+            client_ip(proxy, &headers, &TrustedProxies::new(&[proxy])),
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        );
     }
 
     #[test]

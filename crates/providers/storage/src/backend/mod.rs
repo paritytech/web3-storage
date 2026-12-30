@@ -76,6 +76,13 @@ impl StorageBackendSpec {
             Self::RocksDb { path } => Ok(Arc::new(DiskStorage::open(path, genesis_hash)?)),
         }
     }
+
+    /// Most file descriptors the backend keeps open.
+    pub fn max_open_files(&self) -> u64 {
+        match self {
+            Self::RocksDb { .. } => rocksdb::MAX_OPEN_FILES as u64,
+        }
+    }
 }
 
 impl fmt::Display for StorageBackendSpec {
@@ -715,6 +722,14 @@ mod tests {
     use super::*;
     use storage_primitives::{build_merkle_proofs, hash_leaf, verify_merkle_proof};
     use tempfile::TempDir;
+
+    #[test]
+    fn the_rocksdb_spec_reports_the_rocksdb_open_file_limit() {
+        let spec = StorageBackendSpec::RocksDb {
+            path: PathBuf::from("unused"),
+        };
+        assert_eq!(spec.max_open_files(), rocksdb::MAX_OPEN_FILES as u64);
+    }
 
     #[test]
     fn totals_do_not_depend_on_the_order_changes_arrive_in() {

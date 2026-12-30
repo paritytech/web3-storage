@@ -1350,10 +1350,9 @@ pub mod api {
                         "provider_info",
                         (provider,),
                         [
-                            210u8, 35u8, 216u8, 170u8, 133u8, 170u8, 223u8, 97u8, 87u8, 250u8,
-                            126u8, 125u8, 75u8, 194u8, 45u8, 254u8, 234u8, 111u8, 108u8, 232u8,
-                            240u8, 185u8, 81u8, 120u8, 63u8, 136u8, 98u8, 201u8, 163u8, 84u8,
-                            192u8, 239u8,
+                            119u8, 9u8, 99u8, 10u8, 167u8, 9u8, 189u8, 179u8, 111u8, 153u8, 134u8,
+                            7u8, 133u8, 163u8, 68u8, 79u8, 97u8, 131u8, 5u8, 96u8, 68u8, 98u8,
+                            113u8, 131u8, 196u8, 62u8, 224u8, 140u8, 117u8, 104u8, 193u8, 173u8,
                         ],
                     )
                 }
@@ -1371,9 +1370,10 @@ pub mod api {
                         "providers",
                         (offset, limit),
                         [
-                            223u8, 45u8, 224u8, 46u8, 162u8, 66u8, 155u8, 10u8, 95u8, 219u8, 19u8,
-                            229u8, 53u8, 117u8, 38u8, 116u8, 88u8, 64u8, 155u8, 132u8, 134u8,
-                            100u8, 28u8, 137u8, 251u8, 186u8, 85u8, 144u8, 35u8, 44u8, 34u8, 205u8,
+                            118u8, 123u8, 90u8, 73u8, 255u8, 65u8, 58u8, 71u8, 74u8, 174u8, 122u8,
+                            62u8, 72u8, 255u8, 13u8, 127u8, 156u8, 109u8, 211u8, 192u8, 202u8,
+                            49u8, 79u8, 179u8, 34u8, 172u8, 97u8, 234u8, 246u8, 183u8, 108u8,
+                            220u8,
                         ],
                     )
                 }
@@ -1397,9 +1397,10 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " A bucket's members and roles, at most `limit` (clamped to"]
-                #[doc = " [`MAX_BUCKET_MEMBERS_PAGE`]), in `BucketMembers` key order, starting"]
-                #[doc = " after `start_after`."]
+                #[doc = " A bucket's members and roles, at most `limit`, in `BucketMembers`"]
+                #[doc = " key order, starting after `start_after`. For the next page, pass"]
+                #[doc = " the last account of this page as `start_after`. A page with fewer"]
+                #[doc = " than `limit` members is the last page."]
                 pub fn bucket_members(
                     &self,
                     bucket_id: bucket_members::BucketId,
@@ -1678,10 +1679,9 @@ pub mod api {
                         "find_matching_providers",
                         (requirements, limit),
                         [
-                            90u8, 217u8, 144u8, 71u8, 75u8, 173u8, 126u8, 101u8, 151u8, 138u8,
-                            180u8, 78u8, 202u8, 197u8, 184u8, 114u8, 159u8, 127u8, 209u8, 82u8,
-                            131u8, 116u8, 149u8, 94u8, 103u8, 210u8, 174u8, 184u8, 76u8, 157u8,
-                            186u8, 179u8,
+                            190u8, 150u8, 27u8, 122u8, 248u8, 32u8, 10u8, 91u8, 169u8, 199u8, 36u8,
+                            4u8, 186u8, 190u8, 99u8, 36u8, 194u8, 160u8, 54u8, 85u8, 163u8, 112u8,
+                            65u8, 184u8, 6u8, 64u8, 4u8, 201u8, 169u8, 123u8, 131u8, 92u8,
                         ],
                     )
                 }
@@ -1704,10 +1704,9 @@ pub mod api {
                         "providers_with_capacity",
                         (bytes_needed, offset, limit),
                         [
-                            216u8, 9u8, 105u8, 40u8, 202u8, 104u8, 199u8, 107u8, 12u8, 12u8, 184u8,
-                            242u8, 129u8, 130u8, 48u8, 161u8, 149u8, 172u8, 95u8, 114u8, 34u8,
-                            203u8, 82u8, 63u8, 104u8, 151u8, 202u8, 88u8, 220u8, 65u8, 196u8,
-                            130u8,
+                            186u8, 24u8, 25u8, 126u8, 97u8, 190u8, 100u8, 226u8, 67u8, 5u8, 110u8,
+                            218u8, 57u8, 179u8, 113u8, 119u8, 178u8, 146u8, 50u8, 22u8, 77u8, 30u8,
+                            238u8, 86u8, 95u8, 147u8, 126u8, 253u8, 225u8, 180u8, 111u8, 102u8,
                         ],
                     )
                 }
@@ -2227,9 +2226,9 @@ pub mod api {
                         "dry_run_call",
                         (origin, call, result_xcms_version),
                         [
-                            30u8, 61u8, 8u8, 234u8, 224u8, 221u8, 238u8, 86u8, 24u8, 61u8, 42u8,
-                            25u8, 209u8, 99u8, 215u8, 129u8, 87u8, 153u8, 181u8, 35u8, 57u8, 182u8,
-                            120u8, 37u8, 51u8, 68u8, 92u8, 188u8, 184u8, 54u8, 152u8, 99u8,
+                            183u8, 41u8, 58u8, 199u8, 150u8, 146u8, 63u8, 13u8, 127u8, 168u8,
+                            156u8, 84u8, 241u8, 238u8, 232u8, 55u8, 70u8, 147u8, 229u8, 56u8, 8u8,
+                            203u8, 68u8, 67u8, 218u8, 66u8, 149u8, 53u8, 44u8, 123u8, 190u8, 91u8,
                         ],
                     )
                 }
@@ -4249,9 +4248,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                197u8, 2u8, 162u8, 112u8, 4u8, 70u8, 154u8, 73u8, 73u8, 86u8, 105u8, 80u8, 203u8,
-                197u8, 119u8, 109u8, 97u8, 215u8, 222u8, 185u8, 142u8, 105u8, 2u8, 56u8, 1u8, 55u8,
-                194u8, 109u8, 90u8, 30u8, 14u8, 178u8,
+                245u8, 30u8, 75u8, 150u8, 143u8, 118u8, 95u8, 1u8, 200u8, 136u8, 187u8, 21u8, 12u8,
+                235u8, 79u8, 210u8, 197u8, 107u8, 121u8, 2u8, 16u8, 170u8, 5u8, 8u8, 34u8, 212u8,
+                201u8, 165u8, 55u8, 126u8, 134u8, 144u8,
             ]
     }
     pub mod system {
@@ -9296,10 +9295,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                106u8, 187u8, 33u8, 99u8, 58u8, 25u8, 180u8, 54u8, 183u8, 0u8,
-                                198u8, 60u8, 170u8, 168u8, 240u8, 199u8, 126u8, 177u8, 65u8, 160u8,
-                                131u8, 42u8, 228u8, 56u8, 24u8, 46u8, 158u8, 201u8, 247u8, 184u8,
-                                141u8, 76u8,
+                                7u8, 5u8, 94u8, 57u8, 31u8, 120u8, 181u8, 240u8, 146u8, 230u8,
+                                76u8, 212u8, 187u8, 178u8, 75u8, 128u8, 20u8, 45u8, 252u8, 30u8,
+                                233u8, 34u8, 255u8, 117u8, 85u8, 220u8, 208u8, 15u8, 46u8, 11u8,
+                                46u8, 64u8,
                             ],
                         )
                     }
@@ -9322,10 +9321,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                129u8, 175u8, 1u8, 15u8, 185u8, 157u8, 206u8, 99u8, 180u8, 147u8,
-                                61u8, 120u8, 128u8, 8u8, 250u8, 179u8, 197u8, 120u8, 184u8, 146u8,
-                                119u8, 237u8, 120u8, 34u8, 216u8, 45u8, 191u8, 181u8, 10u8, 122u8,
-                                14u8, 217u8,
+                                15u8, 88u8, 8u8, 161u8, 201u8, 37u8, 189u8, 5u8, 33u8, 204u8, 54u8,
+                                241u8, 251u8, 210u8, 154u8, 232u8, 226u8, 66u8, 67u8, 34u8, 148u8,
+                                35u8, 219u8, 147u8, 124u8, 179u8, 80u8, 171u8, 208u8, 46u8, 4u8,
+                                208u8,
                             ],
                         )
                     }
@@ -9364,10 +9363,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                195u8, 97u8, 185u8, 85u8, 211u8, 31u8, 122u8, 115u8, 113u8, 116u8,
-                                224u8, 194u8, 211u8, 78u8, 179u8, 205u8, 50u8, 93u8, 126u8, 180u8,
-                                75u8, 29u8, 173u8, 129u8, 245u8, 0u8, 213u8, 87u8, 198u8, 204u8,
-                                132u8, 112u8,
+                                161u8, 134u8, 131u8, 125u8, 94u8, 181u8, 210u8, 248u8, 215u8,
+                                198u8, 166u8, 200u8, 76u8, 135u8, 186u8, 84u8, 219u8, 118u8, 32u8,
+                                50u8, 247u8, 21u8, 189u8, 126u8, 59u8, 188u8, 35u8, 101u8, 121u8,
+                                24u8, 38u8, 230u8,
                             ],
                         )
                     }
@@ -15564,10 +15563,10 @@ pub mod api {
                             "batch",
                             super::Batch { calls },
                             [
-                                19u8, 116u8, 120u8, 73u8, 181u8, 96u8, 207u8, 26u8, 161u8, 84u8,
-                                146u8, 148u8, 41u8, 27u8, 5u8, 129u8, 137u8, 204u8, 243u8, 109u8,
-                                148u8, 61u8, 48u8, 159u8, 39u8, 84u8, 169u8, 21u8, 207u8, 171u8,
-                                158u8, 40u8,
+                                20u8, 6u8, 160u8, 60u8, 122u8, 36u8, 146u8, 185u8, 158u8, 206u8,
+                                180u8, 245u8, 201u8, 22u8, 159u8, 172u8, 247u8, 138u8, 184u8, 32u8,
+                                61u8, 173u8, 25u8, 206u8, 159u8, 83u8, 192u8, 225u8, 202u8, 185u8,
+                                0u8, 236u8,
                             ],
                         )
                     }
@@ -15598,10 +15597,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                26u8, 173u8, 55u8, 106u8, 138u8, 158u8, 141u8, 91u8, 54u8, 89u8,
-                                212u8, 74u8, 23u8, 87u8, 233u8, 95u8, 101u8, 146u8, 51u8, 222u8,
-                                125u8, 252u8, 213u8, 207u8, 172u8, 249u8, 227u8, 128u8, 152u8,
-                                237u8, 89u8, 122u8,
+                                153u8, 229u8, 230u8, 220u8, 203u8, 40u8, 33u8, 11u8, 245u8, 47u8,
+                                41u8, 198u8, 48u8, 12u8, 238u8, 210u8, 70u8, 28u8, 130u8, 227u8,
+                                26u8, 25u8, 168u8, 57u8, 190u8, 24u8, 219u8, 239u8, 117u8, 238u8,
+                                67u8, 62u8,
                             ],
                         )
                     }
@@ -15627,10 +15626,10 @@ pub mod api {
                             "batch_all",
                             super::BatchAll { calls },
                             [
-                                100u8, 187u8, 51u8, 229u8, 211u8, 146u8, 168u8, 216u8, 37u8, 73u8,
-                                90u8, 201u8, 152u8, 3u8, 235u8, 94u8, 7u8, 118u8, 136u8, 219u8,
-                                67u8, 72u8, 69u8, 12u8, 52u8, 40u8, 46u8, 236u8, 178u8, 189u8,
-                                54u8, 144u8,
+                                137u8, 179u8, 74u8, 231u8, 28u8, 216u8, 243u8, 205u8, 101u8, 125u8,
+                                179u8, 156u8, 73u8, 10u8, 197u8, 57u8, 225u8, 247u8, 49u8, 7u8,
+                                148u8, 180u8, 83u8, 177u8, 131u8, 19u8, 137u8, 186u8, 204u8, 22u8,
+                                227u8, 109u8,
                             ],
                         )
                     }
@@ -15654,10 +15653,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                253u8, 40u8, 40u8, 160u8, 8u8, 175u8, 88u8, 32u8, 44u8, 79u8,
-                                191u8, 146u8, 121u8, 72u8, 227u8, 40u8, 54u8, 178u8, 84u8, 45u8,
-                                128u8, 140u8, 115u8, 157u8, 246u8, 206u8, 65u8, 79u8, 101u8, 180u8,
-                                9u8, 177u8,
+                                251u8, 33u8, 236u8, 28u8, 71u8, 4u8, 230u8, 150u8, 161u8, 6u8,
+                                113u8, 231u8, 231u8, 104u8, 243u8, 158u8, 193u8, 131u8, 126u8,
+                                205u8, 180u8, 248u8, 87u8, 56u8, 109u8, 61u8, 78u8, 62u8, 147u8,
+                                71u8, 153u8, 171u8,
                             ],
                         )
                     }
@@ -15684,10 +15683,10 @@ pub mod api {
                             "force_batch",
                             super::ForceBatch { calls },
                             [
-                                142u8, 229u8, 4u8, 104u8, 217u8, 0u8, 17u8, 152u8, 41u8, 170u8,
-                                4u8, 4u8, 89u8, 4u8, 139u8, 255u8, 166u8, 106u8, 152u8, 101u8,
-                                179u8, 75u8, 187u8, 70u8, 34u8, 14u8, 243u8, 59u8, 217u8, 80u8,
-                                114u8, 158u8,
+                                144u8, 100u8, 99u8, 205u8, 187u8, 246u8, 59u8, 171u8, 250u8, 150u8,
+                                160u8, 15u8, 48u8, 95u8, 219u8, 255u8, 66u8, 247u8, 230u8, 195u8,
+                                215u8, 128u8, 89u8, 158u8, 154u8, 1u8, 181u8, 156u8, 113u8, 7u8,
+                                80u8, 210u8,
                             ],
                         )
                     }
@@ -15711,10 +15710,10 @@ pub mod api {
                                 weight,
                             },
                             [
-                                110u8, 220u8, 177u8, 42u8, 196u8, 145u8, 134u8, 112u8, 251u8, 70u8,
-                                241u8, 137u8, 217u8, 148u8, 184u8, 2u8, 135u8, 174u8, 15u8, 244u8,
-                                144u8, 249u8, 253u8, 239u8, 166u8, 206u8, 169u8, 99u8, 209u8, 62u8,
-                                92u8, 26u8,
+                                95u8, 70u8, 0u8, 229u8, 145u8, 102u8, 196u8, 64u8, 178u8, 112u8,
+                                139u8, 0u8, 47u8, 95u8, 111u8, 147u8, 106u8, 24u8, 128u8, 57u8,
+                                68u8, 184u8, 19u8, 163u8, 96u8, 168u8, 218u8, 1u8, 196u8, 43u8,
+                                253u8, 58u8,
                             ],
                         )
                     }
@@ -15754,10 +15753,10 @@ pub mod api {
                                 fallback: ::subxt::alloc::boxed::Box::new(fallback),
                             },
                             [
-                                29u8, 21u8, 157u8, 202u8, 133u8, 114u8, 93u8, 239u8, 198u8, 216u8,
-                                168u8, 135u8, 72u8, 115u8, 23u8, 94u8, 87u8, 174u8, 107u8, 74u8,
-                                156u8, 162u8, 226u8, 33u8, 143u8, 41u8, 37u8, 0u8, 47u8, 63u8,
-                                13u8, 91u8,
+                                35u8, 8u8, 106u8, 239u8, 232u8, 57u8, 238u8, 46u8, 205u8, 40u8,
+                                118u8, 25u8, 11u8, 184u8, 179u8, 22u8, 141u8, 166u8, 98u8, 57u8,
+                                132u8, 3u8, 143u8, 30u8, 206u8, 136u8, 175u8, 86u8, 55u8, 236u8,
+                                121u8, 116u8,
                             ],
                         )
                     }
@@ -15780,10 +15779,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                254u8, 184u8, 100u8, 181u8, 145u8, 81u8, 127u8, 17u8, 125u8, 95u8,
-                                89u8, 244u8, 238u8, 162u8, 145u8, 132u8, 201u8, 233u8, 231u8, 35u8,
-                                24u8, 24u8, 178u8, 44u8, 126u8, 223u8, 3u8, 124u8, 90u8, 113u8,
-                                231u8, 177u8,
+                                51u8, 144u8, 51u8, 18u8, 39u8, 5u8, 254u8, 56u8, 153u8, 230u8,
+                                227u8, 225u8, 170u8, 187u8, 250u8, 121u8, 123u8, 113u8, 10u8,
+                                175u8, 106u8, 203u8, 6u8, 206u8, 10u8, 19u8, 80u8, 49u8, 19u8,
+                                81u8, 39u8, 170u8,
                             ],
                         )
                     }
@@ -16607,8 +16606,13 @@ pub mod api {
             )]
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-            #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-            #[doc = "provider or burn part of it."]
+            #[doc = "Settle and close an agreement: pay the locked payment to the"]
+            #[doc = "provider or burn all of it."]
+            #[doc = ""]
+            #[doc = "With `EndAction::Burn` the caller also pays `BurnPremium` of the"]
+            #[doc = "burned payment from its free balance. The call fails with"]
+            #[doc = "`Token(FundsUnavailable)` unless the free balance covers the"]
+            #[doc = "premium and the existential deposit."]
             #[doc = ""]
             #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
             #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
@@ -16692,6 +16696,8 @@ pub mod api {
             #[doc = "Top up quota for an existing agreement (owner only)."]
             #[doc = ""]
             #[doc = "Increases max_bytes, does not change duration."]
+            #[doc = "First pays the provider for the elapsed period, as"]
+            #[doc = "`extend_agreement` does; the owner can no longer burn that payment."]
             #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
             #[doc = ""]
             #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
@@ -16836,10 +16842,6 @@ pub mod api {
             #[doc = "`min_providers` distinct primary providers, and at least one; a"]
             #[doc = "repeated signature counts once. A frozen bucket only accepts"]
             #[doc = "commitments that keep its `frozen_start_seq`."]
-            #[doc = ""]
-            #[doc = "Raising `start_seq` above the current snapshot's (0 without a"]
-            #[doc = "snapshot) deletes the leaves before it, and only a bucket admin can"]
-            #[doc = "do that (`NotBucketAdmin`)."]
             #[doc = ""]
             #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
             #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
@@ -17047,13 +17049,12 @@ pub mod api {
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
-            #[doc = "proof, a proof that the leaf has no chunk at the challenged index,"]
-            #[doc = "`Deleted`, or a note that the challenged state has been superseded."]
-            #[doc = "`Deleted` is valid when the bucket's snapshot starts past the"]
-            #[doc = "challenged leaf, which an admin's deletion checkpoint does. It"]
-            #[doc = "needs no payload. It is not valid for a `challenge_replica`"]
-            #[doc = "challenge: a replica is liable for exactly the root it confirmed."]
-            #[doc = "`Superseded` is valid only for a `challenge_offchain` challenge."]
+            #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
+            #[doc = "proof that the data was legitimately deleted, or a note that the"]
+            #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+            #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+            #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+            #[doc = "root it confirmed."]
             #[doc = ""]
             #[doc = "A valid response settles the deposit between challenger and"]
             #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -17131,7 +17132,7 @@ pub mod api {
             #[doc = "Slash a provider whose challenge expired without a response."]
             #[doc = ""]
             #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
-            #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
+            #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
             #[doc = "decrements the provider's `pending_challenges`. A provider may call"]
             #[doc = "it against itself to unblock `deregister_provider`."]
             #[doc = ""]
@@ -17660,8 +17661,13 @@ pub mod api {
                             ],
                         )
                     }
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Settle and close an agreement: pay the locked payment to the"]
+                    #[doc = "provider or burn all of it."]
+                    #[doc = ""]
+                    #[doc = "With `EndAction::Burn` the caller also pays `BurnPremium` of the"]
+                    #[doc = "burned payment from its free balance. The call fails with"]
+                    #[doc = "`Token(FundsUnavailable)` unless the free balance covers the"]
+                    #[doc = "premium and the existential deposit."]
                     #[doc = ""]
                     #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
                     #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
@@ -17690,10 +17696,10 @@ pub mod api {
                                 action,
                             },
                             [
-                                24u8, 165u8, 131u8, 155u8, 228u8, 26u8, 59u8, 200u8, 55u8, 205u8,
-                                57u8, 99u8, 129u8, 5u8, 104u8, 241u8, 62u8, 107u8, 232u8, 181u8,
-                                186u8, 233u8, 209u8, 3u8, 140u8, 169u8, 252u8, 116u8, 121u8, 29u8,
-                                253u8, 244u8,
+                                122u8, 238u8, 252u8, 58u8, 33u8, 108u8, 80u8, 182u8, 72u8, 13u8,
+                                139u8, 218u8, 80u8, 230u8, 234u8, 108u8, 197u8, 69u8, 57u8, 204u8,
+                                182u8, 248u8, 143u8, 198u8, 206u8, 252u8, 84u8, 111u8, 57u8, 154u8,
+                                27u8, 27u8,
                             ],
                         )
                     }
@@ -17731,6 +17737,8 @@ pub mod api {
                     #[doc = "Top up quota for an existing agreement (owner only)."]
                     #[doc = ""]
                     #[doc = "Increases max_bytes, does not change duration."]
+                    #[doc = "First pays the provider for the elapsed period, as"]
+                    #[doc = "`extend_agreement` does; the owner can no longer burn that payment."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
                     #[doc = ""]
                     #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
@@ -17854,10 +17862,6 @@ pub mod api {
                     #[doc = "`min_providers` distinct primary providers, and at least one; a"]
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
-                    #[doc = ""]
-                    #[doc = "Raising `start_seq` above the current snapshot's (0 without a"]
-                    #[doc = "snapshot) deletes the leaves before it, and only a bucket admin can"]
-                    #[doc = "do that (`NotBucketAdmin`)."]
                     #[doc = ""]
                     #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
                     #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
@@ -18022,13 +18026,12 @@ pub mod api {
                         )
                     }
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
-                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index,"]
-                    #[doc = "`Deleted`, or a note that the challenged state has been superseded."]
-                    #[doc = "`Deleted` is valid when the bucket's snapshot starts past the"]
-                    #[doc = "challenged leaf, which an admin's deletion checkpoint does. It"]
-                    #[doc = "needs no payload. It is not valid for a `challenge_replica`"]
-                    #[doc = "challenge: a replica is liable for exactly the root it confirmed."]
-                    #[doc = "`Superseded` is valid only for a `challenge_offchain` challenge."]
+                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
+                    #[doc = "proof that the data was legitimately deleted, or a note that the"]
+                    #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+                    #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+                    #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+                    #[doc = "root it confirmed."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -18053,10 +18056,10 @@ pub mod api {
                                 response,
                             },
                             [
-                                78u8, 239u8, 136u8, 122u8, 33u8, 184u8, 230u8, 92u8, 79u8, 187u8,
-                                62u8, 77u8, 89u8, 186u8, 192u8, 76u8, 197u8, 124u8, 70u8, 167u8,
-                                213u8, 207u8, 249u8, 70u8, 88u8, 151u8, 224u8, 254u8, 148u8, 148u8,
-                                54u8, 83u8,
+                                142u8, 184u8, 180u8, 98u8, 207u8, 212u8, 48u8, 60u8, 181u8, 21u8,
+                                76u8, 145u8, 184u8, 123u8, 237u8, 164u8, 255u8, 166u8, 223u8,
+                                222u8, 152u8, 202u8, 245u8, 174u8, 241u8, 9u8, 68u8, 132u8, 138u8,
+                                231u8, 11u8, 36u8,
                             ],
                         )
                     }
@@ -18085,7 +18088,7 @@ pub mod api {
                     #[doc = "Slash a provider whose challenge expired without a response."]
                     #[doc = ""]
                     #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
-                    #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
+                    #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
                     #[doc = "decrements the provider's `pending_challenges`. A provider may call"]
                     #[doc = "it against itself to unblock `deregister_provider`."]
                     #[doc = ""]
@@ -19006,7 +19009,7 @@ pub mod api {
             #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
             #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
             #[doc = "A provider failed to respond before the deadline. Its whole stake"]
-            #[doc = "went to the Treasury and the challenger's deposit was refunded;"]
+            #[doc = "went to `OnSlash` and the challenger's deposit was refunded;"]
             #[doc = "there is no reward."]
             pub struct ChallengeSlashed {
                 pub challenge_id: challenge_slashed::ChallengeId,
@@ -19088,9 +19091,9 @@ pub mod api {
                         "StorageProvider",
                         "Providers",
                         [
-                            200u8, 1u8, 172u8, 237u8, 121u8, 221u8, 176u8, 190u8, 216u8, 27u8,
-                            224u8, 56u8, 236u8, 143u8, 68u8, 36u8, 40u8, 62u8, 200u8, 246u8, 1u8,
-                            240u8, 210u8, 3u8, 99u8, 72u8, 180u8, 231u8, 126u8, 66u8, 105u8, 17u8,
+                            60u8, 91u8, 39u8, 74u8, 28u8, 233u8, 43u8, 228u8, 44u8, 133u8, 206u8,
+                            172u8, 186u8, 144u8, 186u8, 16u8, 119u8, 5u8, 128u8, 53u8, 211u8, 88u8,
+                            141u8, 99u8, 199u8, 15u8, 66u8, 38u8, 189u8, 129u8, 169u8, 107u8,
                         ],
                     )
                 }
@@ -19380,6 +19383,24 @@ pub mod api {
             use super::runtime_types;
             pub struct ConstantsApi;
             impl ConstantsApi {
+                #[doc = " Share of the burned payment, rounded up, that the caller of"]
+                #[doc = " `end_agreement` pays from its free balance, on top of the burned"]
+                #[doc = " payment, when it burns an agreement."]
+                pub fn burn_premium(
+                    &self,
+                ) -> ::subxt::constants::StaticAddress<
+                    runtime_types::sp_arithmetic::per_things::Permill,
+                > {
+                    ::subxt::constants::StaticAddress::new_static(
+                        "StorageProvider",
+                        "BurnPremium",
+                        [
+                            65u8, 93u8, 120u8, 165u8, 204u8, 81u8, 159u8, 163u8, 93u8, 135u8,
+                            114u8, 121u8, 147u8, 35u8, 215u8, 213u8, 4u8, 223u8, 83u8, 37u8, 225u8,
+                            200u8, 189u8, 156u8, 140u8, 36u8, 58u8, 46u8, 42u8, 232u8, 155u8, 0u8,
+                        ],
+                    )
+                }
                 #[doc = " Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes)."]
                 #[doc = " Prevents providers from over-committing relative to their collateral."]
                 pub fn min_stake_per_byte(
@@ -20480,10 +20501,10 @@ pub mod api {
                                 transaction_encoded,
                             },
                             [
-                                178u8, 124u8, 29u8, 115u8, 108u8, 189u8, 24u8, 217u8, 73u8, 179u8,
-                                157u8, 38u8, 2u8, 229u8, 221u8, 74u8, 251u8, 22u8, 146u8, 183u8,
-                                189u8, 158u8, 156u8, 229u8, 93u8, 55u8, 193u8, 213u8, 204u8, 76u8,
-                                191u8, 146u8,
+                                247u8, 253u8, 82u8, 37u8, 233u8, 225u8, 191u8, 236u8, 89u8, 233u8,
+                                218u8, 0u8, 232u8, 114u8, 44u8, 20u8, 29u8, 85u8, 84u8, 55u8,
+                                145u8, 21u8, 112u8, 20u8, 193u8, 188u8, 170u8, 65u8, 190u8, 45u8,
+                                65u8, 161u8,
                             ],
                         )
                     }
@@ -20651,10 +20672,10 @@ pub mod api {
                                 call: ::subxt::alloc::boxed::Box::new(call),
                             },
                             [
-                                100u8, 213u8, 230u8, 90u8, 220u8, 149u8, 236u8, 236u8, 116u8,
-                                100u8, 92u8, 198u8, 57u8, 179u8, 138u8, 249u8, 108u8, 51u8, 8u8,
-                                232u8, 255u8, 246u8, 206u8, 44u8, 204u8, 74u8, 202u8, 100u8, 174u8,
-                                230u8, 71u8, 130u8,
+                                167u8, 253u8, 120u8, 158u8, 71u8, 126u8, 126u8, 255u8, 43u8, 4u8,
+                                72u8, 250u8, 3u8, 177u8, 247u8, 75u8, 113u8, 119u8, 30u8, 253u8,
+                                252u8, 189u8, 141u8, 173u8, 26u8, 121u8, 187u8, 214u8, 104u8,
+                                201u8, 102u8, 204u8,
                             ],
                         )
                     }
@@ -21078,9 +21099,9 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            71u8, 238u8, 147u8, 189u8, 43u8, 68u8, 7u8, 59u8, 65u8, 129u8, 195u8,
-                            104u8, 36u8, 47u8, 160u8, 177u8, 141u8, 216u8, 47u8, 58u8, 4u8, 214u8,
-                            89u8, 77u8, 42u8, 174u8, 103u8, 255u8, 95u8, 196u8, 25u8, 232u8,
+                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
+                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
+                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
                         ],
                     )
                 }
@@ -27365,8 +27386,13 @@ pub mod api {
                         sig: runtime_types::sp_runtime::MultiSignature,
                     },
                     #[codec(index = 25)]
-                    #[doc = "Settle and close an agreement: pay the remaining escrow to the"]
-                    #[doc = "provider or burn part of it."]
+                    #[doc = "Settle and close an agreement: pay the locked payment to the"]
+                    #[doc = "provider or burn all of it."]
+                    #[doc = ""]
+                    #[doc = "With `EndAction::Burn` the caller also pays `BurnPremium` of the"]
+                    #[doc = "burned payment from its free balance. The call fails with"]
+                    #[doc = "`Token(FundsUnavailable)` unless the free balance covers the"]
+                    #[doc = "premium and the existential deposit."]
                     #[doc = ""]
                     #[doc = "- Before expiry: any bucket admin (`NotBucketAdmin`), primary"]
                     #[doc = "  agreements only (`CannotTerminateReplica`). The admin does not"]
@@ -27403,6 +27429,8 @@ pub mod api {
                     #[doc = "Top up quota for an existing agreement (owner only)."]
                     #[doc = ""]
                     #[doc = "Increases max_bytes, does not change duration."]
+                    #[doc = "First pays the provider for the elapsed period, as"]
+                    #[doc = "`extend_agreement` does; the owner can no longer burn that payment."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
                     #[doc = ""]
                     #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
@@ -27473,10 +27501,6 @@ pub mod api {
                     #[doc = "`min_providers` distinct primary providers, and at least one; a"]
                     #[doc = "repeated signature counts once. A frozen bucket only accepts"]
                     #[doc = "commitments that keep its `frozen_start_seq`."]
-                    #[doc = ""]
-                    #[doc = "Raising `start_seq` above the current snapshot's (0 without a"]
-                    #[doc = "snapshot) deletes the leaves before it, and only a bucket admin can"]
-                    #[doc = "do that (`NotBucketAdmin`)."]
                     #[doc = ""]
                     #[doc = "Each provider signs the SCALE-encoded `CommitmentPayload` with"]
                     #[doc = "this chain's genesis hash, `bucket_id`, the id of its own"]
@@ -27561,13 +27585,12 @@ pub mod api {
                     },
                     #[codec(index = 41)]
                     #[doc = "Challenged provider only. Answer before the deadline with a chunk"]
-                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index,"]
-                    #[doc = "`Deleted`, or a note that the challenged state has been superseded."]
-                    #[doc = "`Deleted` is valid when the bucket's snapshot starts past the"]
-                    #[doc = "challenged leaf, which an admin's deletion checkpoint does. It"]
-                    #[doc = "needs no payload. It is not valid for a `challenge_replica`"]
-                    #[doc = "challenge: a replica is liable for exactly the root it confirmed."]
-                    #[doc = "`Superseded` is valid only for a `challenge_offchain` challenge."]
+                    #[doc = "proof, a proof that the leaf has no chunk at the challenged index, a"]
+                    #[doc = "proof that the data was legitimately deleted, or a note that the"]
+                    #[doc = "challenged state has been superseded. `Superseded` is valid only"]
+                    #[doc = "for a `challenge_offchain` challenge. `Deleted` is not valid for a"]
+                    #[doc = "`challenge_replica` challenge: a replica is liable for exactly the"]
+                    #[doc = "root it confirmed."]
                     #[doc = ""]
                     #[doc = "A valid response settles the deposit between challenger and"]
                     #[doc = "provider. An invalid one is rejected (`InvalidProof`,"]
@@ -27599,7 +27622,7 @@ pub mod api {
                     #[doc = "Slash a provider whose challenge expired without a response."]
                     #[doc = ""]
                     #[doc = "Anyone may call this; it is free on success. Slashes the provider's"]
-                    #[doc = "whole stake to the Treasury, refunds the challenger's deposit and"]
+                    #[doc = "whole stake to `OnSlash`, refunds the challenger's deposit and"]
                     #[doc = "decrements the provider's `pending_challenges`. A provider may call"]
                     #[doc = "it against itself to unblock `deregister_provider`."]
                     #[doc = ""]
@@ -27835,14 +27858,12 @@ pub mod api {
                     #[doc = "The challenge stays open; respond again before the deadline."]
                     InvalidProof,
                     #[codec(index = 48)]
-                    #[doc = "`Deleted` is never valid for a `challenge_replica` challenge;"]
-                    #[doc = "answer it with `Proof`. For any other challenge it is valid only"]
-                    #[doc = "when the bucket's snapshot starts past the challenged leaf, which"]
-                    #[doc = "a bucket admin's deletion checkpoint does. The challenge stays"]
-                    #[doc = "open; answer with `Proof`, or with `Deleted` after such a"]
-                    #[doc = "checkpoint. `Deleted` is not valid after `delete_bucket`; a"]
-                    #[doc = "challenge on a deleted bucket needs no response:"]
-                    #[doc = "`resolve_expired_challenge` slashes nothing."]
+                    #[doc = "`new_start_seq` does not cover the challenged leaf, the admin"]
+                    #[doc = "signature does not verify, `challenge_replica` created the"]
+                    #[doc = "challenge, or the bucket was deleted. The challenge stays open;"]
+                    #[doc = "answer a `challenge_replica` challenge with `Proof`. A challenge on"]
+                    #[doc = "a deleted bucket needs no response: `resolve_expired_challenge`"]
+                    #[doc = "slashes nothing."]
                     InvalidDeletionClaim,
                     #[codec(index = 49)]
                     #[doc = "`challenge_offchain` did not create the challenge, or no canonical"]
@@ -28186,7 +28207,7 @@ pub mod api {
                     },
                     #[codec(index = 25)]
                     #[doc = "A provider failed to respond before the deadline. Its whole stake"]
-                    #[doc = "went to the Treasury and the challenger's deposit was refunded;"]
+                    #[doc = "went to `OnSlash` and the challenger's deposit was refunded;"]
                     #[doc = "there is no reward."]
                     ChallengeSlashed {
                         challenge_id: runtime_types::pallet_storage_provider::types::ChallengeId<
@@ -28410,6 +28431,7 @@ pub mod api {
                     pub agreements_extended: ::core::primitive::u32,
                     pub agreements_not_extended: ::core::primitive::u32,
                     pub agreements_burned: ::core::primitive::u32,
+                    pub amount_burned: ::core::primitive::u128,
                     pub total_bytes_committed: ::core::primitive::u64,
                     pub challenges_received_authorized: ::core::primitive::u32,
                     pub challenges_received_public: ::core::primitive::u32,
@@ -28567,7 +28589,12 @@ pub mod api {
                         mmr_proof: runtime_types::storage_primitives::mmr::MmrProof,
                     },
                     #[codec(index = 2)]
-                    Deleted,
+                    Deleted {
+                        new_mmr_root: ::subxt::utils::H256,
+                        new_start_seq: ::core::primitive::u64,
+                        admin: ::subxt::utils::AccountId32,
+                        admin_signature: runtime_types::sp_runtime::MultiSignature,
+                    },
                     #[codec(index = 3)]
                     Superseded,
                 }
@@ -28677,6 +28704,7 @@ pub mod api {
                     pub agreements_extended: ::core::primitive::u32,
                     pub agreements_not_extended: ::core::primitive::u32,
                     pub agreements_burned: ::core::primitive::u32,
+                    pub amount_burned: ::core::primitive::u128,
                     pub total_bytes_committed: ::core::primitive::u64,
                     pub challenges_received_authorized: ::core::primitive::u32,
                     pub challenges_received_public: ::core::primitive::u32,
@@ -30065,6 +30093,17 @@ pub mod api {
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct Perbill(pub ::core::primitive::u32);
+                #[derive(
+                    :: subxt :: ext :: scale_decode :: DecodeAsType,
+                    :: subxt :: ext :: scale_encode :: EncodeAsType,
+                    Clone,
+                    Debug,
+                    Eq,
+                    PartialEq,
+                )]
+                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
+                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
+                pub struct Permill(pub ::core::primitive::u32);
             }
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -33011,7 +33050,7 @@ pub mod api {
                 #[codec(index = 0)]
                 Pay,
                 #[codec(index = 1)]
-                Burn { burn_percent: ::core::primitive::u8 },
+                Burn,
             }
             #[derive(
                 :: subxt :: ext :: scale_decode :: DecodeAsType,
