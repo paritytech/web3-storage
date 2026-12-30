@@ -1925,7 +1925,7 @@ pub mod pallet {
                 let bucket = maybe_bucket.as_mut().ok_or(Error::<T>::BucketNotFound)?;
 
                 // Must be writer or admin
-                Self::ensure_writer_or_admin(&who, bucket_id)?;
+                let role = Self::ensure_writer_or_admin(&who, bucket_id)?;
 
                 // Frozen buckets are append-only: start_seq is pinned to the
                 // frozen value exactly — only leaf_count may grow. `>=` here
@@ -1951,9 +1951,10 @@ pub mod pallet {
                     .snapshot
                     .as_ref()
                     .map_or(0, |snapshot| snapshot.commitment.start_seq);
-                if commitment.start_seq > current_start {
-                    Self::ensure_admin(&who, bucket_id)?;
-                }
+                ensure!(
+                    commitment.start_seq <= current_start || role == Role::Admin,
+                    Error::<T>::NotBucketAdmin
+                );
 
                 // Verify signatures and build signer bitfield. Each provider
                 // signs the commitment under its own agreement id.
