@@ -453,6 +453,11 @@ mod tests {
             url("/dns4/h/tcp/443/tls/http/http-path/a/b").unwrap(),
             "https://h/a"
         );
+        assert_eq!(
+            url("/dns4/h/tcp/8080/http/http-path/x/tls").unwrap(),
+            "http://h:8080/x",
+            "a tls segment after the path does not select https"
+        );
     }
 
     /// An empty segment is skipped, so the segments after it move one place.
