@@ -21,7 +21,6 @@ use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
 use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
 use provider_types::ChainClientError;
-use sp_core::crypto::AccountId32;
 use sp_core::H256;
 use std::path::Path;
 use std::sync::Arc;
@@ -88,7 +87,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed, whatever the signing scheme.
     let seed = cli.key.load_seed()?;
-    let provider_account = ProviderState::provider_account_from_seed(&seed)?;
+    let provider_account = provider_types::provider_account_from_seed(&seed)?;
 
     // Membership-based auth over the chain's bucket member sets, resolved
     // through the shared watch connection. Subscribed here rather than after
@@ -165,17 +164,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         chain_tx,
         genesis_hash,
     ));
-    let chain_state_handle =
-        start_chain_state_coordinator(follower, events_tx, provider_account.clone(), state.clone());
+    let chain_state_handle = start_chain_state_coordinator(follower, events_tx, state.clone());
     // Optional: replica sync that fails to start does not stop the node.
-    let _replica_sync_handle = start_replica_sync_coordinator(
-        &cli,
-        &chain_client,
-        replica_events,
-        provider_account,
-        state.clone(),
-    )
-    .await;
+    let _replica_sync_handle =
+        start_replica_sync_coordinator(&cli, &chain_client, replica_events, state.clone()).await;
     let challenge_responder_handle =
         start_challenge_responder(&cli, &chain_client, challenge_events, state.clone());
 
@@ -247,12 +239,11 @@ async fn challenge_responder_stopped(
 fn start_chain_state_coordinator(
     follower: Arc<dyn provider_coordinator::ChainFollower>,
     events_tx: BlockEventTx,
-    provider_account: AccountId32,
     state: Arc<ProviderState>,
 ) -> ChainStateCoordinatorHandle {
     let coordinator = ChainStateCoordinator::new(
         follower,
-        provider_account,
+        state.provider_account().clone(),
         state.chain_state().clone(),
         events_tx,
     );
@@ -265,7 +256,6 @@ async fn start_replica_sync_coordinator(
     cli: &Cli,
     chain_client: &SubxtChainClient,
     events_rx: BlockEventRx,
-    provider_account: AccountId32,
     state: Arc<ProviderState>,
 ) -> Option<ReplicaSyncCoordinatorHandle> {
     if !cli.replica_sync.enable_replica_sync {
@@ -280,7 +270,7 @@ async fn start_replica_sync_coordinator(
     let coordinator = ReplicaSyncCoordinator::new(
         config,
         state.storage().clone(),
-        provider_account,
+        state.provider_account().clone(),
         Box::new(chain_client.clone()),
         state.signer().clone(),
         state.genesis_hash(),
@@ -311,7 +301,7 @@ fn start_challenge_responder(
         scan_timeout: Duration::from_secs(params.challenge_scan_timeout),
         proof_timeout: Duration::from_secs(params.challenge_proof_timeout),
         retry_interval: Duration::from_secs(params.challenge_retry_interval),
-        ..ChallengeResponderConfig::new(chain_client.account())
+        ..ChallengeResponderConfig::new(state.provider_account().clone())
     };
 
     let responder = ChallengeResponder::new(
@@ -321,6 +311,9 @@ fn start_challenge_responder(
     );
 
     let handle = responder.start(events_rx, None);
-    tracing::info!("Challenge responder started for {}", chain_client.account());
+    tracing::info!(
+        "Challenge responder started for {}",
+        state.provider_account()
+    );
     handle
 }

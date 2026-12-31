@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use provider_negotiation::{AgreementTermsOf, SignedTerms};
-use sp_core::crypto::{ByteArray, ExposeSecret, SecretString, SecretStringError};
+use sp_core::crypto::{AccountId32, ByteArray, ExposeSecret, SecretString, SecretStringError};
 use sp_core::{ecdsa, ed25519, sr25519, Pair};
 use sp_runtime::MultiSignature;
 
@@ -108,9 +108,42 @@ pub fn pair_from_seed<P: Pair>(seed: &SecretString) -> Result<P, String> {
     })
 }
 
+/// The provider account for `seed`: its sr25519 account. This is the
+/// extrinsic-submission account the provider is keyed by on-chain, whatever
+/// signing scheme the node runs with.
+pub fn provider_account_from_seed(seed: &SecretString) -> Result<AccountId32, String> {
+    let pair: sr25519::Pair = pair_from_seed(seed)?;
+    Ok(pair.public().into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The node prints this error when it stops at startup. A key file with
+    /// a typo must not put the seed into the node log.
+    #[test]
+    fn provider_account_from_seed_error_does_not_contain_the_seed() {
+        let seed = SecretString::new(
+            "legal winner thank year wave sausage worth useful legal winner thank yellow."
+                .to_string(),
+        );
+        assert_eq!(
+            provider_account_from_seed(&seed).unwrap_err(),
+            "Failed to create keypair: invalid character or empty derivation path"
+        );
+    }
+
+    #[test]
+    fn provider_account_from_seed_is_the_sr25519_account() {
+        use sp_core::crypto::Ss58Codec;
+        let account =
+            provider_account_from_seed(&SecretString::new("//Alice".to_string())).unwrap();
+        assert_eq!(
+            account.to_ss58check(),
+            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+        );
+    }
 
     /// The account the pallet will verify against, derived from the raw
     /// registered key the way `Pallet::expected_signer_account` does — the

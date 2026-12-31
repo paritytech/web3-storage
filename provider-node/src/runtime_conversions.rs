@@ -307,15 +307,14 @@ mod tests {
         ];
         for suri in seeds {
             let seed = secret(&suri);
-            let account = provider_http::ProviderState::provider_account_from_seed(&seed).unwrap();
+            let account = provider_types::provider_account_from_seed(&seed).unwrap();
             assert!(subxt_keypair(&seed, &account).is_ok(), "seed {suri}");
         }
     }
 
     #[test]
     fn subxt_keypair_rejects_invalid_seed() {
-        let alice =
-            provider_http::ProviderState::provider_account_from_seed(&secret("//Alice")).unwrap();
+        let alice = provider_types::provider_account_from_seed(&secret("//Alice")).unwrap();
         assert!(matches!(
             subxt_keypair(&secret("bad!seed"), &alice),
             Err(SignerSetupError::SecretUri(_))
@@ -328,8 +327,7 @@ mod tests {
 
     #[test]
     fn subxt_keypair_rejects_other_account() {
-        let alice =
-            provider_http::ProviderState::provider_account_from_seed(&secret("//Alice")).unwrap();
+        let alice = provider_types::provider_account_from_seed(&secret("//Alice")).unwrap();
         assert!(matches!(
             subxt_keypair(&secret("//Bob"), &alice),
             Err(SignerSetupError::AccountMismatch { .. })

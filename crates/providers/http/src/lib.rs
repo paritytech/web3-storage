@@ -26,7 +26,7 @@ use codec::Encode;
 use provider_storage::StorageBackend;
 use provider_types::{KeyScheme, ProviderKeypair, ProviderSigner};
 use sp_core::crypto::{AccountId32, SecretString};
-use sp_core::{sr25519, Pair, H256};
+use sp_core::H256;
 use std::sync::Arc;
 use storage_primitives::{AgreementId, BucketId, Commitment, CommitmentPayload};
 use tokio::sync::Semaphore;
@@ -99,7 +99,6 @@ pub struct ProviderState {
     storage: Arc<dyn StorageBackend>,
     /// Permits for [`Self::blocking_storage`].
     blocking_permits: Arc<Semaphore>,
-    /// The provider's on-chain account, returned by `GET /info`.
     provider_account: AccountId32,
     signer: Arc<ProviderSigner>,
     /// Verifies signed requests and enforces bucket roles.
@@ -135,7 +134,7 @@ impl ProviderState {
         seed: &SecretString,
         scheme: KeyScheme,
     ) -> Result<Self, String> {
-        let provider_account = Self::provider_account_from_seed(seed)?;
+        let provider_account = provider_types::provider_account_from_seed(seed)?;
         let keypair = ProviderKeypair::from_seed(seed, scheme)?;
         let ProviderDeps {
             storage,
@@ -159,17 +158,14 @@ impl ProviderState {
         })
     }
 
-    /// The provider account for `seed`: its sr25519 account. This is the
-    /// extrinsic-submission account the provider is keyed by on-chain,
-    /// whatever signing scheme the node runs with.
-    pub fn provider_account_from_seed(seed: &SecretString) -> Result<AccountId32, String> {
-        let pair: sr25519::Pair = provider_types::pair_from_seed(seed)?;
-        Ok(pair.public().into())
-    }
-
     /// Local storage backend.
     pub fn storage(&self) -> &Arc<dyn StorageBackend> {
         &self.storage
+    }
+
+    /// The provider's on-chain account.
+    pub fn provider_account(&self) -> &AccountId32 {
+        &self.provider_account
     }
 
     /// Signer for the provider's registered key.
@@ -260,6 +256,7 @@ mod tests {
     use provider_auth::Authenticator;
     use provider_storage::temp_rocksdb;
     use provider_types::SigningRefused;
+    use sp_core::{sr25519, Pair};
     use sp_runtime::MultiSignature;
 
     fn secret(suri: &str) -> SecretString {
@@ -391,19 +388,6 @@ mod tests {
         );
     }
 
-    /// The node prints this error when it stops at startup. A key file with
-    /// a typo must not put the seed into the node log.
-    #[test]
-    fn provider_account_from_seed_error_does_not_contain_the_seed() {
-        let seed =
-            secret("legal winner thank year wave sausage worth useful legal winner thank yellow.");
-        let error = ProviderState::provider_account_from_seed(&seed).unwrap_err();
-        assert_eq!(
-            error,
-            "Failed to create keypair: invalid character or empty derivation path"
-        );
-    }
-
     /// The getters return what the constructor stored.
     #[test]
     fn getters_return_the_constructed_parts() {
@@ -411,6 +395,10 @@ mod tests {
         let storage = Arc::clone(&deps.storage);
         let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         assert!(Arc::ptr_eq(state.storage(), &storage));
+        assert_eq!(
+            *state.provider_account(),
+            provider_types::provider_account_from_seed(&secret("//Alice")).unwrap()
+        );
         // The signer signs once its registration is in `chain_state()`.
         let signer = state.signer();
         assert!(signer.sign(b"msg").is_err());
