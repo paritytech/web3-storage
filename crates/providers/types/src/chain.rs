@@ -28,10 +28,6 @@ pub enum ChainClientError {
     #[error("Failed to decode chain state ({what}): {reason}")]
     Decode { what: &'static str, reason: String },
 
-    /// The configured provider account could not be parsed.
-    #[error("Invalid account {account}: {reason}")]
-    InvalidAccount { account: String, reason: String },
-
     /// An extrinsic could not be submitted or its watch died before a
     /// verdict was seen; the transaction may or may not have landed, so this
     /// is safe to retry.
@@ -67,14 +63,6 @@ impl ChainClientError {
         }
     }
 
-    /// The configured provider account could not be parsed.
-    pub fn invalid_account(account: &str, e: impl fmt::Display) -> Self {
-        ChainClientError::InvalidAccount {
-            account: account.to_string(),
-            reason: e.to_string(),
-        }
-    }
-
     /// An extrinsic submission failed in a way that may be safe to retry.
     pub fn tx_submit(what: &'static str, e: impl fmt::Display) -> Self {
         ChainClientError::TxSubmit {
@@ -105,10 +93,6 @@ mod tests {
         assert_eq!(
             ChainClientError::decode("bucket", "unexpected shape").to_string(),
             "Failed to decode chain state (bucket): unexpected shape"
-        );
-        assert_eq!(
-            ChainClientError::invalid_account("0xzz", "odd length hex string").to_string(),
-            "Invalid account 0xzz: odd length hex string"
         );
         assert_eq!(
             ChainClientError::tx_submit("confirm_replica_sync", "watch dropped").to_string(),

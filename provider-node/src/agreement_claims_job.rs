@@ -194,12 +194,11 @@ mod tests {
     #[tokio::test]
     async fn a_pass_without_a_chain_connection_fails_on_the_first_read() {
         let (_chain_tx, chain_rx) = tokio::sync::watch::channel(None);
-        let chain_client = SubxtChainClient::new(
-            chain_rx,
-            "//Alice",
-            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-        )
-        .expect("//Alice signs as its own account");
+        let seed = sp_core::crypto::SecretString::new("//Alice".to_string());
+        let account =
+            provider_types::provider_account_from_seed(&seed).expect("//Alice is a valid seed");
+        let chain_client = SubxtChainClient::new(chain_rx, &seed, &account)
+            .expect("//Alice signs as its own account");
 
         let result = claim_pass(&chain_client).await;
 
