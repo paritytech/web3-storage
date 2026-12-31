@@ -79,7 +79,7 @@ fn slashing_stake_leaves_escrow_and_deposits_untouched() {
             .payment_locked;
 
         // Slashing targets the ProviderStake hold specifically.
-        let slashed = StorageProvider::slash_stake_to_treasury(&2, 200);
+        let slashed = StorageProvider::slash_stake(&2, 200);
 
         assert_eq!(slashed, 200);
         assert_eq!(held(HoldReason::ProviderStake, 2), 0);
@@ -266,29 +266,39 @@ fn ending_a_replica_agreement_releases_the_unspent_sync_balance() {
     });
 }
 
+/// After the settlement window any account settles a replica agreement with
+/// `claim_expired_agreement`: the fee goes to the provider, the unspent sync
+/// balance and the storage deposit return to the owner, and the caller
+/// receives nothing.
 #[test]
-fn remove_slashed_releases_the_replica_escrow_and_sync_balance() {
+fn claiming_a_replica_agreement_pays_the_fee_and_releases_the_sync_balance() {
     new_test_ext().execute_with(|| {
         let (bucket_id, fee) = setup_replica_escrow();
         let owner_free = Balances::free_balance(1);
         let owner_deposits = held(HoldReason::StorageDeposit, 1);
-        slash_provider_stake(2);
+        let provider_free = Balances::free_balance(2);
+        let caller_free = Balances::free_balance(5);
 
-        assert_ok!(StorageProvider::remove_slashed(
+        let expires_at = StorageAgreements::<Test>::get(bucket_id, 2)
+            .unwrap()
+            .expires_at;
+        // SettlementTimeout is 50.
+        run_to_block(expires_at + 51);
+        assert_ok!(StorageProvider::claim_expired_agreement(
             RuntimeOrigin::signed(5),
             bucket_id,
             2,
         ));
 
         assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
-        // The provider failed their duty: fee, sync balance and the
-        // agreement's storage deposit all return.
+        assert_eq!(Balances::free_balance(2), provider_free + fee);
         let released_deposit = owner_deposits - held(HoldReason::StorageDeposit, 1);
         assert_eq!(released_deposit, 10);
         assert_eq!(
             Balances::free_balance(1),
-            owner_free + fee + 100 + released_deposit
+            owner_free + 100 + released_deposit
         );
+        assert_eq!(Balances::free_balance(5), caller_free);
         assert_ok!(StorageProvider::do_try_state());
     });
 }
@@ -305,10 +315,9 @@ fn extend_after_top_up_keeps_other_agreements_escrow() {
             .unwrap()
             .payment_locked;
 
-        // The top-up payment covers blocks 60..100. The extension below pays
-        // the provider a share of payment_locked computed over blocks 0..100.
-        // A top-up of 3 bytes makes `payment_locked × 99 / 100` a non-integer,
-        // so the test also checks that the share rounds down.
+        // The top-up pays the provider for blocks 0..60 and its own payment
+        // covers blocks 60..100, so payment_locked covers 23 bytes over
+        // blocks 60..100.
         run_to_block(60);
         assert_ok!(StorageProvider::top_up_agreement(
             RuntimeOrigin::signed(1),
@@ -331,12 +340,10 @@ fn extend_after_top_up_keeps_other_agreements_escrow() {
             10_000,
         ));
 
-        // The provider earned 99/100 of agreement A's payment_locked, rounded
-        // down (2120 * 99 / 100 = 2098.8)…
-        assert_eq!(
-            Balances::free_balance(2),
-            provider_free_before + locked_a * 99 / 100
-        );
+        // The provider earned 39/40 of agreement A's payment_locked: blocks
+        // 60..99 at 23 bytes…
+        assert_eq!(locked_a, 23 * 40);
+        assert_eq!(Balances::free_balance(2), provider_free_before + 23 * 39);
         // …and the hold still matches the bookkeeping, B's escrow intact.
         let after = StorageAgreements::<Test>::get(bucket_a, 2).unwrap();
         assert_eq!(
