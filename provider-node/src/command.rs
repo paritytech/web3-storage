@@ -20,9 +20,9 @@ use clap::Parser;
 use provider_auth::Authenticator;
 use provider_events::{BlockEvent, BlockEventRx, BlockEventTx, EVENT_CHANNEL_CAPACITY};
 use provider_http::{create_router, server::ServeConfig, ProviderDeps, ProviderState};
-use provider_types::{pair_from_seed, ChainClientError};
+use provider_types::ChainClientError;
 use sp_core::crypto::AccountId32;
-use sp_core::{sr25519, Pair, H256};
+use sp_core::H256;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -88,7 +88,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed, whatever the signing scheme.
     let seed = cli.key.load_seed()?;
-    let provider_account = AccountId32::from(pair_from_seed::<sr25519::Pair>(&seed)?.public());
+    let provider_account = ProviderState::provider_account_from_seed(&seed)?;
 
     // Membership-based auth over the chain's bucket member sets, resolved
     // through the shared watch connection. Subscribed here rather than after
@@ -143,15 +143,15 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     tracing::info!(
         "Signing as account {} (scheme: {:?})",
-        state.provider_id(),
+        provider_account,
         cli.key.key_scheme
     );
 
     // The signing chain client shared by every coordinator: one signer (the
     // provider's own account) over the shared watch connection; coordinators
     // each get a cheap clone. The node stops if the client cannot sign as
-    // `provider_id`, because it could not answer challenges.
-    let chain_client = SubxtChainClient::new(chain_rx.clone(), &seed, state.provider_id())?;
+    // the provider account, because it could not answer challenges.
+    let chain_client = SubxtChainClient::new(chain_rx.clone(), &seed, &provider_account)?;
     drop(seed);
 
     // Subscribe the coordinators before the follower starts, so none of them
@@ -182,11 +182,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Sync the on-chain multiaddr. Advertise the public multiaddr when
     // configured, otherwise derive one from the bind address.
     chain_client
-        .sync_multiaddr(
-            state.provider_id(),
-            &cli.rpc.bind_addr,
-            cli.rpc.public_multiaddr.as_deref(),
-        )
+        .sync_multiaddr(&cli.rpc.bind_addr, cli.rpc.public_multiaddr.as_deref())
         .await;
     if let Some(interval) = cli.agreement_claims.interval() {
         agreement_claims_job::start(chain_client, interval);
@@ -325,6 +321,9 @@ fn start_challenge_responder(
     );
 
     let handle = responder.start(events_rx, None);
-    tracing::info!("Challenge responder started for {}", state.provider_id());
+    tracing::info!(
+        "Challenge responder started for {}",
+        state.provider_account()
+    );
     handle
 }

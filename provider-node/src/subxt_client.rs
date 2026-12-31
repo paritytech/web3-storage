@@ -86,13 +86,13 @@ impl SubxtChainClient {
     /// the provider's seed URI (e.g. `//Alice` or a mnemonic), which
     /// reproduces the provider's registered account — the identity every
     /// on-chain action must be signed by. Fails if the seed does not sign as
-    /// `provider_id`.
+    /// `provider_account`.
     pub fn new(
         chain_rx: ChainWatch,
         seed: &SecretString,
-        provider_id: &str,
+        provider_account: &sp_core::crypto::AccountId32,
     ) -> Result<Self, SignerSetupError> {
-        let signer = subxt_keypair(seed, provider_id)?;
+        let signer = subxt_keypair(seed, provider_account)?;
 
         tracing::info!(
             "Chain client signing as {}",
@@ -285,26 +285,14 @@ impl SubxtChainClient {
     /// dev). If the provider is registered and its recorded multiaddr differs,
     /// submit an `update_provider_multiaddr` transaction. Reuses this client's
     /// existing connection and signer rather than opening a new one.
-    pub async fn sync_multiaddr(
-        &self,
-        provider_id: &str,
-        bind_addr: &str,
-        public_multiaddr: Option<&str>,
-    ) {
+    pub async fn sync_multiaddr(&self, bind_addr: &str, public_multiaddr: Option<&str>) {
         let expected_multiaddr = match public_multiaddr {
             Some(addr) => addr.to_string(),
             None => bind_addr_to_multiaddr(bind_addr),
         };
 
         // Read current on-chain provider info
-        let our_account: sp_core::crypto::AccountId32 =
-            match sp_core::crypto::Ss58Codec::from_ss58check(provider_id) {
-                Ok(a) => a,
-                Err(_) => {
-                    tracing::warn!("Invalid provider SS58 address, skipping multiaddr sync");
-                    return;
-                }
-            };
+        let our_account = self.account();
         let storage_query = storage_subxt::api::storage()
             .storage_provider()
             .providers()

@@ -21,6 +21,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use provider_auth::LocalBucketAgreement;
 use provider_storage::ChunkTreeNode;
 use provider_types::SigningRefused;
+use sp_core::crypto::Ss58Codec;
 use sp_core::H256;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -294,7 +295,7 @@ async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
         status: HEALTHY.to_string(),
         version: state.version.to_string(),
         leaf_versions: storage_primitives::SUPPORTED_LEAF_VERSIONS.to_vec(),
-        provider_id: state.provider_id.clone(),
+        provider_id: state.provider_account.to_ss58check(),
         readiness: ProviderReadiness {
             provider_info_loaded: provider_registration_info.is_some(),
         },

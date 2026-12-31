@@ -25,7 +25,7 @@ pub use types::*;
 use codec::Encode;
 use provider_storage::StorageBackend;
 use provider_types::{KeyScheme, ProviderKeypair, ProviderSigner};
-use sp_core::crypto::{SecretString, Ss58Codec};
+use sp_core::crypto::{AccountId32, SecretString};
 use sp_core::{sr25519, Pair, H256};
 use std::sync::Arc;
 use storage_primitives::{AgreementId, BucketId, Commitment, CommitmentPayload};
@@ -99,7 +99,7 @@ pub struct ProviderState {
     storage: Arc<dyn StorageBackend>,
     /// Permits for [`Self::blocking_storage`].
     blocking_permits: Arc<Semaphore>,
-    provider_id: String,
+    provider_account: AccountId32,
     signer: Arc<ProviderSigner>,
     /// Verifies signed requests and enforces bucket roles.
     auth: Arc<provider_auth::Authenticator>,
@@ -124,7 +124,7 @@ impl ProviderState {
     /// Create with a seed phrase or derivation path and an explicit signing
     /// scheme.
     ///
-    /// `provider_id` is always the sr25519 account derived from the seed —
+    /// The provider account is always the sr25519 account derived from the seed —
     /// the extrinsic-submission account the provider is keyed by on-chain.
     /// The scheme only selects the signing keypair (the on-chain
     /// `public_key`), so a non-sr25519 provider keeps the same identity it
@@ -134,7 +134,7 @@ impl ProviderState {
         seed: &SecretString,
         scheme: KeyScheme,
     ) -> Result<Self, String> {
-        let provider_id = Self::provider_id_from_seed(seed)?;
+        let provider_account = Self::provider_account_from_seed(seed)?;
         let keypair = ProviderKeypair::from_seed(seed, scheme)?;
         let ProviderDeps {
             storage,
@@ -147,7 +147,7 @@ impl ProviderState {
         Ok(Self {
             storage,
             blocking_permits: Arc::new(Semaphore::new(MAX_BLOCKING_STORAGE_CALLS)),
-            provider_id,
+            provider_account,
             signer: Arc::new(ProviderSigner::new(keypair, Arc::clone(&chain_state))),
             auth,
             read_limits: ReadLimits::default(),
@@ -158,12 +158,12 @@ impl ProviderState {
         })
     }
 
-    /// The provider id for `seed`: its sr25519 account, SS58-encoded. This is
-    /// the extrinsic-submission account the provider is keyed by on-chain,
+    /// The provider account for `seed`: its sr25519 account. This is the
+    /// extrinsic-submission account the provider is keyed by on-chain,
     /// whatever signing scheme the node runs with.
-    pub fn provider_id_from_seed(seed: &SecretString) -> Result<String, String> {
-        let account: sr25519::Pair = provider_types::pair_from_seed(seed)?;
-        Ok(account.public().to_ss58check())
+    pub fn provider_account_from_seed(seed: &SecretString) -> Result<AccountId32, String> {
+        let pair: sr25519::Pair = provider_types::pair_from_seed(seed)?;
+        Ok(pair.public().into())
     }
 
     /// Local storage backend.
@@ -171,9 +171,9 @@ impl ProviderState {
         &self.storage
     }
 
-    /// Provider account ID, SS58-encoded.
-    pub fn provider_id(&self) -> &str {
-        &self.provider_id
+    /// The provider's on-chain account.
+    pub fn provider_account(&self) -> &AccountId32 {
+        &self.provider_account
     }
 
     /// Signer for the provider's registered key.
@@ -398,10 +398,10 @@ mod tests {
     /// The node prints this error when it stops at startup. A key file with
     /// a typo must not put the seed into the node log.
     #[test]
-    fn provider_id_from_seed_error_does_not_contain_the_seed() {
+    fn provider_account_from_seed_error_does_not_contain_the_seed() {
         let seed =
             secret("legal winner thank year wave sausage worth useful legal winner thank yellow.");
-        let error = ProviderState::provider_id_from_seed(&seed).unwrap_err();
+        let error = ProviderState::provider_account_from_seed(&seed).unwrap_err();
         assert_eq!(
             error,
             "Failed to create keypair: invalid character or empty derivation path"
@@ -416,8 +416,8 @@ mod tests {
         let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         assert!(Arc::ptr_eq(state.storage(), &storage));
         assert_eq!(
-            state.provider_id(),
-            ProviderState::provider_id_from_seed(&secret("//Alice")).unwrap()
+            *state.provider_account(),
+            ProviderState::provider_account_from_seed(&secret("//Alice")).unwrap()
         );
         // The signer signs once its registration is in `chain_state()`.
         let signer = state.signer();

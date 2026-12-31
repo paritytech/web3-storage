@@ -33,31 +33,31 @@ pub enum SignerSetupError {
     /// The seed parsed but no sr25519 keypair could be derived from it.
     #[error("cannot build keypair from seed: {0}")]
     Keypair(#[from] subxt_signer::sr25519::Error),
-    /// The keypair signs as another account than the provider id. The node
-    /// could not answer challenges against the provider id.
-    #[error("the chain client signs as {signer}, but the provider id is {provider_id}")]
+    /// The keypair signs as another account than the provider account. The
+    /// node could not answer challenges against the provider account.
+    #[error("the chain client signs as {signer}, but the provider account is {provider_account}")]
     AccountMismatch {
-        /// The SS58 account of the seed's keypair.
-        signer: String,
-        /// The provider id the node runs as.
-        provider_id: String,
+        /// The account of the seed's keypair.
+        signer: sp_core::crypto::AccountId32,
+        /// The account the node runs as.
+        provider_account: sp_core::crypto::AccountId32,
     },
 }
 
 /// The `subxt` sr25519 keypair for a seed URI (e.g. `//Alice` or a mnemonic).
-/// Fails if the keypair does not sign as `provider_id` (SS58).
+/// Fails if the keypair does not sign as `provider_account`.
 pub(crate) fn subxt_keypair(
     seed: &SecretString,
-    provider_id: &str,
+    provider_account: &sp_core::crypto::AccountId32,
 ) -> Result<subxt_signer::sr25519::Keypair, SignerSetupError> {
-    use sp_core::crypto::{AccountId32, Ss58Codec};
+    use sp_core::crypto::AccountId32;
     let uri: subxt_signer::SecretUri = seed.expose_secret().parse()?;
     let keypair = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
     let signer = AccountId32::from(keypair.public_key().0);
-    if AccountId32::from_ss58check(provider_id).ok() != Some(signer.clone()) {
+    if signer != *provider_account {
         return Err(SignerSetupError::AccountMismatch {
-            signer: signer.to_ss58check(),
-            provider_id: provider_id.to_string(),
+            signer,
+            provider_account: provider_account.clone(),
         });
     }
     Ok(keypair)
@@ -297,7 +297,7 @@ mod tests {
     /// The chain client and `ProviderState` parse the seed with different
     /// libraries; the node stops if their accounts differ.
     #[test]
-    fn subxt_keypair_account_matches_provider_id() {
+    fn subxt_keypair_account_matches_provider_account() {
         let mnemonic = sp_core::crypto::DEV_PHRASE;
         let seeds = [
             "//Alice".to_string(),
@@ -308,15 +308,15 @@ mod tests {
         ];
         for suri in seeds {
             let seed = secret(&suri);
-            let provider_id = provider_http::ProviderState::provider_id_from_seed(&seed).unwrap();
-            assert!(subxt_keypair(&seed, &provider_id).is_ok(), "seed {suri}");
+            let account = provider_http::ProviderState::provider_account_from_seed(&seed).unwrap();
+            assert!(subxt_keypair(&seed, &account).is_ok(), "seed {suri}");
         }
     }
 
     #[test]
     fn subxt_keypair_rejects_invalid_seed() {
         let alice =
-            provider_http::ProviderState::provider_id_from_seed(&secret("//Alice")).unwrap();
+            provider_http::ProviderState::provider_account_from_seed(&secret("//Alice")).unwrap();
         assert!(matches!(
             subxt_keypair(&secret("bad!seed"), &alice),
             Err(SignerSetupError::SecretUri(_))
@@ -330,13 +330,11 @@ mod tests {
     #[test]
     fn subxt_keypair_rejects_other_account() {
         let alice =
-            provider_http::ProviderState::provider_id_from_seed(&secret("//Alice")).unwrap();
-        for provider_id in [alice.as_str(), "not-an-account"] {
-            assert!(matches!(
-                subxt_keypair(&secret("//Bob"), provider_id),
-                Err(SignerSetupError::AccountMismatch { .. })
-            ));
-        }
+            provider_http::ProviderState::provider_account_from_seed(&secret("//Alice")).unwrap();
+        assert!(matches!(
+            subxt_keypair(&secret("//Bob"), &alice),
+            Err(SignerSetupError::AccountMismatch { .. })
+        ));
     }
 
     const OURS: [u8; 32] = [9u8; 32];
