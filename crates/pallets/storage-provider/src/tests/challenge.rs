@@ -1525,11 +1525,12 @@ fn response_from_another_account_is_rejected_before_dispatch() {
     });
 }
 
-/// The extension declares two storage reads for a response (the anchor block
-/// and the challenge) and no weight for any other call.
+/// The extension declares `WeightInfo::check_challenge_response` for a
+/// response and no weight for any other call.
 #[test]
-fn extension_weight_is_two_reads_for_a_response() {
-    use frame_support::{traits::Get, weights::Weight};
+fn extension_weight_is_the_weight_info_entry_for_a_response() {
+    use crate::WeightInfo;
+    use frame_support::weights::Weight;
     use sp_runtime::traits::TransactionExtension;
 
     let extension = crate::CheckChallengeResponse::<Test>::new();
@@ -1542,10 +1543,11 @@ fn extension_weight_is_two_reads_for_a_response() {
     });
     let other = RuntimeCall::System(frame_system::Call::remark { remark: vec![] });
 
-    let db_weight: frame_support::weights::RuntimeDbWeight =
-        <Test as frame_system::Config>::DbWeight::get();
-
-    assert_eq!(extension.weight(&response), db_weight.reads(2));
+    assert_eq!(
+        extension.weight(&response),
+        <Test as crate::Config>::WeightInfo::check_challenge_response()
+    );
+    assert_ne!(extension.weight(&response), Weight::zero());
     assert_eq!(extension.weight(&other), Weight::zero());
 }
 
