@@ -21,6 +21,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use provider_auth::LocalBucketAgreement;
 use provider_storage::ChunkTreeNode;
 use provider_types::SigningRefused;
+use sp_core::crypto::Ss58Codec;
 use sp_core::H256;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -294,9 +295,8 @@ async fn info(State(state): State<Arc<ProviderState>>) -> Json<InfoResponse> {
         status: HEALTHY.to_string(),
         version: state.version.to_string(),
         leaf_versions: storage_primitives::SUPPORTED_LEAF_VERSIONS.to_vec(),
-        provider_id: state.provider_id.clone(),
+        provider_id: state.provider_account.to_ss58check(),
         readiness: ProviderReadiness {
-            signing_configured: state.signer.is_some(),
             provider_info_loaded: provider_registration_info.is_some(),
         },
         provider_registration_info,
@@ -714,7 +714,6 @@ async fn get_historical_roots(
 /// TODO: requests are accepted automatically; let providers vet them later.
 ///
 /// Returns one of several `503`s when a prerequisite is missing:
-/// - `signing_unavailable` — no `--keyfile`.
 /// - `chain_state_not_ready` — `current_anchor_block` and `request_timeout` are
 ///   not both known from the chain yet.
 /// - `provider_info_unavailable` — provider not registered on chain yet; the
@@ -729,8 +728,6 @@ async fn negotiate_terms(
     State(state): State<Arc<ProviderState>>,
     Json(req): Json<NegotiateRequest>,
 ) -> Result<Json<SignedTerms>, Error> {
-    let signer = state.signer.as_ref().ok_or(SigningRefused::NoKey)?;
-
     // Both the anchor block and RequestTimeout must be known before we can sign
     // — otherwise we'd emit unbounded or already-expired terms.
     let anchor_block = state
@@ -761,7 +758,7 @@ async fn negotiate_terms(
     // never be redeemed — fail fast instead. Checked against the snapshot this
     // request is already using, so a re-registration heals it on the next
     // refresh without a restart.
-    signer.ensure_key_matches(&info)?;
+    state.signer.ensure_key_matches(&info)?;
 
     negotiate::validate_request(&req, &info)?;
 
@@ -775,7 +772,7 @@ async fn negotiate_terms(
         bucket: req.bucket.into(),
         replica_params: req.replica_params,
     };
-    Ok(Json(signer.sign_terms(&info, terms)?))
+    Ok(Json(state.signer.sign_terms(&info, terms)?))
 }
 
 /// Get replica sync status for a bucket.
