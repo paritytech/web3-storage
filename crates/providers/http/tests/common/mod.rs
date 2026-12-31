@@ -26,12 +26,9 @@ pub fn publish_anchor_block(state: &ProviderState) {
 
 /// Publish a registration snapshot whose `public_key` matches this state's
 /// own signing key, as the chain-state coordinator would once the provider
-/// is registered on chain — signing endpoints refuse otherwise. Skipped for
-/// a keyless state, which has no key to register.
+/// is registered on chain. Without it the signing endpoints answer 503.
 pub fn publish_matching_registration(state: &ProviderState) {
-    let Some(signer) = state.signer() else {
-        return;
-    };
+    let signer = state.signer();
     state
         .chain_state()
         .provider_info
@@ -80,7 +77,11 @@ pub async fn serve(state: ProviderState) -> SocketAddr {
     let app = create_router(Arc::new(state), None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    tokio::spawn(provider_http::server::serve(
+        listener,
+        app,
+        provider_http::server::ServeConfig::default(),
+    ));
     while tokio::net::TcpStream::connect(addr).await.is_err() {
         tokio::task::yield_now().await;
     }

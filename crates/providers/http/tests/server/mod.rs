@@ -10,7 +10,8 @@ use crate::common::{
 use provider_auth::{Authenticator, StaticMembershipResolver};
 use provider_http::{ProviderDeps, ProviderState};
 use reqwest::{Method, RequestBuilder};
-use sp_core::sr25519;
+use sp_core::crypto::SecretString;
+use sp_core::{sr25519, H256};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use storage_primitives::Role;
@@ -21,8 +22,15 @@ use tempfile::TempDir;
 /// two sides to be distinguishable.
 pub const PROVIDER_SEED: &str = TEST_MEMBER_SEED;
 
+pub fn provider_seed() -> SecretString {
+    SecretString::new(PROVIDER_SEED.to_string())
+}
+
 /// Release version the test node reports, distinct from any crate's own version.
 pub const NODE_VERSION: &str = "9.9.9-test";
+
+/// Genesis hash the test node signs commitments for.
+pub const GENESIS_HASH: H256 = H256::repeat_byte(0x11);
 
 /// Provider serving on a random port, over its own throwaway backend.
 pub struct TestServer {
@@ -32,7 +40,7 @@ pub struct TestServer {
 }
 
 impl TestServer {
-    /// `state` picks the identity: seeded (signing) or provider-id only.
+    /// `state` picks the seed and the signing scheme.
     pub async fn start(state: impl FnOnce(ProviderDeps) -> ProviderState) -> Self {
         let (dir, deps) = Self::deps();
         let state = state(deps);
@@ -56,6 +64,7 @@ impl TestServer {
                 (test_member_account(), Role::Admin).into(),
             ]))),
             version: NODE_VERSION,
+            genesis_hash: GENESIS_HASH,
         };
         (dir, deps)
     }
