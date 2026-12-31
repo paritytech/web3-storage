@@ -148,7 +148,15 @@ pub struct RpcParams {
     /// externally-reachable address — typically a TLS-terminating reverse
     /// proxy — and the sync maintains it instead, e.g.
     /// `/dns4/example.com/tcp/443/tls/http/http-path/web3-storage-provider`.
-    #[arg(long, value_name = "MULTIADDR", env = "PUBLIC_MULTIADDR")]
+    ///
+    /// The value must convert to an HTTP(S) URL, because other providers and
+    /// clients reach the node through that URL. An empty value is rejected.
+    #[arg(
+        long,
+        value_name = "MULTIADDR",
+        value_parser = parse_public_multiaddr,
+        env = "PUBLIC_MULTIADDR"
+    )]
     pub public_multiaddr: Option<String>,
 
     /// Comma-separated reverse-proxy IPs. On requests from these, the
@@ -242,6 +250,13 @@ pub enum TransportKind {
     /// `--relay-chain-spec` / `--para-chain-spec` — a spec file path, or a
     /// ws:// URL to fetch from (dev only).
     Light,
+}
+
+/// Accept a `--public-multiaddr` that converts to an HTTP(S) URL.
+fn parse_public_multiaddr(value: &str) -> Result<String, String> {
+    storage_primitives::multiaddr::multiaddr_to_http_url(value.as_bytes())
+        .map(|_| value.to_string())
+        .map_err(|error| error.to_string())
 }
 
 /// A spec argument is a node URL to fetch from when it looks like a
@@ -577,6 +592,30 @@ mod tests {
             with_connections("2000").unwrap().rpc.http_max_connections,
             2000
         );
+    }
+
+    /// Other providers skip a provider whose multiaddr does not convert, so
+    /// the node must not register one.
+    #[test]
+    fn public_multiaddr_must_convert_to_a_url() {
+        let parse = |multiaddr| parse(["--public-multiaddr", multiaddr]);
+        let hosted = "/dns4/example.com/tcp/443/tls/http/http-path/web3-storage-provider";
+        assert_eq!(
+            parse(hosted).unwrap().rpc.public_multiaddr.as_deref(),
+            Some(hosted)
+        );
+        for multiaddr in [
+            "",
+            "example.com:443",
+            "/dns4/example.com/udp/443",
+            "/ip4/example.com/tcp/80",
+        ] {
+            assert_eq!(
+                parse(multiaddr).unwrap_err().kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{multiaddr}"
+            );
+        }
     }
 
     #[test]

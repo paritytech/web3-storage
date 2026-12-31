@@ -15,9 +15,9 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
-    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
-    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
+    advertises_loopback, bind_addr_to_multiaddr, bucket_snapshot, detected_challenge,
+    detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
+    subxt_keypair, to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
@@ -288,7 +288,25 @@ impl SubxtChainClient {
     pub async fn sync_multiaddr(&self, bind_addr: &str, public_multiaddr: Option<&str>) {
         let expected_multiaddr = match public_multiaddr {
             Some(addr) => addr.to_string(),
-            None => bind_addr_to_multiaddr(bind_addr),
+            None => match bind_addr_to_multiaddr(bind_addr) {
+                Some(multiaddr) => {
+                    if advertises_loopback(bind_addr) {
+                        tracing::warn!(
+                            "The node advertises the loopback multiaddr {multiaddr} for bind \
+                             address {bind_addr}. Clients and providers on other hosts cannot reach it. \
+                             Set --public-multiaddr to the address they can reach."
+                        );
+                    }
+                    multiaddr
+                }
+                None => {
+                    tracing::warn!(
+                        "Cannot derive a multiaddr from bind address {bind_addr}, \
+                         skipping multiaddr sync"
+                    );
+                    return;
+                }
+            },
         };
 
         // Read current on-chain provider info
@@ -346,6 +364,26 @@ impl SubxtChainClient {
             return;
         }
 
+        // The chain rejects a longer multiaddr. Report it with the limit
+        // instead of a failed transaction.
+        let max_length = at.constants().entry(
+            storage_subxt::api::constants()
+                .storage_provider()
+                .max_multiaddr_length()
+                .unvalidated(),
+        );
+        if let Ok(max_length) = max_length {
+            if expected_multiaddr.len() > max_length as usize {
+                tracing::error!(
+                    "The multiaddr {expected_multiaddr} has {} bytes and the chain accepts at \
+                     most {max_length}. The node does not register it; set a shorter \
+                     --public-multiaddr.",
+                    expected_multiaddr.len()
+                );
+                return;
+            }
+        }
+
         tracing::info!(
             "On-chain multiaddr mismatch: chain=\"{}\" actual=\"{}\", updating...",
             current,
@@ -366,7 +404,8 @@ impl SubxtChainClient {
     }
 
     /// Resolve each account to its HTTP endpoint from its on-chain multiaddr.
-    /// Skips accounts with no registration or an empty multiaddr.
+    /// Skips accounts with no registration, an empty multiaddr, or a multiaddr
+    /// that does not convert to an HTTP URL.
     async fn endpoints_for_accounts(
         &self,
         accounts: Vec<subxt::utils::AccountId32>,
@@ -392,7 +431,13 @@ impl SubxtChainClient {
             let provider = value
                 .decode()
                 .map_err(|e| ChainClientError::decode("provider", e))?;
-            endpoints.extend(provider_endpoint(&provider.multiaddr.0));
+            match provider_endpoint(&provider.multiaddr.0) {
+                Ok(endpoint) => endpoints.extend(endpoint),
+                Err(e) => tracing::warn!(
+                    provider = %account,
+                    "Skipping a provider with an unusable multiaddr: {e}"
+                ),
+            }
         }
 
         Ok(endpoints)
