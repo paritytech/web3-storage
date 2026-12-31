@@ -321,9 +321,6 @@ fn start_challenge_responder(
     );
 
     let handle = responder.start(events_rx, None);
-    tracing::info!(
-        "Challenge responder started for {}",
-        state.provider_account()
-    );
+    tracing::info!("Challenge responder started for {}", chain_client.account());
     handle
 }

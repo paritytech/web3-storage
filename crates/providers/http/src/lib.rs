@@ -99,6 +99,7 @@ pub struct ProviderState {
     storage: Arc<dyn StorageBackend>,
     /// Permits for [`Self::blocking_storage`].
     blocking_permits: Arc<Semaphore>,
+    /// The provider's on-chain account, returned by `GET /info`.
     provider_account: AccountId32,
     signer: Arc<ProviderSigner>,
     /// Verifies signed requests and enforces bucket roles.
@@ -169,11 +170,6 @@ impl ProviderState {
     /// Local storage backend.
     pub fn storage(&self) -> &Arc<dyn StorageBackend> {
         &self.storage
-    }
-
-    /// The provider's on-chain account.
-    pub fn provider_account(&self) -> &AccountId32 {
-        &self.provider_account
     }
 
     /// Signer for the provider's registered key.
@@ -415,10 +411,6 @@ mod tests {
         let storage = Arc::clone(&deps.storage);
         let state = ProviderState::with_seed(deps, &secret("//Alice")).unwrap();
         assert!(Arc::ptr_eq(state.storage(), &storage));
-        assert_eq!(
-            *state.provider_account(),
-            ProviderState::provider_account_from_seed(&secret("//Alice")).unwrap()
-        );
         // The signer signs once its registration is in `chain_state()`.
         let signer = state.signer();
         assert!(signer.sign(b"msg").is_err());

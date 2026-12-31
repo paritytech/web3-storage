@@ -7,7 +7,7 @@
 
 use crate::challenge_responder::DetectedChallenge;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
-use sp_core::crypto::{ExposeSecret, SecretString};
+use sp_core::crypto::{AccountId32, ExposeSecret, SecretString};
 use sp_core::H256;
 use std::collections::HashSet;
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
@@ -38,9 +38,9 @@ pub enum SignerSetupError {
     #[error("the chain client signs as {signer}, but the provider account is {provider_account}")]
     AccountMismatch {
         /// The account of the seed's keypair.
-        signer: sp_core::crypto::AccountId32,
+        signer: AccountId32,
         /// The account the node runs as.
-        provider_account: sp_core::crypto::AccountId32,
+        provider_account: AccountId32,
     },
 }
 
@@ -48,9 +48,8 @@ pub enum SignerSetupError {
 /// Fails if the keypair does not sign as `provider_account`.
 pub(crate) fn subxt_keypair(
     seed: &SecretString,
-    provider_account: &sp_core::crypto::AccountId32,
+    provider_account: &AccountId32,
 ) -> Result<subxt_signer::sr25519::Keypair, SignerSetupError> {
-    use sp_core::crypto::AccountId32;
     let uri: subxt_signer::SecretUri = seed.expose_secret().parse()?;
     let keypair = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
     let signer = AccountId32::from(keypair.public_key().0);
