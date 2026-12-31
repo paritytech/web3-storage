@@ -15,9 +15,9 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
-    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
-    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
+    advertises_loopback, bind_addr_to_multiaddr, bucket_snapshot, detected_challenge,
+    detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
+    subxt_keypair, to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
@@ -295,7 +295,16 @@ impl SubxtChainClient {
         let expected_multiaddr = match public_multiaddr {
             Some(addr) => addr.to_string(),
             None => match bind_addr_to_multiaddr(bind_addr) {
-                Some(multiaddr) => multiaddr,
+                Some(multiaddr) => {
+                    if advertises_loopback(bind_addr) {
+                        tracing::warn!(
+                            "The node registers the loopback multiaddr {multiaddr} for bind \
+                             address {bind_addr}. Providers on other hosts cannot reach it. \
+                             Set --public-multiaddr to the address they can reach."
+                        );
+                    }
+                    multiaddr
+                }
                 None => {
                     tracing::warn!(
                         "Cannot derive a multiaddr from bind address {bind_addr}, \

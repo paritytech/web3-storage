@@ -175,6 +175,16 @@ pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> Option<String> {
     (is_host_name && port != 0).then(|| format!("/dns/{host}/tcp/{port}"))
 }
 
+/// Whether [`bind_addr_to_multiaddr`] gives a loopback multiaddr for
+/// `bind_addr`: the address is unspecified (`0.0.0.0`, `::`), loopback or
+/// `localhost`. Only a provider on the same host can reach such a node.
+pub(crate) fn advertises_loopback(bind_addr: &str) -> bool {
+    match bind_addr.parse::<SocketAddr>() {
+        Ok(addr) => addr.ip().is_unspecified() || addr.ip().is_loopback(),
+        Err(_) => bind_addr.starts_with("localhost:"),
+    }
+}
+
 /// HTTP endpoint for a provider's on-chain multiaddr. `Ok(None)` when the
 /// provider registered no multiaddr, `Err` when it registered one that does
 /// not convert to an HTTP URL.
@@ -503,6 +513,30 @@ mod tests {
             Some("/ip6/::1/tcp/4000"),
             "no client can connect to ::"
         );
+        assert_eq!(
+            provider_endpoint(b"/ip6/::1/tcp/4000"),
+            Ok(Some("http://[::1]:4000".to_string()))
+        );
+    }
+
+    #[test]
+    fn unspecified_loopback_and_localhost_bind_addresses_advertise_loopback() {
+        for bind_addr in [
+            "0.0.0.0:3333",
+            "[::]:3333",
+            "127.0.0.1:3333",
+            "[::1]:3333",
+            "localhost:3333",
+        ] {
+            assert!(advertises_loopback(bind_addr), "{bind_addr}");
+        }
+        for bind_addr in [
+            "192.168.1.5:4000",
+            "[2001:db8::7]:4000",
+            "provider.example:3333",
+        ] {
+            assert!(!advertises_loopback(bind_addr), "{bind_addr}");
+        }
     }
 
     #[test]
