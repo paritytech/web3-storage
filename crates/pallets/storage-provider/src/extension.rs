@@ -2,16 +2,12 @@
 
 //! Transaction extension that drops challenge responses which cannot succeed.
 
-use crate::{Call, Challenges, Config, Pallet};
+use crate::{Call, Challenges, Config, Pallet, WeightInfo};
 use codec::{Decode, DecodeWithMemTracking, Encode};
 use core::marker::PhantomData;
 use frame_support::{
-    dispatch::DispatchInfo,
-    ensure,
-    pallet_prelude::TransactionSource,
-    traits::{Get, IsSubType},
-    weights::Weight,
-    CloneNoBound, DebugNoBound, DefaultNoBound, EqNoBound, PartialEqNoBound,
+    dispatch::DispatchInfo, ensure, pallet_prelude::TransactionSource, traits::IsSubType,
+    weights::Weight, CloneNoBound, DebugNoBound, DefaultNoBound, EqNoBound, PartialEqNoBound,
 };
 use scale_info::TypeInfo;
 use sp_runtime::{
@@ -64,7 +60,7 @@ where
 
     fn weight(&self, call: &RuntimeCallOf<T>) -> Weight {
         match call.is_sub_type() {
-            Some(Call::respond_to_challenge { .. }) => T::DbWeight::get().reads(2),
+            Some(Call::respond_to_challenge { .. }) => T::WeightInfo::check_challenge_response(),
             _ => Weight::zero(),
         }
     }
