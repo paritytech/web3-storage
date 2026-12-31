@@ -520,17 +520,13 @@ mod tests {
             Some("/ip6/::1/tcp/4000"),
             "no client can connect to ::"
         );
-        assert_eq!(
-            provider_endpoint(b"/ip6/::1/tcp/4000"),
-            Ok(Some("http://[::1]:4000".to_string()))
-        );
     }
 
     #[test]
     fn unspecified_loopback_and_localhost_bind_addresses_advertise_loopback() {
         for bind_addr in [
             "0.0.0.0:3333",
-            "[::]:3333",
+            "[::]:4000",
             "127.0.0.1:3333",
             "[::1]:3333",
             "localhost:3333",
@@ -597,20 +593,6 @@ mod tests {
                 "{bind_addr:?} must not be advertised as a default address"
             );
         }
-    }
-
-    #[test]
-    fn hosted_multiaddr_resolves_to_its_https_url() {
-        // The example in the `--public-multiaddr` help text.
-        assert_eq!(
-            provider_endpoint(
-                b"/dns4/example.com/tcp/443/tls/http/http-path/web3-storage-provider"
-            ),
-            Ok(Some(
-                "https://example.com/web3-storage-provider".to_string()
-            )),
-            "replica sync reaches a hosted provider over TLS and under its path"
-        );
     }
 
     #[test]

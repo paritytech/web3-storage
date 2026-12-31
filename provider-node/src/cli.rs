@@ -150,7 +150,7 @@ pub struct RpcParams {
     /// `/dns4/example.com/tcp/443/tls/http/http-path/web3-storage-provider`.
     ///
     /// The value must convert to an HTTP(S) URL, because other providers and
-    /// clients reach the node through that URL.
+    /// clients reach the node through that URL. An empty value is rejected.
     #[arg(
         long,
         value_name = "MULTIADDR",
@@ -605,6 +605,7 @@ mod tests {
             Some(hosted)
         );
         for multiaddr in [
+            "",
             "example.com:443",
             "/dns4/example.com/udp/443",
             "/ip4/example.com/tcp/80",

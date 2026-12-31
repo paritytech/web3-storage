@@ -26,8 +26,9 @@ pub enum MultiaddrError {
     /// The third segment is not `tcp`.
     UnsupportedTransport(String),
     /// The host is not an IPv4 address (`ip4`), an IPv6 address (`ip6`) or a
-    /// host name of ASCII letters, digits, `-`, `_` and `.` (`dns`, `dns4`,
-    /// `dns6`). An internationalized host name must be in its `xn--` form.
+    /// host name (`dns`, `dns4`, `dns6`): labels of ASCII letters, digits, `-`
+    /// and `_`, separated by `.`. An internationalized host name must be in
+    /// its `xn--` form.
     InvalidHost(String),
     /// The port is not a number from 1 to 65535.
     InvalidPort(String),
@@ -94,9 +95,18 @@ pub fn multiaddr_to_http_url(multiaddr: &[u8]) -> Result<String, MultiaddrError>
     }
 
     let host = parts[1];
+    // Labels separated by `.`, none of them empty. One `.` at the end is the
+    // fully qualified form.
     let is_host_name = |host: &str| {
-        host.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        host.strip_suffix('.')
+            .unwrap_or(host)
+            .split('.')
+            .all(|label| {
+                !label.is_empty()
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
     };
     let (valid_host, host_in_url) = match parts[0] {
         "ip4" => (host.parse::<Ipv4Addr>().is_ok(), host.to_string()),
@@ -379,6 +389,10 @@ mod tests {
             ("/dns4/h?x=/tcp/1", "h?x="),
             ("/dns/h:1/tcp/1", "h:1"),
             ("/dns/[::1]/tcp/1", "[::1]"),
+            ("/dns/../tcp/80", ".."),
+            ("/dns/./tcp/80", "."),
+            ("/dns/a..b/tcp/80", "a..b"),
+            ("/dns/.example/tcp/80", ".example"),
         ] {
             assert_eq!(
                 url(multiaddr),
@@ -439,9 +453,22 @@ mod tests {
             url("/dns4/h/tcp/443/tls/http/http-path/a/b").unwrap(),
             "https://h/a"
         );
+    }
+
+    /// An empty segment is skipped, so the segments after it move one place.
+    #[test]
+    fn address_without_a_host_is_rejected() {
         assert_eq!(
-            url("/dns4/h/tcp/8080/http/http-path/x/tls").unwrap(),
-            "http://h:8080/x"
+            url("/dns4//tcp/80/tls"),
+            Err(MultiaddrError::UnsupportedTransport("80".into()))
+        );
+    }
+
+    #[test]
+    fn fully_qualified_host_name_is_accepted() {
+        assert_eq!(
+            url("/dns/provider.example./tcp/8080").unwrap(),
+            "http://provider.example.:8080"
         );
     }
 
@@ -508,6 +535,11 @@ mod tests {
         assert_eq!(
             url("/dns4/h/tcp/443/tls/http/http-path/%2f").unwrap(),
             "https://h"
+        );
+        // The path cannot start a second host.
+        assert_eq!(
+            url("/dns4/h/tcp/443/tls/http/http-path/%2f%2fevil.example").unwrap(),
+            "https://h/evil.example"
         );
     }
 

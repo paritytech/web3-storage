@@ -292,7 +292,7 @@ impl SubxtChainClient {
                 Some(multiaddr) => {
                     if advertises_loopback(bind_addr) {
                         tracing::warn!(
-                            "The node registers the loopback multiaddr {multiaddr} for bind \
+                            "The node advertises the loopback multiaddr {multiaddr} for bind \
                              address {bind_addr}. Clients and providers on other hosts cannot reach it. \
                              Set --public-multiaddr to the address they can reach."
                         );
@@ -362,6 +362,26 @@ impl SubxtChainClient {
                 expected_multiaddr
             );
             return;
+        }
+
+        // The chain rejects a longer multiaddr. Report it with the limit
+        // instead of a failed transaction.
+        let max_length = at.constants().entry(
+            storage_subxt::api::constants()
+                .storage_provider()
+                .max_multiaddr_length()
+                .unvalidated(),
+        );
+        if let Ok(max_length) = max_length {
+            if expected_multiaddr.len() > max_length as usize {
+                tracing::error!(
+                    "The multiaddr {expected_multiaddr} has {} bytes and the chain accepts at \
+                     most {max_length}. The node does not register it; set a shorter \
+                     --public-multiaddr.",
+                    expected_multiaddr.len()
+                );
+                return;
+            }
         }
 
         tracing::info!(
