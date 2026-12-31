@@ -12,6 +12,7 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt;
+use core::net::{Ipv4Addr, Ipv6Addr};
 
 /// A multiaddr that [`multiaddr_to_http_url`] cannot convert.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,10 +25,16 @@ pub enum MultiaddrError {
     UnsupportedProtocol(String),
     /// The third segment is not `tcp`.
     UnsupportedTransport(String),
-    /// The port is not a number from 0 to 65535.
+    /// The host is not an IPv4 address (`ip4`), an IPv6 address (`ip6`) or a
+    /// host name of letters, digits, `-`, `_` and `.` (`dns`, `dns4`, `dns6`).
+    InvalidHost(String),
+    /// The port is not a number from 1 to 65535.
     InvalidPort(String),
     /// `http-path` is the last segment and has no value.
     MissingHttpPath,
+    /// The decoded `http-path` is not valid UTF-8, or it contains `?`, `#`
+    /// or a control character.
+    InvalidHttpPath(String),
 }
 
 impl fmt::Display for MultiaddrError {
@@ -43,8 +50,10 @@ impl fmt::Display for MultiaddrError {
             Self::UnsupportedTransport(transport) => {
                 write!(f, "unsupported multiaddr transport: {transport:?}")
             }
+            Self::InvalidHost(host) => write!(f, "invalid multiaddr host: {host:?}"),
             Self::InvalidPort(port) => write!(f, "invalid multiaddr port: {port:?}"),
             Self::MissingHttpPath => write!(f, "missing value for http-path in multiaddr"),
+            Self::InvalidHttpPath(path) => write!(f, "invalid http-path in multiaddr: {path:?}"),
         }
     }
 }
@@ -59,10 +68,16 @@ impl core::error::Error for MultiaddrError {}
 /// - `/dns4/<host>/tcp/443/tls/http/http-path/<path>` gives
 ///   `https://<host>/<path>`
 ///
-/// A `tls` (or `https`/`wss`) segment selects `https`. The default port of
-/// the scheme (`443` for https, `80` for http) is left out of the URL. An
-/// `http-path/<segment>` appends a percent-decoded path. `ip6` hosts are
+/// A `tls` (or `https`/`wss`) segment before `http-path` selects `https`.
+/// The default port of the scheme (`443` for https, `80` for http) is left
+/// out of the URL. An `http-path/<segment>` appends the percent-decoded
+/// segment as the path; segments after it are ignored. `ip6` hosts are
 /// bracketed.
+///
+/// The address comes from chain state that any provider can set, and callers
+/// append a request path to the result. The host must therefore be an IP
+/// address or a host name, the port must not be 0, and the decoded path must
+/// not contain `?`, `#` or a control character.
 ///
 /// It does not implement the full multiaddr grammar. A bare `tcp/443` stays
 /// http and a trailing `/p2p/...` is ignored. The TypeScript side
@@ -77,28 +92,46 @@ pub fn multiaddr_to_http_url(multiaddr: &[u8]) -> Result<String, MultiaddrError>
         return Err(MultiaddrError::TooShort(multiaddr.to_string()));
     }
 
-    let host = match parts[0] {
-        "ip4" | "dns4" | "dns6" | "dns" => parts[1].to_string(),
-        "ip6" => format!("[{}]", parts[1]),
+    let host = parts[1];
+    let is_host_name = |host: &str| {
+        host.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    let (valid_host, host_in_url) = match parts[0] {
+        "ip4" => (host.parse::<Ipv4Addr>().is_ok(), host.to_string()),
+        "ip6" => (host.parse::<Ipv6Addr>().is_ok(), format!("[{host}]")),
+        "dns4" | "dns6" | "dns" => (is_host_name(host), host.to_string()),
         other => return Err(MultiaddrError::UnsupportedProtocol(other.to_string())),
     };
+    if !valid_host {
+        return Err(MultiaddrError::InvalidHost(host.to_string()));
+    }
 
     if parts[2] != "tcp" {
         return Err(MultiaddrError::UnsupportedTransport(parts[2].to_string()));
     }
-    let port: u16 = parts[3]
-        .parse()
-        .map_err(|_| MultiaddrError::InvalidPort(parts[3].to_string()))?;
+    let port = match parts[3].parse::<u16>() {
+        Ok(port) if port != 0 => port,
+        _ => return Err(MultiaddrError::InvalidPort(parts[3].to_string())),
+    };
 
     // Segments after `tcp/<port>` select the scheme and an optional path.
+    // The value of `http-path` is a path, not a protocol name.
     let rest = &parts[4..];
-    let tls = rest.iter().any(|p| matches!(*p, "tls" | "https" | "wss"));
+    let http_path = rest.iter().position(|p| *p == "http-path");
+    let protocols = &rest[..http_path.unwrap_or(rest.len())];
+    let tls = protocols
+        .iter()
+        .any(|p| matches!(*p, "tls" | "https" | "wss"));
     let scheme = if tls { "https" } else { "http" };
 
-    let path = match rest.iter().position(|p| *p == "http-path") {
+    let path = match http_path {
         Some(idx) => {
             let raw = rest.get(idx + 1).ok_or(MultiaddrError::MissingHttpPath)?;
-            format!("/{}", percent_decode(raw).trim_start_matches('/'))
+            let decoded = percent_decode(raw)
+                .filter(|path| !path.contains(|c: char| matches!(c, '?' | '#') || c.is_control()))
+                .ok_or_else(|| MultiaddrError::InvalidHttpPath(raw.to_string()))?;
+            format!("/{}", decoded.trim_start_matches('/'))
         }
         None => String::new(),
     };
@@ -109,12 +142,12 @@ pub fn multiaddr_to_http_url(multiaddr: &[u8]) -> Result<String, MultiaddrError>
     } else {
         format!(":{port}")
     };
-    Ok(format!("{scheme}://{host}{port_suffix}{path}"))
+    Ok(format!("{scheme}://{host_in_url}{port_suffix}{path}"))
 }
 
 /// Decode `%XX` escapes in an `http-path` segment, where `XX` is two hex
-/// digits. Other bytes are copied.
-fn percent_decode(s: &str) -> String {
+/// digits. Other bytes are copied. `None` when the result is not valid UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
     fn hex_digit(byte: u8) -> Option<u8> {
         char::from(byte).to_digit(16).map(|digit| digit as u8)
     }
@@ -133,7 +166,7 @@ fn percent_decode(s: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).ok()
 }
 
 #[cfg(test)]
@@ -318,6 +351,87 @@ mod tests {
         assert_eq!(
             url("/ip4/127.0.0.1/tcp/70000"),
             Err(MultiaddrError::InvalidPort("70000".to_string()))
+        );
+    }
+
+    #[test]
+    fn port_zero_is_rejected() {
+        assert_eq!(
+            url("/ip4/127.0.0.1/tcp/0"),
+            Err(MultiaddrError::InvalidPort("0".into()))
+        );
+    }
+
+    #[test]
+    fn host_that_is_not_an_address_or_a_host_name_is_rejected() {
+        for (multiaddr, host) in [
+            ("/ip4/example.com/tcp/80", "example.com"),
+            ("/ip4/1.2.3/tcp/80", "1.2.3"),
+            ("/ip6/zz/tcp/80", "zz"),
+            ("/ip6/127.0.0.1/tcp/80", "127.0.0.1"),
+            ("/dns4/user@10.0.0.1/tcp/80", "user@10.0.0.1"),
+            ("/dns4/h?x=/tcp/1", "h?x="),
+            ("/dns/h:1/tcp/1", "h:1"),
+            ("/dns/[::1]/tcp/1", "[::1]"),
+        ] {
+            assert_eq!(
+                url(multiaddr),
+                Err(MultiaddrError::InvalidHost(host.into())),
+                "{multiaddr}"
+            );
+        }
+    }
+
+    #[test]
+    fn host_names_with_digits_hyphens_and_underscores_are_accepted() {
+        assert_eq!(
+            url("/dns/provider_1.my-host.example/tcp/3333").unwrap(),
+            "http://provider_1.my-host.example:3333"
+        );
+    }
+
+    /// The value of `http-path` is a path. A path named like a protocol does
+    /// not select the scheme.
+    #[test]
+    fn scheme_name_as_the_http_path_value_does_not_select_https() {
+        for path in ["tls", "https", "wss"] {
+            assert_eq!(
+                url(&format!("/dns4/h/tcp/8080/http/http-path/{path}")).unwrap(),
+                format!("http://h:8080/{path}")
+            );
+        }
+        assert_eq!(
+            url("/dns4/h/tcp/443/tls/http/http-path/tls").unwrap(),
+            "https://h/tls"
+        );
+    }
+
+    /// Callers append a request path to the URL. A `?` or `#` in the base
+    /// would turn that request path into a query or a fragment.
+    #[test]
+    fn http_path_with_a_query_fragment_or_control_character_is_rejected() {
+        for path in ["x%3F", "x%23y", "x?y", "a%0d%0ab", "a%00"] {
+            assert_eq!(
+                url(&format!("/dns4/h/tcp/443/tls/http/http-path/{path}")),
+                Err(MultiaddrError::InvalidHttpPath(path.into())),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn http_path_that_does_not_decode_to_utf8_is_rejected() {
+        assert_eq!(
+            url("/dns4/h/tcp/443/tls/http/http-path/a%ff"),
+            Err(MultiaddrError::InvalidHttpPath("a%ff".into()))
+        );
+    }
+
+    #[test]
+    fn segments_after_the_http_path_value_are_ignored() {
+        assert_eq!(
+            url("/dns4/h/tcp/443/tls/http/http-path/a/b").unwrap(),
+            "https://h/a"
         );
     }
 
