@@ -21,6 +21,7 @@ use provider_http::{ChainState, ProviderDeps, ProviderState};
 use provider_storage::{temp_rocksdb, ChunkTreeNode, StorageBackend};
 use reqwest::Client;
 use serde_json::Value;
+use sp_core::crypto::SecretString;
 use sp_core::{sr25519, Pair};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -86,7 +87,8 @@ impl AuthTestServer {
             version: "test",
             genesis_hash: Default::default(),
         };
-        let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is valid");
+        let state = ProviderState::with_seed(deps, &SecretString::new("//Alice".to_string()))
+            .expect("//Alice is valid");
         common::publish_matching_registration(&state);
         common::publish_anchor_block(&state);
         let chain_state = state.chain_state().clone();
