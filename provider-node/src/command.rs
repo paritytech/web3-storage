@@ -166,10 +166,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         genesis_hash,
     ));
     let chain_state_handle =
-        start_chain_state_coordinator(follower, events_tx, provider_account, state.clone());
+        start_chain_state_coordinator(follower, events_tx, provider_account.clone(), state.clone());
     // Optional: replica sync that fails to start does not stop the node.
-    let _replica_sync_handle =
-        start_replica_sync_coordinator(&cli, &chain_client, replica_events, state.clone()).await;
+    let _replica_sync_handle = start_replica_sync_coordinator(
+        &cli,
+        &chain_client,
+        replica_events,
+        provider_account,
+        state.clone(),
+    )
+    .await;
     let challenge_responder_handle =
         start_challenge_responder(&cli, &chain_client, challenge_events, state.clone());
 
@@ -263,6 +269,7 @@ async fn start_replica_sync_coordinator(
     cli: &Cli,
     chain_client: &SubxtChainClient,
     events_rx: BlockEventRx,
+    provider_account: AccountId32,
     state: Arc<ProviderState>,
 ) -> Option<ReplicaSyncCoordinatorHandle> {
     if !cli.replica_sync.enable_replica_sync {
@@ -277,7 +284,7 @@ async fn start_replica_sync_coordinator(
     let coordinator = ReplicaSyncCoordinator::new(
         config,
         state.storage().clone(),
-        state.provider_id().to_string(),
+        provider_account,
         Box::new(chain_client.clone()),
         state.signer().clone(),
         state.genesis_hash(),

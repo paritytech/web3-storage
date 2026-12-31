@@ -24,7 +24,6 @@ use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
 use provider_types::ChainClientError;
 use sp_core::crypto::{SecretString, Ss58Codec};
 use sp_core::H256;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::BucketId;
@@ -448,15 +447,12 @@ impl ReplicaSyncChainClient for SubxtChainClient {
     /// nothing to sync into.
     async fn fetch_replica_agreements(
         &self,
-        provider_account: &str,
+        provider_account: &sp_core::crypto::AccountId32,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
-        let account = sp_core::crypto::AccountId32::from_str(provider_account)
-            .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
-
         let payload = storage_subxt::api::runtime_apis()
             .storage_provider_api()
-            .provider_agreements(subxt_account(&account))
+            .provider_agreements(subxt_account(provider_account))
             .unvalidated();
 
         let agreements = self

@@ -19,7 +19,6 @@ use provider_storage::StorageBackend;
 use provider_types::ChainClientError;
 use sp_core::H256;
 use sp_runtime::AccountId32;
-use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -165,7 +164,7 @@ pub trait ReplicaSyncChainClient: Send + Sync {
     /// Fetch replica agreements for this provider.
     async fn fetch_replica_agreements(
         &self,
-        provider_account: &str,
+        provider_account: &AccountId32,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError>;
 
@@ -211,7 +210,7 @@ impl<T: ReplicaSyncChainClient> ReplicaSyncChainClient for Arc<T> {
 
     async fn fetch_replica_agreements(
         &self,
-        provider_account: &str,
+        provider_account: &AccountId32,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
         self.as_ref()
@@ -311,7 +310,8 @@ impl ReplicaSyncCoordinatorHandle {
 pub struct ReplicaSyncCoordinator {
     config: ReplicaSyncCoordinatorConfig,
     storage: Arc<dyn StorageBackend>,
-    provider_id: String,
+    /// This provider's on-chain account.
+    provider_account: AccountId32,
     chain_client: Box<dyn ReplicaSyncChainClient>,
     replica_sync: ReplicaSync,
     /// Signs sync-roots attestations.
@@ -328,7 +328,7 @@ impl ReplicaSyncCoordinator {
     pub fn new(
         config: ReplicaSyncCoordinatorConfig,
         storage: Arc<dyn StorageBackend>,
-        provider_id: String,
+        provider_account: AccountId32,
         chain_client: Box<dyn ReplicaSyncChainClient>,
         signer: Arc<dyn SyncRootsSigner>,
         genesis_hash: H256,
@@ -338,7 +338,7 @@ impl ReplicaSyncCoordinator {
         Self {
             config,
             storage,
-            provider_id,
+            provider_account,
             chain_client,
             replica_sync,
             signer,
@@ -376,10 +376,10 @@ impl ReplicaSyncCoordinator {
     /// Replica duties appear when we get a replica agreement and progress
     /// when a bucket we hold locally is checkpointed. Everything else is
     /// noise for this coordinator.
-    fn is_relevant_event(&self, event: &BlockEvent, our_account: &Option<AccountId32>) -> bool {
+    fn is_relevant_event(&self, event: &BlockEvent) -> bool {
         match event {
             BlockEvent::ReplicaAgreementEstablished { provider, .. } => {
-                our_account.as_ref().is_none_or(|me| me == provider)
+                *provider == self.provider_account
             }
             BlockEvent::BucketCheckpointed { bucket_id } => {
                 self.storage.get_bucket(*bucket_id).ok().flatten().is_some()
@@ -400,7 +400,6 @@ impl ReplicaSyncCoordinator {
         // A closed broadcast channel (follower gone) yields `Closed` on every
         // poll; disarm the events select arm then, or the loop busy-spins.
         let mut events_open = true;
-        let our_account = AccountId32::from_str(&self.provider_id).ok();
         // The periodic pass's first tick fires immediately, doubling as
         // the startup bootstrap pass (duties accrued while the node was
         // down). With the periodic pass disabled, the bootstrap pass comes
@@ -475,7 +474,7 @@ impl ReplicaSyncCoordinator {
                         | Err(broadcast::error::RecvError::Lagged(_)) => {
                             self.run_duty_pass(&callback).await;
                         }
-                        Ok(event) if self.is_relevant_event(&event, &our_account) => {
+                        Ok(event) if self.is_relevant_event(&event) => {
                             self.run_duty_pass(&callback).await;
                         }
                         Ok(_) | Err(broadcast::error::RecvError::Closed) => {}
@@ -535,7 +534,7 @@ impl ReplicaSyncCoordinator {
 
         let agreements = self
             .chain_client
-            .fetch_replica_agreements(&self.provider_id, local_buckets)
+            .fetch_replica_agreements(&self.provider_account, local_buckets)
             .await?;
 
         for agreement in agreements {
@@ -636,7 +635,7 @@ impl ReplicaSyncCoordinator {
     async fn get_sync_duty(&self, bucket_id: BucketId) -> Result<Option<SyncDuty>, Error> {
         let Some(agreement) = self
             .chain_client
-            .fetch_replica_agreements(&self.provider_id, vec![bucket_id])
+            .fetch_replica_agreements(&self.provider_account, vec![bucket_id])
             .await?
             .into_iter()
             .find(|agreement| agreement.bucket_id == bucket_id)

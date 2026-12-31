@@ -24,6 +24,11 @@ const GENESIS_HASH: H256 = H256::repeat_byte(0x11);
 /// Full Alice SS58 address (substrate prefix 42).
 const ALICE_SS58: &str = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 
+/// [`ALICE_SS58`] decoded to an account.
+fn alice_account() -> sp_runtime::AccountId32 {
+    std::str::FromStr::from_str(ALICE_SS58).unwrap()
+}
+
 /// Stand-in for the node's scheme-tagged keypair: signs with sr25519 `//Alice`,
 /// the account `ALICE_SS58` names, so attestations verify under it.
 struct AliceSigner(sp_core::sr25519::Pair);
@@ -60,7 +65,7 @@ fn coordinator(
     ReplicaSyncCoordinator::new(
         config,
         storage,
-        ALICE_SS58.to_string(),
+        alice_account(),
         Box::new(chain_client),
         AliceSigner::new(),
         GENESIS_HASH,
@@ -149,7 +154,7 @@ impl ReplicaSyncChainClient for MockReplicaSyncChainClient {
 
     async fn fetch_replica_agreements(
         &self,
-        _provider_account: &str,
+        _provider_account: &sp_runtime::AccountId32,
         _local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
         Ok(self.agreements.lock().unwrap().clone())
@@ -344,7 +349,7 @@ async fn confirm_on_chain_submits_nothing_when_the_signer_rejects() {
     let coordinator = ReplicaSyncCoordinator::new(
         ReplicaSyncCoordinatorConfig::default(),
         storage,
-        ALICE_SS58.to_string(),
+        alice_account(),
         Box::new(mock.clone()),
         Arc::new(UnregisteredSigner),
         GENESIS_HASH,

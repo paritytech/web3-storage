@@ -318,11 +318,10 @@ impl KeyParams {
 
 /// Read a secret from a file, rejecting insecure permissions on Unix.
 ///
-/// Opens the file, checks permissions on the open handle (Unix), and then
-/// reads and trims the contents, and rejects empty files. The function puts
-/// the file contents in a [`SecretString`] before it checks the read result,
-/// and returns the trimmed secret in a second one. A `SecretString` clears
-/// its memory on drop.
+/// Checks the permissions on the open handle (Unix), trims the contents and
+/// rejects an empty file. The function puts the contents in a
+/// [`SecretString`] before it checks the read result, so a failed read also
+/// clears the memory on drop.
 fn read_secret_file(path: &std::path::Path) -> Result<SecretString, String> {
     use std::io::Read;
 
