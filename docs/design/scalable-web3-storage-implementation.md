@@ -2812,7 +2812,8 @@ impl<T: Config> Pallet<T> {
     // DRIFT-035: the code rejects a challenge by the challenged provider
     // (`SelfChallenge`). `is_authorized_for_private` also accepts the owner of
     // any primary agreement on the bucket, and `is_authorized` accepts the
-    // owner of any agreement on the bucket through an unbounded `iter_prefix`.
+    // owner of any agreement on the bucket (a point read of
+    // `AgreementOwners`), not only the owner of the challenged agreement.
     // Proposal: change the code.
     // Any signed account may challenge, including the challenged provider and
     // the members of a challenged virtual provider. One exception: on a
