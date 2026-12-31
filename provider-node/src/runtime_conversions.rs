@@ -151,8 +151,9 @@ pub(crate) fn bucket_snapshot(checkpoint: Option<RuntimeCommitment>) -> BucketSn
 
 /// Convert a bind address (e.g. `0.0.0.0:3333` or `[::]:3333`) to the
 /// multiaddr the node advertises (e.g. `/ip4/127.0.0.1/tcp/3333`). `None`
-/// when `bind_addr` is not `<host>:<port>`, or when the port is 0: the
-/// operating system then picks the port and this function does not know it.
+/// when `bind_addr` is not `<host>:<port>`, when the host is not one that
+/// [`multiaddr_to_http_url`] accepts, or when the port is 0: the operating
+/// system then picks the port and this function does not know it.
 pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> Option<String> {
     if let Ok(addr) = bind_addr.parse::<SocketAddr>() {
         let port = addr.port();
@@ -171,8 +172,11 @@ pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> Option<String> {
     // A host name, e.g. `localhost:3333`.
     let (host, port) = bind_addr.rsplit_once(':')?;
     let port: u16 = port.parse().ok()?;
-    let is_host_name = !host.is_empty() && !host.contains(['/', ':', '[', ']']);
-    (is_host_name && port != 0).then(|| format!("/dns/{host}/tcp/{port}"))
+    let multiaddr = format!("/dns/{host}/tcp/{port}");
+    // Other providers skip a multiaddr that does not convert.
+    multiaddr_to_http_url(multiaddr.as_bytes())
+        .is_ok()
+        .then_some(multiaddr)
 }
 
 /// Whether [`bind_addr_to_multiaddr`] gives a loopback multiaddr for
@@ -560,6 +564,15 @@ mod tests {
             provider_endpoint(multiaddr.as_bytes()),
             Ok(Some("http://localhost:3333".to_string()))
         );
+    }
+
+    /// Other providers skip a multiaddr that does not convert to a URL, so
+    /// the node does not register one.
+    #[test]
+    fn bind_host_name_that_does_not_convert_has_no_multiaddr() {
+        for bind_addr in ["my host:3333", "user@host:3333", "bücher.example:3333"] {
+            assert_eq!(bind_addr_to_multiaddr(bind_addr), None, "{bind_addr}");
+        }
     }
 
     #[test]

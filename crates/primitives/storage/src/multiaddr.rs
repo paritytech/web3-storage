@@ -26,7 +26,8 @@ pub enum MultiaddrError {
     /// The third segment is not `tcp`.
     UnsupportedTransport(String),
     /// The host is not an IPv4 address (`ip4`), an IPv6 address (`ip6`) or a
-    /// host name of letters, digits, `-`, `_` and `.` (`dns`, `dns4`, `dns6`).
+    /// host name of ASCII letters, digits, `-`, `_` and `.` (`dns`, `dns4`,
+    /// `dns6`). An internationalized host name must be in its `xn--` form.
     InvalidHost(String),
     /// The port is not a number from 1 to 65535.
     InvalidPort(String),
@@ -71,8 +72,8 @@ impl core::error::Error for MultiaddrError {}
 /// A `tls` (or `https`/`wss`) segment before `http-path` selects `https`.
 /// The default port of the scheme (`443` for https, `80` for http) is left
 /// out of the URL. An `http-path/<segment>` appends the percent-decoded
-/// segment as the path; segments after it are ignored. `ip6` hosts are
-/// bracketed.
+/// segment as the path, without a `/` at its end; segments after it are
+/// ignored. `ip6` hosts are bracketed.
 ///
 /// The address comes from chain state that any provider can set, and callers
 /// append a request path to the result. The host must therefore be an IP
@@ -131,7 +132,12 @@ pub fn multiaddr_to_http_url(multiaddr: &[u8]) -> Result<String, MultiaddrError>
             let decoded = percent_decode(raw)
                 .filter(|path| !path.contains(|c: char| matches!(c, '?' | '#') || c.is_control()))
                 .ok_or_else(|| MultiaddrError::InvalidHttpPath(raw.to_string()))?;
-            format!("/{}", decoded.trim_start_matches('/'))
+            // Callers append `/<request path>`, so the base has no `/` at
+            // its end.
+            match decoded.trim_matches('/') {
+                "" => String::new(),
+                path => format!("/{path}"),
+            }
         }
         None => String::new(),
     };
@@ -432,6 +438,76 @@ mod tests {
         assert_eq!(
             url("/dns4/h/tcp/443/tls/http/http-path/a/b").unwrap(),
             "https://h/a"
+        );
+        assert_eq!(
+            url("/dns4/h/tcp/8080/http/http-path/x/tls").unwrap(),
+            "http://h:8080/x"
+        );
+    }
+
+    #[test]
+    fn ip6_host_with_a_zone_id_is_rejected() {
+        assert_eq!(
+            url("/ip6/fe80::1%eth0/tcp/80"),
+            Err(MultiaddrError::InvalidHost("fe80::1%eth0".into()))
+        );
+    }
+
+    #[test]
+    fn ip4_mapped_ip6_host_is_accepted() {
+        assert_eq!(
+            url("/ip6/::ffff:127.0.0.1/tcp/8080").unwrap(),
+            "http://[::ffff:127.0.0.1]:8080"
+        );
+    }
+
+    #[test]
+    fn upper_case_and_punycode_host_names_are_accepted() {
+        assert_eq!(
+            url("/dns/Provider.Example/tcp/8080").unwrap(),
+            "http://Provider.Example:8080"
+        );
+        assert_eq!(
+            url("/dns/xn--bcher-kva.example/tcp/8080").unwrap(),
+            "http://xn--bcher-kva.example:8080"
+        );
+    }
+
+    #[test]
+    fn host_name_that_is_not_ascii_is_rejected() {
+        assert_eq!(
+            url("/dns/bücher.example/tcp/8080"),
+            Err(MultiaddrError::InvalidHost("bücher.example".into()))
+        );
+    }
+
+    /// These values stay inside the path of the URL.
+    #[test]
+    fn http_path_escapes_that_stay_in_the_path_are_decoded() {
+        for (path, decoded) in [
+            ("%2e%2e", ".."),
+            ("a%5cb", "a\\b"),
+            ("%2541", "%41"),
+            ("a%20b", "a b"),
+        ] {
+            assert_eq!(
+                url(&format!("/dns4/h/tcp/443/tls/http/http-path/{path}")).unwrap(),
+                format!("https://h/{decoded}"),
+                "{path}"
+            );
+        }
+    }
+
+    /// Callers append `/<request path>` to the URL.
+    #[test]
+    fn http_path_has_no_slash_at_its_end() {
+        assert_eq!(
+            url("/dns4/h/tcp/443/tls/http/http-path/a%2f").unwrap(),
+            "https://h/a"
+        );
+        assert_eq!(
+            url("/dns4/h/tcp/443/tls/http/http-path/%2f").unwrap(),
+            "https://h"
         );
     }
 

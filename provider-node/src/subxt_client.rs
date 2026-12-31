@@ -299,7 +299,7 @@ impl SubxtChainClient {
                     if advertises_loopback(bind_addr) {
                         tracing::warn!(
                             "The node registers the loopback multiaddr {multiaddr} for bind \
-                             address {bind_addr}. Providers on other hosts cannot reach it. \
+                             address {bind_addr}. Clients and providers on other hosts cannot reach it. \
                              Set --public-multiaddr to the address they can reach."
                         );
                     }
