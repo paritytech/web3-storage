@@ -13,8 +13,6 @@ pub mod deposits;
 /// Hold, release and settlement helpers, one per `HoldReason`, each with a
 /// fixed `Precision`.
 pub mod funds;
-/// Provider discovery queries: matching, capacity, challenge candidates.
-pub mod marketplace;
 /// Bucket membership and role checks.
 pub mod members;
 /// Provider registration and settings validation.

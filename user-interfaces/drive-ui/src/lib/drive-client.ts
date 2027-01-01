@@ -32,11 +32,11 @@ import {
   listProviders,
   type AvailableProvider,
   type CheckpointInfo,
-  type MatchingProviders,
+  type RankedProvider,
   type QueryMatchingProvidersParams,
 } from "@web3-storage/sdk";
 
-export type { AvailableProvider, CheckpointInfo, MatchingProviders, QueryMatchingProvidersParams };
+export type { AvailableProvider, CheckpointInfo, RankedProvider, QueryMatchingProvidersParams };
 import type { ParachainApi } from "@/state/chain.state";
 
 export type Signer = ChainSigner["signer"];
@@ -203,11 +203,11 @@ export class DriveClient {
     return listProviders(this.requireApi());
   }
 
-  /** Providers scored against storage requirements, best match first. */
+  /** Providers ranked against storage requirements, eligible first. */
   queryMatchingProviders(
     query: QueryMatchingProvidersParams["query"],
     limit: QueryMatchingProvidersParams["limit"],
-  ): Promise<MatchingProviders[]> {
+  ): Promise<RankedProvider[]> {
     return findMatchingProviders(this.requireApi(), query, limit);
   }
 

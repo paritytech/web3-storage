@@ -13,7 +13,7 @@ import { BehaviorSubject, combineLatest, distinctUntilChanged, Subscription } fr
 import { bind } from "@react-rxjs/core";
 import {
   DriveClient,
-  MatchingProviders,
+  RankedProvider,
   QueryMatchingProvidersParams,
   type AvailableProvider,
   type DriveInfo,
@@ -393,7 +393,7 @@ export async function listAvailableProviders(): Promise<AvailableProvider[]> {
 }
 
 const DEFAULT_PROVIDER_LIMIT = 10;
-export async function queryMatchingProviders(query: QueryMatchingProvidersParams['query'], limit: QueryMatchingProvidersParams['limit'] = DEFAULT_PROVIDER_LIMIT): Promise<MatchingProviders[]> {
+export async function queryMatchingProviders(query: QueryMatchingProvidersParams['query'], limit: QueryMatchingProvidersParams['limit'] = DEFAULT_PROVIDER_LIMIT): Promise<RankedProvider[]> {
    if (!client.hasApi()) return [];
     return client.queryMatchingProviders(query, limit);
 }

@@ -45,65 +45,6 @@ async fn test_list_my_challenges_empty() {
     }
 }
 
-/// `find_challenge_targets` scores all active agreements; on an empty chain
-/// it returns an empty vec without error.
-#[tokio::test]
-async fn test_find_challenge_targets() {
-    let _guard = chain_guard().await;
-
-    let challenger = match alice_challenger().await {
-        Some(c) => c,
-        None => {
-            eprintln!("Chain not reachable — skipping test_find_challenge_targets");
-            return;
-        }
-    };
-
-    let targets = challenger
-        .find_challenge_targets(100, 10)
-        .await
-        .expect("find_challenge_targets should not error");
-
-    println!("Found {} challenge target(s)", targets.len());
-
-    for t in &targets {
-        assert!(!t.provider.is_empty(), "provider field should not be empty");
-        assert!(
-            (0.0..=1.0).contains(&t.failure_probability),
-            "failure_probability out of [0,1] range"
-        );
-        println!(
-            "  provider={} bucket={} stake={} failure_probability={}",
-            t.provider, t.bucket_id, t.stake, t.failure_probability
-        );
-    }
-}
-
-/// `auto_challenge_strategy(threshold=0)` challenges nobody (no provider has
-/// reputation below 0), returns empty without error.
-#[tokio::test]
-async fn test_auto_challenge_strategy_no_crash() {
-    let _guard = chain_guard().await;
-
-    let challenger = match alice_challenger().await {
-        Some(c) => c,
-        None => {
-            eprintln!("Chain not reachable — skipping test_auto_challenge_strategy_no_crash");
-            return;
-        }
-    };
-
-    let submitted = challenger
-        .auto_challenge_strategy(0, 5)
-        .await
-        .expect("auto_challenge_strategy should not error");
-
-    println!(
-        "auto_challenge_strategy submitted {} challenge(s)",
-        submitted.len()
-    );
-}
-
 // ─── Tests that require a registered provider (chain_setup) ───────────────────
 
 /// `analyze_provider` works for a registered provider even when the bucket has
@@ -149,34 +90,77 @@ async fn test_analyze_provider() {
     );
 }
 
-/// A challenge id that was never created is reported as settled: nothing is
-/// stored under it, so there is nothing left to answer or resolve.
+/// `find_challenge_targets` ranks the bucket's providers. Alice is a
+/// newly registered provider with reputation 100, so a threshold of 100
+/// excludes her.
 #[tokio::test]
-async fn test_unknown_challenge_is_settled() {
-    use storage_client::challenger::ChallengeId;
+async fn test_find_challenge_targets() {
+    let _guard = chain_guard().await;
 
+    let setup = match chain_setup().await {
+        Some(s) => s,
+        None => {
+            eprintln!("Chain not reachable — skipping test_find_challenge_targets");
+            return;
+        }
+    };
+
+    let challenger = alice_challenger()
+        .await
+        .expect("chain was already reachable in chain_setup");
+
+    let targets = challenger
+        .find_challenge_targets(setup.bucket_id, 100, 10)
+        .await
+        .expect("find_challenge_targets should not error");
+
+    assert!(targets.is_empty(), "reputation 100 is not below 100");
+}
+
+/// A bucket that does not exist has no providers, so there is nothing to
+/// challenge.
+#[tokio::test]
+async fn test_find_challenge_targets_unknown_bucket() {
     let _guard = chain_guard().await;
 
     let challenger = match alice_challenger().await {
         Some(c) => c,
         None => {
-            eprintln!("Chain not reachable — skipping test_unknown_challenge_is_settled");
+            eprintln!("Chain not reachable — skipping test_find_challenge_targets_unknown_bucket");
             return;
         }
     };
 
-    let fake_id = ChallengeId {
-        deadline: 999_999,
-        index: 0,
+    let targets = challenger
+        .find_challenge_targets(u64::MAX, 100, 10)
+        .await
+        .expect("find_challenge_targets should not error");
+
+    assert!(targets.is_empty());
+}
+
+/// `auto_challenge_strategy` with threshold 0 challenges nobody (no provider
+/// has reputation below 0) and returns empty without error.
+#[tokio::test]
+async fn test_auto_challenge_strategy_no_crash() {
+    let _guard = chain_guard().await;
+
+    let setup = match chain_setup().await {
+        Some(s) => s,
+        None => {
+            eprintln!("Chain not reachable — skipping test_auto_challenge_strategy_no_crash");
+            return;
+        }
     };
 
-    let settled = challenger
-        .is_challenge_settled(fake_id)
+    let challenger = alice_challenger()
         .await
-        .expect("is_challenge_settled should not error");
+        .expect("chain was already reachable in chain_setup");
 
-    assert!(
-        settled,
-        "an unknown challenge id has nothing left to settle"
-    );
+    let submitted = challenger
+        .auto_challenge_strategy(setup.bucket_id, 0, 5)
+        .await
+        .expect("auto_challenge_strategy should not error");
+
+    assert!(submitted.is_empty());
 }

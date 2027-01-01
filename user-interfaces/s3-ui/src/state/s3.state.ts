@@ -15,7 +15,7 @@ import {
   S3Client,
   type AvailableProvider,
   type BucketInfo,
-  type MatchingProviders,
+  type RankedProvider,
   type QueryMatchingProvidersParams,
   type S3ObjectInfo,
   type SignedTerms,
@@ -420,7 +420,7 @@ const DEFAULT_PROVIDER_LIMIT = 10;
 export async function queryMatchingProviders(
   query: QueryMatchingProvidersParams["query"],
   limit: QueryMatchingProvidersParams["limit"] = DEFAULT_PROVIDER_LIMIT,
-): Promise<MatchingProviders[]> {
+): Promise<RankedProvider[]> {
   if (!client.hasApi()) return [];
   return client.queryMatchingProviders(query, limit);
 }

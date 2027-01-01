@@ -11,8 +11,15 @@ use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
 use crate::convert;
 use crate::substrate::SubstrateClient;
 use sp_core::crypto::Ss58Codec;
+use std::cmp::Ordering;
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api as rt_api;
+
+/// Limit for the `providers` runtime API that returns every registered
+/// provider in one page. Paging over the hash-ordered `Providers` map skips or
+/// repeats a provider when a registration or deregistration occurs between two
+/// pages.
+const ALL_PROVIDERS: u32 = u32::MAX;
 
 /// Storage requirements for provider matching.
 #[derive(Debug, Clone)]
@@ -38,40 +45,41 @@ impl Default for StorageRequirements {
     }
 }
 
-/// Reason for partial match when provider doesn't fully meet requirements.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PartialMatchReason {
-    /// Provider's price exceeds max_price_per_byte.
-    PriceTooHigh,
-    /// Provider doesn't have enough available capacity.
-    InsufficientCapacity,
-    /// Provider's duration constraints don't match.
-    DurationMismatch,
-    /// Provider is not accepting agreements.
+/// A storage requirement that a provider fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IneligibleReason {
+    /// Provider does not accept the requested agreement kind.
     NotAccepting,
+    /// Committed plus requested bytes exceed the provider's `max_capacity`.
+    InsufficientCapacity,
+    /// Provider's stake does not cover `MinStakePerByte` times its committed
+    /// plus requested bytes.
+    InsufficientStake,
     /// Requested bytes are below the provider's `min_agreement_bytes`.
     BelowMinAgreementBytes,
+    /// Provider's price exceeds `max_price_per_byte`.
+    PriceTooHigh,
+    /// Requested duration is outside the provider's duration range.
+    DurationMismatch,
 }
 
-/// Provider matching result.
+/// A provider checked against storage requirements.
 #[derive(Debug, Clone)]
 pub struct MatchedProvider {
     /// Provider account ID (SS58 encoded).
     pub account: String,
     /// Provider information.
     pub info: ProviderInfo,
-    /// Match score (0-100, 100 = perfect match).
-    pub match_score: u8,
     /// Available capacity in bytes (None if unlimited).
     pub available_capacity: Option<u64>,
-    /// If not a perfect match, why.
-    pub partial_reason: Option<PartialMatchReason>,
+    /// Every requirement the provider fails; empty means eligible.
+    pub ineligible_reasons: Vec<IneligibleReason>,
 }
 
 impl MatchedProvider {
-    /// True when the provider meets every requirement (score 100, no partial reason).
-    fn is_full_match(&self) -> bool {
-        self.match_score == 100 && self.partial_reason.is_none()
+    /// True when the provider meets every requirement.
+    pub fn is_eligible(&self) -> bool {
+        self.ineligible_reasons.is_empty()
     }
 }
 
@@ -150,15 +158,143 @@ impl From<rt_api::ProviderInfoResponse> for ProviderInfo {
     }
 }
 
-impl From<rt_api::PartialMatchReason> for PartialMatchReason {
-    fn from(r: rt_api::PartialMatchReason) -> Self {
-        match r {
-            rt_api::PartialMatchReason::PriceTooHigh => Self::PriceTooHigh,
-            rt_api::PartialMatchReason::InsufficientCapacity => Self::InsufficientCapacity,
-            rt_api::PartialMatchReason::DurationMismatch => Self::DurationMismatch,
-            rt_api::PartialMatchReason::NotAccepting => Self::NotAccepting,
-            rt_api::PartialMatchReason::BelowMinAgreementBytes => Self::BelowMinAgreementBytes,
+fn accepts_agreement(info: &ProviderInfo, primary_only: bool) -> bool {
+    info.accepting_primary || (!primary_only && info.replica_sync_price.is_some())
+}
+
+/// True when the provider can commit `additional_bytes` more: the new total
+/// does not overflow, fits a non-zero `max_capacity`, and the provider's stake
+/// covers `min_stake_per_byte` times the new total.
+pub fn can_commit_bytes(
+    info: &ProviderInfo,
+    additional_bytes: u64,
+    min_stake_per_byte: u128,
+) -> bool {
+    let Some(new_committed) = info.committed_bytes.checked_add(additional_bytes) else {
+        return false;
+    };
+    fits_capacity(info, new_committed) && covers_stake(info, new_committed, min_stake_per_byte)
+}
+
+fn fits_capacity(info: &ProviderInfo, new_committed: u64) -> bool {
+    info.max_capacity == 0 || new_committed <= info.max_capacity
+}
+
+fn covers_stake(info: &ProviderInfo, new_committed: u64, min_stake_per_byte: u128) -> bool {
+    min_stake_per_byte
+        .checked_mul(u128::from(new_committed))
+        .is_some_and(|required| info.stake >= required)
+}
+
+/// Every requirement in `requirements` that the provider fails, in a fixed order.
+pub fn ineligible_reasons(
+    info: &ProviderInfo,
+    requirements: &StorageRequirements,
+    min_stake_per_byte: u128,
+) -> Vec<IneligibleReason> {
+    let mut reasons = Vec::new();
+    if !accepts_agreement(info, requirements.primary_only) {
+        reasons.push(IneligibleReason::NotAccepting);
+    }
+
+    match info.committed_bytes.checked_add(requirements.bytes_needed) {
+        Some(new_committed) => {
+            if !fits_capacity(info, new_committed) {
+                reasons.push(IneligibleReason::InsufficientCapacity);
+            }
+            if !covers_stake(info, new_committed, min_stake_per_byte) {
+                reasons.push(IneligibleReason::InsufficientStake);
+            }
         }
+        None => {
+            reasons.push(IneligibleReason::InsufficientCapacity);
+            reasons.push(IneligibleReason::InsufficientStake);
+        }
+    }
+
+    if requirements.bytes_needed < info.min_agreement_bytes {
+        reasons.push(IneligibleReason::BelowMinAgreementBytes);
+    }
+    if info.price_per_byte > requirements.max_price_per_byte {
+        reasons.push(IneligibleReason::PriceTooHigh);
+    }
+    if requirements.min_duration < info.min_duration
+        || requirements.min_duration > info.max_duration
+    {
+        reasons.push(IneligibleReason::DurationMismatch);
+    }
+    reasons
+}
+
+fn by_free_capacity_desc(a: Option<u64>, b: Option<u64>) -> Ordering {
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(a), Some(b)) => b.cmp(&a),
+    }
+}
+
+/// Check every provider against `requirements` and sort: eligible first, then
+/// price per byte ascending, then free capacity descending.
+pub fn rank_providers(
+    providers: Vec<(String, ProviderInfo)>,
+    requirements: &StorageRequirements,
+    min_stake_per_byte: u128,
+) -> Vec<MatchedProvider> {
+    let mut ranked: Vec<MatchedProvider> = providers
+        .into_iter()
+        .map(|(account, info)| MatchedProvider {
+            ineligible_reasons: ineligible_reasons(&info, requirements, min_stake_per_byte),
+            available_capacity: info.available_capacity,
+            account,
+            info,
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        (!a.is_eligible())
+            .cmp(&!b.is_eligible())
+            .then(a.info.price_per_byte.cmp(&b.info.price_per_byte))
+            .then_with(|| by_free_capacity_desc(a.available_capacity, b.available_capacity))
+    });
+    ranked
+}
+
+fn best_provider(
+    providers: Vec<(String, ProviderInfo)>,
+    requirements: &StorageRequirements,
+    min_stake_per_byte: u128,
+) -> Option<MatchedProvider> {
+    rank_providers(providers, requirements, min_stake_per_byte)
+        .into_iter()
+        .find(MatchedProvider::is_eligible)
+}
+
+fn filter_with_capacity(
+    providers: Vec<(String, ProviderInfo)>,
+    bytes_needed: u64,
+    min_stake_per_byte: u128,
+) -> impl Iterator<Item = (String, ProviderInfo)> {
+    providers.into_iter().filter(move |(_, info)| {
+        accepts_agreement(info, false)
+            && bytes_needed >= info.min_agreement_bytes
+            && can_commit_bytes(info, bytes_needed, min_stake_per_byte)
+    })
+}
+
+fn recommendation_reason(
+    provider: &MatchedProvider,
+    estimated_cost: u128,
+    budget: u128,
+) -> &'static str {
+    if provider.is_eligible() && provider.info.reputation >= 90 {
+        "Excellent match with high reliability"
+    } else if provider.is_eligible() {
+        "Good match for your requirements"
+    } else if estimated_cost < budget / 2 {
+        "Budget-friendly option"
+    } else {
+        "Partial match - consider alternatives"
     }
 }
 
@@ -202,23 +338,17 @@ impl DiscoveryClient {
     // Provider Discovery
     // ═════════════════════════════════════════════════════════════════════════
 
-    /// Find providers matching the given storage requirements.
+    /// Find providers checked against the given storage requirements.
     ///
-    /// Returns up to `limit` providers, sorted by match score (best first).
-    /// Ties are broken by price ascending (cheaper wins).
-    ///
-    /// Matching and scoring happen on-chain via
-    /// `StorageProviderApi::find_matching_providers`, so this is one call
-    /// rather than a scan of the whole provider directory.
+    /// Reads every registered provider and the `MinStakePerByte` constant,
+    /// then returns the first `limit` of [`rank_providers`]: eligible
+    /// providers first, then price ascending, then free capacity descending.
     ///
     /// # Results are ranked, not filtered
     ///
-    /// `max_price_per_byte` is a *scoring* input, not a hard filter: a
-    /// provider charging above it is still returned, with its score reduced
-    /// and [`PartialMatchReason::PriceTooHigh`] set. Callers that need a
-    /// budget guarantee must check `info.price_per_byte` themselves. The same
-    /// is true of capacity and duration. Providers that have announced
-    /// deregistration are excluded outright.
+    /// A provider that fails a requirement is still returned, after every
+    /// eligible provider, with each failed requirement in
+    /// [`MatchedProvider::ineligible_reasons`].
     ///
     /// # Parameters
     /// - `requirements`: Storage requirements to match against
@@ -240,7 +370,7 @@ impl DiscoveryClient {
     ///
     /// let providers = client.find_providers(requirements, 10).await?;
     /// for provider in providers {
-    ///     println!("Provider {}: score {}", provider.account, provider.match_score);
+    ///     println!("Provider {}: fails {:?}", provider.account, provider.ineligible_reasons);
     /// }
     /// # Ok(())
     /// # }
@@ -257,64 +387,33 @@ impl DiscoveryClient {
             requirements.max_price_per_byte
         );
 
-        let chain = self.base.chain()?;
-        let at = chain.at_current_block().await?;
-
-        let matched = at
-            .runtime_apis()
-            .call(
-                api::runtime_apis()
-                    .storage_provider_api()
-                    .find_matching_providers(
-                        rt_api::StorageRequirements {
-                            bytes_needed: requirements.bytes_needed,
-                            min_duration: requirements.min_duration,
-                            max_price_per_byte: requirements.max_price_per_byte,
-                            primary_only: requirements.primary_only,
-                        },
-                        limit,
-                    ),
-            )
-            .await
-            .map_err(|e| {
-                ClientError::Chain(format!("find_matching_providers runtime API failed: {e}"))
-            })?;
-
-        // Already sorted by score descending, price ascending, and truncated
-        // to `limit` on-chain.
-        Ok(matched
-            .into_iter()
-            .filter_map(|m| {
-                let account = convert::account_from_runtime_api(&m.account, "provider")?;
-                Some(MatchedProvider {
-                    account: convert::to_sp_account(&account).to_ss58check(),
-                    info: ProviderInfo::from(m.info),
-                    match_score: m.match_score,
-                    available_capacity: m.available_capacity,
-                    partial_reason: m.partial_reason.map(PartialMatchReason::from),
-                })
-            })
-            .collect())
+        let providers = self.all_providers().await?;
+        let min_stake_per_byte = self.min_stake_per_byte().await?;
+        let mut ranked = rank_providers(providers, &requirements, min_stake_per_byte);
+        ranked.truncate(limit as usize);
+        Ok(ranked)
     }
 
     /// Find the best provider for the given requirements.
     ///
-    /// Returns the highest-scoring provider, or None if no provider fully
-    /// matches the requirements. A partial match (price, capacity, duration,
-    /// minimum size or availability) would be rejected when negotiating, so it
-    /// is never returned.
+    /// Returns the first eligible provider of the ranking, or None if no
+    /// provider meets every requirement. A provider that fails a requirement
+    /// would be rejected when negotiating, so it is never returned.
     pub async fn find_best_provider(
         &self,
         requirements: StorageRequirements,
     ) -> ClientResult<Option<MatchedProvider>> {
-        let providers = self.find_providers(requirements, 1).await?;
-        Ok(providers.into_iter().find(MatchedProvider::is_full_match))
+        let providers = self.all_providers().await?;
+        let min_stake_per_byte = self.min_stake_per_byte().await?;
+        Ok(best_provider(providers, &requirements, min_stake_per_byte))
     }
 
     /// Get providers with sufficient capacity for the given bytes (paginated).
     ///
-    /// Only returns providers that are accepting agreements, have enough
-    /// available capacity, and hold stake sufficient to back the extra bytes.
+    /// Only returns providers that are accepting agreements, allow
+    /// `bytes_needed` as an agreement size, have enough available capacity,
+    /// and hold stake sufficient to back the extra bytes. `offset` and `limit`
+    /// page over the matching providers.
     ///
     /// # Parameters
     /// - `bytes_needed`: Storage capacity needed
@@ -333,30 +432,14 @@ impl DiscoveryClient {
             limit
         );
 
-        let chain = self.base.chain()?;
-        let at = chain.at_current_block().await?;
-
-        let page = at
-            .runtime_apis()
-            .call(
-                api::runtime_apis()
-                    .storage_provider_api()
-                    .providers_with_capacity(bytes_needed, offset, limit),
-            )
-            .await
-            .map_err(|e| {
-                ClientError::Chain(format!("providers_with_capacity runtime API failed: {e}"))
-            })?;
-
-        Ok(page
-            .into_iter()
-            .map(|(account, info)| {
-                (
-                    convert::to_sp_account(&account).to_ss58check(),
-                    ProviderInfo::from(info),
-                )
-            })
-            .collect())
+        let providers = self.all_providers().await?;
+        let min_stake_per_byte = self.min_stake_per_byte().await?;
+        Ok(
+            filter_with_capacity(providers, bytes_needed, min_stake_per_byte)
+                .skip(offset as usize)
+                .take(limit as usize)
+                .collect(),
+        )
     }
 
     /// Get recommendations for provider selection based on requirements and budget.
@@ -412,16 +495,7 @@ impl DiscoveryClient {
                 // `ProviderStats::reputation` - never recomputed here.
                 let reliability_score = provider.info.reputation;
 
-                // Generate recommendation reason
-                let reason = if provider.match_score == 100 && reliability_score >= 90 {
-                    "Excellent match with high reliability".to_string()
-                } else if provider.match_score >= 80 {
-                    "Good match for your requirements".to_string()
-                } else if estimated_cost < budget / 2 {
-                    "Budget-friendly option".to_string()
-                } else {
-                    "Partial match - consider alternatives".to_string()
-                };
+                let reason = recommendation_reason(&provider, estimated_cost, budget).to_string();
 
                 Some(ProviderRecommendation {
                     provider,
@@ -461,34 +535,31 @@ impl DiscoveryClient {
         Ok(info.map(ProviderInfo::from))
     }
 
-    /// Check if a provider can accept additional bytes.
+    /// Check if a provider can commit additional bytes.
     ///
-    /// Returns true if the provider is accepting agreements, has sufficient
-    /// available capacity, and holds stake covering the extra bytes.
+    /// Returns true if the provider is registered, has sufficient available
+    /// capacity, and holds stake covering the extra bytes. It does not check
+    /// whether the provider accepts new agreements.
     pub async fn can_provider_accept(
         &self,
         account: &str,
         additional_bytes: u64,
     ) -> ClientResult<bool> {
-        let chain = self.base.chain()?;
-
         tracing::info!(
             "Checking if provider {} can accept {} bytes",
             account,
             additional_bytes
         );
 
-        let account_id = SubstrateClient::parse_account(account)?;
-
-        let at = chain.at_current_block().await?;
-        at.runtime_apis()
-            .call(
-                api::runtime_apis()
-                    .storage_provider_api()
-                    .can_accept_bytes(convert::to_subxt_account(&account_id), additional_bytes),
-            )
-            .await
-            .map_err(|e| ClientError::Chain(format!("can_accept_bytes runtime API failed: {e}")))
+        let Some(info) = self.get_provider_info(account).await? else {
+            return Ok(false);
+        };
+        let min_stake_per_byte = self.min_stake_per_byte().await?;
+        Ok(can_commit_bytes(
+            &info,
+            additional_bytes,
+            min_stake_per_byte,
+        ))
     }
 
     /// List all registered providers (paginated).
@@ -521,5 +592,455 @@ impl DiscoveryClient {
                 )
             })
             .collect())
+    }
+
+    async fn all_providers(&self) -> ClientResult<Vec<(String, ProviderInfo)>> {
+        self.list_providers(0, ALL_PROVIDERS).await
+    }
+
+    async fn min_stake_per_byte(&self) -> ClientResult<u128> {
+        self.base
+            .chain()?
+            .at_current_block()
+            .await?
+            .constants()
+            .entry(
+                api::constants()
+                    .storage_provider()
+                    .min_stake_per_byte()
+                    .unvalidated(),
+            )
+            .map_err(|e| ClientError::Chain(format!("Failed to decode MinStakePerByte: {e}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN_STAKE: u128 = 10;
+
+    fn info() -> ProviderInfo {
+        ProviderInfo {
+            multiaddr: "/ip4/127.0.0.1/tcp/3333".into(),
+            public_key: vec![],
+            stake: 1_000_000,
+            committed_bytes: 0,
+            max_capacity: 0,
+            min_agreement_bytes: 0,
+            available_capacity: None,
+            min_duration: 10,
+            max_duration: 1000,
+            price_per_byte: 1,
+            accepting_primary: true,
+            replica_sync_price: None,
+            accepting_extensions: true,
+            agreements_total: 0,
+            agreements_extended: 0,
+            challenges_received_authorized: 0,
+            challenges_received_public: 0,
+            challenges_failed: 0,
+            lifetime_revenue: 0,
+            reputation: 100,
+        }
+    }
+
+    fn requirements() -> StorageRequirements {
+        StorageRequirements {
+            bytes_needed: 100,
+            min_duration: 100,
+            max_price_per_byte: 10,
+            primary_only: true,
+        }
+    }
+
+    fn reasons(info: &ProviderInfo) -> Vec<IneligibleReason> {
+        ineligible_reasons(info, &requirements(), MIN_STAKE)
+    }
+
+    #[test]
+    fn eligible_provider_has_no_reasons() {
+        assert!(reasons(&info()).is_empty());
+    }
+
+    #[test]
+    fn primary_only_request_rejects_provider_without_primaries() {
+        let p = ProviderInfo {
+            accepting_primary: false,
+            replica_sync_price: Some(1),
+            ..info()
+        };
+        assert_eq!(reasons(&p), vec![IneligibleReason::NotAccepting]);
+    }
+
+    #[test]
+    fn replica_request_accepts_replica_only_provider() {
+        let p = ProviderInfo {
+            accepting_primary: false,
+            replica_sync_price: Some(1),
+            ..info()
+        };
+        let req = StorageRequirements {
+            primary_only: false,
+            ..requirements()
+        };
+        assert!(ineligible_reasons(&p, &req, MIN_STAKE).is_empty());
+    }
+
+    #[test]
+    fn replica_request_rejects_provider_accepting_neither() {
+        let p = ProviderInfo {
+            accepting_primary: false,
+            ..info()
+        };
+        let req = StorageRequirements {
+            primary_only: false,
+            ..requirements()
+        };
+        assert_eq!(
+            ineligible_reasons(&p, &req, MIN_STAKE),
+            vec![IneligibleReason::NotAccepting]
+        );
+    }
+
+    #[test]
+    fn committed_plus_needed_above_max_capacity_is_insufficient_capacity() {
+        let p = ProviderInfo {
+            committed_bytes: 50,
+            max_capacity: 149,
+            ..info()
+        };
+        assert_eq!(reasons(&p), vec![IneligibleReason::InsufficientCapacity]);
+    }
+
+    #[test]
+    fn request_filling_capacity_exactly_is_eligible() {
+        let p = ProviderInfo {
+            committed_bytes: 50,
+            max_capacity: 150,
+            ..info()
+        };
+        assert!(reasons(&p).is_empty());
+    }
+
+    #[test]
+    fn stake_below_committed_plus_needed_is_insufficient_stake() {
+        let p = ProviderInfo {
+            committed_bytes: 50,
+            stake: 150 * MIN_STAKE - 1,
+            ..info()
+        };
+        assert_eq!(reasons(&p), vec![IneligibleReason::InsufficientStake]);
+        let p = ProviderInfo {
+            committed_bytes: 50,
+            stake: 150 * MIN_STAKE,
+            ..info()
+        };
+        assert!(reasons(&p).is_empty());
+    }
+
+    #[test]
+    fn committed_plus_needed_overflowing_u64_fails_capacity_and_stake() {
+        let p = ProviderInfo {
+            committed_bytes: u64::MAX,
+            stake: u128::MAX,
+            ..info()
+        };
+        assert_eq!(
+            reasons(&p),
+            vec![
+                IneligibleReason::InsufficientCapacity,
+                IneligibleReason::InsufficientStake
+            ]
+        );
+    }
+
+    #[test]
+    fn required_stake_overflowing_u128_is_insufficient_stake() {
+        let p = ProviderInfo {
+            stake: u128::MAX,
+            ..info()
+        };
+        assert_eq!(
+            ineligible_reasons(&p, &requirements(), u128::MAX),
+            vec![IneligibleReason::InsufficientStake]
+        );
+    }
+
+    #[test]
+    fn request_below_min_agreement_bytes_is_rejected() {
+        let p = ProviderInfo {
+            min_agreement_bytes: 101,
+            ..info()
+        };
+        assert_eq!(reasons(&p), vec![IneligibleReason::BelowMinAgreementBytes]);
+    }
+
+    #[test]
+    fn price_above_max_is_too_high() {
+        let p = ProviderInfo {
+            price_per_byte: 11,
+            ..info()
+        };
+        assert_eq!(reasons(&p), vec![IneligibleReason::PriceTooHigh]);
+    }
+
+    #[test]
+    fn duration_outside_provider_range_is_mismatch() {
+        let p = ProviderInfo {
+            min_duration: 101,
+            ..info()
+        };
+        assert_eq!(reasons(&p), vec![IneligibleReason::DurationMismatch]);
+        let p = ProviderInfo {
+            max_duration: 99,
+            ..info()
+        };
+        assert_eq!(reasons(&p), vec![IneligibleReason::DurationMismatch]);
+    }
+
+    #[test]
+    fn every_failing_requirement_is_reported() {
+        let p = ProviderInfo {
+            accepting_primary: false,
+            max_capacity: 1,
+            stake: 0,
+            min_agreement_bytes: 1000,
+            price_per_byte: 100,
+            min_duration: 1000,
+            ..info()
+        };
+        assert_eq!(
+            reasons(&p),
+            vec![
+                IneligibleReason::NotAccepting,
+                IneligibleReason::InsufficientCapacity,
+                IneligibleReason::InsufficientStake,
+                IneligibleReason::BelowMinAgreementBytes,
+                IneligibleReason::PriceTooHigh,
+                IneligibleReason::DurationMismatch,
+            ]
+        );
+    }
+
+    #[test]
+    fn can_commit_bytes_checks_capacity_stake_and_overflow() {
+        let p = ProviderInfo {
+            committed_bytes: 50,
+            max_capacity: 150,
+            stake: 1500,
+            ..info()
+        };
+        assert!(can_commit_bytes(&p, 100, MIN_STAKE));
+        assert!(can_commit_bytes(&p, 0, MIN_STAKE));
+        assert!(!can_commit_bytes(&p, 101, MIN_STAKE));
+        assert!(!can_commit_bytes(
+            &ProviderInfo {
+                stake: 1499,
+                ..p.clone()
+            },
+            100,
+            MIN_STAKE
+        ));
+        assert!(!can_commit_bytes(&p, 100, u128::MAX));
+        assert!(!can_commit_bytes(
+            &ProviderInfo {
+                committed_bytes: u64::MAX,
+                ..info()
+            },
+            1,
+            0
+        ));
+    }
+
+    #[test]
+    fn can_commit_bytes_rejects_zero_bytes_above_capacity() {
+        let p = ProviderInfo {
+            committed_bytes: 200,
+            max_capacity: 150,
+            ..info()
+        };
+        assert!(!can_commit_bytes(&p, 0, 0));
+    }
+
+    #[test]
+    fn can_commit_bytes_ignores_acceptance() {
+        let p = ProviderInfo {
+            accepting_primary: false,
+            ..info()
+        };
+        assert!(can_commit_bytes(&p, 100, MIN_STAKE));
+    }
+
+    fn accounts(ranked: &[MatchedProvider]) -> Vec<&str> {
+        ranked.iter().map(|m| m.account.as_str()).collect()
+    }
+
+    #[test]
+    fn rank_orders_eligible_first_then_price_then_free_capacity() {
+        let metered = |available| ProviderInfo {
+            max_capacity: 1_000,
+            available_capacity: Some(available),
+            ..info()
+        };
+        let providers = vec![
+            (
+                "too-expensive".into(),
+                ProviderInfo {
+                    price_per_byte: 11,
+                    ..info()
+                },
+            ),
+            (
+                "price-2".into(),
+                ProviderInfo {
+                    price_per_byte: 2,
+                    ..info()
+                },
+            ),
+            ("price-1-small".into(), metered(200)),
+            ("price-1-unlimited".into(), info()),
+            ("price-1-large".into(), metered(800)),
+        ];
+        let ranked = rank_providers(providers, &requirements(), MIN_STAKE);
+        assert_eq!(
+            accounts(&ranked),
+            vec![
+                "price-1-unlimited",
+                "price-1-large",
+                "price-1-small",
+                "price-2",
+                "too-expensive"
+            ]
+        );
+        assert_eq!(
+            ranked[4].ineligible_reasons,
+            vec![IneligibleReason::PriceTooHigh]
+        );
+        assert!(ranked[..4].iter().all(MatchedProvider::is_eligible));
+    }
+
+    #[test]
+    fn rank_orders_ineligible_providers_by_price() {
+        let providers = vec![
+            (
+                "b".into(),
+                ProviderInfo {
+                    accepting_primary: false,
+                    price_per_byte: 5,
+                    ..info()
+                },
+            ),
+            (
+                "a".into(),
+                ProviderInfo {
+                    accepting_primary: false,
+                    price_per_byte: 3,
+                    ..info()
+                },
+            ),
+        ];
+        let ranked = rank_providers(providers, &requirements(), MIN_STAKE);
+        assert_eq!(accounts(&ranked), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn best_provider_skips_cheaper_ineligible_provider() {
+        let providers = vec![
+            (
+                "cheap-no-stake".into(),
+                ProviderInfo {
+                    price_per_byte: 1,
+                    stake: 0,
+                    ..info()
+                },
+            ),
+            (
+                "eligible".into(),
+                ProviderInfo {
+                    price_per_byte: 5,
+                    ..info()
+                },
+            ),
+        ];
+        let best = best_provider(providers, &requirements(), MIN_STAKE).expect("eligible provider");
+        assert_eq!(best.account, "eligible");
+    }
+
+    #[test]
+    fn best_provider_is_none_without_eligible_provider() {
+        let providers = vec![("no-stake".into(), ProviderInfo { stake: 0, ..info() })];
+        assert!(best_provider(providers, &requirements(), MIN_STAKE).is_none());
+    }
+
+    #[test]
+    fn filter_with_capacity_keeps_accepting_providers_that_can_commit() {
+        let providers = vec![
+            ("ok".into(), info()),
+            (
+                "replica".into(),
+                ProviderInfo {
+                    accepting_primary: false,
+                    replica_sync_price: Some(1),
+                    ..info()
+                },
+            ),
+            (
+                "closed".into(),
+                ProviderInfo {
+                    accepting_primary: false,
+                    ..info()
+                },
+            ),
+            (
+                "min-size".into(),
+                ProviderInfo {
+                    min_agreement_bytes: 101,
+                    ..info()
+                },
+            ),
+            (
+                "full".into(),
+                ProviderInfo {
+                    max_capacity: 99,
+                    ..info()
+                },
+            ),
+            ("no-stake".into(), ProviderInfo { stake: 0, ..info() }),
+        ];
+        let kept: Vec<String> = filter_with_capacity(providers, 100, MIN_STAKE)
+            .map(|(a, _)| a)
+            .collect();
+        assert_eq!(kept, vec!["ok", "replica"]);
+    }
+
+    #[test]
+    fn recommendation_reason_uses_eligibility_and_reputation() {
+        let matched = |reasons: Vec<IneligibleReason>, reputation| MatchedProvider {
+            account: "p".into(),
+            info: ProviderInfo {
+                reputation,
+                ..info()
+            },
+            available_capacity: None,
+            ineligible_reasons: reasons,
+        };
+        let ineligible = vec![IneligibleReason::PriceTooHigh];
+        assert_eq!(
+            recommendation_reason(&matched(vec![], 90), 10, 100),
+            "Excellent match with high reliability"
+        );
+        assert_eq!(
+            recommendation_reason(&matched(vec![], 89), 10, 100),
+            "Good match for your requirements"
+        );
+        assert_eq!(
+            recommendation_reason(&matched(ineligible.clone(), 100), 49, 100),
+            "Budget-friendly option"
+        );
+        assert_eq!(
+            recommendation_reason(&matched(ineligible, 100), 50, 100),
+            "Partial match - consider alternatives"
+        );
     }
 }

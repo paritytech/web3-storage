@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { RefreshCw, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { AvailableProvider, MatchingProviders } from "@/lib/drive-client";
+import type { AvailableProvider, RankedProvider } from "@/lib/drive-client";
 import { formatBytes, formatUnits, providerDisabledReason, truncateHash } from "@web3-storage/format";
 import { queryMatchingProviders } from "@/state/drive.state";
 interface ProviderPickerPanelProps {
@@ -29,13 +29,13 @@ export default function ProviderPickerPanel({
   requiredPricePerByte,
   disabled = false,
 }: ProviderPickerPanelProps) {
-  const [providers, setProviders] = useState<MatchingProviders[]>([]);
+  const [providers, setProviders] = useState<RankedProvider[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [refreshKey, setRefreshKey] = useState(0);
 
-  // Re-score when the requirements change so the Match column follows the form.
+  // Re-rank when the requirements change so the Match column follows the form.
   // `stale` drops the result of a query that a newer one has replaced.
   useEffect(() => {
     let stale = false;
@@ -133,11 +133,10 @@ export default function ProviderPickerPanel({
                       </span>
                     </td>
                     <td className="px-3 py-2">
-                      <div className="text-xs font-medium">{p.matchScore}/100</div>
                       {reason ? (
                         <div className="text-xs text-amber-600">{reason}</div>
                       ) : (
-                        <div className="text-xs text-muted-foreground">Best fit</div>
+                        <div className="text-xs text-muted-foreground">Eligible</div>
                       )}
                     </td>
                     <td className="px-3 py-2">

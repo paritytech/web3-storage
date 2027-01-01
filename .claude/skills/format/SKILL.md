@@ -40,6 +40,11 @@ Run all formatting, linting, and cleaning tasks that should be done before commi
    pnpm run typecheck:packages
    ```
 
+7. **Markdown link check**:
+   ```bash
+   lychee --config .config/lychee.toml --no-progress --verbose "./**/*.md"
+   ```
+
 ## Notes
 
 - Run formatting commands (steps 1-4) first as they may auto-fix issues
@@ -48,5 +53,6 @@ Run all formatting, linting, and cleaning tasks that should be done before commi
   - `cargo install taplo-cli`
   - `cargo install zepter`
   - `cargo install hawkeye`
+- If `lychee` is not installed, inform the user how to install it: `cargo install lychee` or `brew install lychee`
 - If nightly fmt is not installed help user install with `rustup component add rustfmt --toolchain nightly`
 - Report all errors found and fix them where possible

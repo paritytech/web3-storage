@@ -1446,7 +1446,7 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Get providers for a specific bucket."]
+                #[doc = " Get all providers of a bucket."]
                 pub fn bucket_providers(
                     &self,
                     bucket_id: bucket_providers::BucketId,
@@ -1634,117 +1634,6 @@ pub mod api {
                             149u8, 8u8, 115u8, 28u8, 147u8, 142u8, 255u8, 66u8, 99u8, 6u8, 199u8,
                             240u8, 6u8, 163u8, 5u8, 189u8, 30u8, 214u8, 122u8, 117u8, 116u8, 22u8,
                             72u8, 161u8, 79u8, 125u8, 241u8, 17u8, 93u8, 160u8, 8u8, 83u8,
-                        ],
-                    )
-                }
-                #[doc = " Check if a provider has sufficient stake for additional bytes."]
-                pub fn can_accept_bytes(
-                    &self,
-                    provider: can_accept_bytes::Provider,
-                    additional_bytes: can_accept_bytes::AdditionalBytes,
-                ) -> ::subxt::runtime_apis::StaticPayload<
-                    (
-                        can_accept_bytes::Provider,
-                        can_accept_bytes::AdditionalBytes,
-                    ),
-                    can_accept_bytes::output::Output,
-                > {
-                    ::subxt::runtime_apis::StaticPayload::new_static(
-                        "StorageProviderApi",
-                        "can_accept_bytes",
-                        (provider, additional_bytes),
-                        [
-                            115u8, 229u8, 128u8, 146u8, 157u8, 153u8, 246u8, 7u8, 78u8, 26u8,
-                            135u8, 84u8, 237u8, 135u8, 87u8, 208u8, 63u8, 74u8, 172u8, 247u8,
-                            146u8, 241u8, 127u8, 17u8, 72u8, 125u8, 30u8, 70u8, 153u8, 237u8,
-                            231u8, 181u8,
-                        ],
-                    )
-                }
-                #[doc = " Find providers matching the given storage requirements."]
-                #[doc = " Returns up to `limit` providers, sorted by match score (best first)."]
-                pub fn find_matching_providers(
-                    &self,
-                    requirements: find_matching_providers::Requirements,
-                    limit: find_matching_providers::Limit,
-                ) -> ::subxt::runtime_apis::StaticPayload<
-                    (
-                        find_matching_providers::Requirements,
-                        find_matching_providers::Limit,
-                    ),
-                    find_matching_providers::output::Output,
-                > {
-                    ::subxt::runtime_apis::StaticPayload::new_static(
-                        "StorageProviderApi",
-                        "find_matching_providers",
-                        (requirements, limit),
-                        [
-                            190u8, 150u8, 27u8, 122u8, 248u8, 32u8, 10u8, 91u8, 169u8, 199u8, 36u8,
-                            4u8, 186u8, 190u8, 99u8, 36u8, 194u8, 160u8, 54u8, 85u8, 163u8, 112u8,
-                            65u8, 184u8, 6u8, 64u8, 4u8, 201u8, 169u8, 123u8, 131u8, 92u8,
-                        ],
-                    )
-                }
-                #[doc = " Get providers with sufficient capacity for the given bytes (paginated)."]
-                pub fn providers_with_capacity(
-                    &self,
-                    bytes_needed: providers_with_capacity::BytesNeeded,
-                    offset: providers_with_capacity::Offset,
-                    limit: providers_with_capacity::Limit,
-                ) -> ::subxt::runtime_apis::StaticPayload<
-                    (
-                        providers_with_capacity::BytesNeeded,
-                        providers_with_capacity::Offset,
-                        providers_with_capacity::Limit,
-                    ),
-                    providers_with_capacity::output::Output,
-                > {
-                    ::subxt::runtime_apis::StaticPayload::new_static(
-                        "StorageProviderApi",
-                        "providers_with_capacity",
-                        (bytes_needed, offset, limit),
-                        [
-                            186u8, 24u8, 25u8, 126u8, 97u8, 190u8, 100u8, 226u8, 67u8, 5u8, 110u8,
-                            218u8, 57u8, 179u8, 113u8, 119u8, 178u8, 146u8, 50u8, 22u8, 77u8, 30u8,
-                            238u8, 86u8, 95u8, 147u8, 126u8, 253u8, 225u8, 180u8, 111u8, 102u8,
-                        ],
-                    )
-                }
-                #[doc = " Returns providers worth challenging, worst reputation first."]
-                #[doc = ""]
-                #[doc = " A provider qualifies if it holds at least one storage agreement and"]
-                #[doc = " its reputation is strictly below `max_reputation`. Each provider"]
-                #[doc = " appears once, paired with one of its buckets, so a caller challenges"]
-                #[doc = " it at most once per round."]
-                #[doc = ""]
-                #[doc = " Reputation runs from 0 to 100 (see [`ProviderStats::reputation`])."]
-                #[doc = ""]
-                #[doc = " [`ProviderStats::reputation`]: crate::ProviderStats::reputation"]
-                #[doc = " `max_reputation` saturates outside that range instead of erroring:"]
-                #[doc = " `0` matches nothing, and any value above 100 disables the filter."]
-                #[doc = ""]
-                #[doc = " `limit` is clamped to [`MAX_CHALLENGE_CANDIDATES`]; it bounds the"]
-                #[doc = " response, not the underlying scan."]
-                pub fn challenge_candidates(
-                    &self,
-                    max_reputation: challenge_candidates::MaxReputation,
-                    limit: challenge_candidates::Limit,
-                ) -> ::subxt::runtime_apis::StaticPayload<
-                    (
-                        challenge_candidates::MaxReputation,
-                        challenge_candidates::Limit,
-                    ),
-                    challenge_candidates::output::Output,
-                > {
-                    ::subxt::runtime_apis::StaticPayload::new_static(
-                        "StorageProviderApi",
-                        "challenge_candidates",
-                        (max_reputation, limit),
-                        [
-                            97u8, 69u8, 175u8, 171u8, 127u8, 153u8, 249u8, 50u8, 186u8, 119u8,
-                            108u8, 181u8, 199u8, 141u8, 66u8, 174u8, 28u8, 100u8, 169u8, 247u8,
-                            230u8, 109u8, 148u8, 137u8, 87u8, 93u8, 78u8, 171u8, 39u8, 168u8,
-                            253u8, 120u8,
                         ],
                     )
                 }
@@ -1946,55 +1835,6 @@ pub mod api {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
                         runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse,
-                    >;
-                }
-            }
-            pub mod can_accept_bytes {
-                use super::root_mod;
-                use super::runtime_types;
-                pub type Provider = ::subxt::utils::AccountId32;
-                pub type AdditionalBytes = ::core::primitive::u64;
-                pub mod output {
-                    use super::runtime_types;
-                    pub type Output = ::core::primitive::bool;
-                }
-            }
-            pub mod find_matching_providers {
-                use super::root_mod;
-                use super::runtime_types;
-                pub type Requirements =
-                    runtime_types::pallet_storage_provider::runtime_api::StorageRequirements;
-                pub type Limit = ::core::primitive::u32;
-                pub mod output {
-                    use super::runtime_types;
-                    pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::MatchedProvider,
-                    >;
-                }
-            }
-            pub mod providers_with_capacity {
-                use super::root_mod;
-                use super::runtime_types;
-                pub type BytesNeeded = ::core::primitive::u64;
-                pub type Offset = ::core::primitive::u32;
-                pub type Limit = ::core::primitive::u32;
-                pub mod output {
-                    use super::runtime_types;
-                    pub type Output = ::subxt::alloc::vec::Vec<(
-                        ::subxt::utils::AccountId32,
-                        runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse,
-                    )>;
-                }
-            }
-            pub mod challenge_candidates {
-                use super::root_mod;
-                use super::runtime_types;
-                pub type MaxReputation = ::core::primitive::u8;
-                pub type Limit = ::core::primitive::u32;
-                pub mod output {
-                    use super::runtime_types;
-                    pub type Output = ::subxt::alloc::vec::Vec<
-                        runtime_types::pallet_storage_provider::runtime_api::ChallengeCandidate,
                     >;
                 }
             }
@@ -4248,9 +4088,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                121u8, 57u8, 24u8, 48u8, 225u8, 66u8, 85u8, 31u8, 30u8, 124u8, 111u8, 149u8, 50u8,
-                152u8, 202u8, 153u8, 234u8, 112u8, 117u8, 5u8, 24u8, 245u8, 15u8, 45u8, 168u8,
-                149u8, 200u8, 146u8, 252u8, 250u8, 229u8, 16u8,
+                215u8, 12u8, 121u8, 183u8, 136u8, 122u8, 124u8, 166u8, 96u8, 214u8, 229u8, 148u8,
+                242u8, 11u8, 199u8, 168u8, 43u8, 123u8, 152u8, 63u8, 2u8, 214u8, 180u8, 145u8,
+                59u8, 209u8, 5u8, 52u8, 254u8, 224u8, 233u8, 225u8,
             ]
     }
     pub mod system {
@@ -28333,25 +28173,6 @@ pub mod api {
                 )]
                 #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
                 #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct ChallengeCandidate {
-                    pub bucket_id: ::core::primitive::u64,
-                    pub provider: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    pub stake: ::core::primitive::u128,
-                    pub challenges_received_authorized: ::core::primitive::u32,
-                    pub challenges_received_public: ::core::primitive::u32,
-                    pub challenges_failed: ::core::primitive::u32,
-                    pub reputation: ::core::primitive::u8,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
                 pub struct ChallengeResponse {
                     pub bucket_id: ::core::primitive::u64,
                     pub provider: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
@@ -28362,48 +28183,6 @@ pub mod api {
                     pub index: ::core::primitive::u16,
                     pub deposit: ::core::primitive::u128,
                     pub authorized: ::core::primitive::bool,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct MatchedProvider {
-                    pub account: ::subxt::alloc::vec::Vec<::core::primitive::u8>,
-                    pub info:
-                        runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse,
-                    pub match_score: ::core::primitive::u8,
-                    pub available_capacity: ::core::option::Option<::core::primitive::u64>,
-                    pub partial_reason: ::core::option::Option<
-                        runtime_types::pallet_storage_provider::runtime_api::PartialMatchReason,
-                    >,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub enum PartialMatchReason {
-                    #[codec(index = 0)]
-                    PriceTooHigh,
-                    #[codec(index = 1)]
-                    InsufficientCapacity,
-                    #[codec(index = 2)]
-                    DurationMismatch,
-                    #[codec(index = 3)]
-                    NotAccepting,
-                    #[codec(index = 4)]
-                    BelowMinAgreementBytes,
                 }
                 #[derive(
                     :: subxt :: ext :: scale_decode :: DecodeAsType,
@@ -28455,22 +28234,6 @@ pub mod api {
                     pub challenges_failed: ::core::primitive::u32,
                     pub lifetime_revenue: ::core::primitive::u128,
                     pub reputation: ::core::primitive::u8,
-                }
-                #[derive(
-                    :: subxt :: ext :: scale_decode :: DecodeAsType,
-                    :: subxt :: ext :: scale_encode :: EncodeAsType,
-                    Clone,
-                    Debug,
-                    Eq,
-                    PartialEq,
-                )]
-                #[decode_as_type(crate_path = ":: subxt :: ext :: scale_decode")]
-                #[encode_as_type(crate_path = ":: subxt :: ext :: scale_encode")]
-                pub struct StorageRequirements {
-                    pub bytes_needed: ::core::primitive::u64,
-                    pub min_duration: ::core::primitive::u32,
-                    pub max_price_per_byte: ::core::primitive::u128,
-                    pub primary_only: ::core::primitive::bool,
                 }
             }
             pub mod types {
