@@ -243,6 +243,25 @@ fn put_v1_bucket(bucket_id: u64) {
     );
 }
 
+/// Rewrites `MemberBuckets` in the version 1 layout: one vector of bucket ids
+/// per account. Returns the `(account, bucket id)` pairs it contained.
+fn put_v1_member_buckets() -> Vec<(u64, u64)> {
+    let mut keys: Vec<(u64, u64)> = MemberBuckets::<Test>::drain()
+        .map(|(account, bucket_id, ())| (account, bucket_id))
+        .collect();
+    keys.sort();
+    for (account, bucket_id) in &keys {
+        v1::MemberBuckets::<Test>::append(account, bucket_id);
+    }
+    keys
+}
+
+fn member_bucket_keys() -> Vec<(u64, u64)> {
+    let mut keys: Vec<(u64, u64)> = MemberBuckets::<Test>::iter_keys().collect();
+    keys.sort();
+    keys
+}
+
 #[test]
 fn open_challenges_keep_their_fields_and_get_a_kind() {
     new_test_ext().execute_with(|| {
@@ -254,9 +273,12 @@ fn open_challenges_keep_their_fields_and_get_a_kind() {
         put_v1_challenge(101, 1, &v1_challenge(bucket_id, 5));
         put_v1_challenge(150, 0, &v1_challenge(bucket_id, 6));
         put_v1_bucket(bucket_id);
+        let member_index = put_v1_member_buckets();
         StorageVersion::new(1).put::<StorageProvider>();
 
         Migration::on_runtime_upgrade();
+
+        assert_eq!(member_bucket_keys(), member_index);
 
         assert_eq!(StorageProvider::on_chain_storage_version(), 2);
         assert_eq!(
@@ -321,6 +343,29 @@ fn migration_does_nothing_at_version_2() {
     });
 }
 
+/// Version 1 stores the buckets of an account as one vector under the
+/// account. The double map of version 2 stores one key per bucket under the
+/// same storage prefix, so the old entries are removed before the first new
+/// key is written.
+#[test]
+fn member_buckets_become_one_key_per_bucket() {
+    new_test_ext().execute_with(|| {
+        StorageVersion::new(1).put::<StorageProvider>();
+        v1::MemberBuckets::<Test>::insert(1, vec![0, 1, 7]);
+        v1::MemberBuckets::<Test>::insert(2, vec![1]);
+        v1::MemberBuckets::<Test>::insert(3, vec![0, 5_000]);
+
+        Migration::on_runtime_upgrade();
+
+        assert_eq!(
+            member_bucket_keys(),
+            vec![(1, 0), (1, 1), (1, 7), (2, 1), (3, 0), (3, 5_000)]
+        );
+        assert_eq!(v1::MemberBuckets::<Test>::iter().count(), 0);
+        assert_eq!(StorageProvider::query_member_buckets(1, None, 10).len(), 3);
+    });
+}
+
 fn member_ticket(who: u64) -> TicketOf<Test> {
     <Test as Config>::StorageDeposit::new(&who, StorageProvider::member_footprint()).unwrap()
 }
@@ -354,7 +399,7 @@ fn v1_bucket(creator: u64, members: Vec<v1::Member<Test>>) -> v1::Bucket<Test> {
 }
 
 fn index(account: u64, buckets: &[u64]) {
-    MemberBuckets::<Test>::insert(account, BoundedVec::truncate_from(buckets.to_vec()));
+    v1::MemberBuckets::<Test>::insert(account, buckets.to_vec());
 }
 
 #[test]
@@ -474,9 +519,12 @@ fn backfills_the_agreement_owner_index() {
             bucket.primary_providers = BoundedVec::truncate_from(vec![2]);
             v1::Buckets::<Test>::insert(id, bucket);
         }
+        let member_index = put_v1_member_buckets();
         StorageVersion::new(1).put::<StorageProvider>();
 
         Migration::on_runtime_upgrade();
+
+        assert_eq!(member_bucket_keys(), member_index);
 
         assert_eq!(AgreementOwners::<Test>::get(bucket_id, 1), 2);
         assert_eq!(AgreementOwners::<Test>::get(other, 5), 1);
@@ -529,6 +577,7 @@ fn every_agreement_gets_an_id_and_the_state_stays_valid() {
         put_v1_providers();
         put_v1_bucket(first);
         put_v1_bucket(second);
+        let member_index = put_v1_member_buckets();
         put_v1_challenge(
             deadline,
             index,
@@ -552,6 +601,7 @@ fn every_agreement_gets_an_id_and_the_state_stays_valid() {
         Migration::post_upgrade(state).expect("post_upgrade");
 
         assert_eq!(StorageProvider::on_chain_storage_version(), 2);
+        assert_eq!(member_bucket_keys(), member_index);
         // Ids are unique within a bucket and the counter is past all of them.
         let mut first_ids: Vec<_> = StorageAgreements::<Test>::iter_prefix(first)
             .map(|(_, agreement)| agreement.agreement_id)
@@ -599,6 +649,7 @@ fn every_agreement_gets_an_id_and_the_state_stays_valid() {
 fn try_runtime_checks_pass() {
     new_test_ext().execute_with(|| {
         put_v1_state();
+        v1::MemberBuckets::<Test>::insert(1, vec![0, 3]);
 
         let state = Migration::pre_upgrade().expect("pre_upgrade");
         Migration::on_runtime_upgrade();

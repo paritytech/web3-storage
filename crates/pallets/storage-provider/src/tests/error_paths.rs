@@ -4,23 +4,6 @@ use super::*;
 use storage_primitives::{Commitment, Role};
 
 #[test]
-fn create_bucket_fails_too_many_buckets() {
-    // MaxBucketsPerMember = 100 in mock, so create 100 then fail on 101st
-    new_test_ext().execute_with(|| {
-        for _ in 0..100 {
-            create_bucket(1, 1);
-        }
-
-        // `create_bucket_internal` mutates NextBucketId before the member
-        // index push fails, so only assert the error.
-        assert_err!(
-            StorageProvider::create_bucket_internal(&1, 1, storage_primitives::Visibility::Public),
-            Error::<Test>::TooManyBucketsForMember
-        );
-    });
-}
-
-#[test]
 fn set_member_fails_max_members() {
     new_test_ext().execute_with(|| {
         create_bucket(1, 1);

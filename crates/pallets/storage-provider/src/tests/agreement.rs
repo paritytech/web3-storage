@@ -271,7 +271,7 @@ fn create_bucket_with_primary_fails_not_accepting_primary() {
             Error::<Test>::ProviderNotAcceptingPrimary
         );
         assert_eq!(NextBucketId::<Test>::get(), 0);
-        assert!(MemberBuckets::<Test>::get(1).is_empty());
+        assert!(!MemberBuckets::<Test>::contains_key(1, 0));
     });
 }
 

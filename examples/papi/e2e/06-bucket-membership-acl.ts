@@ -15,6 +15,7 @@ import { Enum } from "polkadot-api";
 import {
   ensureProviderRegistered,
   getBucketMembers,
+  getMemberBucketIds,
   makeSigner,
   READ_OPTS,
   removeMember,
@@ -119,7 +120,7 @@ async function main() {
         "Reader should be gone"
       );
       // Check reverse index is updated.
-      const readerBuckets = await api.query.StorageProvider.MemberBuckets.getValue(reader.address, READ_OPTS);
+      const readerBuckets = await getMemberBucketIds(api, reader.address, READ_OPTS);
       assert.ok(
         !readerBuckets.some((id) => id === bucketId),
         "Reader's MemberBuckets should not contain this bucket"
