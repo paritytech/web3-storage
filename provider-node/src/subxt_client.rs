@@ -487,8 +487,8 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         provider_account: &sp_core::crypto::AccountId32,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
-        // One block for every page: a cursor on a moving block could skip or
-        // repeat an agreement.
+        // Every page is read at one block, so the result is the provider's
+        // agreements at that block.
         let at = self.at_current_block().await?;
         let mut agreements = Vec::new();
         let mut start_after = None;
@@ -507,12 +507,11 @@ impl ReplicaSyncChainClient for SubxtChainClient {
                 .await
                 .map_err(|e| ChainClientError::query("provider agreements", e))?;
             let full = page.len() == AGREEMENTS_PAGE as usize;
-            if !full {
-                agreements.extend(page);
-                break;
-            }
             start_after = page.last().map(|a| a.bucket_id);
             agreements.extend(page);
+            if !full {
+                break;
+            }
         }
 
         Ok(replica_agreements_for_local_buckets(

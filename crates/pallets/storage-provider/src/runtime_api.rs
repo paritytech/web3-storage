@@ -202,7 +202,10 @@ sp_api::decl_runtime_apis! {
         /// one; otherwise pass the last account of the page as `start_after`
         /// to get the next page. A removed `start_after` still continues
         /// correctly.
-        fn providers(start_after: Option<AccountId>, limit: u32) -> Vec<(AccountId, ProviderInfoResponse)>;
+        fn providers(
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<(AccountId, ProviderInfoResponse)>;
 
         /// Get bucket information.
         fn bucket_info(bucket_id: BucketId) -> Option<BucketResponse>;
@@ -244,7 +247,11 @@ sp_api::decl_runtime_apis! {
         /// the last one; otherwise pass the `bucket_id` of the last agreement
         /// of the page as `start_after` to get the next page. A removed
         /// `start_after` agreement still continues correctly.
-        fn provider_agreements(provider: AccountId, start_after: Option<BucketId>, limit: u32) -> Vec<AgreementResponse>;
+        fn provider_agreements(
+            provider: AccountId,
+            start_after: Option<BucketId>,
+            limit: u32,
+        ) -> Vec<AgreementResponse>;
 
         /// Get one page of the buckets whose agreement the provider can claim
         /// now with `claim_expired_agreement`: the owner's settlement window

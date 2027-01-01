@@ -294,8 +294,8 @@ impl ProviderClient {
         let chain = self.base.chain()?;
         let provider = convert::to_subxt_account(&self.provider_account());
 
-        // One block for every page: a cursor on a moving block could skip or
-        // repeat an agreement.
+        // Every page is read at one block, so the result is the provider's
+        // agreements at that block.
         let at = chain.at_current_block().await?;
 
         let mut agreements = Vec::new();
@@ -313,12 +313,11 @@ impl ProviderClient {
                     ClientError::Chain(format!("provider_agreements runtime API failed: {e}"))
                 })?;
             let full = page.len() == AGREEMENTS_PAGE as usize;
-            if !full {
-                agreements.extend(page);
-                break;
-            }
             start_after = page.last().map(|a| a.bucket_id);
             agreements.extend(page);
+            if !full {
+                break;
+            }
         }
 
         Ok(agreements

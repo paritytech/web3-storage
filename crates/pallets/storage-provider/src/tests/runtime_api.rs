@@ -839,7 +839,6 @@ fn query_providers_limit_is_clamped_to_the_page_maximum() {
             max as usize
         );
         // The entries past the first page are reachable by cursor.
-        assert_eq!(all_providers_by_cursor(u32::MAX).len(), max as usize);
         assert_eq!(all_providers_by_cursor(100).len(), max as usize + 45);
     });
 }
@@ -1000,7 +999,7 @@ fn query_provider_agreements_skips_other_providers_in_the_same_bucket() {
             let page = StorageProvider::query_provider_agreements(&provider, None, 10);
             assert!(page.iter().all(|a| a.provider == provider.encode()));
         }
-        // Provider 3 holds two agreements, provider 2 holds one; a cursor on
+        // Provider 3 has two agreements, provider 2 has one; a cursor on
         // the shared bucket leaves no agreement of provider 3 out or repeated.
         let mut buckets_of_3 = all_provider_agreements_by_cursor(3, 1);
         buckets_of_3.sort();

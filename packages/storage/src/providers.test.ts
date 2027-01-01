@@ -268,7 +268,7 @@ describe("reading every provider by cursor", () => {
     return { api, providers };
   }
 
-  it("returns each of 600 providers once, 256 per call, never asking for u32::MAX", async () => {
+  it("returns each of 600 providers once, 256 per call", async () => {
     const accounts = Array.from({ length: 600 }, (_, i) => `5acct${String(i).padStart(3, "0")}`);
     const { api, providers } = pagedChain(accounts);
 
@@ -282,7 +282,7 @@ describe("reading every provider by cursor", () => {
     ]);
   });
 
-  it("asks once more after a final page that is exactly full", async () => {
+  it("requests one more page after a full final page", async () => {
     const accounts = Array.from({ length: 256 }, (_, i) => `5acct${String(i).padStart(3, "0")}`);
     const { api, providers } = pagedChain(accounts);
 
