@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert";
+import type { PolkadotClient } from "polkadot-api";
 import type { TxCreator } from "polkadot-api/tx-creator";
 import {
   bytesEq,
@@ -299,9 +300,9 @@ export const INSUFFICIENT_ROLE = /: 403 \{"error":"insufficient_role"\}/;
  * writes wait for finalization: the provider reads bucket membership from its
  * finalized view, so an in-block change would race the next HTTP request.
  */
-export function storageFor(api: ParachainApi, signer: ChainSigner, providerUrl: string): Web3Storage {
+export function storageFor(client: PolkadotClient, signer: ChainSigner, providerUrl: string): Web3Storage {
   return new Web3Storage({
-    api,
+    client,
     signer,
     providerUrl,
     readOpts: READ_OPTS,

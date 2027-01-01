@@ -285,7 +285,6 @@ match client.upload(1, data, Default::default()).await {
 - ✅ Request storage agreements
 - ✅ Extend or terminate agreements
 - ✅ Freeze buckets for permanent archival
-- ✅ Delete old data to reduce costs
 
 ### ChallengerClient
 

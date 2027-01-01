@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use provider_types::{KeyScheme, ProviderKeypair};
+use sp_core::crypto::SecretString;
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderInfo;
 use storage_subxt::subxt::utils::{AccountId32, MultiAddress, H256};
@@ -293,7 +294,7 @@ async fn manages_a_generated_provider_account() {
     // same keyfile signs with. A `--key-scheme` that differs from the keyfile
     // would register a key the node does not sign with, so it fails.
     let signing_key = ProviderKeypair::from_seed(
-        keyfile["secretPhrase"].as_str().unwrap(),
+        &SecretString::new(keyfile["secretPhrase"].as_str().unwrap().to_string()),
         KeyScheme::Ed25519,
     )
     .unwrap()

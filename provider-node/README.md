@@ -20,7 +20,7 @@ See the [storage-cli README](../crates/utils/storage-cli/README.md#provider).
 
 ## Signing key
 
-The keypair derived from `--keyfile` signs commitments, checkpoint
+`--keyfile` is required. The keypair derived from it signs commitments, checkpoint
 co-signatures, negotiated terms, and replica sync attestations.
 Its scheme is the `keyScheme` of a JSON keyfile, else `--key-scheme`, else
 `sr25519`. The schemes are `sr25519`, `ed25519`, `ecdsa` and `eth`. A

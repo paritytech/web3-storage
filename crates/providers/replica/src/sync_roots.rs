@@ -50,9 +50,9 @@ impl SignedSyncRoots {
 /// under, so it supplies the implementation; this crate only needs the
 /// resulting scheme-tagged signature.
 ///
-/// Implementations are expected to refuse when no key is configured, or when
-/// the local key no longer matches the on-chain registration - a signature the
-/// pallet cannot verify is worse than a skipped confirmation.
+/// Implementations return an error while no registration is published, or
+/// when the local key no longer matches the on-chain registration: the
+/// pallet rejects a confirmation with a signature it cannot verify.
 pub trait SyncRootsSigner: Send + Sync {
     /// Sign the SCALE encoding of `payload` with the registered key, or
     /// explain why not.
@@ -144,7 +144,7 @@ mod tests {
         let pair = sp_core::sr25519::Pair::from_string("//Alice", None).unwrap();
         let account = MultiSigner::Sr25519(pair.public()).into_account();
         let keypair = provider_types::ProviderKeypair::from_seed(
-            "//Alice",
+            &sp_core::crypto::SecretString::new("//Alice".to_string()),
             provider_types::KeyScheme::Sr25519,
         )
         .unwrap();

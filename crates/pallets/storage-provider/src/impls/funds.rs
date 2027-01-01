@@ -14,17 +14,17 @@
 
 use crate::*;
 use frame_support::{
-    defensive,
     pallet_prelude::*,
     traits::{
         fungible::{Balanced, BalancedHold, MutateHold},
         tokens::{Fortitude, Precision, Preservation, Restriction},
+        OnUnbalanced,
     },
 };
-use sp_runtime::{traits::Zero, Saturating};
+use sp_runtime::{traits::Zero, Saturating, TokenError};
 
 impl<T: Config> Pallet<T> {
-    /// Hold a provider's collateral. The only hold that is ever slashed.
+    /// Hold a provider's collateral.
     pub(crate) fn hold_stake(who: &T::AccountId, amount: BalanceOf<T>) -> DispatchResult {
         T::Currency::hold(&HoldReason::ProviderStake.into(), who, amount)
     }
@@ -74,8 +74,8 @@ impl<T: Config> Pallet<T> {
         Self::release_exact(&HoldReason::AgreementPayment.into(), who, amount)
     }
 
-    /// Pay escrowed fee out to `dest` (provider, or treasury for the burned
-    /// share). Atomic, so the funds are never briefly spendable mid-settlement.
+    /// Pay escrowed fee out to `dest`. Atomic, so the funds are never briefly
+    /// spendable mid-settlement.
     pub(crate) fn settle_payment(
         owner: &T::AccountId,
         dest: &T::AccountId,
@@ -94,6 +94,37 @@ impl<T: Config> Pallet<T> {
             Fortitude::Polite,
         )
         .map(|_| ())
+    }
+
+    /// Burn escrowed fee: move it from the owner's hold to `T::OnBurn`.
+    pub(crate) fn burn_payment(owner: &T::AccountId, amount: BalanceOf<T>) -> DispatchResult {
+        if amount.is_zero() {
+            return Ok(());
+        }
+        let (credit, not_burned) =
+            T::Currency::slash(&HoldReason::AgreementPayment.into(), owner, amount);
+        ensure!(not_burned.is_zero(), TokenError::FundsUnavailable);
+        T::OnBurn::on_unbalanced(credit);
+        Ok(())
+    }
+
+    /// Take `T::BurnPremium` of `burned`, rounded up, from `caller`'s free
+    /// balance and give it to `T::OnBurn`. Fails unless the free balance
+    /// covers the premium and the existential deposit.
+    pub(crate) fn burn_premium(caller: &T::AccountId, burned: BalanceOf<T>) -> DispatchResult {
+        let premium = T::BurnPremium::get().mul_ceil(burned);
+        if premium.is_zero() {
+            return Ok(());
+        }
+        let credit = T::Currency::withdraw(
+            caller,
+            premium,
+            Precision::Exact,
+            Preservation::Preserve,
+            Fortitude::Polite,
+        )?;
+        T::OnBurn::on_unbalanced(credit);
+        Ok(())
     }
 
     /// Move an agreement's escrow to a new owner, keeping it on hold, so the
@@ -165,26 +196,16 @@ impl<T: Config> Pallet<T> {
         moved
     }
 
-    /// Slash held collateral into the treasury, leaving total issuance
-    /// unchanged. Returns what was slashed, for the caller to write back to
-    /// `ProviderInfo::stake`.
-    pub(crate) fn slash_stake_to_treasury(
-        who: &T::AccountId,
-        amount: BalanceOf<T>,
-    ) -> BalanceOf<T> {
+    /// Slash held collateral and give it to `T::OnSlash`. Returns what was
+    /// slashed, for the caller to write back to `ProviderInfo::stake`.
+    pub(crate) fn slash_stake(who: &T::AccountId, amount: BalanceOf<T>) -> BalanceOf<T> {
         if amount.is_zero() {
             return Zero::zero();
         }
         let (credit, not_slashed) =
             T::Currency::slash(&HoldReason::ProviderStake.into(), who, amount);
-        let slashed = amount.saturating_sub(not_slashed);
-        // If the treasury cannot accept the credit, dropping it burns the
-        // funds. That is the safe failure, but it must not be silent.
-        if let Err(dropped) = T::Currency::resolve(&T::Treasury::get(), credit) {
-            defensive!("storage-provider: treasury refused slashed funds; burning");
-            drop(dropped);
-        }
-        slashed
+        T::OnSlash::on_unbalanced(credit);
+        amount.saturating_sub(not_slashed)
     }
 
     fn release_exact(

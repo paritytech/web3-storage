@@ -6,12 +6,15 @@
 use super::{Pallet as StorageProvider, *};
 use frame_benchmarking::v2::*;
 use frame_support::{
+    dispatch::{DispatchInfo, PostDispatchInfo},
     pallet_prelude::*,
-    traits::{fungible::Mutate, Consideration},
+    traits::{fungible::Mutate, Consideration, IsSubType},
 };
 use frame_system::{Pallet as System, RawOrigin};
 use sp_core::H256;
-use sp_runtime::traits::{Bounded, SaturatedConversion};
+use sp_runtime::traits::{
+    AsSystemOriginSigner, Bounded, DispatchTransaction, Dispatchable, SaturatedConversion,
+};
 use sp_runtime::Saturating;
 use storage_primitives::{
     AgreementId, AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms,
@@ -85,7 +88,7 @@ fn create_provider<T: Config>(index: u32) -> T::AccountId {
 }
 
 fn setup_bucket<T: Config>(admin: &T::AccountId) -> BucketId {
-    Pallet::<T>::create_bucket_internal(admin, 1, None, Visibility::Private)
+    Pallet::<T>::create_bucket_internal(admin, 1, Visibility::Private)
         .expect("create_bucket_internal succeeds")
 }
 
@@ -375,7 +378,15 @@ fn checkpoint_signed_by<T: Config>(
     .expect("checkpoint succeeds");
 }
 
-#[benchmarks]
+// Bounds required by `CheckChallengeResponse`, `DispatchTransaction::test_run`
+// and the body of the `check_challenge_response` benchmark.
+#[benchmarks(where
+    T: Send + Sync,
+    T::RuntimeCall: Dispatchable<Info = DispatchInfo, PostInfo = PostDispatchInfo>
+        + IsSubType<Call<T>>
+        + From<Call<T>>,
+    T::RuntimeOrigin: AsSystemOriginSigner<T::AccountId>,
+)]
 mod benchmarks {
     use super::*;
 
@@ -698,6 +709,10 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
+        // Worst case: some blocks elapsed, so the call pays the provider.
+        let elapsed_at = StorageProvider::<T>::current_anchor_block().saturating_add(10u32.into());
+        set_block_number::<T>(elapsed_at);
+
         let additional_bytes = 500_000u64;
         let max_payment = funding::<T>() / 10u32.into();
 
@@ -762,18 +777,26 @@ mod benchmarks {
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
 
-        // a == 0 → Pay (single transfer to provider)
-        // a == 1 → Burn with burn_percent in (0, 100) → both owner→provider
-        //          and owner→treasury transfers run (worst case).
+        // a == 0 → Pay: one transfer to the provider.
+        // a == 1 → Burn: the payment and the caller's premium go to `OnBurn`
+        //          (worst case).
         let action = match a {
             0 => storage_primitives::EndAction::Pay,
-            _ => storage_primitives::EndAction::Burn { burn_percent: 50 },
+            _ => storage_primitives::EndAction::Burn,
         };
 
-        // Ensure the treasury account exists so the burn-path settlement
-        // doesn't fail with "Account cannot exist with the funds that would be
-        // given".
-        let _ = T::Currency::set_balance(&T::Treasury::get(), funding::<T>());
+        // Lock enough for the burned payment and its premium to each reach
+        // the existential deposit, so that `OnBurn` can create its
+        // destination account.
+        let extra = <T::Currency as frame_support::traits::fungible::Inspect<T::AccountId>>::minimum_balance()
+            .saturating_mul(1_000u32.into());
+        StorageProvider::<T>::hold_payment(&admin, extra).expect("the admin has the funds");
+        StorageAgreements::<T>::mutate(bucket_id, &provider, |agreement| {
+            let agreement = agreement
+                .as_mut()
+                .expect("the benchmark opened this agreement");
+            agreement.payment_locked = agreement.payment_locked.saturating_add(extra);
+        });
 
         #[extrinsic_call]
         end_agreement(RawOrigin::Signed(admin), bucket_id, provider, action);
@@ -1143,21 +1166,12 @@ mod benchmarks {
         respond_to_challenge(RawOrigin::Signed(provider), challenge_id, response);
     }
 
-    /// `Deleted` response — admin check + sr25519 signature verification on the deletion payload.
+    /// `Deleted` response — snapshot lookup after an admin's deletion checkpoint.
     #[benchmark]
     fn respond_to_challenge_deleted() {
         let admin = funded_account::<T>("admin", 0);
         let provider = create_provider::<T>(0);
         let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
-
-        // Worst case: the admin's account key fails, then its provider key verifies.
-        let _ = Pallet::<T>::register_provider(
-            RawOrigin::Signed(admin.clone()).into(),
-            b"/ip4/127.0.0.1/tcp/3001".to_vec().try_into().unwrap(),
-            [0u8; 32].to_vec().try_into().unwrap(),
-            T::MinProviderStake::get(),
-        );
-        let admin_key = register_sr25519_key::<T>(&admin, KEY_TYPE, u32::MAX);
 
         let challenge_id = insert_challenge::<T>(
             bucket_id,
@@ -1174,27 +1188,20 @@ mod benchmarks {
             },
         );
 
-        let new_mmr_root = H256::repeat_byte(0xEF);
-        let new_start_seq: u64 = 1; // must be > challenge.commitment.start_seq (0) + leaf_index (0)
-        let encoded = commitment_payload::<T>(
+        // The admin deletes seq 0 by moving `start_seq` to 1.
+        checkpoint_signed_by::<T>(
+            &admin,
             bucket_id,
             &provider,
+            0,
             Commitment {
-                mmr_root: new_mmr_root,
-                start_seq: new_start_seq,
+                mmr_root: H256::repeat_byte(0xEF),
+                start_seq: 1,
                 leaf_count: 0,
             },
         );
-        let sig = sp_io::crypto::sr25519_sign(KEY_TYPE, &admin_key, &encoded)
-            .expect("signing should work");
-        let admin_signature = sp_runtime::MultiSignature::Sr25519(sig);
 
-        let response: ChallengeResponse<T> = ChallengeResponse::Deleted {
-            new_mmr_root,
-            new_start_seq,
-            admin: admin.clone(),
-            admin_signature,
-        };
+        let response: ChallengeResponse<T> = ChallengeResponse::Deleted;
 
         #[extrinsic_call]
         respond_to_challenge(RawOrigin::Signed(provider), challenge_id, response);
@@ -1398,6 +1405,60 @@ mod benchmarks {
             Providers::<T>::get(&provider).unwrap().stake,
             BalanceOf::<T>::default()
         );
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Transaction Extension
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// `CheckChallengeResponse` for a valid `respond_to_challenge`: `validate`
+    /// reads the anchor block and `Challenges`, compares the signer and builds
+    /// the `provides` tag. The extension does not read the response, so the
+    /// benchmark uses the smallest variant.
+    #[benchmark]
+    fn check_challenge_response() {
+        let admin = funded_account::<T>("admin", 0);
+        let provider = create_provider::<T>(0);
+        let bucket_id = setup_primary_agreement::<T>(&admin, &provider, 0);
+        // Set the anchor block as a live chain does before any transaction.
+        // Without it, the runtimes' anchor block provider reads a second
+        // storage item, which does not occur on a live chain.
+        set_block_number::<T>(1u32.into());
+        let challenge_id = insert_challenge::<T>(
+            bucket_id,
+            &provider,
+            &admin,
+            Commitment {
+                mmr_root: H256::zero(),
+                start_seq: 0,
+                leaf_count: 1,
+            },
+            ChunkLocation {
+                leaf_index: 0,
+                chunk_index: 0,
+            },
+        );
+        let call: T::RuntimeCall = Call::<T>::respond_to_challenge {
+            challenge_id,
+            response: ChallengeResponse::Superseded,
+        }
+        .into();
+        let info = DispatchInfo::default();
+
+        #[block]
+        {
+            CheckChallengeResponse::<T>::new()
+                .test_run(
+                    RawOrigin::Signed(provider).into(),
+                    &call,
+                    &info,
+                    0,
+                    0,
+                    |_| Ok(().into()),
+                )
+                .unwrap()
+                .unwrap();
+        }
     }
 
     impl_benchmark_test_suite!(Pallet, crate::mock::new_test_ext(), crate::mock::Test);

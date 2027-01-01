@@ -6,7 +6,7 @@
 //! owner may read the file.
 
 use crate::KeyScheme;
-use sp_core::crypto::SecretString;
+use sp_core::crypto::{ExposeSecret, SecretString};
 use std::path::Path;
 
 #[derive(serde::Deserialize)]
@@ -83,7 +83,7 @@ pub fn read_keyfile(
         source,
     };
 
-    let file = std::fs::File::open(path).map_err(read)?;
+    let mut file = std::fs::File::open(path).map_err(read)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -96,11 +96,13 @@ pub fn read_keyfile(
         }
     }
     let mut contents = String::new();
-    std::io::BufReader::new(file)
-        .read_to_string(&mut contents)
-        .map_err(read)?;
+    let read_result = file.read_to_string(&mut contents);
+    // Before the check of the read result, so that a failed read also clears
+    // the memory on drop.
+    let contents = SecretString::new(contents);
+    read_result.map_err(read)?;
 
-    let contents = contents.trim();
+    let contents = contents.expose_secret().trim();
     if contents.is_empty() {
         return Err(KeyfileError::Empty(display()));
     }
@@ -136,7 +138,6 @@ pub fn read_keyfile(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sp_core::crypto::ExposeSecret;
 
     /// The node and `storage-cli` read the same file, in any of three
     /// formats: the JSON `storage-cli provider generate-key` writes, the JSON
@@ -215,6 +216,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("seed");
 
+        let err = read_keyfile(&path, None).unwrap_err();
+        assert!(matches!(err, KeyfileError::Read { .. }), "{err}");
+
+        // A file in another encoding, for example UTF-16, must produce the
+        // read error and not the "empty" error.
+        std::fs::write(&path, [0xff, 0xfe, b'/', 0, b'/', 0]).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let err = read_keyfile(&path, None).unwrap_err();
         assert!(matches!(err, KeyfileError::Read { .. }), "{err}");
 

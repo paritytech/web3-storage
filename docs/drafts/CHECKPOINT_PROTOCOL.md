@@ -201,7 +201,7 @@ impl CheckpointManager {
                     .await?;
 
                 // 4. Parse multiaddr to HTTP endpoint
-                let endpoint = parse_multiaddr_to_http(&provider_info.multiaddr)?;
+                let endpoint = multiaddr_to_http_url(&provider_info.multiaddr)?;
 
                 providers.push(ProviderInfo {
                     account_id: agreement.provider,

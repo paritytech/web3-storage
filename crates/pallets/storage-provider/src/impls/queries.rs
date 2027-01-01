@@ -177,28 +177,24 @@ impl<T: Config> Pallet<T> {
         })
     }
 
-    /// Query a bucket's members, at most `limit` (clamped to
-    /// `MAX_BUCKET_MEMBERS_PAGE`), in `BucketMembers` key order, starting after
-    /// `start_after`.
+    /// Query a bucket's members, at most `limit`, in `BucketMembers` key order,
+    /// starting after `start_after`. `MaxMembers` bounds the result.
     pub fn query_bucket_members(
         bucket_id: BucketId,
         start_after: Option<T::AccountId>,
         limit: u32,
     ) -> Vec<(T::AccountId, storage_primitives::Role)> {
-        let limit = limit.min(crate::runtime_api::MAX_BUCKET_MEMBERS_PAGE) as usize;
-        match start_after {
+        let members = match start_after {
             Some(account) => BucketMembers::<T>::iter_prefix_from(
                 bucket_id,
                 BucketMembers::<T>::hashed_key_for(bucket_id, account),
-            )
-            .take(limit)
+            ),
+            None => BucketMembers::<T>::iter_prefix(bucket_id),
+        };
+        members
+            .take(limit as usize)
             .map(|(account, member)| (account, member.role))
-            .collect(),
-            None => BucketMembers::<T>::iter_prefix(bucket_id)
-                .take(limit)
-                .map(|(account, member)| (account, member.role))
-                .collect(),
-        }
+            .collect()
     }
 
     /// Query bucket providers.

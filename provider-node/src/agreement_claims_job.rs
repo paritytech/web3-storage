@@ -46,10 +46,13 @@ pub(crate) fn start(chain_client: SubxtChainClient, interval: Duration) {
 /// The client submits one transaction at a time, so one claim delays a
 /// challenge response or a sync confirmation by at most one submission.
 ///
-/// The client resubmits once after a lost transaction watch. If the first
-/// submission was on the chain, the chain rejects the second one with
-/// `AgreementNotFound` and the job logs it as a rejected claim, although the
-/// agreement is claimed.
+/// The chain rejects a claim with `AgreementNotFound` when the agreement is
+/// already claimed, and the job logs it as a rejected claim. This happens in
+/// two cases:
+/// - any account can call `claim_expired_agreement`, and another submission
+///   claimed between the page read and this submission;
+/// - the client resubmits once after a lost transaction watch, and the first
+///   submission was on the chain.
 async fn claim_pass(chain_client: &SubxtChainClient) -> Result<(), ChainClientError> {
     claim_pages(
         |start_after| async move {
@@ -191,12 +194,11 @@ mod tests {
     #[tokio::test]
     async fn a_pass_without_a_chain_connection_fails_on_the_first_read() {
         let (_chain_tx, chain_rx) = tokio::sync::watch::channel(None);
-        let chain_client = SubxtChainClient::new(
-            chain_rx,
-            "//Alice",
-            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-        )
-        .expect("//Alice signs as its own account");
+        let seed = sp_core::crypto::SecretString::new("//Alice".to_string());
+        let account =
+            provider_types::provider_account_from_seed(&seed).expect("//Alice is a valid seed");
+        let chain_client = SubxtChainClient::new(chain_rx, &seed, &account)
+            .expect("//Alice signs as its own account");
 
         let result = claim_pass(&chain_client).await;
 

@@ -9,7 +9,7 @@ use crate::provider::ProviderManager;
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use provider_types::{KeyScheme, ProviderKeypair};
-use sp_core::crypto::{Ss58AddressFormat, Ss58Codec};
+use sp_core::crypto::{SecretString, Ss58AddressFormat, Ss58Codec};
 use storage_client::substrate::SubstrateClient;
 use storage_client::{ProviderClient, ProviderSettings, Signer};
 
@@ -207,7 +207,7 @@ pub async fn run(global: &GlobalArgs, action: ProviderAction) -> Result<()> {
         }) => {
             let (seed, key_scheme) = provider.signing_key(key_scheme)?;
             let manager = connect(global, &seed).await?;
-            let public_key = ProviderKeypair::from_seed(&seed, key_scheme)
+            let public_key = ProviderKeypair::from_seed(&SecretString::new(seed), key_scheme)
                 .map_err(anyhow::Error::msg)?
                 .public_key_bytes();
             let block_hash = manager
@@ -285,7 +285,7 @@ fn generate_key(
     let account = Signer::from_seed(&mnemonic)
         .context("failed to derive keypair from mnemonic")?
         .account_id();
-    let public_key = ProviderKeypair::from_seed(&mnemonic, key_scheme)
+    let public_key = ProviderKeypair::from_seed(&SecretString::new(mnemonic.clone()), key_scheme)
         .map_err(anyhow::Error::msg)?
         .public_key_bytes();
     let mut output = serde_json::json!({
@@ -346,7 +346,7 @@ mod tests {
             KeyScheme::Ecdsa,
             KeyScheme::Eth,
         ] {
-            let key = ProviderKeypair::from_seed(&mnemonic, scheme)
+            let key = ProviderKeypair::from_seed(&SecretString::new(mnemonic.clone()), scheme)
                 .unwrap()
                 .public_key_bytes();
             assert!(
@@ -376,9 +376,10 @@ mod tests {
         assert_eq!(file["secretPhrase"], seed);
         assert_eq!(file["ss58Address"], output["ss58Address"]);
         assert_eq!(file["keyScheme"], "ecdsa");
-        let signing_key = ProviderKeypair::from_seed(&seed, KeyScheme::Ecdsa)
-            .unwrap()
-            .public_key_bytes();
+        let signing_key =
+            ProviderKeypair::from_seed(&SecretString::new(seed.clone()), KeyScheme::Ecdsa)
+                .unwrap()
+                .public_key_bytes();
         assert_eq!(file["publicKey"], array_bytes::bytes2hex("0x", signing_key));
         assert_eq!(output["keyScheme"], file["keyScheme"]);
         assert_eq!(output["publicKey"], file["publicKey"]);

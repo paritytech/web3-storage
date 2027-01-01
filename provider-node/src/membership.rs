@@ -10,8 +10,9 @@ use provider_auth::{
 use provider_events::{BlockEvent, BlockEventRx};
 use sp_core::crypto::AccountId32;
 use std::sync::atomic::{AtomicBool, Ordering};
-use storage_primitives::BucketId;
+use storage_primitives::{BucketId, Role};
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
+use storage_subxt::bucket_members::{read_member_pages, MemberPagesError};
 use subxt::{OnlineClient, PolkadotConfig};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -19,16 +20,14 @@ use tokio::sync::broadcast::error::TryRecvError;
 /// follow reconnects instead of pinning their own socket.
 pub struct ChainMembershipResolver {
     chain_rx: ChainWatch,
-    /// `provider_id` parsed to an account, for resolving this node's own
-    /// agreement on a bucket (replicas serve reads to everyone, and the
-    /// agreement's quota bounds uploads). A provider id that is not an SS58
-    /// account (the chainless dev placeholder) makes every bucket resolve as
-    /// having no agreement.
-    provider_account: Option<AccountId32>,
+    /// This node's account, for resolving its own agreement on a bucket
+    /// (replicas serve reads to everyone, and the agreement's quota bounds
+    /// uploads).
+    provider_account: AccountId32,
 }
 
 impl ChainMembershipResolver {
-    pub fn new(chain_rx: ChainWatch, provider_account: Option<AccountId32>) -> Self {
+    pub fn new(chain_rx: ChainWatch, provider_account: AccountId32) -> Self {
         Self {
             chain_rx,
             provider_account,
@@ -89,38 +88,35 @@ impl MembershipResolver for ChainMembershipResolver {
         // here, so a lapsed-but-unpruned agreement keeps serving until the
         // entry is invalidated or falls out of the TTL, the same freshness
         // bound the member set lives under.
-        let local_agreement = match &self.provider_account {
-            Some(own) => {
-                let agreement_address = storage_subxt::api::storage()
-                    .storage_provider()
-                    .storage_agreements()
-                    .unvalidated();
-                let result = at
-                    .storage()
-                    .try_fetch(
-                        agreement_address,
-                        (bucket_id, crate::runtime_conversions::subxt_account(own)),
-                    )
-                    .await
-                    .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
-                match result {
-                    Some(agreement_value) => {
-                        let agreement =
-                            agreement_value
-                                .decode()
-                                .map_err(|e| MembershipError::Decode {
-                                    bucket_id,
-                                    reason: e.to_string(),
-                                })?;
-                        Some(LocalBucketAgreement {
-                            role: agreement_role(&agreement.role),
-                            agreement_id: agreement.agreement_id.into(),
-                            max_bytes: agreement.max_bytes,
-                            expires_at: agreement.expires_at,
-                        })
-                    }
-                    None => None,
-                }
+        let agreement_address = storage_subxt::api::storage()
+            .storage_provider()
+            .storage_agreements()
+            .unvalidated();
+        let result = at
+            .storage()
+            .try_fetch(
+                agreement_address,
+                (
+                    bucket_id,
+                    crate::runtime_conversions::subxt_account(&self.provider_account),
+                ),
+            )
+            .await
+            .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
+        let local_agreement = match result {
+            Some(agreement_value) => {
+                let agreement = agreement_value
+                    .decode()
+                    .map_err(|e| MembershipError::Decode {
+                        bucket_id,
+                        reason: e.to_string(),
+                    })?;
+                Some(LocalBucketAgreement {
+                    role: agreement_role(&agreement.role),
+                    agreement_id: agreement.agreement_id.into(),
+                    max_bytes: agreement.max_bytes,
+                    expires_at: agreement.expires_at,
+                })
             }
             None => None,
         };
@@ -133,9 +129,7 @@ impl MembershipResolver for ChainMembershipResolver {
     }
 }
 
-/// Largest page the `bucket_members` runtime API returns.
-const MEMBERS_PAGE_LIMIT: u32 = 256;
-
+/// Members of `bucket_id` at `at`.
 async fn fetch_members<C>(
     at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
     bucket_id: BucketId,
@@ -143,28 +137,34 @@ async fn fetch_members<C>(
 where
     C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
 {
-    let mut members = Vec::new();
-    let mut start_after = None;
-    loop {
+    let pages = read_member_pages(|start_after, limit| async move {
         let payload = storage_subxt::api::runtime_apis()
             .storage_provider_api()
-            .bucket_members(bucket_id, start_after.take(), MEMBERS_PAGE_LIMIT)
+            .bucket_members(bucket_id, start_after, limit)
             .unvalidated();
-        let page = at
-            .runtime_apis()
-            .call(payload)
-            .await
-            .map_err(|e| MembershipError::Unavailable(e.to_string()))?;
-        let full = page.len() >= MEMBERS_PAGE_LIMIT as usize;
-        start_after = page.last().map(|(account, _)| *account);
-        members.extend(
-            page.into_iter()
-                .map(|(account, role)| (AccountId32::new(account.0), role.into()).into()),
-        );
-        if !full {
-            return Ok(members);
-        }
-    }
+        at.runtime_apis().call(payload).await
+    })
+    .await;
+    members_from_pages(bucket_id, pages)
+}
+
+/// Converts the result of [`read_member_pages`] to the resolver's types.
+fn members_from_pages<R: Into<Role>, E: std::fmt::Display>(
+    bucket_id: BucketId,
+    pages: Result<Vec<(subxt::utils::AccountId32, R)>, MemberPagesError<E>>,
+) -> Result<Vec<Member>, MembershipError> {
+    let members = pages.map_err(|e| {
+        MembershipError::Unavailable(match e {
+            MemberPagesError::Read(e) => e.to_string(),
+            MemberPagesError::RepeatedPage => {
+                format!("bucket_members repeated a page for bucket {bucket_id}")
+            }
+        })
+    })?;
+    Ok(members
+        .into_iter()
+        .map(|(account, role)| (AccountId32::new(account.0), role.into()).into())
+        .collect())
 }
 
 /// [`MembershipInvalidations`] over the chain-state coordinator's per-block
@@ -275,12 +275,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn members_from_pages_converts_members_and_errors() {
+        type Pages = Result<Vec<(subxt::utils::AccountId32, Role)>, MemberPagesError<&'static str>>;
+
+        let pages: Pages = Ok(vec![(subxt::utils::AccountId32([4; 32]), Role::Writer)]);
+        assert_eq!(
+            members_from_pages(1, pages).unwrap(),
+            [(AccountId32::new([4; 32]), Role::Writer).into()]
+        );
+
+        let pages: Pages = Err(MemberPagesError::Read("chain down"));
+        assert!(matches!(
+            members_from_pages(1, pages),
+            Err(MembershipError::Unavailable(e)) if e == "chain down"
+        ));
+
+        let pages: Pages = Err(MemberPagesError::RepeatedPage);
+        assert!(matches!(
+            members_from_pages(7, pages),
+            Err(MembershipError::Unavailable(e)) if e == "bucket_members repeated a page for bucket 7"
+        ));
+    }
+
     #[tokio::test]
     async fn chain_resolver_fails_cleanly_before_first_connect() {
         // Before the chain-state coordinator publishes a connection, auth
         // lookups must surface a retryable error rather than panic or hang.
         let (_tx, rx) = tokio::sync::watch::channel(None);
-        let resolver = ChainMembershipResolver::new(rx, None);
+        let resolver = ChainMembershipResolver::new(rx, AccountId32::new([1; 32]));
         let err = resolver
             .fetch_access(1)
             .await

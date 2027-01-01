@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use frame_support::traits::fungible::Inspect;
 use storage_primitives::EndAction;
 
 fn setup_active_agreement(provider: u64, client: u64, max_bytes: u64, duration: u64) -> u64 {
@@ -51,84 +52,163 @@ fn end_agreement_pay_after_expiry() {
     });
 }
 
+/// Provider 2 with a price of 1 per byte, and its agreement with owner 1:
+/// 50 bytes for 100 blocks, so 5000 locked.
+fn setup_paid_agreement() -> (u64, StorageAgreement<Test>) {
+    register_provider_with_settings(
+        2,
+        200,
+        ProviderSettings {
+            price_per_byte: 1,
+            accepting_primary: true,
+            ..Default::default()
+        },
+    );
+    let bucket_id = setup_agreement(2, 1, 50, 100);
+    let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
+    (bucket_id, agreement)
+}
+
 #[test]
-fn end_agreement_burn_after_expiry() {
+fn end_agreement_burn_burns_the_payment_and_takes_the_premium() {
     new_test_ext().execute_with(|| {
-        register_provider_with_settings(
-            2,
-            200,
-            ProviderSettings {
-                price_per_byte: 1,
-                accepting_primary: true,
-                ..Default::default()
-            },
-        );
-        let bucket_id = setup_agreement(2, 1, 50, 100);
-        let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
-        let payment = agreement.payment_locked; // 5000
+        let (bucket_id, agreement) = setup_paid_agreement();
+        let payment = agreement.payment_locked;
+        let premium = payment / 10;
+        assert_eq!(payment, 5000);
 
         let provider_balance_before = Balances::free_balance(2);
-        let treasury_balance_before = Balances::free_balance(999);
+        let owner_total_before = <Balances as Inspect<u64>>::total_balance(&1);
 
         run_to_block(agreement.expires_at + 1);
-
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
             2,
-            EndAction::Burn { burn_percent: 50 }
+            EndAction::Burn
         ));
 
-        // 50% burned → treasury, 50% to provider
-        let burned = payment / 2;
-        let to_provider = payment - burned;
+        // The provider gets nothing. The whole payment and the premium go to
+        // `OnBurn`, not to `OnSlash`.
+        assert_eq!(Balances::free_balance(2), provider_balance_before);
         assert_eq!(
-            Balances::free_balance(2),
-            provider_balance_before + to_provider
+            Balances::free_balance(BurnDestination::get()),
+            payment + premium
         );
+        assert_eq!(Balances::free_balance(TestTreasury::get()), 0);
+        // The owner lost the payment from its hold and the premium from its
+        // free balance.
+        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
         assert_eq!(
-            Balances::free_balance(999),
-            treasury_balance_before + burned
+            <Balances as Inspect<u64>>::total_balance(&1),
+            owner_total_before - payment - premium
         );
-        // Only the unburned portion counts as lifetime revenue, not the
-        // full locked payment.
-        assert_eq!(
-            Providers::<Test>::get(2).unwrap().stats.lifetime_revenue,
-            to_provider
+
+        let stats = Providers::<Test>::get(2).unwrap().stats;
+        assert_eq!(stats.agreements_burned, 1);
+        assert_eq!(stats.amount_burned, payment);
+        assert_eq!(stats.agreements_not_extended, 0);
+        assert_eq!(stats.lifetime_revenue, 0);
+        System::assert_has_event(
+            Event::AgreementEnded {
+                bucket_id,
+                provider: 2,
+                payment_to_provider: 0,
+                burned: payment,
+            }
+            .into(),
         );
     });
 }
 
+/// An owner that cannot pay the premium cannot burn. It can still pay.
 #[test]
-fn end_agreement_burn_above_100_percent_burns_the_whole_payment() {
+fn end_agreement_burn_fails_without_free_balance_for_the_premium() {
     new_test_ext().execute_with(|| {
-        register_provider_with_settings(
-            2,
-            200,
-            ProviderSettings {
-                price_per_byte: 1,
-                accepting_primary: true,
-                ..Default::default()
-            },
+        let (bucket_id, agreement) = setup_paid_agreement();
+        let premium = agreement.payment_locked / 10;
+        // Leave the owner less free balance than the premium.
+        let free = Balances::free_balance(1);
+        assert_ok!(Balances::transfer_allow_death(
+            RuntimeOrigin::signed(1),
+            9,
+            free - (premium - 1)
+        ));
+
+        run_to_block(agreement.expires_at + 1);
+        assert_noop!(
+            StorageProvider::end_agreement(RuntimeOrigin::signed(1), bucket_id, 2, EndAction::Burn),
+            sp_runtime::TokenError::FundsUnavailable
         );
-        let bucket_id = setup_agreement(2, 1, 50, 100);
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            2,
+            EndAction::Pay
+        ));
+    });
+}
+
+/// An admin that is not the owner can end a primary agreement before expiry.
+/// With a burn, the admin pays the premium and the owner's locked payment is
+/// burned.
+#[test]
+fn early_burn_by_another_admin_takes_the_premium_from_that_admin() {
+    new_test_ext().execute_with(|| {
+        let (bucket_id, agreement) = setup_paid_agreement();
+        let payment = agreement.payment_locked;
+        let premium = payment / 10;
+        assert_ok!(StorageProvider::set_member(
+            RuntimeOrigin::signed(1),
+            bucket_id,
+            4,
+            Role::Admin
+        ));
+        let admin_free_before = Balances::free_balance(4);
+        let owner_total_before = <Balances as Inspect<u64>>::total_balance(&1);
+
+        assert_ok!(StorageProvider::end_agreement(
+            RuntimeOrigin::signed(4),
+            bucket_id,
+            2,
+            EndAction::Burn
+        ));
+
+        assert_eq!(Balances::free_balance(4), admin_free_before - premium);
+        assert_eq!(held(HoldReason::AgreementPayment, 1), 0);
+        assert_eq!(
+            <Balances as Inspect<u64>>::total_balance(&1),
+            owner_total_before - payment
+        );
+        assert_eq!(
+            Balances::free_balance(BurnDestination::get()),
+            payment + premium
+        );
+    });
+}
+
+/// Burning an agreement with nothing locked moves no funds and does not
+/// count as a burn in the provider's statistics.
+#[test]
+fn end_agreement_burn_of_a_free_agreement_is_not_counted() {
+    new_test_ext().execute_with(|| {
+        let bucket_id = setup_active_agreement(2, 1, 50, 100);
         let agreement = StorageAgreements::<Test>::get(bucket_id, 2).unwrap();
-        let provider_balance_before = Balances::free_balance(2);
-        let treasury_balance_before = Balances::free_balance(999);
+        assert_eq!(agreement.payment_locked, 0);
 
         run_to_block(agreement.expires_at + 1);
         assert_ok!(StorageProvider::end_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
             2,
-            EndAction::Burn { burn_percent: 200 }
+            EndAction::Burn
         ));
 
-        assert_eq!(Balances::free_balance(2), provider_balance_before);
-        assert_eq!(
-            Balances::free_balance(999),
-            treasury_balance_before + agreement.payment_locked
-        );
+        assert_eq!(Balances::free_balance(BurnDestination::get()), 0);
+        let stats = Providers::<Test>::get(2).unwrap().stats;
+        assert_eq!(stats.agreements_burned, 0);
+        assert_eq!(stats.amount_burned, 0);
+        assert_eq!(stats.agreements_not_extended, 1);
     });
 }
 
