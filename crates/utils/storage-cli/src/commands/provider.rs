@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::provider::ProviderManager;
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use provider_types::{KeyScheme, ProviderKeypair};
@@ -15,7 +14,10 @@ use storage_client::{ProviderClient, ProviderSettings, Signer};
 
 use crate::cli::GlobalArgs;
 use crate::common::{build_config, ProviderKey};
-use crate::provider::GENERIC_SS58_PREFIX;
+use crate::provider::{
+    generate_mnemonic, write_keyfile, ProviderManager, DEFAULT_MNEMONIC_WORDS, GENERIC_SS58_PREFIX,
+    MNEMONIC_WORD_COUNTS,
+};
 
 /// Stake locked at registration by default: `MinProviderStake` of the
 /// bundled runtimes (1000 tokens at 12 decimals).
@@ -43,7 +45,7 @@ pub enum ProviderAction {
         #[arg(
             long,
             value_name = "COUNT",
-            default_value_t = crate::provider::DEFAULT_MNEMONIC_WORDS,
+            default_value_t = DEFAULT_MNEMONIC_WORDS,
             value_parser = mnemonic_word_count
         )]
         words: usize,
@@ -102,12 +104,11 @@ pub struct UpdateSettingsArgs {
 
 /// `--words` of `provider generate-key`: one of the BIP39 word counts.
 fn mnemonic_word_count(value: &str) -> Result<usize, String> {
-    let counts = crate::provider::MNEMONIC_WORD_COUNTS;
     match value.parse::<usize>() {
-        Ok(words) if counts.contains(&words) => Ok(words),
+        Ok(words) if MNEMONIC_WORD_COUNTS.contains(&words) => Ok(words),
         _ => Err(format!(
             "must be one of {}",
-            counts.map(|c| c.to_string()).join(", ")
+            MNEMONIC_WORD_COUNTS.map(|c| c.to_string()).join(", ")
         )),
     }
 }
@@ -281,7 +282,7 @@ fn generate_key(
     words: usize,
     ss58_prefix: u16,
 ) -> Result<serde_json::Value> {
-    let mnemonic = crate::provider::generate_mnemonic(words)?;
+    let mnemonic = generate_mnemonic(words)?;
     let account = Signer::from_seed(&mnemonic)
         .context("failed to derive keypair from mnemonic")?
         .account_id();
@@ -297,7 +298,7 @@ fn generate_key(
     });
     let mut keyfile = output.clone();
     keyfile["secretPhrase"] = mnemonic.into();
-    crate::provider::write_keyfile(path, &serde_json::to_string_pretty(&keyfile)?)?;
+    write_keyfile(path, &serde_json::to_string_pretty(&keyfile)?)?;
     output["keyfile"] = path.display().to_string().into();
     Ok(output)
 }
@@ -338,7 +339,7 @@ mod tests {
     /// produces is the format `sp_core` parses.
     #[test]
     fn generated_mnemonic_derives_under_every_scheme() {
-        let mnemonic = crate::provider::generate_mnemonic(12).unwrap();
+        let mnemonic = generate_mnemonic(12).unwrap();
         sr25519::Pair::from_string(&mnemonic, None).unwrap();
         for scheme in [
             KeyScheme::Sr25519,

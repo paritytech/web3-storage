@@ -18,13 +18,10 @@ pub const MNEMONIC_WORD_COUNTS: [usize; 5] = [12, 15, 18, 21, 24];
 /// Why a keyfile could not be generated or written.
 #[derive(Debug, thiserror::Error)]
 pub enum KeyfileWriteError {
-    /// The requested word count is not one of [`MNEMONIC_WORD_COUNTS`].
-    #[error("invalid mnemonic word count {0}: BIP39 defines 12, 15, 18, 21 or 24")]
-    WordCount(usize),
-
-    /// The mnemonic library failed for another reason.
+    /// The mnemonic library rejected the request, for example a word count
+    /// that is not one of [`MNEMONIC_WORD_COUNTS`].
     #[error("mnemonic generation failed: {0}")]
-    Mnemonic(String),
+    Mnemonic(bip39::Error),
 
     /// The target file exists. It is never overwritten: it may contain the
     /// only copy of a registered provider's secret.
@@ -48,10 +45,7 @@ pub enum KeyfileWriteError {
 pub fn generate_mnemonic(words: usize) -> Result<String, KeyfileWriteError> {
     bip39::Mnemonic::generate(words)
         .map(|mnemonic| mnemonic.to_string())
-        .map_err(|e| match e {
-            bip39::Error::BadWordCount(count) => KeyfileWriteError::WordCount(count),
-            other => KeyfileWriteError::Mnemonic(other.to_string()),
-        })
+        .map_err(KeyfileWriteError::Mnemonic)
 }
 
 /// Write `contents` and a newline to `path`, which must not exist. On Unix
@@ -113,7 +107,7 @@ mod tests {
         for words in [0, 6, 13, 25] {
             assert!(matches!(
                 generate_mnemonic(words),
-                Err(KeyfileWriteError::WordCount(w)) if w == words
+                Err(KeyfileWriteError::Mnemonic(bip39::Error::BadWordCount(w))) if w == words
             ));
         }
     }

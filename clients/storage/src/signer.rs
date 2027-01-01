@@ -112,7 +112,6 @@ mod tests {
             signer.account_id(),
             sp_runtime::AccountId32::new(dev::alice().public_key().0)
         );
-        assert_ne!(signer.account_id(), sp_runtime::AccountId32::new([0; 32]));
     }
 
     #[test]

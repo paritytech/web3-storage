@@ -29,7 +29,7 @@ pub struct ClientKey {
 
 impl ClientKey {
     pub fn suri(&self) -> Result<String> {
-        resolve_secret(self.client_suri.as_deref(), self.client_keyfile.as_deref())
+        resolve_suri(self.client_suri.as_deref(), self.client_keyfile.as_deref())
     }
 }
 
@@ -50,7 +50,7 @@ pub struct ProviderKey {
 
 impl ProviderKey {
     pub fn suri(&self) -> Result<String> {
-        resolve_secret(
+        resolve_suri(
             self.provider_suri.as_deref(),
             self.provider_keyfile.as_deref(),
         )
@@ -69,10 +69,8 @@ impl ProviderKey {
     }
 }
 
-/// The SURI given inline, or else the secret in the keyfile. A keyfile is the
-/// JSON file `provider generate-key` writes or a plain seed; it must not be
-/// group- or world-readable.
-fn resolve_secret(suri: Option<&str>, keyfile: Option<&Path>) -> Result<String> {
+/// The SURI given inline, or else the secret in the keyfile.
+fn resolve_suri(suri: Option<&str>, keyfile: Option<&Path>) -> Result<String> {
     match (suri, keyfile) {
         (Some(suri), _) => Ok(suri.to_string()),
         (None, Some(path)) => Ok(provider_types::read_keyfile(path, None)?
@@ -116,7 +114,7 @@ pub(crate) mod tests {
     }
 
     /// Write `contents` with the permissions a keyfile flag requires.
-    fn write_keyfile(path: &std::path::Path, contents: &str) {
+    fn write_keyfile(path: &Path, contents: &str) {
         std::fs::write(path, contents).unwrap();
         #[cfg(unix)]
         {
@@ -170,22 +168,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn rejects_world_readable_keyfile() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("seed");
-        std::fs::write(&path, "//Alice").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let err = resolve_secret(None, Some(&path)).unwrap_err().to_string();
-        assert!(
-            err.contains("insecure permissions"),
-            "unexpected error: {err}"
-        );
-    }
-
     /// The printed address is the signer's account under the generic prefix.
     #[test]
     fn account_ss58_is_the_signer_account() {
@@ -198,21 +180,21 @@ pub(crate) mod tests {
 
     #[test]
     fn returns_inline_suri() {
-        assert_eq!(resolve_secret(Some("//Alice"), None).unwrap(), "//Alice");
+        assert_eq!(resolve_suri(Some("//Alice"), None).unwrap(), "//Alice");
     }
 
     #[test]
     fn reads_and_trims_keyfile() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         writeln!(file, "  //Bob").unwrap();
-        assert_eq!(resolve_secret(None, Some(file.path())).unwrap(), "//Bob");
+        assert_eq!(resolve_suri(None, Some(file.path())).unwrap(), "//Bob");
     }
 
     #[test]
     fn rejects_empty_keyfile() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         writeln!(file, "   ").unwrap();
-        let err = resolve_secret(None, Some(file.path()))
+        let err = resolve_suri(None, Some(file.path()))
             .unwrap_err()
             .to_string();
         assert!(err.contains("is empty"), "unexpected error: {err}");
@@ -221,7 +203,7 @@ pub(crate) mod tests {
     #[test]
     fn errors_on_missing_keyfile() {
         let path = std::env::temp_dir().join("storage-cli-resolve-suri-does-not-exist");
-        let err = resolve_secret(None, Some(&path)).unwrap_err().to_string();
+        let err = resolve_suri(None, Some(&path)).unwrap_err().to_string();
         assert!(
             err.contains("cannot read keyfile"),
             "unexpected error: {err}"

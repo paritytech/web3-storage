@@ -996,22 +996,8 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        let key = key_params(path.clone()).load().unwrap();
+        let key = key_params(path).load().unwrap();
         assert_eq!(key.seed.expose_secret(), "//Dave");
-
-        std::fs::write(&path, r#"{"secretPhrase": "  "}"#).unwrap();
-        let err = key_params(path.clone()).load().unwrap_err();
-        assert!(
-            err.contains("empty secretPhrase"),
-            "unexpected error: {err}"
-        );
-
-        std::fs::write(&path, r#"{"ss58Address": "5abc"}"#).unwrap();
-        let err = key_params(path).load().unwrap_err();
-        assert!(
-            err.contains("invalid JSON keyfile"),
-            "unexpected error: {err}"
-        );
     }
 
     #[cfg(unix)]

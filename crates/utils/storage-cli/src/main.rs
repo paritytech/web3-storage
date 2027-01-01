@@ -33,7 +33,6 @@ async fn main() -> anyhow::Result<()> {
             let (summary, preparation) = commands::stress_test::upload(&cli.global, &args).await?;
             render_metrics(cli.global.output, summary, preparation)
         }
-        // The provider subcommand prints its own outcome.
         Command::Provider(action) => commands::provider::run(&cli.global, action).await,
     }
 }
