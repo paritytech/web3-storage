@@ -264,8 +264,6 @@ fn update_provider_settings_does_not_limit_capacity_by_stake() {
             200
         ));
 
-        // Capacity far above the stake is accepted: the chain enforces no
-        // relation between stake and capacity.
         let new_settings = ProviderSettings {
             min_duration: 10u64,
             max_duration: 1000u64,

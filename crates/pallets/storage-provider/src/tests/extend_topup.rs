@@ -729,7 +729,6 @@ fn top_up_agreement_fails_capacity_exceeded() {
 #[test]
 fn top_up_agreement_does_not_limit_bytes_by_stake() {
     new_test_ext().execute_with(|| {
-        // The chain enforces no relation between stake (200) and committed bytes.
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
         setup_agreement(2, 3, 50, 100);

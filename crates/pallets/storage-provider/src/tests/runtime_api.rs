@@ -337,7 +337,7 @@ fn can_accept_bytes_unlimited_capacity() {
         // Provider with max_capacity = 0 (unlimited)
         register_provider(2, 200);
 
-        // Unlimited capacity and no stake relation: any byte count fits.
+        // Unlimited capacity: any byte count fits.
         assert!(StorageProvider::query_can_accept_bytes(&2, 100));
         assert!(StorageProvider::query_can_accept_bytes(&2, 201));
         assert!(StorageProvider::query_can_accept_bytes(&2, 1_000_000));

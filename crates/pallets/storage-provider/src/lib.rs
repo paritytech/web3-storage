@@ -1101,8 +1101,7 @@ pub mod pallet {
         /// minimum agreement size.
         ///
         /// Rejected if `min_duration > max_duration`, if capacity drops below the bytes
-        /// already committed, or if
-        /// `min_agreement_bytes` exceeds a limited `max_capacity`.
+        /// already committed, or if `min_agreement_bytes` exceeds a limited `max_capacity`.
         #[pallet::call_index(3)]
         #[pallet::weight(T::WeightInfo::update_provider_settings())]
         pub fn update_provider_settings(
@@ -1577,7 +1576,8 @@ pub mod pallet {
         /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
         ///
         /// Fails with `CapacityExceeded` if the provider's capacity does not
-        /// cover the added bytes, and with `ArithmeticOverflow` if its `committed_bytes` would overflow.
+        /// cover the added bytes, and with `ArithmeticOverflow` if its
+        /// `committed_bytes` would overflow.
         #[pallet::call_index(28)]
         #[pallet::weight(T::WeightInfo::top_up_agreement())]
         pub fn top_up_agreement(

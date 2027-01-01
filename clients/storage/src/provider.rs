@@ -547,8 +547,7 @@ pub struct CapacityInfo {
     pub committed_bytes: u64,
     /// Free capacity as the chain reports it; `None` = unlimited.
     pub available_bytes: Option<u64>,
-    /// Staked balance. The pallet enforces no relation between stake and
-    /// capacity.
+    /// Staked balance.
     pub stake: u128,
 }
 

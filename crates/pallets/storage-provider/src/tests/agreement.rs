@@ -305,7 +305,6 @@ fn create_bucket_with_primary_fails_duration_too_long() {
 #[test]
 fn create_bucket_with_primary_does_not_limit_bytes_by_stake() {
     new_test_ext().execute_with(|| {
-        // The chain enforces no relation between stake and committed bytes.
         register_provider(2, 200);
 
         let (terms, sig) = signed_primary_terms(2, 1, BucketTarget::New, 300, 100);

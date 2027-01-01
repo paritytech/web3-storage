@@ -44,7 +44,6 @@ impl OnRuntimeUpgrade for RemoveDeregisterAnnouncementPeriodKey {
 /// Removes the `:MinStakePerByte:` parameter override key.
 ///
 /// The runtime no longer has this parameter, so a value stored under its key has no effect.
-/// It only reads and writes the key, so it is safe to leave in [`Migrations`] across releases.
 pub struct RemoveMinStakePerByteKey;
 
 impl RemoveMinStakePerByteKey {
