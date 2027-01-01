@@ -58,7 +58,7 @@ interface ExtensionConnection {
 
 const WalletContext = createContext<WalletContextValue | null>(null);
 
-function useWalletContext(): WalletContextValue {
+export function useWalletContext(): WalletContextValue {
   const value = useContext(WalletContext);
   if (!value) {
     throw new Error("Wallet hooks must be used inside <WalletProvider>");
@@ -67,9 +67,7 @@ function useWalletContext(): WalletContextValue {
 }
 
 function accountKey(account: WalletAccount | null): string {
-  return account
-    ? `${account.address}:${account.name ?? ""}`
-    : "none";
+  return account ? `${account.address}:${account.name ?? ""}` : "none";
 }
 
 export function WalletProvider({
@@ -83,9 +81,7 @@ export function WalletProvider({
   const [connection, setConnection] = useState<ExtensionConnection | null>(
     null,
   );
-  const [installed, setInstalled] = useState<string[]>(() =>
-    typeof window === "undefined" ? [] : getInjectedExtensions(),
-  );
+  const [installed, setInstalled] = useState<string[]>(getInjectedExtensions);
   const [connecting, setConnecting] = useState(false);
   const [menuOpen, setMenuOpenState] = useState(false);
 
@@ -167,7 +163,7 @@ export function WalletProvider({
       try {
         await connectWithAttempt(saved.extensionId, saved.address, attempt);
       } catch {
-        return;
+        /* the extension rejected the restore; the wallet stays disconnected */
       }
     })();
     return () => {
@@ -280,5 +276,3 @@ export function useWalletMenu(): { open: () => void } {
   const { setMenuOpen } = useWalletContext();
   return useMemo(() => ({ open: () => setMenuOpen(true) }), [setMenuOpen]);
 }
-
-export { useWalletContext };

@@ -6,9 +6,7 @@ import type { InjectedPolkadotAccount } from "polkadot-api/pjs-signer";
 import type { WalletAccount } from "./types";
 
 // Extensions add their `window.injectedWeb3` entry from a content script,
-// which can run after the app script. The earlier provider code waited a fixed
-// 200 ms; 1000 ms also covers slower extensions. The wallet button shows
-// "Connect Wallet" while the wait runs.
+// which can run after the app script.
 export const EXTENSION_INJECT_TIMEOUT_MS = 1000;
 export const EXTENSION_INJECT_POLL_MS = 100;
 
@@ -32,7 +30,7 @@ export function extensionLabel(extensionId: string): string {
 }
 
 export function loadExtensionSelection(key: string): ExtensionSelection | null {
-  const stored = globalThis.localStorage?.getItem(key);
+  const stored = localStorage.getItem(key);
   if (!stored) return null;
   try {
     const parsed: unknown = JSON.parse(stored);
@@ -57,17 +55,15 @@ export function saveExtensionSelection(
   selection: ExtensionSelection | null,
 ): void {
   if (selection === null) {
-    globalThis.localStorage?.removeItem(key);
+    localStorage.removeItem(key);
   } else {
-    globalThis.localStorage?.setItem(key, JSON.stringify(selection));
+    localStorage.setItem(key, JSON.stringify(selection));
   }
 }
 
 function isInjected(extensionId: string): boolean {
   return (
-    typeof window !== "undefined" &&
-    window.injectedWeb3 !== undefined &&
-    extensionId in window.injectedWeb3
+    window.injectedWeb3 !== undefined && extensionId in window.injectedWeb3
   );
 }
 

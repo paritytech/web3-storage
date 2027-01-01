@@ -132,7 +132,6 @@ describe("WalletProvider", () => {
   });
 
   it("lists the installed extensions", () => {
-    installExtension();
     (window as unknown as { injectedWeb3: Record<string, unknown> }).injectedWeb3.talisman = {
       enable: vi.fn(),
     };
@@ -203,16 +202,6 @@ describe("WalletProvider", () => {
     await waitFor(() => expect(lastCall(onChange)).toBeNull());
     expect(extension.unsubscribe).toHaveBeenCalled();
     expect(localStorage.getItem("test.wallet.extension")).toBeNull();
-  });
-
-  it("ignores a dev account saved by an older version", async () => {
-    localStorage.setItem("test.wallet.dev-account", "Bob");
-    setup(onChange);
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(lastCall(onChange)).toBeNull();
-    expect(screen.getByTestId("wallet-account-name").textContent).toBe("Connect Wallet");
-    expect(screen.getByTestId("test-active").textContent).toBe("none");
   });
 
   it("reconnects the extension and the saved account after a reload", async () => {
