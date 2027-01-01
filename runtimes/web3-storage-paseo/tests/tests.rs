@@ -522,6 +522,26 @@ fn should_remove_orphaned_deregister_announcement_period_key_once() {
     });
 }
 
+/// The upgrade removes the `:MinStakePerByte:` override key that a sudo
+/// `System.set_storage` may have written, and leaves other keys alone.
+#[test]
+fn should_remove_min_stake_per_byte_override_key() {
+    use frame_support::traits::OnRuntimeUpgrade;
+    use storage_paseo_runtime::migrations::RemoveMinStakePerByteKey;
+
+    new_test_ext().execute_with(|| {
+        let key = RemoveMinStakePerByteKey::key();
+        let other = sp_io::hashing::twox_128(b":MinProviderStake:");
+        sp_io::storage::set(&key, &5_000u128.encode());
+        sp_io::storage::set(&other, &7u128.encode());
+
+        RemoveMinStakePerByteKey::on_runtime_upgrade();
+
+        assert!(!sp_io::storage::exists(&key));
+        assert!(sp_io::storage::exists(&other));
+    });
+}
+
 /// The upgrade clears the entries that the removed
 /// `PendingChallengesByBucket` map left in storage.
 #[test]

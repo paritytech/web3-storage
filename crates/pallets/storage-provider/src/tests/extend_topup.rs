@@ -727,28 +727,21 @@ fn top_up_agreement_fails_capacity_exceeded() {
 }
 
 #[test]
-fn top_up_agreement_fails_insufficient_stake() {
+fn top_up_agreement_does_not_limit_bytes_by_stake() {
     new_test_ext().execute_with(|| {
-        // Stake 200 backs 200 bytes at the mock's `MinStakePerByte` of 1. Two
-        // agreements commit 100 of them.
+        // The chain enforces no relation between stake (200) and committed bytes.
         register_provider(2, 200);
         let bucket_id = setup_agreement(2, 1, 50, 100);
         setup_agreement(2, 3, 50, 100);
 
-        assert_noop!(
-            StorageProvider::top_up_agreement(RuntimeOrigin::signed(1), bucket_id, 2, 101, 0),
-            Error::<Test>::InsufficientStakeForBytes
-        );
-
-        // A top-up that uses the whole stake is accepted.
         assert_ok!(StorageProvider::top_up_agreement(
             RuntimeOrigin::signed(1),
             bucket_id,
             2,
-            100,
+            101,
             0
         ));
-        assert_eq!(Providers::<Test>::get(2).unwrap().committed_bytes, 200);
+        assert_eq!(Providers::<Test>::get(2).unwrap().committed_bytes, 201);
     });
 }
 

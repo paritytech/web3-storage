@@ -33,8 +33,6 @@ parameter_types! {
     // declared value is the default.
     pub storage SettlementTimeout: BlockNumber = 48 * RC_HOURS;
     pub const RequestTimeout: BlockNumber = 6 * RC_HOURS;
-    // 1 token (1e12) per 1 GB (1e9 bytes) = 1000 per byte
-    pub const MinStakePerByte: Balance = 1_000;
     /// Caps the challenges sharing one deadline (relay block); bounds the
     /// per-deadline index allocator. Generous: only challenges created while
     /// the chain sits on the same relay parent share a deadline.
@@ -76,7 +74,6 @@ impl pallet_storage_provider::Config for Runtime {
         StorageDepositReason,
         LinearStoragePrice<StorageDepositBase, StorageDepositPerByte, Balance>,
     >;
-    type MinStakePerByte = MinStakePerByte;
     type MaxMultiaddrLength = ConstU32<128>;
     type MaxMembers = ConstU32<1000>;
     type MaxPrimaryProviders = ConstU32<8>;

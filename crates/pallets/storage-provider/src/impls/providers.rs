@@ -3,16 +3,14 @@
 use crate::*;
 use frame_support::pallet_prelude::*;
 use frame_support::traits::Consideration;
-use sp_runtime::traits::CheckedMul;
 
 impl<T: Config> Pallet<T> {
-    /// Validate provider settings against committed bytes and stake.
+    /// Validate provider settings against committed bytes.
     ///
     /// Shared by `update_provider_settings` and `register_provider_internal`.
     pub(crate) fn validate_settings(
         settings: &ProviderSettings<T>,
         committed_bytes: u64,
-        stake: BalanceOf<T>,
     ) -> DispatchResult {
         ensure!(
             settings.min_duration <= settings.max_duration,
@@ -29,17 +27,6 @@ impl<T: Config> Pallet<T> {
             ensure!(
                 settings.min_agreement_bytes <= settings.max_capacity,
                 Error::<T>::MinAgreementBytesExceedsMaxCapacity
-            );
-
-            // Validate stake backs declared capacity
-            use sp_runtime::traits::SaturatedConversion;
-            let capacity_as_balance: BalanceOf<T> = settings.max_capacity.saturated_into();
-            let required_stake = T::MinStakePerByte::get()
-                .checked_mul(&capacity_as_balance)
-                .ok_or(Error::<T>::ArithmeticOverflow)?;
-            ensure!(
-                stake >= required_stake,
-                Error::<T>::InsufficientStakeForCapacity
             );
         }
 
@@ -76,7 +63,7 @@ impl<T: Config> Pallet<T> {
         let key_len = public_key.len();
         ensure!(key_len == 32 || key_len == 33, Error::<T>::InvalidPublicKey);
 
-        Self::validate_settings(&settings, 0, stake)?;
+        Self::validate_settings(&settings, 0)?;
 
         // Hold stake as collateral
         Self::hold_stake(who, stake)?;

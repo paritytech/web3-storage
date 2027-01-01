@@ -12,9 +12,7 @@ use frame_support::{
 };
 use frame_system::{Pallet as System, RawOrigin};
 use sp_core::H256;
-use sp_runtime::traits::{
-    AsSystemOriginSigner, Bounded, DispatchTransaction, Dispatchable, SaturatedConversion,
-};
+use sp_runtime::traits::{AsSystemOriginSigner, Bounded, DispatchTransaction, Dispatchable};
 use sp_runtime::Saturating;
 use storage_primitives::{
     AgreementId, AgreementTerms, BucketId, BucketTarget, ChunkLocation, Commitment, ReplicaTerms,
@@ -57,10 +55,7 @@ fn create_provider<T: Config>(index: u32) -> T::AccountId {
     let provider = funded_account::<T>("provider", index);
     let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
     let public_key = [0u8; 32].to_vec();
-    // Stake must cover max_capacity (1_000_000_000) * MinStakePerByte, not just MinProviderStake
-    let capacity_stake: BalanceOf<T> = (1_000_000_000u64).saturated_into();
-    let required_for_capacity = T::MinStakePerByte::get() * capacity_stake;
-    let stake = T::MinProviderStake::get().max(required_for_capacity);
+    let stake = T::MinProviderStake::get();
 
     let _ = Pallet::<T>::register_provider(
         RawOrigin::Signed(provider.clone()).into(),

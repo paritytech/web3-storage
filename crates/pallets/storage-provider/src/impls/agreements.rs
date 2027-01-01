@@ -401,7 +401,7 @@ impl<T: Config> Pallet<T> {
             Error::<T>::MaxBytesBelowMinimum
         );
         // `insert_agreement` repeats this check when it writes the counter.
-        // Checking here returns a capacity or stake error before the payment
+        // Checking here returns a capacity error before the payment
         // hold can fail.
         Self::ensure_can_commit_bytes(provider_info, terms.max_bytes)?;
         Ok(())
@@ -432,8 +432,7 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Returns the provider's `committed_bytes` with `additional_bytes` added.
-    /// Fails if the sum overflows, exceeds a non-zero `max_capacity`, or needs
-    /// more stake than the provider has.
+    /// Fails if the sum overflows or exceeds a non-zero `max_capacity`.
     pub(crate) fn ensure_can_commit_bytes(
         provider_info: &ProviderInfo<T>,
         additional_bytes: u64,
@@ -448,15 +447,6 @@ impl<T: Config> Pallet<T> {
                 Error::<T>::CapacityExceeded
             );
         }
-
-        let bytes_as_balance: BalanceOf<T> = new_committed.saturated_into();
-        let required_stake = T::MinStakePerByte::get()
-            .checked_mul(&bytes_as_balance)
-            .ok_or(Error::<T>::ArithmeticOverflow)?;
-        ensure!(
-            provider_info.stake >= required_stake,
-            Error::<T>::InsufficientStakeForBytes
-        );
 
         Ok(new_committed)
     }

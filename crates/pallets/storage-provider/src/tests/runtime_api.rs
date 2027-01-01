@@ -337,11 +337,10 @@ fn can_accept_bytes_unlimited_capacity() {
         // Provider with max_capacity = 0 (unlimited)
         register_provider(2, 200);
 
-        // Unlimited capacity — only stake constraint matters
-        // stake = 200, MinStakePerByte = 1, so can accept up to 200 bytes
+        // Unlimited capacity and no stake relation: any byte count fits.
         assert!(StorageProvider::query_can_accept_bytes(&2, 100));
-        assert!(StorageProvider::query_can_accept_bytes(&2, 200));
-        assert!(!StorageProvider::query_can_accept_bytes(&2, 201));
+        assert!(StorageProvider::query_can_accept_bytes(&2, 201));
+        assert!(StorageProvider::query_can_accept_bytes(&2, 1_000_000));
     });
 }
 
@@ -385,7 +384,6 @@ fn capacity_queries_reject_zero_bytes_for_a_provider_above_capacity() {
 fn find_matching_providers_scores() {
     new_test_ext().execute_with(|| {
         // Register a provider that matches requirements
-        // stake >= max_capacity * MinStakePerByte(1) → need stake >= 1000
         register_provider_with_settings(
             2,
             1000,
@@ -417,7 +415,6 @@ fn find_matching_providers_scores() {
 fn find_matching_providers_partial_score() {
     new_test_ext().execute_with(|| {
         // Register a provider with price too high
-        // stake >= max_capacity * MinStakePerByte(1) → need stake >= 1000
         register_provider_with_settings(
             2,
             1000,

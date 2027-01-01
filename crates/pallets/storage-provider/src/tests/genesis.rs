@@ -107,12 +107,15 @@ fn genesis_provider_invalid_durations_panic() {
 }
 
 #[test]
-#[should_panic(expected = "genesis provider registration should not fail")]
-fn genesis_provider_capacity_unbacked_by_stake_panics() {
-    // MinStakePerByte is 1 in the mock: capacity 1000 needs stake >= 1000.
+fn genesis_provider_capacity_is_not_limited_by_stake() {
     let mut provider = genesis_provider(1, 200);
     provider.settings.max_capacity = 1_000;
-    let _ = new_test_ext_with_genesis(vec![(1, 10_000)], vec![provider], vec![]);
+    new_test_ext_with_genesis(vec![(1, 10_000)], vec![provider], vec![]).execute_with(|| {
+        assert_eq!(
+            Providers::<Test>::get(1).unwrap().settings.max_capacity,
+            1_000
+        );
+    });
 }
 
 #[test]

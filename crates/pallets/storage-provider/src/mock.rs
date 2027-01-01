@@ -96,7 +96,6 @@ impl pallet_storage_provider::Config for Test {
         StorageDepositReason,
         LinearStoragePrice<ConstU64<10>, ConstU64<0>, u64>,
     >;
-    type MinStakePerByte = ConstU64<1>; // 1 unit per byte
     type MaxMultiaddrLength = ConstU32<128>;
     type MaxMembers = ConstU32<100>;
     type MaxPrimaryProviders = ConstU32<5>;
