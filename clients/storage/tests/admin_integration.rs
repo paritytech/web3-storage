@@ -242,3 +242,60 @@ async fn test_list_my_buckets_contains_setup_bucket() {
 
     println!("list_my_buckets returned {} bucket(s)", my_buckets.len());
 }
+
+/// `SubstrateClient::provider_agreement` returns the agreement of the bucket's
+/// primary provider and `None` for an account without one.
+#[tokio::test]
+async fn test_provider_agreement_is_read_from_chain() {
+    let _guard = chain_guard().await;
+    let Some(setup) = chain_setup().await else {
+        eprintln!("Chain not reachable — skipping test_provider_agreement_is_read_from_chain");
+        return;
+    };
+    let chain = storage_client::substrate::SubstrateClient::connect(client_test_support::CHAIN_WS)
+        .await
+        .expect("the chain is reachable");
+
+    let agreement = chain
+        .provider_agreement(setup.bucket_id, &client_test_support::dev_account("alice"))
+        .await
+        .unwrap()
+        .expect("Alice is the bucket's primary provider");
+    assert!(!agreement.provider_public_key.is_empty());
+    assert!(chain
+        .provider_agreement(setup.bucket_id, &client_test_support::dev_account("bob"))
+        .await
+        .unwrap()
+        .is_none());
+
+    // `check_commit` accepts a commitment under Alice's agreement that
+    // contains the snapshot, and rejects one that names Bob as the provider.
+    let commit = storage_client::CommitResponse {
+        agreement_id: agreement.agreement_id,
+        mmr_root: sp_core::H256::zero(),
+        start_seq: 0,
+        leaf_count: u64::MAX,
+        leaf_indices: Vec::new(),
+        provider_signature: sp_runtime::MultiSignature::Sr25519([0u8; 64].into()),
+    };
+    chain
+        .check_commit(
+            setup.bucket_id,
+            &client_test_support::dev_account("alice"),
+            &commit,
+        )
+        .await
+        .expect("Alice's agreement has not expired");
+    let err = chain
+        .check_commit(
+            setup.bucket_id,
+            &client_test_support::dev_account("bob"),
+            &commit,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, storage_client::ClientError::VoidCommitment(_)),
+        "got {err:?}"
+    );
+}

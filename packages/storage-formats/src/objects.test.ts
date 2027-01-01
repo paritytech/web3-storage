@@ -16,7 +16,7 @@ const td = new TextDecoder();
 
 function setup() {
   const provider = new FakeProvider();
-  const tree = new FsTree(providerBlobStore("http://provider.test", 5n, signer, { fetch: provider.fetch }));
+  const tree = new FsTree(providerBlobStore("http://provider.test", 5n, signer, provider.agreement, { fetch: provider.fetch }));
   return { tree, objects: new S3Bucket(tree) };
 }
 

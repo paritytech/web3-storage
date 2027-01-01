@@ -6,10 +6,13 @@ use crate::format::Cid;
 use crate::tree::{BlobLength, BlobStore};
 use crate::Result;
 use storage_client::{ChunkingStrategy, StorageUserClient};
-use storage_primitives::{BucketId, Commitment, MmrProof};
+use storage_primitives::{BucketId, CommitLeaf, Commitment, MmrProof};
 
 /// The provider's blob routes over HTTP. The client must not have encryption
 /// enabled: the stored bytes would then not match the CIDs the tree computes.
+/// `commit` and `commitment` need the bucket's agreement
+/// ([`StorageUserClient::with_agreement`]); `commit` checks each commit
+/// against the chain with it ([`StorageUserClient::commit`]).
 #[async_trait::async_trait]
 impl BlobStore for StorageUserClient {
     async fn put_blob(&self, bucket_id: BucketId, data: &[u8]) -> Result<Cid> {
@@ -27,8 +30,8 @@ impl BlobStore for StorageUserClient {
         })
     }
 
-    async fn commit(&self, bucket_id: BucketId, data_roots: Vec<Cid>) -> Result<()> {
-        StorageUserClient::commit(self, bucket_id, data_roots).await?;
+    async fn commit(&self, bucket_id: BucketId, blobs: Vec<CommitLeaf>) -> Result<()> {
+        StorageUserClient::commit(self, bucket_id, &blobs).await?;
         Ok(())
     }
 

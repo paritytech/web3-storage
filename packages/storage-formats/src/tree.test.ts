@@ -23,7 +23,7 @@ const td = new TextDecoder();
 
 function setup(fetch?: typeof globalThis.fetch) {
   const provider = new FakeProvider();
-  const tree = new FsTree(providerBlobStore(PROVIDER, BUCKET, signer, { fetch: fetch ?? provider.fetch }));
+  const tree = new FsTree(providerBlobStore(PROVIDER, BUCKET, signer, provider.agreement, { fetch: fetch ?? provider.fetch }));
   return { provider, tree };
 }
 
@@ -83,7 +83,7 @@ describe("FsTree (wasm)", () => {
   it("two trees of one bucket that share a write queue keep both writes", async () => {
     const provider = new FakeProvider();
     const writes = createLimiter(1);
-    const open = () => new FsTree(providerBlobStore(PROVIDER, BUCKET, signer, { fetch: provider.fetch }), { writes });
+    const open = () => new FsTree(providerBlobStore(PROVIDER, BUCKET, signer, provider.agreement, { fetch: provider.fetch }), { writes });
     const [first, second] = [open(), open()];
     await Promise.all([first.putFile("/a", te.encode("a")), second.putFile("/b", te.encode("b"))]);
     expect((await first.list("/")).map((e) => e.name)).toEqual(["a", "b"]);

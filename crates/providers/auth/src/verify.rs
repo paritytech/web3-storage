@@ -10,7 +10,7 @@ use crate::membership::{
 };
 use sp_core::{crypto::AccountId32, sr25519, Pair};
 use std::time::Duration;
-use storage_primitives::{BucketId, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, Role, Visibility};
 
 /// Wrap a payload the way Polkadot message-signing surfaces do before signing:
 /// `<Bytes>` ++ payload ++ `</Bytes>`. Browser extensions (`signRaw`) and PAPI's
@@ -249,15 +249,52 @@ impl Authenticator {
         required: Role,
         anchor_block: u32,
     ) -> Result<LocalBucketAgreement, AuthError> {
-        let agreement = self
-            .membership
+        let agreement = self.local_agreement(bucket_id).await?;
+        if required != Role::Reader && !agreement.is_writable_at(anchor_block) {
+            return Err(AuthError::AgreementExpired(bucket_id));
+        }
+        Ok(agreement)
+    }
+
+    /// This node's agreement on `bucket_id`, or [`AuthError::NoAgreement`].
+    async fn local_agreement(
+        &self,
+        bucket_id: BucketId,
+    ) -> Result<LocalBucketAgreement, AuthError> {
+        self.membership
             .lookup(bucket_id)
             .await?
             .access
             .local_agreement
             .clone()
-            .ok_or(AuthError::NoAgreement(bucket_id))?;
-        if required != Role::Reader && !agreement.is_writable_at(anchor_block) {
+            .ok_or(AuthError::NoAgreement(bucket_id))
+    }
+
+    /// Checks that `agreement_id` names this node's primary agreement on
+    /// `bucket_id` and that the agreement has not expired at `anchor_block`,
+    /// and returns the agreement.
+    ///
+    /// - No agreement on the bucket: fails with [`AuthError::NoAgreement`].
+    /// - Another id: fails with [`AuthError::UnknownAgreement`].
+    /// - A replica agreement: fails with [`AuthError::NotPrimary`].
+    /// - An expired agreement: fails with [`AuthError::AgreementExpired`].
+    pub async fn require_primary_agreement(
+        &self,
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+        anchor_block: u32,
+    ) -> Result<LocalBucketAgreement, AuthError> {
+        let agreement = self.local_agreement(bucket_id).await?;
+        if agreement.agreement_id != agreement_id {
+            return Err(AuthError::UnknownAgreement {
+                bucket_id,
+                agreement_id,
+            });
+        }
+        if agreement.is_replica_agreement() {
+            return Err(AuthError::NotPrimary);
+        }
+        if !agreement.is_writable_at(anchor_block) {
             return Err(AuthError::AgreementExpired(bucket_id));
         }
         Ok(agreement)
@@ -417,6 +454,43 @@ mod tests {
             Err(AuthError::AgreementExpired(1))
         ));
         assert!(auth.require_agreement(1, Role::Reader, 101).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn require_primary_agreement_accepts_only_the_unexpired_primary_agreement() {
+        let id = AgreementId::default();
+        let other = AgreementId(9);
+        let resolver = || StaticMembershipResolver::private(vec![]);
+
+        let primary = Authenticator::new(resolver().with_expires_at(100));
+        assert!(primary.require_primary_agreement(1, id, 99).await.is_ok());
+        assert!(matches!(
+            primary.require_primary_agreement(1, other, 99).await,
+            Err(AuthError::UnknownAgreement {
+                bucket_id: 1,
+                agreement_id
+            }) if agreement_id == other
+        ));
+        assert!(matches!(
+            primary.require_primary_agreement(1, id, 100).await,
+            Err(AuthError::AgreementExpired(1))
+        ));
+
+        let replica = Authenticator::new(resolver().with_serves_as_replica());
+        assert!(matches!(
+            replica.require_primary_agreement(1, id, 0).await,
+            Err(AuthError::NotPrimary)
+        ));
+        assert!(matches!(
+            replica.require_primary_agreement(1, other, 0).await,
+            Err(AuthError::UnknownAgreement { .. })
+        ));
+
+        let without = Authenticator::new(resolver().without_agreement());
+        assert!(matches!(
+            without.require_primary_agreement(1, id, 0).await,
+            Err(AuthError::NoAgreement(1))
+        ));
     }
 
     #[tokio::test]

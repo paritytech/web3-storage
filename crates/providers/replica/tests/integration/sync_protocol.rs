@@ -333,7 +333,8 @@ async fn peak_hashes_are_not_node_keys_so_every_real_sync_404s() {
 
 #[tokio::test]
 async fn an_internal_peak_is_stored_after_the_children_beneath_it() {
-    let left_data = b"left-chunk".to_vec();
+    // The left child of an internal node is a full chunk.
+    let left_data = vec![b'l'; storage_primitives::DEFAULT_CHUNK_SIZE as usize];
     let left = hash_leaf(&left_data);
     let right_data = b"right-chunk".to_vec();
     let right = hash_leaf(&right_data);
@@ -377,7 +378,9 @@ async fn a_root_we_already_hold_returns_without_fetching_any_node() {
     f.storage
         .store_node(BUCKET, leaf, ChunkTreeNode::Chunk(data))
         .unwrap();
-    let local_root = f.storage.commit(BUCKET, vec![leaf]).unwrap().mmr_root;
+    let local_root = provider_storage::commit_roots(&*f.storage, BUCKET, vec![leaf])
+        .unwrap()
+        .mmr_root;
 
     // Answering the leaf with an error proves `/node` is never requested.
     let nodes = HashMap::from([(hex_hash(leaf), status(StatusCode::INTERNAL_SERVER_ERROR))]);

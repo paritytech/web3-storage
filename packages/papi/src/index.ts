@@ -250,22 +250,23 @@ export async function httpFetch(
 }
 
 /**
- * Resolve the HTTP(S) endpoint for a bucket's primary provider purely from
- * on-chain data: read the bucket, walk its primary providers, and return the
- * first one whose registered multiaddr parses to an HTTP(S) URL.
+ * Resolve a bucket's primary provider purely from on-chain data: read the
+ * bucket, walk its primary providers, and return the account and the HTTP(S)
+ * endpoint of the first one whose registered multiaddr parses to an HTTP(S)
+ * URL.
  *
  * Throws when the bucket is missing, has no primary providers, or none of them
  * expose a usable HTTP endpoint. Callers that want a dev fallback (e.g. local
  * `http://127.0.0.1:3333`) should layer it on top of this.
  */
-export async function resolveProviderEndpoint(
+export async function resolvePrimaryProvider(
   api: ParachainApi,
   bucketId: bigint,
   // Finalized by default (UI-grade). Callers that just observed an acceptance
   // at the best head (e.g. watch-based waits) pass { at: "best" } so the
   // resolution can't lag the event that triggered it.
   readOpts: { at: "best" | "finalized" } = { at: "finalized" },
-): Promise<string> {
+): Promise<{ account: string; url: string }> {
   const bucket = await api.query.StorageProvider.Buckets.getValue(bucketId, readOpts);
   if (!bucket) throw new Error(`Bucket ${bucketId} not found on chain`);
 
@@ -281,8 +282,17 @@ export async function resolveProviderEndpoint(
     // multiaddr is a BoundedVec<u8> — decode to string.
     const multiaddrStr = new TextDecoder().decode(provider.multiaddr);
     const url = parseMultiaddrToUrl(multiaddrStr);
-    if (url) return url;
+    if (url) return { account: providerAccount, url };
   }
 
   throw new Error(`Could not resolve HTTP endpoint for bucket ${bucketId} providers`);
+}
+
+/** The HTTP(S) endpoint of {@link resolvePrimaryProvider}. */
+export async function resolveProviderEndpoint(
+  api: ParachainApi,
+  bucketId: bigint,
+  readOpts: { at: "best" | "finalized" } = { at: "finalized" },
+): Promise<string> {
+  return (await resolvePrimaryProvider(api, bucketId, readOpts)).url;
 }

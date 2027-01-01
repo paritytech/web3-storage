@@ -13,6 +13,7 @@ import { Alice, Bob, createBucketViaApi, getApi } from "@web3-storage/test-helpe
 import {
   challengeCheckpoint,
   fetchCheckpointSignature,
+  getProviderAgreement,
   submitClientCheckpoint,
   uploadChunk,
   waitForChallengeDefended,
@@ -40,8 +41,9 @@ type ChallengeId = { deadline: number; index: number };
 async function challengeNewBucket(label: string): Promise<ChallengeId> {
   const api = getApi();
   const { bucketId } = await createBucketViaApi(Bob);
-  const upload = await uploadChunk(PROVIDER_URL, bucketId, `${label} @ ${Date.now()}`, Bob);
-  const checkpoint = await fetchCheckpointSignature(PROVIDER_URL, bucketId, Bob);
+  const agreement = await getProviderAgreement(api, bucketId, Alice.address);
+  const upload = await uploadChunk(PROVIDER_URL, bucketId, `${label} @ ${Date.now()}`, Bob, agreement);
+  const checkpoint = await fetchCheckpointSignature(PROVIDER_URL, bucketId, agreement.agreementId, Bob);
   await submitClientCheckpoint(api, Bob, bucketId, [{ provider: Alice, commit: checkpoint }]);
   return challengeCheckpoint(api, Bob, Alice, bucketId, upload.commit.leaf_indices[0]);
 }

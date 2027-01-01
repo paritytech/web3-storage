@@ -62,7 +62,7 @@ use crate::format::{
 };
 use crate::{FsClientError, Result};
 use std::collections::HashSet;
-use storage_primitives::{verify_mmr_proof, BucketId, Commitment, MmrProof};
+use storage_primitives::{verify_mmr_proof, BucketId, CommitLeaf, Commitment, MmrProof};
 
 /// The length of a blob to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,8 +88,9 @@ pub trait BlobStore: StoreBounds {
     /// Read the blob with data root `cid`.
     async fn get_blob(&self, bucket_id: BucketId, cid: Cid, length: BlobLength) -> Result<Vec<u8>>;
 
-    /// Append `data_roots` to the bucket's MMR, in order.
-    async fn commit(&self, bucket_id: BucketId, data_roots: Vec<Cid>) -> Result<()>;
+    /// Append `blobs` to the bucket's MMR, in order: the CID and the length
+    /// in bytes of each.
+    async fn commit(&self, bucket_id: BucketId, blobs: Vec<CommitLeaf>) -> Result<()>;
 
     /// The bucket's current MMR commitment, or `None` if the bucket has
     /// none.
@@ -127,8 +128,8 @@ impl<T: BlobStore + ?Sized> BlobStore for &T {
         (**self).get_blob(bucket_id, cid, length).await
     }
 
-    async fn commit(&self, bucket_id: BucketId, data_roots: Vec<Cid>) -> Result<()> {
-        (**self).commit(bucket_id, data_roots).await
+    async fn commit(&self, bucket_id: BucketId, blobs: Vec<CommitLeaf>) -> Result<()> {
+        (**self).commit(bucket_id, blobs).await
     }
 
     async fn commitment(&self, bucket_id: BucketId) -> Result<Option<Commitment>> {
@@ -637,14 +638,19 @@ impl<S: BlobStore> Tree<S> {
     /// Upload `blobs`, then `root`, and commit their CIDs in one request, in
     /// order, each once, `root` last. Returns the CID of `root`.
     async fn write(&self, blobs: &[&[u8]], root: &[u8]) -> Result<Cid> {
-        let root_cid = compute_cid(root);
-        let cids: Vec<Cid> = blobs
+        let leaves: Vec<CommitLeaf> = blobs
             .iter()
-            .map(|b| compute_cid(b))
-            .chain([root_cid])
+            .copied()
+            .chain([root])
+            .map(|b| CommitLeaf {
+                data_root: compute_cid(b),
+                data_size: b.len() as u64,
+            })
             .collect();
+        let root_cid = compute_cid(root);
         let mut uploaded = HashSet::new();
-        for (blob, &expected) in blobs.iter().copied().chain([root]).zip(&cids) {
+        for (blob, leaf) in blobs.iter().copied().chain([root]).zip(&leaves) {
+            let expected = leaf.data_root;
             if !uploaded.insert(expected) {
                 continue;
             }
@@ -654,7 +660,7 @@ impl<S: BlobStore> Tree<S> {
             }
         }
         self.store
-            .commit(self.bucket_id, commit_order(&cids))
+            .commit(self.bucket_id, commit_order(&leaves))
             .await?;
         Ok(root_cid)
     }
@@ -736,14 +742,14 @@ fn check_cid(cid: Cid, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// `cids` in commit order: first occurrence order, each once, and the last
-/// CID (the root) last.
-fn commit_order(cids: &[Cid]) -> Vec<Cid> {
-    let Some((root, rest)) = cids.split_last() else {
+/// `blobs` in commit order: first occurrence order, each once, and the last
+/// one (the root) last.
+fn commit_order<T: Copy + Eq + std::hash::Hash>(blobs: &[T]) -> Vec<T> {
+    let Some((root, rest)) = blobs.split_last() else {
         return Vec::new();
     };
     let mut seen = HashSet::from([*root]);
-    let mut order: Vec<Cid> = rest.iter().copied().filter(|c| seen.insert(*c)).collect();
+    let mut order: Vec<T> = rest.iter().copied().filter(|c| seen.insert(*c)).collect();
     order.push(*root);
     order
 }
@@ -931,7 +937,7 @@ mod tests {
     fn commit_order_dedupes_and_puts_root_last() {
         let [x, y, root] = [&b"x"[..], b"y", b"root"].map(compute_cid);
         assert_eq!(commit_order(&[x, y, x, root, y, root]), vec![x, y, root]);
-        assert!(commit_order(&[]).is_empty());
+        assert!(commit_order::<Cid>(&[]).is_empty());
     }
 
     #[tokio::test]

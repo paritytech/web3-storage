@@ -7,12 +7,14 @@
 //! here — see the end-to-end demo in `justfile` for those.
 
 use client_test_support::{
-    make_client, start_test_provider, start_test_provider_without_agreement,
+    dev_account, make_client, start_test_provider, start_test_provider_without_agreement, CHAIN_WS,
 };
 use sp_core::H256;
 use std::num::NonZeroU64;
+use storage_client::substrate::SubstrateClient;
 use storage_client::{
-    ChunkingStrategy, ClientError, ClientVerifier, EncryptionKey, Node, ENCRYPTION_OVERHEAD,
+    ChunkingStrategy, ClientError, ClientVerifier, CommitLeaf, EncryptionKey, Node,
+    ProviderAgreement, ENCRYPTION_OVERHEAD,
 };
 use storage_primitives::DEFAULT_CHUNK_SIZE;
 
@@ -66,11 +68,11 @@ async fn test_upload_large_data_multiple_chunks() {
     let url = start_test_provider().await;
     let client = make_client(url);
 
-    let chunk_size = 1024usize;
+    let chunk_size = DEFAULT_CHUNK_SIZE as usize;
     let data: Vec<u8> = (0..chunk_size * 3 + 500).map(|i| (i % 256) as u8).collect();
 
     let data_root = client
-        .upload(1, &data, ChunkingStrategy::Fixed(chunk_size))
+        .upload(1, &data, ChunkingStrategy::default())
         .await
         .unwrap();
 
@@ -157,33 +159,44 @@ async fn test_upload_then_commit() {
         .await
         .unwrap();
 
-    let commit = client.commit(1, vec![data_root]).await.unwrap();
+    let commit = client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: 20,
+            }],
+        )
+        .await
+        .unwrap();
 
     assert_ne!(commit.mmr_root, sp_core::H256::zero());
     assert_eq!(commit.start_seq, 0);
     assert_eq!(commit.leaf_indices, vec![0]);
 }
 
+/// Two chunks below `DEFAULT_CHUNK_SIZE` do not form a canonical tree: the
+/// provider rejects their parent node.
 #[tokio::test]
-async fn test_commit_rejects_upload_with_non_default_chunk_size() {
+async fn test_upload_rejects_several_chunks_of_a_non_default_size() {
     let url = start_test_provider().await;
     let client = make_client(url);
 
     let chunk_size = 1024usize;
     let data: Vec<u8> = (0..chunk_size * 2).map(|i| (i % 251) as u8).collect();
 
-    let data_root = client
+    let err = client
         .upload(1, &data, ChunkingStrategy::Fixed(chunk_size))
         .await
-        .unwrap();
-
-    let err = client
-        .commit(1, vec![data_root])
-        .await
-        .err()
-        .expect("commit must be rejected");
+        .expect_err("upload must be rejected");
     assert!(
-        matches!(err, ClientError::HttpStatus { status: 400, .. }),
+        matches!(
+            err,
+            ClientError::HttpStatus {
+                request: "PUT /node",
+                status: 400
+            }
+        ),
         "got {err}"
     );
 }
@@ -197,14 +210,32 @@ async fn test_sequential_commits_increment_leaf_index() {
         .upload(1, b"First piece of data", ChunkingStrategy::default())
         .await
         .unwrap();
-    let commit1 = client.commit(1, vec![root1]).await.unwrap();
+    let commit1 = client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root1,
+                data_size: 19,
+            }],
+        )
+        .await
+        .unwrap();
     assert_eq!(commit1.leaf_indices, vec![0]);
 
     let root2 = client
         .upload(1, b"Second piece of data", ChunkingStrategy::default())
         .await
         .unwrap();
-    let commit2 = client.commit(1, vec![root2]).await.unwrap();
+    let commit2 = client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root2,
+                data_size: 20,
+            }],
+        )
+        .await
+        .unwrap();
     assert_eq!(commit2.leaf_indices, vec![1]);
 }
 
@@ -226,7 +257,26 @@ async fn test_batch_commit_multiple_roots() {
         .await
         .unwrap();
 
-    let commit = client.commit(1, vec![root1, root2, root3]).await.unwrap();
+    let commit = client
+        .commit(
+            1,
+            &[
+                CommitLeaf {
+                    data_root: root1,
+                    data_size: 6,
+                },
+                CommitLeaf {
+                    data_root: root2,
+                    data_size: 6,
+                },
+                CommitLeaf {
+                    data_root: root3,
+                    data_size: 6,
+                },
+            ],
+        )
+        .await
+        .unwrap();
 
     assert_eq!(commit.leaf_indices, vec![0, 1, 2]);
 }
@@ -243,11 +293,112 @@ async fn test_commit_nonexistent_root_returns_error() {
         .unwrap();
 
     let phantom = H256::from_slice(&[0xAB; 32]);
-    let result = client.commit(1, vec![phantom]).await;
+    let result = client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: phantom,
+                data_size: 1,
+            }],
+        )
+        .await;
 
     assert!(
         result.is_err(),
         "committing a root that was never uploaded should fail"
+    );
+}
+
+/// The provider signs the commitment it computed under its own key. The
+/// client rejects the signature when its own payload differs: another data
+/// size, another provider key, or another chain.
+#[tokio::test]
+async fn test_commit_rejects_a_signature_over_another_payload() {
+    let url = start_test_provider().await;
+    let data = b"committed data";
+    let size = data.len() as u64;
+    let agreement = |genesis_hash: H256, provider: &str| {
+        let account = dev_account(provider);
+        let public_key: &[u8] = account.as_ref();
+        ProviderAgreement {
+            agreement_id: Default::default(),
+            genesis_hash,
+            provider_public_key: public_key.to_vec(),
+            provider: account.clone(),
+            chain: None,
+        }
+    };
+    // One bucket per case: the provider appends the leaf in each of them.
+    let cases = [
+        (1, agreement(H256::zero(), "alice"), size + 1),
+        (2, agreement(H256::zero(), "bob"), size),
+        (3, agreement(H256::repeat_byte(1), "alice"), size),
+    ];
+
+    for (bucket_id, agreement, committed_size) in cases {
+        let client = make_client(url.clone()).with_agreement(bucket_id, agreement);
+        let root = client
+            .upload(bucket_id, data, ChunkingStrategy::default())
+            .await
+            .unwrap();
+        let error = client
+            .commit(
+                bucket_id,
+                &[CommitLeaf {
+                    data_root: root,
+                    data_size: committed_size,
+                }],
+            )
+            .await
+            .err();
+        assert!(
+            matches!(error, Some(ClientError::VerificationFailed)),
+            "bucket {bucket_id}: got {error:?}"
+        );
+    }
+}
+
+/// `commit` runs the chain checks with the agreement's chain client: the
+/// commitment is void when the chain has no agreement of the provider on the
+/// bucket. Skipped when the chain is not reachable.
+#[tokio::test]
+async fn test_commit_fails_for_a_void_commitment() {
+    let Ok(chain) = SubstrateClient::connect(CHAIN_WS).await else {
+        eprintln!("Chain not reachable — skipping test_commit_fails_for_a_void_commitment");
+        return;
+    };
+    let url = start_test_provider().await;
+    let alice = dev_account("alice");
+    let public_key: &[u8] = alice.as_ref();
+    let client = make_client(url).with_agreement(
+        1,
+        ProviderAgreement {
+            agreement_id: Default::default(),
+            genesis_hash: Default::default(),
+            provider_public_key: public_key.to_vec(),
+            // Bob is not a provider on the chain.
+            provider: dev_account("bob"),
+            chain: Some(chain),
+        },
+    );
+    let data = b"void commitment";
+    let root = client
+        .upload(1, data, ChunkingStrategy::default())
+        .await
+        .unwrap();
+    let error = client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .err();
+    assert!(
+        matches!(error, Some(ClientError::VoidCommitment(_))),
+        "got {error:?}"
     );
 }
 
@@ -265,7 +416,16 @@ async fn test_upload_commit_download_roundtrip() {
         .upload(1, original, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: original.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     let retrieved = client
         .download(
@@ -291,7 +451,16 @@ async fn test_download_full_roundtrip() {
         .upload(1, original, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: original.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     let retrieved = client.download_full(1, &data_root).await.unwrap();
 
@@ -311,7 +480,16 @@ async fn test_download_more_than_one_read_page() {
         .upload(1, &data, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     let full = client.download_full(1, &data_root).await.unwrap();
     assert_eq!(full, data);
@@ -321,24 +499,6 @@ async fn test_download_more_than_one_read_page() {
         .await
         .unwrap();
     assert_eq!(range, &data[10..len - 10]);
-}
-
-/// A root of 32-byte chunks that takes more than one `/read` response: the
-/// client continues with the provider's chunk size, not 256 KiB.
-#[tokio::test]
-async fn test_download_full_of_small_chunks_over_several_pages() {
-    let url = start_test_provider().await;
-    let client = make_client(url);
-
-    let chunks = provider_http::ReadLimits::DEFAULT_MAX_CHUNKS as usize + 10;
-    let data: Vec<u8> = (0..chunks * 32).map(|i| (i % 251) as u8).collect();
-    let data_root = client
-        .upload(1, &data, ChunkingStrategy::Fixed(32))
-        .await
-        .unwrap();
-
-    let full = client.download_full(1, &data_root).await.unwrap();
-    assert_eq!(full, data);
 }
 
 /// Data of exactly one `/read` page: the chunk count ends the download.
@@ -353,7 +513,16 @@ async fn test_download_exact_read_page() {
         .upload(1, &data, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     let full = client.download_full(1, &data_root).await.unwrap();
     assert_eq!(full, data);
@@ -373,7 +542,16 @@ async fn test_download_range_in_second_read_page() {
         .upload(1, &data, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     let offset = page_len + 7;
     let range = client
@@ -396,7 +574,16 @@ async fn test_download_offset_past_end() {
         .upload(1, b"tiny", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: 4,
+            }],
+        )
+        .await
+        .unwrap();
 
     for offset in [4, 10, u64::from(DEFAULT_CHUNK_SIZE)] {
         let retrieved = client.download(1, &data_root, 4, offset, 5).await.unwrap();
@@ -415,7 +602,16 @@ async fn test_download_empty_range() {
         .upload(1, b"tiny", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: 4,
+            }],
+        )
+        .await
+        .unwrap();
 
     let zero_length = client.download(1, &data_root, 4, 0, 0).await.unwrap();
     assert!(zero_length.is_empty());
@@ -434,7 +630,16 @@ async fn test_download_length_past_end() {
         .upload(1, original, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: original.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     let retrieved = client
         .download(1, &data_root, original.len() as u64, 0, 1024u64.pow(4))
@@ -454,7 +659,16 @@ async fn test_download_partial_offset() {
         .upload(1, &data, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     // Download chunk 0
     let chunk0 = client
@@ -506,10 +720,11 @@ async fn test_read_node_verified_checks_an_internal_node_by_its_children() {
     let url = start_test_provider().await;
     let client = make_client(url);
 
-    let chunk_size = 1024usize;
-    let data: Vec<u8> = (0..chunk_size * 2).map(|i| (i % 251) as u8).collect();
+    let data: Vec<u8> = (0..DEFAULT_CHUNK_SIZE * 2)
+        .map(|i| (i % 251) as u8)
+        .collect();
     let data_root = client
-        .upload(1, &data, ChunkingStrategy::Fixed(chunk_size))
+        .upload(1, &data, ChunkingStrategy::default())
         .await
         .unwrap();
 
@@ -537,31 +752,6 @@ async fn test_read_node_fails_for_unknown_hash() {
     assert!(result.is_err(), "reading a non-existent node should fail");
 }
 
-#[tokio::test]
-async fn test_read_internal_node_has_children() {
-    let url = start_test_provider().await;
-    let client = make_client(url);
-
-    // Two chunks → root is an internal node with two leaf children.
-    let chunk_size = 8usize;
-    let data = b"leftright"; // 9 bytes → 2 chunks with size 8
-    let data_root = client
-        .upload(1, data, ChunkingStrategy::Fixed(chunk_size))
-        .await
-        .unwrap();
-
-    let node = client.read_node(1, &data_root).await.unwrap();
-
-    assert!(
-        matches!(node, Node::Internal { .. }),
-        "two-chunk upload should produce a root with two children"
-    );
-    assert_eq!(
-        client.read_node_verified(1, &data_root).await.unwrap(),
-        node
-    );
-}
-
 // ============================================================================
 // Encryption
 // ============================================================================
@@ -579,12 +769,20 @@ async fn test_encryption_roundtrip() {
         .upload(1, original, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
-
     // The provider stores ciphertext, which is larger than the plaintext by
     // ENCRYPTION_OVERHEAD bytes.  We must fetch the full ciphertext so the
     // cipher can verify the authentication tag before decrypting.
     let enc_len = (original.len() + ENCRYPTION_OVERHEAD) as u64;
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: enc_len,
+            }],
+        )
+        .await
+        .unwrap();
     let retrieved = client
         .download(1, &data_root, enc_len, 0, enc_len)
         .await
@@ -633,14 +831,23 @@ async fn test_decryption_with_wrong_key_fails() {
         .upload(1, data, ChunkingStrategy::default())
         .await
         .unwrap();
-    client1.commit(1, vec![data_root]).await.unwrap();
+    let enc_len = (data.len() + ENCRYPTION_OVERHEAD) as u64;
+    client1
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: enc_len,
+            }],
+        )
+        .await
+        .unwrap();
 
     // Try to decrypt with a different key.
     // We must request the full ciphertext length so the cipher can attempt
     // tag verification (and fail) rather than returning empty data.
     let key2 = EncryptionKey::generate();
     let client2 = make_client(url).with_encryption_key(&key2);
-    let enc_len = (data.len() + ENCRYPTION_OVERHEAD) as u64;
 
     let result = client2.download(1, &data_root, enc_len, 0, enc_len).await;
 
@@ -663,7 +870,16 @@ async fn test_get_commitment_reflects_uploads() {
         .upload(1, b"Data for commitment test", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root,
+                data_size: 24,
+            }],
+        )
+        .await
+        .unwrap();
 
     let commitment = client.get_commitment(1).await.unwrap();
 
@@ -682,13 +898,31 @@ async fn test_sequential_commits_grow_leaf_count() {
         .upload(1, b"Leaf 1", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![root1]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root1,
+                data_size: 6,
+            }],
+        )
+        .await
+        .unwrap();
 
     let root2 = client
         .upload(1, b"Leaf 2", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![root2]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root2,
+                data_size: 6,
+            }],
+        )
+        .await
+        .unwrap();
 
     let commitment = client.get_commitment(1).await.unwrap();
     assert_eq!(commitment.leaf_count, 2);
@@ -699,8 +933,8 @@ async fn test_get_commitment_fails_for_empty_bucket() {
     let url = start_test_provider().await;
     let client = make_client(url);
 
-    // Bucket 99 has never received any data.
-    let result = client.get_commitment(99).await;
+    // Bucket 3 has never received any data.
+    let result = client.get_commitment(3).await;
 
     assert!(
         result.is_err(),
@@ -783,7 +1017,16 @@ async fn test_spot_check_passes_for_valid_data() {
         .upload(1, data, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
 
     let passed = client.spot_check(1, &data_root, 0, 1).await.unwrap();
 
@@ -804,7 +1047,17 @@ async fn test_spot_check_passes_for_encrypted_data() {
         .upload(1, &data, ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![data_root]).await.unwrap();
+    let stored_len = (data.len() + ENCRYPTION_OVERHEAD) as u64;
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: stored_len,
+            }],
+        )
+        .await
+        .unwrap();
 
     let chunk_count = (data.len() + ENCRYPTION_OVERHEAD).div_ceil(DEFAULT_CHUNK_SIZE as usize);
     assert_eq!(chunk_count, 2);
@@ -855,13 +1108,31 @@ async fn test_different_buckets_are_independent() {
         .upload(1, b"Bucket 1 data", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![root1]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root: root1,
+                data_size: 13,
+            }],
+        )
+        .await
+        .unwrap();
 
     let root2 = client
         .upload(2, b"Bucket 2 data", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(2, vec![root2]).await.unwrap();
+    client
+        .commit(
+            2,
+            &[CommitLeaf {
+                data_root: root2,
+                data_size: 13,
+            }],
+        )
+        .await
+        .unwrap();
 
     let c1 = client.get_commitment(1).await.unwrap();
     let c2 = client.get_commitment(2).await.unwrap();
@@ -879,7 +1150,7 @@ async fn test_different_buckets_are_independent() {
 async fn test_commitment_if_exists_is_none_for_an_unknown_bucket() {
     let url = start_test_provider().await;
     let client = make_client(url);
-    assert!(client.get_commitment_if_exists(99).await.unwrap().is_none());
+    assert!(client.get_commitment_if_exists(3).await.unwrap().is_none());
 }
 
 /// A provider that dropped the bucket answers 403 `no_agreement`. That must
@@ -914,7 +1185,22 @@ async fn test_mmr_proof_of_last_leaf_verifies_against_commitment() {
         .upload(1, b"second", ChunkingStrategy::default())
         .await
         .unwrap();
-    client.commit(1, vec![first, second]).await.unwrap();
+    client
+        .commit(
+            1,
+            &[
+                CommitLeaf {
+                    data_root: first,
+                    data_size: 5,
+                },
+                CommitLeaf {
+                    data_root: second,
+                    data_size: 6,
+                },
+            ],
+        )
+        .await
+        .unwrap();
 
     let commitment = client
         .get_commitment_if_exists(1)
@@ -958,7 +1244,16 @@ async fn test_non_power_of_two_upload_matches_provider_root_and_verifies() {
 
     assert_eq!(data_root, storage_primitives::merkle_root(&leaf_hashes));
 
-    let commit = client.commit(1, vec![data_root]).await.unwrap();
+    let commit = client
+        .commit(
+            1,
+            &[CommitLeaf {
+                data_root,
+                data_size: data.len() as u64,
+            }],
+        )
+        .await
+        .unwrap();
     assert_eq!(commit.leaf_indices, vec![0]);
 
     // The client uploaded the internal nodes of the tree.

@@ -10,6 +10,7 @@ import {
   readBlob,
   uploadBlob,
   type ChainSigner,
+  type ProviderAgreement,
   type ProviderHttpOpts,
 } from "@web3-storage/storage";
 
@@ -23,6 +24,9 @@ export interface BucketBlobStore extends BlobStore {
 /**
  * {@link BlobStore} over the provider's HTTP API. `signer` signs writes and
  * the root lookup of a private bucket (`GET /commitment`, `GET /mmr_proof`).
+ * `agreement` is the provider's agreement on the bucket (`getProviderAgreement`):
+ * commits and the root lookup name its id, and a commit checks the provider's
+ * signature with its key and runs `agreement.checkCommit`.
  *
  * A read of unknown length requests up to `length + 1` bytes, so that the tree
  * can reject a longer blob. The tree checks the MMR proof of the last leaf
@@ -32,6 +36,7 @@ export function providerBlobStore(
   providerUrl: string,
   bucketId: bigint,
   signer: ChainSigner | null,
+  agreement: ProviderAgreement,
   http: ProviderHttpOpts = {},
 ): BucketBlobStore {
   const reads = { ...http, signer: signer ?? undefined };
@@ -47,10 +52,11 @@ export function providerBlobStore(
       const result = await uploadBlob(providerUrl, bucketId, bytes, requireSigner(), http);
       return hexToBytes(result.dataRoot);
     },
-    async commit(cids) {
-      await commitDataRoots(providerUrl, bucketId, cids, requireSigner(), http);
+    async commit(cids, sizes) {
+      const leaves = cids.map((dataRoot, i) => ({ dataRoot, size: sizes[i] }));
+      await commitDataRoots(providerUrl, bucketId, leaves, requireSigner(), agreement, http);
     },
-    commitment: () => getCommitment(providerUrl, bucketId, reads),
+    commitment: () => getCommitment(providerUrl, bucketId, agreement.agreementId, reads),
     mmrProof: (commitment, leafIndex) => getMmrProof(providerUrl, bucketId, commitment, leafIndex, reads),
   };
 }

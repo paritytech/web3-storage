@@ -6,8 +6,8 @@
 // Mirrors, byte for byte:
 //   - `crates/primitives/storage/src/merkle.rs`      → `merkle_root`, `merkle_tree`, `verify_merkle_proof`
 //   - `crates/primitives/storage/src/lib.rs`         → `hash_leaf`, `hash_children`, `DEFAULT_CHUNK_SIZE`
-//   - `crates/primitives/storage/src/mmr.rs`         → `bag_peaks`, `verify_mmr_proof`, `LEAF_VERSION`,
-//                                                       `MmrLeaf::chunk_count`
+//   - `crates/primitives/storage/src/mmr.rs`         → `bag_peaks`, `append`, `verify_mmr_proof`,
+//                                                       `LEAF_VERSION`, `MmrLeaf::chunk_count`
 //
 // `metadataMerkleRoot` has no Rust counterpart; the photos app anchors its
 // result on-chain.
@@ -71,6 +71,25 @@ export function hashLeaf(data: Uint8Array): Uint8Array {
 export function bagPeaks(peaks: Uint8Array[]): Uint8Array {
   if (peaks.length === 0) return new Uint8Array(32);
   return peaks.reduceRight((rest, peak) => blake2b256(concatBytes(Uint8Array.of(PEAK_PREFIX), peak, rest)));
+}
+
+/**
+ * Port of `storage_primitives::mmr::append`: the peaks, left to right, of the
+ * MMR with `leafCount` leaves and peaks `peaks` after `leaf` is appended.
+ * `peaks` must have one peak per one bit of `leafCount`; throws if it has
+ * fewer.
+ */
+export function mmrAppend(peaks: Uint8Array[], leafCount: bigint, leaf: MmrLeaf): Uint8Array[] {
+  const out = peaks.slice();
+  let node = mmrLeafHash(leaf);
+  // Each trailing one bit of the leaf count is a peak the new node merges with.
+  for (let rest = leafCount; (rest & 1n) === 1n; rest >>= 1n) {
+    const left = out.pop();
+    if (!left) throw new Error(`${peaks.length} peaks are too few for an MMR of ${leafCount} leaves`);
+    node = hashChildren(left, node);
+  }
+  out.push(node);
+  return out;
 }
 
 /**

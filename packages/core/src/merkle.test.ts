@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { blake2b256 } from "@polkadot-labs/hdkd-helpers";
 import {
   bagPeaks,
+  mmrAppend,
   computeDataRoot,
   DEFAULT_CHUNK_SIZE,
   hashChildren,
@@ -256,6 +257,18 @@ describe("verifyMmrProof", () => {
   // Items: left peaks, siblings up to the leaf's peak, the bagged right peaks.
   const proof1 = { leaf: leaves[1], items: [hashes[0], hashes[2]] };
   const proof2 = { leaf: leaves[2], items: [peak0] };
+
+  it("mmrAppend builds the peaks leaf by leaf", () => {
+    let peaks: Uint8Array[] = [];
+    leaves.forEach((leaf, i) => {
+      peaks = mmrAppend(peaks, BigInt(i), leaf);
+    });
+    expect(peaks).toEqual([peak0, hashes[2]]);
+    // Leaf 3 merges with both peaks into one.
+    const fourth = { leafVersion: LEAF_VERSION, dataRoot: computeCid(new Uint8Array([4])), dataSize: 1n };
+    expect(mmrAppend(peaks, 3n, fourth)).toEqual([hashChildren(peak0, hashChildren(hashes[2], leafHash(fourth)))]);
+    expect(() => mmrAppend([], 1n, fourth)).toThrow(/too few/);
+  });
 
   it("accepts a leaf under the first and the last peak", () => {
     expect(verifyMmrProof(proof1, 1n, mmrRoot, 3n)).toBe(true);

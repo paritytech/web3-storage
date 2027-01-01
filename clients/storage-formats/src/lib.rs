@@ -9,17 +9,21 @@
 //! [`tree`] reads and writes them, and [`s3`] maps object keys onto the same
 //! tree.
 //!
-//! This crate makes no chain calls. Create the bucket and manage its members
-//! with `storage_client::AdminClient`, and checkpoint it with
-//! `storage_client::CheckpointManager`.
+//! This crate makes no chain calls of its own; the `StorageUserClient` store
+//! checks each commit against the chain with the provider's agreement.
+//! Create the bucket and manage its members with `storage_client::AdminClient`,
+//! and checkpoint it with `storage_client::CheckpointManager`.
 //!
 //! # Example
 //!
 //! ```ignore
 //! use storage_formats::{s3::S3Bucket, Tree};
-//! use storage_client::{Signer, StorageUserClient};
+//! use storage_client::{substrate::SubstrateClient, Signer, StorageUserClient};
 //!
-//! let store = StorageUserClient::for_provider("http://127.0.0.1:3333", Signer::from_seed("//Alice")?)?;
+//! let chain = SubstrateClient::connect("ws://127.0.0.1:2222").await?;
+//! let agreement = chain.provider_agreement(bucket_id, &provider).await?.ok_or("no agreement")?;
+//! let store = StorageUserClient::for_provider("http://127.0.0.1:3333", Signer::from_seed("//Alice")?)?
+//!     .with_agreement(bucket_id, agreement);
 //!
 //! let tree = Tree::new(&store, bucket_id);
 //! tree.put_file("/documents/report.pdf", &pdf, "application/pdf", Vec::new()).await?;
@@ -131,7 +135,8 @@ pub enum FsClientError {
         got: Cid,
     },
 
-    /// A provider request failed; see [`storage_client::ClientError`]. A 403
+    /// A provider request or the chain checks of a commit failed; see
+    /// [`storage_client::ClientError`]. A 403
     /// ([`storage_client::ClientError::HttpStatus`]) means the signer lacks
     /// the bucket role the request needs.
     #[cfg(feature = "http")]
