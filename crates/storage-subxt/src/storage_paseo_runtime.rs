@@ -4248,9 +4248,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                121u8, 57u8, 24u8, 48u8, 225u8, 66u8, 85u8, 31u8, 30u8, 124u8, 111u8, 149u8, 50u8,
-                152u8, 202u8, 153u8, 234u8, 112u8, 117u8, 5u8, 24u8, 245u8, 15u8, 45u8, 168u8,
-                149u8, 200u8, 146u8, 252u8, 250u8, 229u8, 16u8,
+                85u8, 214u8, 191u8, 42u8, 158u8, 19u8, 117u8, 97u8, 73u8, 47u8, 12u8, 83u8, 154u8,
+                255u8, 88u8, 64u8, 48u8, 206u8, 215u8, 2u8, 152u8, 201u8, 125u8, 197u8, 44u8, 16u8,
+                18u8, 183u8, 11u8, 254u8, 207u8, 211u8,
             ]
     }
     pub mod system {
@@ -16700,9 +16700,8 @@ pub mod api {
             #[doc = "`extend_agreement` does; the owner can no longer burn that payment."]
             #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
             #[doc = ""]
-            #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
-            #[doc = "provider's capacity or stake does not cover the added bytes, and"]
-            #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
+            #[doc = "Fails with `CapacityExceeded` if the provider's capacity does not"]
+            #[doc = "cover the added bytes, and with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
             pub struct TopUpAgreement {
                 pub bucket_id: top_up_agreement::BucketId,
                 pub provider: top_up_agreement::Provider,
@@ -17746,9 +17745,8 @@ pub mod api {
                     #[doc = "`extend_agreement` does; the owner can no longer burn that payment."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
                     #[doc = ""]
-                    #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
-                    #[doc = "provider's capacity or stake does not cover the added bytes, and"]
-                    #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
+                    #[doc = "Fails with `CapacityExceeded` if the provider's capacity does not"]
+                    #[doc = "cover the added bytes, and with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
                     pub fn top_up_agreement(
                         &self,
                         bucket_id: super::top_up_agreement::BucketId,
@@ -19408,21 +19406,6 @@ pub mod api {
                             65u8, 93u8, 120u8, 165u8, 204u8, 81u8, 159u8, 163u8, 93u8, 135u8,
                             114u8, 121u8, 147u8, 35u8, 215u8, 213u8, 4u8, 223u8, 83u8, 37u8, 225u8,
                             200u8, 189u8, 156u8, 140u8, 36u8, 58u8, 46u8, 42u8, 232u8, 155u8, 0u8,
-                        ],
-                    )
-                }
-                #[doc = " Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes)."]
-                #[doc = " Prevents providers from over-committing relative to their collateral."]
-                pub fn min_stake_per_byte(
-                    &self,
-                ) -> ::subxt::constants::StaticAddress<::core::primitive::u128> {
-                    ::subxt::constants::StaticAddress::new_static(
-                        "StorageProvider",
-                        "MinStakePerByte",
-                        [
-                            84u8, 157u8, 140u8, 4u8, 93u8, 57u8, 29u8, 133u8, 105u8, 200u8, 214u8,
-                            27u8, 144u8, 208u8, 218u8, 160u8, 130u8, 109u8, 101u8, 54u8, 210u8,
-                            136u8, 71u8, 63u8, 49u8, 237u8, 234u8, 15u8, 178u8, 98u8, 148u8, 156u8,
                         ],
                     )
                 }
@@ -27443,9 +27426,8 @@ pub mod api {
                     #[doc = "`extend_agreement` does; the owner can no longer burn that payment."]
                     #[doc = "Actual payment = provider.price_per_byte * additional_bytes * remaining_duration."]
                     #[doc = ""]
-                    #[doc = "Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the"]
-                    #[doc = "provider's capacity or stake does not cover the added bytes, and"]
-                    #[doc = "with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
+                    #[doc = "Fails with `CapacityExceeded` if the provider's capacity does not"]
+                    #[doc = "cover the added bytes, and with `ArithmeticOverflow` if its `committed_bytes` would overflow."]
                     top_up_agreement {
                         bucket_id: ::core::primitive::u64,
                         provider: ::subxt::utils::AccountId32,
@@ -27699,180 +27681,173 @@ pub mod api {
                     #[doc = "The stake is below `MinProviderStake`."]
                     InsufficientStake,
                     #[codec(index = 3)]
-                    #[doc = "The provider's stake cannot back the bytes it would commit to"]
-                    #[doc = "(`committed_bytes × MinStakePerByte`); add stake or commit less."]
-                    InsufficientStakeForBytes,
-                    #[codec(index = 4)]
                     #[doc = "The provider still has committed bytes; its agreements must end"]
                     #[doc = "before it can deregister."]
                     ProviderHasActiveAgreements,
-                    #[codec(index = 5)]
+                    #[codec(index = 4)]
                     #[doc = "The provider is not accepting new primary agreements."]
                     ProviderNotAcceptingPrimary,
-                    #[codec(index = 6)]
+                    #[codec(index = 5)]
                     #[doc = "The provider has no replica sync price set, so it takes no replica"]
                     #[doc = "agreements."]
                     ProviderNotAcceptingReplicas,
-                    #[codec(index = 7)]
+                    #[codec(index = 6)]
                     #[doc = "The provider is not accepting agreement extensions."]
                     ProviderNotAcceptingExtensions,
-                    #[codec(index = 8)]
+                    #[codec(index = 7)]
                     #[doc = "Cannot set max_capacity below current committed_bytes."]
                     CapacityBelowCommitted,
-                    #[codec(index = 9)]
+                    #[codec(index = 8)]
                     #[doc = "A new agreement or a top-up would raise the provider's"]
                     #[doc = "`committed_bytes` above its `max_capacity`; request fewer bytes."]
                     CapacityExceeded,
-                    #[codec(index = 10)]
-                    #[doc = "Stake insufficient to back declared capacity."]
-                    InsufficientStakeForCapacity,
-                    #[codec(index = 11)]
+                    #[codec(index = 9)]
                     #[doc = "Provider settings specify `min_duration > max_duration`."]
                     MinDurationExceedsMaxDuration,
-                    #[codec(index = 12)]
+                    #[codec(index = 10)]
                     #[doc = "Provider settings specify `min_agreement_bytes > max_capacity` while"]
                     #[doc = "`max_capacity` is limited. Lower `min_agreement_bytes` or raise"]
                     #[doc = "`max_capacity`."]
                     MinAgreementBytesExceedsMaxCapacity,
-                    #[codec(index = 13)]
+                    #[codec(index = 11)]
                     #[doc = "No bucket with this id."]
                     BucketNotFound,
-                    #[codec(index = 14)]
+                    #[codec(index = 12)]
                     #[doc = "The bucket is already frozen."]
                     BucketFrozen,
-                    #[codec(index = 15)]
+                    #[codec(index = 13)]
                     #[doc = "The caller is not an admin of the bucket."]
                     NotBucketAdmin,
-                    #[codec(index = 16)]
+                    #[codec(index = 14)]
                     #[doc = "The caller is neither a writer nor an admin of the bucket."]
                     NotBucketWriter,
-                    #[codec(index = 17)]
+                    #[codec(index = 15)]
                     #[doc = "The account is not a member of the bucket."]
                     MemberNotFound,
-                    #[codec(index = 18)]
+                    #[codec(index = 16)]
                     #[doc = "An admin cannot demote or remove another admin; admins only step"]
                     #[doc = "down themselves."]
                     CannotDemoteAdmin,
-                    #[codec(index = 19)]
+                    #[codec(index = 17)]
                     #[doc = "The bucket must keep at least one admin; promote another member"]
                     #[doc = "first."]
                     LastAdminCannotBeRemoved,
-                    #[codec(index = 20)]
+                    #[codec(index = 18)]
                     #[doc = "The bucket already has `MaxMembers` members."]
                     TooManyMembers,
-                    #[codec(index = 21)]
+                    #[codec(index = 19)]
                     #[doc = "`delete_bucket` needs the caller to be the bucket's only member."]
                     #[doc = "Remove every other member with `remove_member` first."]
                     BucketHasMembers,
-                    #[codec(index = 22)]
+                    #[codec(index = 20)]
                     #[doc = "The bucket already has `MaxPrimaryProviders` primary providers."]
                     MaxPrimaryProvidersReached,
-                    #[codec(index = 23)]
+                    #[codec(index = 21)]
                     #[doc = "The current snapshot carries fewer provider signatures than the"]
                     #[doc = "bucket's `min_providers`, or none."]
                     MinProvidersNotMet,
-                    #[codec(index = 24)]
+                    #[codec(index = 22)]
                     #[doc = "A `min_providers` value the pallet does not accept: zero, above"]
                     #[doc = "`MaxPrimaryProviders` at creation, or above the bucket's current"]
                     #[doc = "primary count in `set_min_providers`. Pass a value from 1 to the"]
                     #[doc = "current primary count; to require more signatures, add primaries"]
                     #[doc = "first."]
                     InvalidMinProviders,
-                    #[codec(index = 25)]
+                    #[codec(index = 23)]
                     #[doc = "Only members and primary-agreement owners may challenge a primary"]
                     #[doc = "provider of a private bucket."]
                     NotAuthorizedForPrivateBucket,
-                    #[codec(index = 26)]
+                    #[codec(index = 24)]
                     #[doc = "No agreement between this bucket and provider, or the"]
                     #[doc = "`agreement_id` passed to `challenge_offchain` is not the id of the"]
                     #[doc = "provider's current agreement. `StorageAgreements` and the"]
                     #[doc = "`agreement_info` runtime API return the current id."]
                     AgreementNotFound,
-                    #[codec(index = 27)]
+                    #[codec(index = 25)]
                     #[doc = "This bucket and provider already have an agreement."]
                     AgreementAlreadyExists,
-                    #[codec(index = 28)]
+                    #[codec(index = 26)]
                     #[doc = "The agreement has expired; settle it with `end_agreement` or"]
                     #[doc = "`claim_expired_agreement`."]
                     AgreementExpired,
-                    #[codec(index = 29)]
+                    #[codec(index = 27)]
                     #[doc = "The agreement is still live, or the owner's settlement window has"]
                     #[doc = "not passed yet."]
                     AgreementNotExpired,
-                    #[codec(index = 30)]
+                    #[codec(index = 28)]
                     #[doc = "The provider blocked extensions of this agreement"]
                     #[doc = "(`set_extensions_blocked`)."]
                     AgreementExtensionsBlocked,
-                    #[codec(index = 31)]
+                    #[codec(index = 29)]
                     #[doc = "Only the agreement owner may do this."]
                     NotAgreementOwner,
-                    #[codec(index = 32)]
+                    #[codec(index = 30)]
                     #[doc = "The new owner is the current owner."]
                     TransferToSelf,
-                    #[codec(index = 33)]
+                    #[codec(index = 31)]
                     #[doc = "The duration is below the provider's `min_duration`. For an"]
                     #[doc = "extension the duration is `additional_duration`: extend by more"]
                     #[doc = "blocks."]
                     DurationTooShort,
-                    #[codec(index = 34)]
+                    #[codec(index = 32)]
                     #[doc = "The duration is above the provider's `max_duration`. For an"]
                     #[doc = "extension the duration is the term remaining after the call:"]
                     #[doc = "extend by fewer blocks, or later."]
                     DurationTooLong,
-                    #[codec(index = 35)]
+                    #[codec(index = 33)]
                     #[doc = "`price_per_byte × bytes × duration` exceeds the caller's"]
                     #[doc = "`max_payment`."]
                     PaymentExceedsMax,
-                    #[codec(index = 36)]
+                    #[codec(index = 34)]
                     #[doc = "Replica agreements cannot be ended early; they run to expiry."]
                     CannotTerminateReplica,
-                    #[codec(index = 37)]
+                    #[codec(index = 35)]
                     #[doc = "More than `SettlementTimeout` has passed since expiry. Settle with"]
                     #[doc = "`claim_expired_agreement`, which anyone can call and which pays"]
                     #[doc = "the provider."]
                     SettlementWindowPassed,
-                    #[codec(index = 38)]
+                    #[codec(index = 36)]
                     #[doc = "The agreement is not a replica agreement."]
                     NotReplica,
-                    #[codec(index = 39)]
+                    #[codec(index = 37)]
                     #[doc = "Less than `min_sync_interval` since the replica's last confirmed"]
                     #[doc = "sync."]
                     SyncTooFrequent,
-                    #[codec(index = 40)]
+                    #[codec(index = 38)]
                     #[doc = "None of the submitted roots match the bucket's current snapshot or"]
                     #[doc = "its recent root history, or none is newer than the replica's"]
                     #[doc = "previous sync; submit a published root from a newer checkpoint."]
                     #[doc = "`challenge_replica` returns it for a replica with no confirmed"]
                     #[doc = "sync."]
                     InvalidSyncRoot,
-                    #[codec(index = 41)]
+                    #[codec(index = 39)]
                     #[doc = "The sync balance cannot cover one more `sync_price`; top it up with"]
                     #[doc = "`top_up_replica_sync_balance`."]
                     InsufficientSyncBalance,
-                    #[codec(index = 42)]
+                    #[codec(index = 40)]
                     #[doc = "The challenger is the challenged provider. A self-challenge costs"]
                     #[doc = "nothing (the response refunds the challenger's own deposit) and"]
                     #[doc = "would pad the defended-challenge counters behind reputation."]
                     SelfChallenge,
-                    #[codec(index = 43)]
+                    #[codec(index = 41)]
                     #[doc = "No challenge with this id."]
                     ChallengeNotFound,
-                    #[codec(index = 44)]
+                    #[codec(index = 42)]
                     #[doc = "The response deadline has passed. Call `resolve_expired_challenge`"]
                     #[doc = "to settle the challenge."]
                     ChallengeExpired,
-                    #[codec(index = 45)]
+                    #[codec(index = 43)]
                     #[doc = "The deadline has not passed; the provider may still respond."]
                     ChallengeNotExpired,
-                    #[codec(index = 46)]
+                    #[codec(index = 44)]
                     #[doc = "Only the challenged provider may respond."]
                     NotChallengeProvider,
-                    #[codec(index = 47)]
+                    #[codec(index = 45)]
                     #[doc = "The chunk or MMR proof does not verify, the leaf's `leaf_version` is"]
                     #[doc = "unknown, or a `ChunkOutOfRange` response names a chunk the leaf has."]
                     #[doc = "The challenge stays open; respond again before the deadline."]
                     InvalidProof,
-                    #[codec(index = 48)]
+                    #[codec(index = 46)]
                     #[doc = "`Deleted` is never valid for a `challenge_replica` challenge;"]
                     #[doc = "answer it with `Proof`. For any other challenge it is valid only"]
                     #[doc = "when the bucket's snapshot starts past the challenged leaf, which"]
@@ -27882,7 +27857,7 @@ pub mod api {
                     #[doc = "challenge on a deleted bucket needs no response:"]
                     #[doc = "`resolve_expired_challenge` slashes nothing."]
                     InvalidDeletionClaim,
-                    #[codec(index = 49)]
+                    #[codec(index = 47)]
                     #[doc = "`challenge_offchain` did not create the challenge, or no canonical"]
                     #[doc = "snapshot replaces the challenged root and covers the challenged"]
                     #[doc = "leaf. A deleted bucket has no snapshot. The challenge stays open;"]
@@ -27891,112 +27866,112 @@ pub mod api {
                     #[doc = "challenge on a deleted bucket needs no response:"]
                     #[doc = "`resolve_expired_challenge` slashes nothing."]
                     InvalidSupersededClaim,
-                    #[codec(index = 50)]
+                    #[codec(index = 48)]
                     #[doc = "Only the account that created the challenge may cancel it."]
                     NotChallengeCreator,
-                    #[codec(index = 51)]
+                    #[codec(index = 49)]
                     #[doc = "The provider did not sign the bucket's current snapshot, so it is"]
                     #[doc = "not liable for the leaves the snapshot covers. If you have its"]
                     #[doc = "signature over the snapshot's commitment, add it with"]
                     #[doc = "`extend_checkpoint` first. `checkpoint` and `extend_checkpoint`"]
                     #[doc = "return it when a signer is not a primary of the bucket."]
                     ProviderNotInSnapshot,
-                    #[codec(index = 52)]
+                    #[codec(index = 50)]
                     #[doc = "`target.leaf_index` is not below the commitment's `leaf_count`: the"]
                     #[doc = "leaf does not exist, so no proof could defend the challenge. Pick a"]
                     #[doc = "`leaf_index` below `leaf_count`."]
                     LeafNotInCommitment,
-                    #[codec(index = 53)]
+                    #[codec(index = 51)]
                     #[doc = "A provider with unresolved challenges (`pending_challenges > 0`)"]
                     #[doc = "cannot deregister — they are still slashable. Resolve them with"]
                     #[doc = "`resolve_expired_challenge` once their deadline passes."]
                     ProviderHasPendingChallenges,
-                    #[codec(index = 54)]
+                    #[codec(index = 52)]
                     #[doc = "`MaxChallengesPerDeadline` challenges have already been allocated"]
                     #[doc = "for the deadline this challenge would land on."]
                     TooManyChallengesThisBlock,
-                    #[codec(index = 55)]
+                    #[codec(index = 53)]
                     #[doc = "A signature does not verify against the payload the pallet"]
                     #[doc = "rebuilt: the commitment or the replica sync roots, with this"]
                     #[doc = "chain's genesis hash, the bucket and the signer's agreement id."]
                     InvalidSignature,
-                    #[codec(index = 56)]
+                    #[codec(index = 54)]
                     #[doc = "The bucket has no checkpoint yet."]
                     NoSnapshot,
-                    #[codec(index = 57)]
+                    #[codec(index = 55)]
                     #[doc = "A frozen bucket only accepts checkpoints that keep its"]
                     #[doc = "`frozen_start_seq`."]
                     SnapshotViolatesFrozen,
-                    #[codec(index = 58)]
+                    #[codec(index = 56)]
                     #[doc = "The checkpoint moves the bucket backwards. Its start is before the"]
                     #[doc = "current start, or, with the same start, its end is not past the"]
                     #[doc = "current end, or, with a later start, its end is before the current"]
                     #[doc = "end. Submit a commitment that covers new or deleted leaves; to add"]
                     #[doc = "signers to the current commitment, use `extend_checkpoint`."]
                     SnapshotNotForward,
-                    #[codec(index = 59)]
+                    #[codec(index = 57)]
                     #[doc = "Fewer distinct primary providers signed than the bucket's"]
                     #[doc = "`min_providers`, or none. A repeated signature counts once."]
                     InsufficientSignatures,
-                    #[codec(index = 60)]
+                    #[codec(index = 58)]
                     #[doc = "A balance or counter computation overflowed."]
                     ArithmeticOverflow,
-                    #[codec(index = 61)]
+                    #[codec(index = 59)]
                     #[doc = "The public key is not 32 bytes (sr25519/ed25519) or 33 bytes"]
                     #[doc = "(compressed ecdsa), or does not match the signature's scheme."]
                     InvalidPublicKey,
-                    #[codec(index = 62)]
+                    #[codec(index = 60)]
                     #[doc = "Account is a member of too many buckets."]
                     TooManyBucketsForMember,
-                    #[codec(index = 63)]
+                    #[codec(index = 61)]
                     #[doc = "Provider signature over the SCALE-encoded terms is invalid."]
                     InvalidProviderSignature,
-                    #[codec(index = 64)]
+                    #[codec(index = 62)]
                     #[doc = "Signed terms have passed their `valid_until` block."]
                     TermsExpired,
-                    #[codec(index = 65)]
+                    #[codec(index = 63)]
                     #[doc = "Signed terms' `valid_until` extends beyond `now + RequestTimeout` —"]
                     #[doc = "the provider-signed validity window cap enforced on-chain."]
                     TermsValidityTooLong,
-                    #[codec(index = 66)]
+                    #[codec(index = 64)]
                     #[doc = "The terms' nonce does not match the owner's next expected"]
                     #[doc = "[`AgreementNonces`] value. Read the current value and request a"]
                     #[doc = "new quote with it."]
                     NonceMismatch,
-                    #[codec(index = 67)]
+                    #[codec(index = 65)]
                     #[doc = "The terms' declared owner does not match the extrinsic origin."]
                     TermsOwnerMismatch,
-                    #[codec(index = 68)]
+                    #[codec(index = 66)]
                     #[doc = "Replica terms missing from a signed quote redeemed as a replica"]
                     #[doc = "agreement."]
                     MissingReplicaTerms,
-                    #[codec(index = 69)]
+                    #[codec(index = 67)]
                     #[doc = "Replica terms present in a signed quote redeemed as a primary"]
                     #[doc = "agreement. Negotiate the quote without `replica_params`, or"]
                     #[doc = "redeem it with `add_replica_provider`."]
                     UnexpectedReplicaTerms,
-                    #[codec(index = 70)]
+                    #[codec(index = 68)]
                     #[doc = "The terms' `bucket` does not name the bucket the call targets:"]
                     #[doc = "`New` is redeemable only by the calls that create a bucket, and"]
                     #[doc = "`Existing(id)` only against bucket `id`."]
                     TermsBucketMismatch,
-                    #[codec(index = 71)]
+                    #[codec(index = 69)]
                     #[doc = "Storage agreement requested 0 byte"]
                     InvalidMaxBytesRequest,
-                    #[codec(index = 72)]
+                    #[codec(index = 70)]
                     #[doc = "The terms' `max_bytes` is below the provider's `min_agreement_bytes`."]
                     #[doc = "Negotiate a quote with at least that many bytes."]
                     MaxBytesBelowMinimum,
-                    #[codec(index = 73)]
+                    #[codec(index = 71)]
                     #[doc = "The bucket still has a storage agreement. End or claim every"]
                     #[doc = "agreement before deleting the bucket."]
                     BucketNotEmpty,
-                    #[codec(index = 74)]
+                    #[codec(index = 72)]
                     #[doc = "The bucket's snapshot covers the leaf that `challenge_offchain`"]
                     #[doc = "targets. Use `challenge_checkpoint` for a primary and"]
                     #[doc = "`challenge_replica` for a replica."]
                     LeafInSnapshot,
-                    #[codec(index = 75)]
+                    #[codec(index = 73)]
                     #[doc = "The leaf that `challenge_offchain` targets is below the snapshot's"]
                     #[doc = "`start_seq`: a deletion removed it, and no primary is liable for"]
                     #[doc = "it. A replica stays liable for its last sync; use"]
