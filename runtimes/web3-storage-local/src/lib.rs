@@ -172,33 +172,10 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 4_023,
+    spec_version: 5_003,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
-    // Bumped whenever call encoding changes, so offline signers and stale-metadata
-    // clients fail loudly rather than mis-encode a call.
-    // * 1 on the initial paseo runtime (#58);
-    // * 2 in the v0.2.0-paseo release, still the deployed value;
-    // * 3 for dropping the commitment nonce: `checkpoint` and `challenge_offchain` each lost
-    //   a `nonce` argument, and `respond_to_challenge`'s `ChallengeResponse::Deleted` variant
-    //   lost its `nonce` field (#339);
-    // * 4 for the `visibility` argument appended to `establish_storage_agreement`
-    //   (now `create_bucket_with_primary`),
-    //   `create_drive` and `create_s3_bucket` (#330);
-    // * 5 for the `MmrProof` argument of `respond_to_challenge`, which now
-    //   contains library proof `items` instead of `peaks` and `leaf_proof` (#517);
-    // * 6 for `leaf_version`, the new first field of the `MmrLeaf` inside that
-    //   `MmrProof`;
-    // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
-    //   `Deleted` and `Superseded` to the next variant index;
-    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
-    // * 9 for the `agreement_id` argument of `challenge_offchain`, the
-    //   `provider` argument of `claim_expired_agreement` and the removed
-    //   `remove_slashed`, `complete_deregister` and `cancel_deregister`;
-    // * 10 for `EndAction::Burn`, which lost its `burn_percent` field;
-    // * 11 for `ChallengeResponse::Deleted`, which lost its fields and
-    //   encodes as one byte (#704).
-    transaction_version: 11,
+    transaction_version: 8,
     system_version: 1,
 };
 
@@ -792,15 +769,15 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
     // pallet's anchor-denominated `BlockNumberFor` — the same concrete type as
     // the runtime's `BlockNumber`, per the pallet's `Config` pin.
     impl pallet_storage_provider::runtime_api::StorageProviderApi<Block, AccountId, pallet_storage_provider::BlockNumberFor<Runtime>, Balance> for Runtime {
-        fn provider_info(provider: AccountId) -> Option<pallet_storage_provider::runtime_api::ProviderInfoResponse> {
+        fn provider_info(provider: AccountId) -> Option<pallet_storage_provider::runtime_api::ProviderInfoResponse<Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_provider_info(&provider)
         }
 
-        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse)> {
+        fn providers(offset: u32, limit: u32) -> Vec<(AccountId, pallet_storage_provider::runtime_api::ProviderInfoResponse<Balance, pallet_storage_provider::BlockNumberFor<Runtime>>)> {
             StorageProvider::query_providers(offset, limit)
         }
 
-        fn bucket_info(bucket_id: storage_primitives::BucketId) -> Option<pallet_storage_provider::runtime_api::BucketResponse> {
+        fn bucket_info(bucket_id: storage_primitives::BucketId) -> Option<pallet_storage_provider::runtime_api::BucketResponse<AccountId, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_bucket_info(bucket_id)
         }
 
@@ -820,15 +797,15 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_bucket_providers(bucket_id)
         }
 
-        fn agreement_info(bucket_id: storage_primitives::BucketId, provider: AccountId) -> Option<pallet_storage_provider::runtime_api::AgreementResponse> {
+        fn agreement_info(bucket_id: storage_primitives::BucketId, provider: AccountId) -> Option<pallet_storage_provider::runtime_api::AgreementResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_agreement_info(bucket_id, &provider)
         }
 
-        fn bucket_agreements(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
+        fn bucket_agreements(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_bucket_agreements(bucket_id)
         }
 
-        fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
+        fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_provider_agreements(&provider)
         }
 
@@ -840,19 +817,19 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_claimable_agreements(&provider, start_after, limit)
         }
 
-        fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_challenges_at(block)
         }
 
-        fn bucket_challenges(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn bucket_challenges(bucket_id: storage_primitives::BucketId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_bucket_challenges(bucket_id)
         }
 
-        fn provider_challenges(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn provider_challenges(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_provider_challenges(&provider)
         }
 
-        fn challenger_challenges(challenger: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {
+        fn challenger_challenges(challenger: AccountId) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse<AccountId, Balance, pallet_storage_provider::BlockNumberFor<Runtime>>> {
             StorageProvider::query_challenger_challenges(&challenger)
         }
 

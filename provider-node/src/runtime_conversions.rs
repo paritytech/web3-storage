@@ -200,8 +200,7 @@ pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Result<Option<String>, Mult
 }
 
 /// One agreement as returned by the `provider_agreements` runtime API.
-type AgreementFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::AgreementResponse;
+type AgreementFromRuntimeApi = storage_subxt::runtime_api_binding::AgreementResponse;
 
 /// Narrow a `provider_agreements` entry to the replica-sync view of it, or
 /// `None` for a primary agreement — the coordinator only has duties for
@@ -233,8 +232,7 @@ fn replica_agreement_info(agreement: AgreementFromRuntimeApi) -> Option<ReplicaA
 }
 
 /// One challenge as returned by the `provider_challenges` runtime API.
-type ChallengeFromRuntimeApi =
-    storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ChallengeResponse;
+type ChallengeFromRuntimeApi = storage_subxt::runtime_api_binding::ChallengeResponse;
 
 /// Map a `provider_challenges` entry into a `DetectedChallenge`. No provider
 /// check here: the runtime API filtered on-chain.
@@ -376,8 +374,8 @@ mod tests {
     fn runtime_api_challenge() -> ChallengeFromRuntimeApi {
         ChallengeFromRuntimeApi {
             bucket_id: 42,
-            provider: OURS.to_vec(),
-            challenger: [2u8; 32].to_vec(),
+            provider: subxt::utils::AccountId32(OURS),
+            challenger: subxt::utils::AccountId32([2u8; 32]),
             commitment: RuntimeCommitment {
                 mmr_root: subxt::utils::H256([3u8; 32]),
                 start_seq: 100,
@@ -413,8 +411,8 @@ mod tests {
         AgreementFromRuntimeApi {
             bucket_id: 42,
             agreement_id: AgreementId(5),
-            owner: vec![1u8; 32],
-            provider: OURS.to_vec(),
+            owner: subxt::utils::AccountId32([1u8; 32]),
+            provider: subxt::utils::AccountId32(OURS),
             max_bytes: 1024,
             payment_locked: 10,
             price_per_byte: 2,

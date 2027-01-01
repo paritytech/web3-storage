@@ -15,9 +15,9 @@ use crate::Signer;
 use sp_runtime::AccountId32;
 use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment};
 use storage_subxt::api;
-use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use storage_subxt::api::storage_provider::events::ChallengeCreated;
+use storage_subxt::runtime_api_binding::ProviderInfoResponse;
 use subxt::extrinsics::ExtrinsicEvents;
 use subxt::PolkadotConfig;
 
@@ -305,21 +305,18 @@ impl ChallengerClient {
 
         Ok(challenges
             .into_iter()
-            .filter_map(|c| {
-                let provider = convert::account_from_runtime_api(&c.provider, "provider")?;
-                Some(ChallengeInfo {
-                    // The stable index is carried by the response, never
-                    // derived from result position.
-                    challenge_id: ChallengeId {
-                        deadline: c.deadline,
-                        index: c.index,
-                    },
-                    bucket_id: c.bucket_id,
-                    provider: convert::account_hex(&provider),
+            .map(|c| ChallengeInfo {
+                // The stable index is carried by the response, never
+                // derived from result position.
+                challenge_id: ChallengeId {
                     deadline: c.deadline,
-                    deposit: c.deposit,
-                    status: challenge_status(c.deadline, anchor),
-                })
+                    index: c.index,
+                },
+                bucket_id: c.bucket_id,
+                provider: convert::account_hex(&c.provider),
+                deadline: c.deadline,
+                deposit: c.deposit,
+                status: challenge_status(c.deadline, anchor),
             })
             .collect())
     }
@@ -521,10 +518,7 @@ impl ChallengerClient {
         let mut providers = Vec::with_capacity(agreements.len());
 
         for agreement in agreements {
-            let Some(account) = convert::account_from_runtime_api(&agreement.provider, "provider")
-            else {
-                continue;
-            };
+            let account = agreement.provider;
             let info = at
                 .runtime_apis()
                 .call(
