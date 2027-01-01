@@ -75,7 +75,7 @@ jobs:
         run: cat .github/env >> $GITHUB_ENV
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
@@ -145,7 +145,7 @@ jobs:
       # it also lands before the artifact download so the cached target/ can't
       # clobber it. save-if false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -301,7 +301,7 @@ jobs:
       # Before the download so the cached target/ can't clobber it. save-if
       # false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -369,6 +369,8 @@ jobs:
           port: "3334"
           prometheus-port: "9621"
           label: second
+          # Short, so e2e workflow 17 does not wait 12 hours for a claim.
+          claim-interval: "10"
 
       # The tracked metadata snapshot in packages/papi is the single descriptor
       # source for the whole workspace (UIs, sdk, examples). Re-fetch metadata
@@ -504,7 +506,7 @@ jobs:
       # it also lands before the artifact download so the cached target/ can't
       # clobber it. save-if false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -675,7 +677,7 @@ jobs:
       # Before the download so the cached target/ can't clobber it. save-if
       # false — only the build job writes this cache.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false
@@ -788,7 +790,7 @@ jobs:
       # the artifact download so the cached target/ can't clobber the freshly
       # downloaded provider + wbuild. save-if false — only the build job writes it.
       - name: Rust cache
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           shared-key: "integration-tests-build"
           save-if: false

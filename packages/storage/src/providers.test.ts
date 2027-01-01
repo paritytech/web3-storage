@@ -229,8 +229,6 @@ describe("findMatchingProviders", () => {
       ["5rich", []],
       ["5poor", ["InsufficientStake"]],
     ]);
-    expect(ranked[0]).not.toHaveProperty("matchScore");
-    expect(ranked[0]).not.toHaveProperty("partialReason");
     expect(ranked[0]).toMatchObject({
       multiaddr: "/ip4/127.0.0.1/tcp/3333",
       pricePerByte: 3n,

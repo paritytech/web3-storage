@@ -580,9 +580,9 @@ pub struct Member<T: Config> {
     /// lifetime of the entry.
     pub depositor: T::AccountId,
     /// Storage deposit, released to `depositor` when the member or the bucket
-    /// is removed. Footprint: two items, the `BucketMembers` entry and the
-    /// `MemberBuckets` entry. Each item counts at the maximum encoded length
-    /// of its keys and value.
+    /// is removed. Footprint: one item, the maximum encoded length of an
+    /// account, a `Member` and a bucket id. It covers the `BucketMembers`
+    /// entry and the `MemberBuckets` entry.
     pub deposit: T::StorageDeposit,
 }
 
@@ -763,9 +763,9 @@ pub struct StorageAgreement<T: Config> {
     /// Provider role for this bucket.
     pub role: ProviderRole<T>,
     /// Start of the current payment stretch: the agreement's creation, its
-    /// last `extend_agreement`, or the activation of its replacement. Each of
-    /// the last two pays the elapsed period pro rata from this block, then
-    /// sets this field to `now`.
+    /// last `extend_agreement` or `top_up_agreement`, or the activation of its
+    /// replacement. Each of the last three pays the elapsed period pro rata
+    /// from this block, then sets this field to `now`.
     pub started_at: BlockNumberFor<T>,
     /// The account that opened the agreement and paid `deposit`. Fixed at
     /// creation; `transfer_agreement_ownership` does not change it.
@@ -1115,9 +1115,8 @@ it is resolved: an over-lock bounded by the challenge.
 (saturating at 0). A physical provider loses its whole held stake, so both
 fields reach 0; a member loses the challenge snapshot's `per_provider_stake`. A voluntary lowering never brings
 `locked_stake` below a live agreement's snapshot; only a slash does. The
-agreement then continues to expiry; the owner decides on payment as usual
-(`end_agreement`). A slash bumps `version` like any stake decrease ("Term
-Pinning"). Every call that snapshots the stake — the three redemption calls,
+agreement then continues to expiry; the owner decides on payment as usual.
+Every call that snapshots the stake — the three redemption calls,
 `extend_agreement`, `create_replacement` — requires `stake >= MinProviderStake`,
 so a provider slashed below it takes no new or extended agreement until it
 raises its stake.
@@ -2258,6 +2257,10 @@ impl<T: Config> Pallet<T> {
 
     /// Top up quota for an existing agreement (owner only).
     /// Increases max_bytes, does not change duration.
+    /// First settles the elapsed period as `extend_agreement` step 1 does; the
+    /// owner can no longer burn that share. The top-up pays only for the
+    /// remaining blocks, so without this step a later step 1 would pay part of
+    /// it for blocks before the top-up.
     /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
     /// Fails with `ProviderVersionMismatch` if `expected_version != provider.version`
     /// (see "Term Pinning") — the pin replaces a `max_payment` bound here too.

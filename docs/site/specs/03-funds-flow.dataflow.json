@@ -27,7 +27,7 @@
           "treasury",
           "owner_out"
         ],
-        "note": "The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement, extension or refund."
+        "note": "The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement, extension, top-up or refund."
       },
       {
         "id": "challenge",
@@ -386,7 +386,7 @@
       "title": "Agreement payment",
       "items": [
         "The owner pays price_per_byte × max_bytes × duration at the provider's current price; expected_version pins that price",
-        "EndAction::Pay and claim_expired_agreement pay payment_locked to the provider; extend_agreement and replacement activation pay the elapsed period",
+        "EndAction::Pay and claim_expired_agreement pay payment_locked to the provider; extend_agreement, top_up_agreement and replacement activation pay the elapsed period",
         "A virtual provider's payouts go in equal shares to the members the agreement snapshotted",
         "EndAction::Burn sends payment_locked to OnBurn; the owner also pays BurnPremium from free balance to OnBurn",
         "refund_agreement (provider only) returns the remaining payment to the owner",

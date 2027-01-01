@@ -3,8 +3,20 @@
 //! Conversions between the generated runtime types and `storage-primitives`.
 
 use crate::api::runtime_types::storage_primitives::{
-    Role as RuntimeRole, Visibility as RuntimeVisibility,
+    AgreementId as RuntimeAgreementId, Role as RuntimeRole, Visibility as RuntimeVisibility,
 };
+
+impl From<RuntimeAgreementId> for storage_primitives::AgreementId {
+    fn from(id: RuntimeAgreementId) -> Self {
+        Self(id.0)
+    }
+}
+
+impl From<storage_primitives::AgreementId> for RuntimeAgreementId {
+    fn from(id: storage_primitives::AgreementId) -> Self {
+        Self(id.0)
+    }
+}
 
 impl From<RuntimeRole> for storage_primitives::Role {
     fn from(role: RuntimeRole) -> Self {

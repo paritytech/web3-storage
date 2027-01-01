@@ -5,6 +5,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Subcommand};
 use provider_types::{KeyScheme, ProviderKeypair};
+use sp_core::crypto::SecretString;
 use sp_runtime::AccountId32;
 use storage_client::{ProviderClient, ProviderSettings};
 
@@ -47,7 +48,7 @@ pub async fn register(global: &GlobalArgs, args: &RegisterArgs) -> Result<()> {
     let signer = signer_from_suri(&suri)?;
     let provider_ss58 = account_ss58(&signer);
     let provider_account = AccountId32::from(signer.keypair().public_key().0);
-    let signing_key = ProviderKeypair::from_seed(&suri, args.key_scheme)
+    let signing_key = ProviderKeypair::from_seed(&SecretString::new(suri), args.key_scheme)
         .map_err(|error| {
             anyhow!(
                 "failed to derive the {:?} signing key: {error}",

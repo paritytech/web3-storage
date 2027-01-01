@@ -11,7 +11,8 @@ use futures::StreamExt;
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::str::FromStr;
-use storage_primitives::{ChunkLocation, Commitment};
+use storage_primitives::{AgreementId, ChunkLocation, Commitment};
+use storage_subxt::bucket_members::{read_member_pages, MemberPagesError};
 use subxt::{OnlineClient, PolkadotConfig};
 
 /// Substrate client for chain interactions.
@@ -265,6 +266,7 @@ pub mod extrinsics {
     pub fn challenge_offchain(
         bucket_id: u64,
         provider: AccountId32,
+        agreement_id: AgreementId,
         commitment: Commitment,
         target: ChunkLocation,
         provider_signature: &sp_runtime::MultiSignature,
@@ -272,6 +274,7 @@ pub mod extrinsics {
         api::tx().storage_provider().challenge_offchain(
             bucket_id,
             convert::to_subxt_account(&provider),
+            agreement_id.into(),
             convert::commitment(&commitment),
             convert::chunk_location(&target),
             convert::multisig(provider_signature),
@@ -519,6 +522,39 @@ where
                 .map_err(|e| ClientError::Chain(format!("Failed to decode bucket: {e}")))
         })
         .transpose()
+}
+
+/// Members of `bucket_id` and their roles, read through the `bucket_members`
+/// runtime API at `at`, page by page.
+pub async fn fetch_bucket_members<C>(
+    at: &subxt::client::ClientAtBlock<PolkadotConfig, C>,
+    bucket_id: storage_primitives::BucketId,
+) -> Result<Vec<(AccountId32, storage_primitives::Role)>, ClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<PolkadotConfig>,
+{
+    let members = read_member_pages(|start_after, limit| async move {
+        at.runtime_apis()
+            .call(
+                storage_subxt::api::runtime_apis()
+                    .storage_provider_api()
+                    .bucket_members(bucket_id, start_after, limit),
+            )
+            .await
+    })
+    .await
+    .map_err(|e| match e {
+        MemberPagesError::Read(e) => {
+            ClientError::Chain(format!("bucket_members runtime API failed: {e}"))
+        }
+        MemberPagesError::RepeatedPage => ClientError::Chain(format!(
+            "bucket_members repeated a page for bucket {bucket_id}"
+        )),
+    })?;
+    Ok(members
+        .into_iter()
+        .map(|(account, role)| (AccountId32::new(account.0), role.into()))
+        .collect())
 }
 
 /// Ids of the buckets `account` is a member of, owned or shared, read from

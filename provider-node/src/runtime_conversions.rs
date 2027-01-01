@@ -7,8 +7,11 @@
 
 use crate::challenge_responder::DetectedChallenge;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
+use sp_core::crypto::{AccountId32, ExposeSecret, SecretString};
 use sp_core::H256;
 use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
+use storage_primitives::multiaddr::{multiaddr_to_http_url, MultiaddrError};
 use storage_primitives::{BucketId, ChunkLocation, Commitment};
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use storage_subxt::api::runtime_types::sp_runtime::MultiSignature as RuntimeMultiSignature;
@@ -32,31 +35,30 @@ pub enum SignerSetupError {
     /// The seed parsed but no sr25519 keypair could be derived from it.
     #[error("cannot build keypair from seed: {0}")]
     Keypair(#[from] subxt_signer::sr25519::Error),
-    /// The keypair signs as another account than the provider id. The node
-    /// could not answer challenges against the provider id.
-    #[error("the chain client signs as {signer}, but the provider id is {provider_id}")]
+    /// The keypair signs as another account than the provider account. The
+    /// node could not answer challenges against the provider account.
+    #[error("the chain client signs as {signer}, but the provider account is {provider_account}")]
     AccountMismatch {
-        /// The SS58 account of the seed's keypair.
-        signer: String,
-        /// The provider id the node runs as.
-        provider_id: String,
+        /// The account of the seed's keypair.
+        signer: AccountId32,
+        /// The account the node runs as.
+        provider_account: AccountId32,
     },
 }
 
 /// The `subxt` sr25519 keypair for a seed URI (e.g. `//Alice` or a mnemonic).
-/// Fails if the keypair does not sign as `provider_id` (SS58).
+/// Fails if the keypair does not sign as `provider_account`.
 pub(crate) fn subxt_keypair(
-    seed: &str,
-    provider_id: &str,
+    seed: &SecretString,
+    provider_account: &AccountId32,
 ) -> Result<subxt_signer::sr25519::Keypair, SignerSetupError> {
-    use sp_core::crypto::{AccountId32, Ss58Codec};
-    let uri: subxt_signer::SecretUri = seed.parse()?;
+    let uri: subxt_signer::SecretUri = seed.expose_secret().parse()?;
     let keypair = subxt_signer::sr25519::Keypair::from_uri(&uri)?;
     let signer = AccountId32::from(keypair.public_key().0);
-    if AccountId32::from_ss58check(provider_id).ok() != Some(signer.clone()) {
+    if signer != *provider_account {
         return Err(SignerSetupError::AccountMismatch {
-            signer: signer.to_ss58check(),
-            provider_id: provider_id.to_string(),
+            signer,
+            provider_account: provider_account.clone(),
         });
     }
     Ok(keypair)
@@ -147,72 +149,54 @@ pub(crate) fn bucket_snapshot(checkpoint: Option<RuntimeCommitment>) -> BucketSn
     }
 }
 
-/// Convert a multiaddr string to an HTTP endpoint.
-fn multiaddr_to_http_endpoint(multiaddr: &str) -> String {
-    let parts: Vec<&str> = multiaddr.split('/').filter(|s| !s.is_empty()).collect();
-
-    let mut host = "127.0.0.1".to_string();
-    let mut port = "3333".to_string();
-
-    let mut i = 0;
-    while i < parts.len() {
-        match parts[i] {
-            "ip4" | "ip6" => {
-                if i + 1 < parts.len() {
-                    host = parts[i + 1].to_string();
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            "dns4" | "dns6" | "dns" => {
-                if i + 1 < parts.len() {
-                    host = parts[i + 1].to_string();
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            "tcp" => {
-                if i + 1 < parts.len() {
-                    port = parts[i + 1].to_string();
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            _ => {
-                i += 1;
-            }
+/// Convert a bind address (e.g. `0.0.0.0:3333` or `[::]:3333`) to the
+/// multiaddr the node advertises (e.g. `/ip4/127.0.0.1/tcp/3333`). `None`
+/// when `bind_addr` is not `<host>:<port>`, when the host is not one that
+/// [`multiaddr_to_http_url`] accepts, or when the port is 0: the operating
+/// system then picks the port and this function does not know it.
+pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> Option<String> {
+    if let Ok(addr) = bind_addr.parse::<SocketAddr>() {
+        let port = addr.port();
+        if port == 0 {
+            return None;
         }
+        // No client can connect to the unspecified address (`0.0.0.0`, `::`).
+        // Advertise loopback for it.
+        return Some(match addr.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => format!("/ip4/127.0.0.1/tcp/{port}"),
+            IpAddr::V4(ip) => format!("/ip4/{ip}/tcp/{port}"),
+            IpAddr::V6(ip) if ip.is_unspecified() => format!("/ip6/::1/tcp/{port}"),
+            IpAddr::V6(ip) => format!("/ip6/{ip}/tcp/{port}"),
+        });
     }
-
-    format!("http://{host}:{port}")
+    // A host name, e.g. `localhost:3333`.
+    let (host, port) = bind_addr.rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    let multiaddr = format!("/dns/{host}/tcp/{port}");
+    // Other providers skip a multiaddr that does not convert.
+    multiaddr_to_http_url(multiaddr.as_bytes())
+        .is_ok()
+        .then_some(multiaddr)
 }
 
-/// Convert a bind address (e.g. "0.0.0.0:3333") to a multiaddr string
-/// (e.g. "/ip4/127.0.0.1/tcp/3333").
-pub(crate) fn bind_addr_to_multiaddr(bind_addr: &str) -> String {
-    let parts: Vec<&str> = bind_addr.split(':').collect();
-    let (host, port) = if parts.len() == 2 {
-        (parts[0], parts[1])
-    } else {
-        ("127.0.0.1", "3333")
-    };
-    // 0.0.0.0 isn't useful as a client-facing address
-    let host = if host == "0.0.0.0" { "127.0.0.1" } else { host };
-    format!("/ip4/{host}/tcp/{port}")
+/// Whether [`bind_addr_to_multiaddr`] gives a loopback multiaddr for
+/// `bind_addr`: the address is unspecified (`0.0.0.0`, `::`), loopback or
+/// `localhost`. Only a provider on the same host can reach such a node.
+pub(crate) fn advertises_loopback(bind_addr: &str) -> bool {
+    match bind_addr.parse::<SocketAddr>() {
+        Ok(addr) => addr.ip().is_unspecified() || addr.ip().is_loopback(),
+        Err(_) => bind_addr.starts_with("localhost:"),
+    }
 }
 
-/// HTTP endpoint for a provider's on-chain multiaddr, or `None` when the
-/// provider has none.
-pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Option<String> {
+/// HTTP endpoint for a provider's on-chain multiaddr. `Ok(None)` when the
+/// provider registered no multiaddr, `Err` when it registered one that does
+/// not convert to an HTTP URL.
+pub(crate) fn provider_endpoint(multiaddr: &[u8]) -> Result<Option<String>, MultiaddrError> {
     if multiaddr.is_empty() {
-        return None;
+        return Ok(None);
     }
-    Some(multiaddr_to_http_endpoint(&String::from_utf8_lossy(
-        multiaddr,
-    )))
+    multiaddr_to_http_url(multiaddr).map(Some)
 }
 
 /// One agreement as returned by the `provider_agreements` runtime API.
@@ -234,6 +218,7 @@ fn replica_agreement_info(agreement: AgreementFromRuntimeApi) -> Option<ReplicaA
 
     Some(ReplicaAgreementInfo {
         bucket_id: agreement.bucket_id,
+        agreement_id: agreement.agreement_id.into(),
         sync_balance,
         sync_price,
         min_sync_interval: u64::from(min_sync_interval),
@@ -282,14 +267,18 @@ mod tests {
     use storage_subxt::api::runtime_types::{
         pallet_storage_provider::types::ChallengeKind,
         storage_primitives::{
-            ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
+            AgreementId, ChunkLocation as RuntimeChunkLocation, Commitment as RuntimeCommitment,
         },
     };
+
+    fn secret(suri: &str) -> SecretString {
+        SecretString::new(suri.to_string())
+    }
 
     /// The chain client and `ProviderState` parse the seed with different
     /// libraries; the node stops if their accounts differ.
     #[test]
-    fn subxt_keypair_account_matches_provider_id() {
+    fn subxt_keypair_account_matches_provider_account() {
         let mnemonic = sp_core::crypto::DEV_PHRASE;
         let seeds = [
             "//Alice".to_string(),
@@ -298,34 +287,33 @@ mod tests {
             format!("{mnemonic}///password"),
             format!("0x{}", "11".repeat(32)),
         ];
-        for seed in seeds {
-            let provider_id = provider_http::ProviderState::provider_id_from_seed(&seed).unwrap();
-            assert!(subxt_keypair(&seed, &provider_id).is_ok(), "seed {seed}");
+        for suri in seeds {
+            let seed = secret(&suri);
+            let account = provider_types::provider_account_from_seed(&seed).unwrap();
+            assert!(subxt_keypair(&seed, &account).is_ok(), "seed {suri}");
         }
     }
 
     #[test]
     fn subxt_keypair_rejects_invalid_seed() {
-        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
+        let alice = provider_types::provider_account_from_seed(&secret("//Alice")).unwrap();
         assert!(matches!(
-            subxt_keypair("bad!seed", &alice),
+            subxt_keypair(&secret("bad!seed"), &alice),
             Err(SignerSetupError::SecretUri(_))
         ));
         assert!(matches!(
-            subxt_keypair("not a valid mnemonic", &alice),
+            subxt_keypair(&secret("not a valid mnemonic"), &alice),
             Err(SignerSetupError::Keypair(_))
         ));
     }
 
     #[test]
     fn subxt_keypair_rejects_other_account() {
-        let alice = provider_http::ProviderState::provider_id_from_seed("//Alice").unwrap();
-        for provider_id in [alice.as_str(), "not-an-account"] {
-            assert!(matches!(
-                subxt_keypair("//Bob", provider_id),
-                Err(SignerSetupError::AccountMismatch { .. })
-            ));
-        }
+        let alice = provider_types::provider_account_from_seed(&secret("//Alice")).unwrap();
+        assert!(matches!(
+            subxt_keypair(&secret("//Bob"), &alice),
+            Err(SignerSetupError::AccountMismatch { .. })
+        ));
     }
 
     const OURS: [u8; 32] = [9u8; 32];
@@ -339,6 +327,7 @@ mod tests {
         OnChainChallenge {
             bucket_id: 42,
             provider: subxt::utils::AccountId32(provider),
+            agreement_id: AgreementId(0),
             challenger: subxt::utils::AccountId32([2u8; 32]),
             commitment: RuntimeCommitment {
                 mmr_root: subxt::utils::H256([3u8; 32]),
@@ -421,6 +410,7 @@ mod tests {
     fn runtime_api_agreement(role: ProviderRole<u128, u32>) -> AgreementFromRuntimeApi {
         AgreementFromRuntimeApi {
             bucket_id: 42,
+            agreement_id: AgreementId(5),
             owner: subxt::utils::AccountId32([1u8; 32]),
             provider: subxt::utils::AccountId32(OURS),
             max_bytes: 1024,
@@ -506,12 +496,12 @@ mod tests {
 
     #[test]
     fn advertised_multiaddr_resolves_to_the_bind_address() {
-        let multiaddr = bind_addr_to_multiaddr("192.168.1.5:4000");
+        let multiaddr = bind_addr_to_multiaddr("192.168.1.5:4000").unwrap();
 
         assert_eq!(multiaddr, "/ip4/192.168.1.5/tcp/4000");
         assert_eq!(
-            multiaddr_to_http_endpoint(&multiaddr),
-            "http://192.168.1.5:4000",
+            provider_endpoint(multiaddr.as_bytes()),
+            Ok(Some("http://192.168.1.5:4000".to_string())),
             "replicas reach this node through the multiaddr it registers"
         );
     }
@@ -519,18 +509,96 @@ mod tests {
     #[test]
     fn wildcard_bind_address_is_advertised_as_loopback() {
         assert_eq!(
-            bind_addr_to_multiaddr("0.0.0.0:3333"),
-            "/ip4/127.0.0.1/tcp/3333",
+            bind_addr_to_multiaddr("0.0.0.0:3333").as_deref(),
+            Some("/ip4/127.0.0.1/tcp/3333"),
             "no client can connect to 0.0.0.0"
+        );
+        assert_eq!(
+            bind_addr_to_multiaddr("[::]:4000").as_deref(),
+            Some("/ip6/::1/tcp/4000"),
+            "no client can connect to ::"
         );
     }
 
     #[test]
-    fn dns_multiaddr_resolves_to_its_host_and_port() {
+    fn unspecified_loopback_and_localhost_bind_addresses_advertise_loopback() {
+        for bind_addr in [
+            "0.0.0.0:3333",
+            "[::]:4000",
+            "127.0.0.1:3333",
+            "[::1]:3333",
+            "localhost:3333",
+        ] {
+            assert!(advertises_loopback(bind_addr), "{bind_addr}");
+        }
+        for bind_addr in [
+            "192.168.1.5:4000",
+            "[2001:db8::7]:4000",
+            "provider.example:3333",
+        ] {
+            assert!(!advertises_loopback(bind_addr), "{bind_addr}");
+        }
+    }
+
+    #[test]
+    fn ipv6_bind_address_is_advertised_with_its_host_and_port() {
+        let multiaddr = bind_addr_to_multiaddr("[2001:db8::7]:4000").unwrap();
+
+        assert_eq!(multiaddr, "/ip6/2001:db8::7/tcp/4000");
         assert_eq!(
-            multiaddr_to_http_endpoint("/dns4/provider.example/tcp/8080"),
-            "http://provider.example:8080",
-            "a provider can register a DNS name instead of an IP address"
+            provider_endpoint(multiaddr.as_bytes()),
+            Ok(Some("http://[2001:db8::7]:4000".to_string())),
+            "replicas reach this node through the multiaddr it registers"
+        );
+    }
+
+    #[test]
+    fn host_name_bind_address_is_advertised_as_dns() {
+        let multiaddr = bind_addr_to_multiaddr("localhost:3333").unwrap();
+
+        assert_eq!(multiaddr, "/dns/localhost/tcp/3333");
+        assert_eq!(
+            provider_endpoint(multiaddr.as_bytes()),
+            Ok(Some("http://localhost:3333".to_string()))
+        );
+    }
+
+    /// Other providers skip a multiaddr that does not convert to a URL, so
+    /// the node does not register one.
+    #[test]
+    fn bind_host_name_that_does_not_convert_has_no_multiaddr() {
+        for bind_addr in ["my host:3333", "user@host:3333", "bücher.example:3333"] {
+            assert_eq!(bind_addr_to_multiaddr(bind_addr), None, "{bind_addr}");
+        }
+    }
+
+    #[test]
+    fn bind_address_without_a_host_and_port_has_no_multiaddr() {
+        for bind_addr in [
+            "",
+            "3333",
+            "localhost",
+            ":3333",
+            "localhost:http",
+            "::1:3333",
+            "127.0.0.1:0",
+            "[::1]:0",
+            "localhost:0",
+        ] {
+            assert_eq!(
+                bind_addr_to_multiaddr(bind_addr),
+                None,
+                "{bind_addr:?} must not be advertised as a default address"
+            );
+        }
+    }
+
+    #[test]
+    fn multiaddr_that_does_not_convert_has_no_endpoint() {
+        assert_eq!(
+            provider_endpoint(b"/dns4/example.com/udp/443"),
+            Err(MultiaddrError::UnsupportedTransport("udp".to_string())),
+            "replica sync must not use a default URL for a multiaddr that does not convert"
         );
     }
 
@@ -538,12 +606,12 @@ mod tests {
     fn provider_without_a_multiaddr_has_no_endpoint() {
         assert_eq!(
             provider_endpoint(b""),
-            None,
+            Ok(None),
             "replica sync skips a provider that registered no address"
         );
         assert_eq!(
             provider_endpoint(b"/ip4/10.0.0.7/tcp/3333"),
-            Some("http://10.0.0.7:3333".to_string())
+            Ok(Some("http://10.0.0.7:3333".to_string()))
         );
     }
 

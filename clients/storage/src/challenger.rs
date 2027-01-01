@@ -13,7 +13,7 @@ use crate::convert;
 use crate::substrate::{extrinsics, fetch_bucket, fetch_current_anchor_block, SubstrateClient};
 use crate::Signer;
 use sp_runtime::AccountId32;
-use storage_primitives::{BucketId, ChunkLocation, Commitment};
+use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment};
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use storage_subxt::api::storage_provider::events::ChallengeCreated;
@@ -134,6 +134,10 @@ impl ChallengerClient {
     /// You need to have obtained a signed commitment from the provider off-chain.
     ///
     /// # Parameters
+    /// - `agreement_id`: The provider's agreement the commitment was signed
+    ///   under, as returned with the signature
+    ///   ([`CommitResponse::agreement_id`](crate::CommitResponse)). The
+    ///   chain rejects the challenge once that agreement has ended.
     /// - `commitment`: The signed commitment; its `leaf_count` binds the proof
     ///   to `target.leaf_index` in `respond_to_challenge`.
     /// - `target`: Which leaf + chunk within that commitment to challenge
@@ -144,6 +148,7 @@ impl ChallengerClient {
         &self,
         bucket_id: BucketId,
         provider: String,
+        agreement_id: AgreementId,
         commitment: Commitment,
         target: ChunkLocation,
         provider_signature: sp_runtime::MultiSignature,
@@ -165,6 +170,7 @@ impl ChallengerClient {
         let tx = extrinsics::challenge_offchain(
             bucket_id,
             provider_account,
+            agreement_id,
             commitment,
             target,
             &provider_signature,
@@ -427,8 +433,6 @@ impl ChallengerClient {
         let mut challenge_ids = Vec::new();
 
         for ChallengeCandidate { provider, call, .. } in &candidates {
-            // A missing signer fails the call, not each candidate.
-
             // Challenge leaf 0, chunk 0 as a basic liveness check
             let target = ChunkLocation {
                 leaf_index: 0,
@@ -768,6 +772,7 @@ mod tests {
                     agreements_extended: 0,
                     agreements_not_extended: 0,
                     agreements_burned: 0,
+                    amount_burned: 0,
                     total_bytes_committed: 0,
                     challenges_received_authorized: 0,
                     challenges_received_public: 0,

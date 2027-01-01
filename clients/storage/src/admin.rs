@@ -7,13 +7,13 @@
 //! - Managing bucket members and permissions
 //! - Extending / topping up / terminating agreements
 //! - Freezing buckets
-//! - Deleting old data
 
 use crate::agreement::SignedTerms;
 use crate::base::{BaseClient, ClientConfig, ClientError, ClientResult};
 use crate::convert;
 use crate::substrate::{
-    created_bucket_id, extrinsics, fetch_bucket, fetch_member_bucket_ids, SubstrateClient,
+    created_bucket_id, extrinsics, fetch_bucket, fetch_bucket_members, fetch_member_bucket_ids,
+    SubstrateClient,
 };
 use crate::Signer;
 use sp_core::H256;
@@ -362,7 +362,8 @@ impl AdminClient {
 
     /// Terminate an agreement early (admin only for primaries).
     ///
-    /// You can choose to pay the provider in full or burn a percentage.
+    /// You can choose to pay the provider in full or to burn the whole
+    /// payment. A burn also takes the burn premium from your free balance.
     pub async fn terminate_agreement(
         &self,
         bucket_id: BucketId,
@@ -407,28 +408,6 @@ impl AdminClient {
     // ═════════════════════════════════════════════════════════════════════════
     // Data Management
     // ═════════════════════════════════════════════════════════════════════════
-
-    /// Delete old data before a sequence number.
-    ///
-    /// This reduces storage costs by removing data you no longer need.
-    /// Cannot delete data before `frozen_start_seq` if bucket is frozen.
-    ///
-    /// Note: deletion is enforced off-chain. The admin signs a deletion payload and
-    /// provides it to providers out-of-band. Providers include the admin signature
-    /// in challenge responses to prove legitimate deletion. There is no direct
-    /// on-chain extrinsic for this operation.
-    pub async fn delete_before(
-        &self,
-        _bucket_id: BucketId,
-        _new_start_seq: u64,
-        _signature: Vec<u8>,
-    ) -> ClientResult<()> {
-        Err(ClientError::Chain(
-            "delete_before is enforced off-chain: sign a deletion payload and provide it to \
-             providers directly. There is no on-chain extrinsic for this operation."
-                .to_string(),
-        ))
-    }
 
     /// Submit a checkpoint with provider signatures.
     ///
@@ -475,13 +454,12 @@ impl AdminClient {
             .await?
             .ok_or_else(|| ClientError::Chain(format!("Bucket {bucket_id} not found")))?;
 
-        let members = bucket
-            .members
-            .0
-            .iter()
-            .map(|m| MemberInfo {
-                account: convert::account_hex(&m.account),
-                role: convert::to_sp_role(&m.role),
+        let members = fetch_bucket_members(&at, bucket_id)
+            .await?
+            .into_iter()
+            .map(|(account, role)| MemberInfo {
+                account: convert::account_hex(&convert::to_subxt_account(&account)),
+                role,
             })
             .collect();
 
