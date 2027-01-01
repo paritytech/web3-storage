@@ -24,10 +24,14 @@ export interface ChainConnection {
   api: ParachainApi;
 }
 
+/** The typed parachain API of `client`. */
+export function parachainApi(client: PolkadotClient): ParachainApi {
+  return client.getTypedApi(parachain);
+}
+
 export function connect(chainWs: string): ChainConnection {
   const papi = createClient(getWsProvider(chainWs));
-  const api = papi.getTypedApi(parachain);
-  return { papi, api };
+  return { papi, api: parachainApi(papi) };
 }
 
 export function disconnect({ papi }: ChainConnection): void {

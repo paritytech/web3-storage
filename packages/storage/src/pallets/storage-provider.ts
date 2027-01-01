@@ -115,7 +115,7 @@ export async function ensureProviderRegistered(
       provider_registration_info != null &&
       BigInt(provider_registration_info.settings.price_per_byte) === pricePerByte &&
       BigInt(provider_registration_info.settings.min_agreement_bytes) === 0n;
-    if (readiness.signing_configured && priceSynced) return;
+    if (priceSynced) return;
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   throw new Error(
@@ -608,18 +608,14 @@ export async function endAgreement(
   client: ChainSigner,
   provider: ChainSigner | { address: string },
   bucketId: bigint,
-  action: string = "Pay",
-  actionValue?: unknown,
+  action: "Pay" | "Burn" = "Pay",
   opts: SubmitOpts = {},
 ) {
   return submitTx(
     api.tx.StorageProvider.end_agreement({
       bucket_id: bucketId,
       provider: provider.address,
-      action:
-        actionValue !== undefined
-          ? Enum(action as never, actionValue as never)
-          : Enum(action as never),
+      action: Enum(action),
     }),
     client.signer,
     { label: `end_agreement(${action})`, ...opts },

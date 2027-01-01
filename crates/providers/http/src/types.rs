@@ -280,6 +280,7 @@ pub struct InfoResponse {
     pub version: String,
     /// `MmrLeaf::leaf_version` values `/commit` accepts.
     pub leaf_versions: Vec<u8>,
+    /// The provider's on-chain account, SS58-encoded.
     pub provider_id: String,
     pub provider_registration_info: Option<ProviderInfo>,
     /// Readiness of the signing-bound endpoints (e.g. `/negotiate`). A
@@ -292,8 +293,6 @@ pub struct InfoResponse {
 /// reason `/negotiate` is unavailable can be diagnosed without reading logs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderReadiness {
-    /// A signing keypair is configured (node started with `--keyfile`).
-    pub signing_configured: bool,
     /// On-chain provider registration info has been loaded.
     pub provider_info_loaded: bool,
 }
@@ -394,19 +393,6 @@ pub struct ForceSyncResponse {
     pub bucket_id: BucketId,
     pub queued: bool,
     pub message: String,
-}
-
-/// Response with overall replica sync coordinator status.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReplicaSyncCoordinatorStatusResponse {
-    /// Whether coordinator is running.
-    pub running: bool,
-    /// Whether coordinator is paused.
-    pub paused: bool,
-    /// Number of active sync operations.
-    pub active_syncs: usize,
-    /// Buckets being tracked as replica.
-    pub tracked_buckets: Vec<BucketId>,
 }
 
 #[cfg(test)]

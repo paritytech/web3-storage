@@ -17,7 +17,9 @@ import {
   getProviderAgreement,
   getProviderNodeInfo,
   listMemberBuckets,
+  parachainApi,
   ProviderUrlResolver,
+  readAtOneBlock,
   removeMember,
   resolveCreationTerms,
   setMember,
@@ -36,7 +38,8 @@ import {
 import { FsTree, S3Bucket, providerBlobStore, type WriteQueue } from "@web3-storage/storage-formats";
 
 export interface Web3StorageOptions {
-  api: ParachainApi;
+  /** The chain client. The caller closes it. */
+  client: PolkadotClient;
   signer?: ChainSigner | null;
   /** Provider URL for every bucket instead of the on-chain endpoint (dev, tests). */
   providerUrl?: string;
@@ -73,21 +76,24 @@ export class Web3Storage {
   private readonly onStatus: TxStatusListener | null;
   private readonly readOpts: { at: "best" | "finalized" };
   private readonly submitMode: "best" | "finalized";
-  private papi?: PolkadotClient;
+  private readonly client: PolkadotClient;
+  /** True when {@link connect} opened `client`; {@link disconnect} then closes it. */
+  private ownsClient = false;
   /** One write queue per bucket, shared by every tree this instance opens. */
   private readonly writeQueues = new Map<bigint, WriteQueue>();
   /** The provider's agreement per bucket, as {@link drive} resolved it. */
   private readonly agreements = new Map<bigint, ProviderAgreement>();
 
   constructor(opts: Web3StorageOptions) {
-    this.api = opts.api;
+    this.client = opts.client;
+    this.api = parachainApi(opts.client);
     this.currentSigner = opts.signer ?? null;
     this.providerUrl = opts.providerUrl;
     this.fetchImpl = opts.fetch;
     this.onStatus = opts.onStatus ?? null;
     this.readOpts = opts.readOpts ?? { at: "finalized" };
     this.submitMode = opts.submitMode ?? "finalized";
-    this.providers = new ProviderUrlResolver(opts.api, opts.providerUrl, this.readOpts);
+    this.providers = new ProviderUrlResolver(this.api, opts.providerUrl, this.readOpts);
   }
 
   /**
@@ -97,12 +103,12 @@ export class Web3Storage {
    */
   static async connect(
     chainWs: string,
-    opts: Omit<Web3StorageOptions, "api"> & { syncSs58?: boolean } = {},
+    opts: Omit<Web3StorageOptions, "client"> & { syncSs58?: boolean } = {},
   ): Promise<Web3Storage> {
     const { papi, api } = connect(chainWs);
     if (opts.syncSs58 !== false) await syncSs58Prefix(api);
-    const w3s = new Web3Storage({ ...opts, api });
-    w3s.papi = papi;
+    const w3s = new Web3Storage({ ...opts, client: papi });
+    w3s.ownsClient = true;
     return w3s;
   }
 
@@ -142,7 +148,7 @@ export class Web3Storage {
   }
 
   async getBucket(bucketId: bigint): Promise<BucketInfo | null> {
-    const [info] = await getBucketInfos(this.api, [bucketId], this.readOpts);
+    const [info] = await this.readBuckets((at) => getBucketInfos(this.api, [bucketId], at));
     return info ?? null;
   }
 
@@ -152,7 +158,8 @@ export class Web3Storage {
    * lists all of them.
    */
   listBuckets(account?: string): Promise<BucketInfo[]> {
-    return listMemberBuckets(this.api, account ?? this.requireSigner().address, this.readOpts);
+    const member = account ?? this.requireSigner().address;
+    return this.readBuckets((at) => listMemberBuckets(this.api, member, at));
   }
 
   /** Add `account` to the bucket with `role`, or change its role. Needs Admin. */
@@ -235,7 +242,12 @@ export class Web3Storage {
 
   /** Close the chain connection opened by {@link connect}. */
   disconnect(): void {
-    this.papi?.destroy();
+    if (this.ownsClient) this.client.destroy();
+  }
+
+  /** Runs `read` with every request at one block of the read view. */
+  private readBuckets<T>(read: (readOpts: { at: string; signal: AbortSignal }) => Promise<T>): Promise<T> {
+    return readAtOneBlock(this.client, this.readOpts.at, read);
   }
 
   private writeQueue(bucketId: bigint): WriteQueue {
