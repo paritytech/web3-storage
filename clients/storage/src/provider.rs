@@ -322,7 +322,9 @@ impl ProviderClient {
     /// Confirm replica sync to receive payment.
     ///
     /// For replica providers, this confirms you've synced data and
-    /// triggers payment from the sync_balance.
+    /// triggers payment from the sync_balance. `signature` is over the
+    /// SCALE-encoded [`storage_primitives::ReplicaSyncPayload`] for the
+    /// chain, the bucket, the replica agreement's id and `mmr_roots`.
     pub async fn confirm_replica_sync(
         &self,
         bucket_id: BucketId,

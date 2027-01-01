@@ -50,6 +50,10 @@ pub enum Error {
     #[error("Storage task failed: {0}")]
     StorageTaskFailed(String),
 
+    /// Too many storage calls are running; retry later.
+    #[error("Storage is busy")]
+    StorageBusy,
+
     #[error(transparent)]
     Auth(#[from] AuthError),
 
@@ -83,9 +87,6 @@ pub enum Error {
         requested: u64,
         min_agreement_bytes: u64,
     },
-
-    #[error("Provider is deregistering; not accepting new agreements")]
-    ProviderDeregistering,
 
     #[error(
         "Chain state not ready: the node has not yet read the anchor block or the request timeout from the chain"
@@ -384,18 +385,11 @@ impl IntoResponse for Error {
                     details: Some(serde_json::json!({ "message": err.to_string() })),
                 },
             ),
-            // One variant, but each reason keeps the code and message it had
-            // when these were three: a client tells "configure a key" from
-            // "wait for the registration" by the `error` field.
+            // One variant with a code per reason: a client tells "wait for the
+            // registration" from "fix the key" by the `error` field.
             Error::Signing(refusal) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 match refusal {
-                    SigningRefused::NoKey => ErrorResponse {
-                        error: "signing_unavailable".to_string(),
-                        details: Some(serde_json::json!({
-                            "message": "provider node signer is not available."
-                        })),
-                    },
                     SigningRefused::Unregistered => ErrorResponse {
                         error: "provider_info_unavailable".to_string(),
                         details: Some(serde_json::json!({
@@ -501,16 +495,6 @@ impl IntoResponse for Error {
                     })),
                 },
             ),
-            Error::ProviderDeregistering => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                ErrorResponse {
-                    error: "provider_deregistering".to_string(),
-                    details: Some(serde_json::json!({
-                        "message": "provider has announced deregistration and is no \
-                                    longer accepting new storage agreements"
-                    })),
-                },
-            ),
             Error::RateLimited => (
                 StatusCode::TOO_MANY_REQUESTS,
                 ErrorResponse {
@@ -518,9 +502,24 @@ impl IntoResponse for Error {
                     details: None,
                 },
             ),
+            Error::StorageBusy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorResponse {
+                    error: "storage_busy".to_string(),
+                    details: None,
+                },
+            ),
         };
 
-        (status, Json(error_response)).into_response()
+        let mut response = (status, Json(error_response)).into_response();
+        if matches!(self, Error::StorageBusy) {
+            // The blocking pool frees up within seconds.
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("1"),
+            );
+        }
+        response
     }
 }
 
@@ -533,6 +532,18 @@ mod tests {
 
     fn status_of(err: Error) -> StatusCode {
         err.into_response().status()
+    }
+
+    #[test]
+    fn storage_busy_tells_the_client_when_to_retry() {
+        let response = Error::StorageBusy.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
+        assert!(Error::RateLimited
+            .into_response()
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .is_none());
     }
 
     #[test]
@@ -700,10 +711,6 @@ mod tests {
             ),
             StatusCode::INTERNAL_SERVER_ERROR
         );
-        assert_eq!(
-            status_of(SigningRefused::NoKey.into()),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
     }
 
     #[test]
@@ -744,28 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn test_signing_unavailable_503() {
-        let resp = Error::from(SigningRefused::NoKey).into_response();
-        let (parts, body) = resp.into_parts();
-        assert_eq!(parts.status, StatusCode::SERVICE_UNAVAILABLE);
-
-        let body_bytes = tokio::runtime::Runtime::new()
-            .unwrap()
-            .block_on(async { axum::body::to_bytes(body, usize::MAX).await.unwrap() });
-        let json: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-        assert_eq!(json["error"], "signing_unavailable");
-        assert!(json["details"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("signer is not available."));
-    }
-
-    #[test]
     fn signing_refusals_keep_the_statuses_they_had() {
-        assert_eq!(
-            status_of(SigningRefused::NoKey.into()),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
         assert_eq!(
             status_of(SigningRefused::Unregistered.into()),
             StatusCode::SERVICE_UNAVAILABLE

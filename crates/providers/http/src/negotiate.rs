@@ -104,7 +104,6 @@ mod tests {
                 min_agreement_bytes,
             },
             stats: ProviderStats::default(),
-            deregister_at: None,
         }
     }
 

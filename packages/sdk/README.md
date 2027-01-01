@@ -61,7 +61,9 @@ Canonical rules, established by the E2E suite's finalization fixes
   `api.event.X.watch()` — typed event watches observe only finalized blocks
   and race in-block submission. The wait helpers are built on
   `query.*.watchValue(..., {at: "best"})`, which replays the current value on
-  subscribe and therefore has no missed-event window.
+  subscribe and therefore has no missed-event window. The exception is an
+  event from another account's tx: `waitForChallengeDefended` watches for the
+  provider node's answer, which finalizes only after the challenge did.
 
 Every pallet wrapper accepts a trailing `SubmitOpts` so apps can override the
 test-suite defaults: `Web3Storage` passes `retryStale: 0` (a user-visible
@@ -146,10 +148,9 @@ SCALE-encoded `MultiSignature` hex, decoded by `decodeMultiSignature`.
 
 ## Deliberately NOT in this package
 
-- **Test-only powers**: Sudo-based registry cleanup, `submitTxExpectFailure`,
+- **Test-only helpers**: registry cleanup, `submitTxExpectFailure`,
   `ensureSoleAcceptingProvider`, Playwright fixtures —
-  `@web3-storage/test-helpers` owns those. Nothing SDK-shaped should be able
-  to `kill_storage`.
+  `@web3-storage/test-helpers` owns those.
 - **Demo/E2E orchestration**: CLI arg parsing, pretty-printing —
   `examples/papi/support.ts`.
 - **UI state stores and status strings** — presentation. The waits expose an

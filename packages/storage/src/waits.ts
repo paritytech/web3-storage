@@ -11,8 +11,8 @@
  */
 
 import type { PolkadotClient } from "polkadot-api";
-import { filter, firstValueFrom, map, switchMap, timeout, TimeoutError } from "rxjs";
-import type { Observable } from "rxjs";
+import { filter, firstValueFrom, map, mergeMap, switchMap, timeout, TimeoutError } from "rxjs";
+import type { Observable, ObservedValueOf } from "rxjs";
 
 import type { ParachainApi } from "./address.js";
 import { READ_OPTS } from "./tx.js";
@@ -171,5 +171,33 @@ export async function waitForRelayBlock(
     (n) => n > target,
     // No default timeout: waiting out a long block window is the point here.
     { timeoutMs: timeoutMs ?? null, description: `relay block > ${target}` },
+  );
+}
+
+type ChallengeDefended = ObservedValueOf<
+  ReturnType<ParachainApi["event"]["StorageProvider"]["ChallengeDefended"]["watch"]>
+>["events"][number]["payload"];
+
+/**
+ * Wait for the provider node's `ChallengeDefended` event for `challengeId`.
+ * Reads finalized blocks, so call it right after the challenge call returns.
+ */
+export async function waitForChallengeDefended(
+  api: ParachainApi,
+  challengeId: { deadline: number; index: number },
+  opts: WaitOpts = {},
+): Promise<ChallengeDefended> {
+  return firstMatch(
+    api.event.StorageProvider.ChallengeDefended.watch().pipe(
+      mergeMap(({ events }) => events.map((event) => event.payload)),
+    ),
+    (payload) =>
+      payload.challenge_id.deadline === challengeId.deadline &&
+      payload.challenge_id.index === challengeId.index,
+    {
+      timeoutMs: 180_000,
+      description: `ChallengeDefended for challenge ${challengeId.deadline}/${challengeId.index}`,
+      ...opts,
+    },
   );
 }

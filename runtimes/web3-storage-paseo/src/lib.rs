@@ -178,23 +178,6 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_version: 5_003,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
-    // Bumped whenever call encoding changes, so offline signers and stale-metadata
-    // clients fail loudly rather than mis-encode a call.
-    // * 1 on the initial paseo runtime (#58);
-    // * 2 in the v0.2.0-paseo release, still the deployed value;
-    // * 3 for dropping the commitment nonce: `checkpoint` and `challenge_offchain` each lost
-    //   a `nonce` argument, and `respond_to_challenge`'s `ChallengeResponse::Deleted` variant
-    //   lost its `nonce` field (#339);
-    // * 4 for the `visibility` argument appended to `establish_storage_agreement`
-    //   (now `create_bucket_with_primary`),
-    //   `create_drive` and `create_s3_bucket` (#330);
-    // * 5 for the `MmrProof` argument of `respond_to_challenge`, which now
-    //   contains library proof `items` instead of `peaks` and `leaf_proof` (#517);
-    // * 6 for `leaf_version`, the new first field of the `MmrLeaf` inside that
-    //   `MmrProof`;
-    // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
-    //   `Deleted` and `Superseded` to the next variant index;
-    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475).
     transaction_version: 8,
     system_version: 1,
 };
@@ -802,6 +785,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
             StorageProvider::query_bucket_info(bucket_id)
         }
 
+        fn bucket_members(
+            bucket_id: storage_primitives::BucketId,
+            start_after: Option<AccountId>,
+            limit: u32,
+        ) -> Vec<(AccountId, storage_primitives::Role)> {
+            StorageProvider::query_bucket_members(bucket_id, start_after, limit)
+        }
+
         fn bucket_ids(offset: u32, limit: u32) -> Vec<storage_primitives::BucketId> {
             StorageProvider::query_bucket_ids(offset, limit)
         }
@@ -820,6 +811,14 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
         fn provider_agreements(provider: AccountId) -> Vec<pallet_storage_provider::runtime_api::AgreementResponse> {
             StorageProvider::query_provider_agreements(&provider)
+        }
+
+        fn claimable_agreements(
+            provider: AccountId,
+            start_after: Option<storage_primitives::BucketId>,
+            limit: u32,
+        ) -> (Vec<storage_primitives::BucketId>, Option<storage_primitives::BucketId>) {
+            StorageProvider::query_claimable_agreements(&provider, start_after, limit)
         }
 
         fn challenges_at(block: pallet_storage_provider::BlockNumberFor<Runtime>) -> Vec<pallet_storage_provider::runtime_api::ChallengeResponse> {

@@ -8,6 +8,7 @@
 //! `provider-http` crate. This crate runs it together with the chain-facing
 //! coordinators.
 
+pub(crate) mod agreement_claims_job;
 pub(crate) mod chain_connection;
 pub(crate) mod chain_follower;
 pub mod challenge_proofs;
@@ -30,7 +31,7 @@ pub use challenge_proofs::StorageProofSource;
 pub use provider_challenge::{
     self as challenge_responder, ChallengeChainClient, ChallengeError, ChallengeProofSource,
     ChallengeResponder, ChallengeResponderConfig, ChallengeResponderHandle, ChallengeResponse,
-    ChallengeResponseResult, DetectedChallenge, ProofTarget, ResponderCommand,
+    ChallengeResponseResult, DetectedChallenge, ProofTarget,
 };
 /// The chain-state coordinator lives in the `provider-coordinator` crate; keep
 /// the old module path working for existing consumers.

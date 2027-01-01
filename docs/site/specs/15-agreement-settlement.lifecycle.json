@@ -244,7 +244,7 @@
       "title": "While active",
       "items": [
         "The quote contains no price. Each call that binds the owner to the provider's terms takes expected_version and fails with ProviderVersionMismatch if the provider's version changed",
-        "top_up_agreement (owner only) raises max_bytes for the remaining duration at the current price, within a non-zero max_capacity",
+        "top_up_agreement (owner only) pays the provider for the elapsed period, then raises max_bytes for the remaining duration at the current price, within a non-zero max_capacity",
         "extend_agreement (owner only) pays the provider for the elapsed period, holds the payment for additional_duration at the current price and snapshots the provider's stake again; it fails once the agreement expired",
         "The provider rejects extensions with accepting_extensions = false, or for one bucket with set_extensions_blocked",
         "transfer_agreement_ownership moves the escrow hold to the new owner; a primary agreement's new owner must be a bucket admin; the storage deposit and bucket membership stay"

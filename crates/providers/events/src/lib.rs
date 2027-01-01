@@ -5,7 +5,7 @@
 //! The chain-state coordinator follows finalized blocks on the single chain
 //! connection, decodes each block's events once, and broadcasts the
 //! coordinator-relevant subset as [`BlockEvent`]s. Coordinators react to
-//! events instead of polling storage maps; a slow safety-net scan (and a
+//! events instead of polling storage maps; a periodic scan (and a
 //! bootstrap scan on every (re)subscribe) covers anything missed.
 //!
 //! The chain-state coordinator uses [`BlockEvent::ProviderChanged`] itself and
@@ -26,7 +26,7 @@ pub type BlockEventTx = tokio::sync::broadcast::Sender<BlockEvent>;
 pub type BlockEventRx = tokio::sync::broadcast::Receiver<BlockEvent>;
 
 /// One coordinator-relevant occurrence on the chain.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockEvent {
     /// `StorageProvider::ChallengeCreated` — the challenge responder point-reads
     /// the full challenge at `(deadline, index)` and responds.
@@ -46,7 +46,7 @@ pub enum BlockEvent {
     /// bucket, so new canonical data may be available for replicas to sync.
     BucketCheckpointed { bucket_id: BucketId },
     /// `StorageProvider::BucketCreated` / `MemberSet` / `MemberRemoved` /
-    /// `BucketDeleted` / `BucketVisibilityChanged` / `SlashedProviderRemoved` /
+    /// `BucketDeleted` / `BucketVisibilityChanged` /
     /// `StorageAgreementEstablished` / `AgreementToppedUp` / `AgreementExtended` /
     /// `AgreementEnded` - the bucket's member set, visibility or agreements
     /// changed, so any cached access for it is stale.
@@ -57,12 +57,11 @@ pub enum BlockEvent {
     /// The `ProviderInfo` of `provider` changed on chain. Emitted for:
     /// - provider-lifecycle events (`ProviderRegistered`,
     ///   `ProviderSettingsUpdated`, `ProviderMultiaddrUpdated`,
-    ///   `DeregisterAnnounced`, `DeregisterCancelled`, `ProviderDeregistered`);
+    ///   `ProviderDeregistered`);
     /// - stake changes (`ProviderStakeAdded`, `ChallengeSlashed`);
     /// - agreement events that change `committed_bytes`
     ///   (`StorageAgreementEstablished`, `ReplicaAgreementEstablished`,
-    ///   `AgreementToppedUp`, `AgreementEnded`, `SlashedProviderRemoved`),
-    ///   after that event's own [`BlockEvent`].
+    ///   `AgreementToppedUp`, `AgreementEnded`).
     ///
     /// The chain-state coordinator reads the state of its own provider again
     /// and does not broadcast this event.

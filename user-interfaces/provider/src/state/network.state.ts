@@ -100,7 +100,3 @@ export function getSelectedNetwork(): NetworkConfig {
 export function getParachainWs(): string {
   return selectedNetwork$.getValue().parachainWs
 }
-
-export function getProviderHttp(): string {
-  return selectedNetwork$.getValue().providerHttp
-}

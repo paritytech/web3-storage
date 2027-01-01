@@ -18,7 +18,6 @@ export { signedTermsBucketId };
 import { asHex, hexToBytes, sameAddress, type ParachainApi } from "../address.js";
 import {
   getProviderNodeInfo,
-  type ChallengeResponse,
   type ProviderCommit,
 } from "../provider-http.js";
 import type { ChainSigner } from "../signers.js";
@@ -114,7 +113,7 @@ export async function ensureProviderRegistered(
       provider_registration_info != null &&
       BigInt(provider_registration_info.settings.price_per_byte) === pricePerByte &&
       BigInt(provider_registration_info.settings.min_agreement_bytes) === 0n;
-    if (readiness.signing_configured && priceSynced) return;
+    if (priceSynced) return;
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   throw new Error(
@@ -453,6 +452,8 @@ export async function challengeOffchain(
   provider: ChainSigner | { address: string },
   bucketId: bigint,
   upload: {
+    /** The provider's agreement that `providerSignature` is under. */
+    agreementId: number;
     mmrRoot: string;
     startSeq: number | string;
     leafCount: number | string;
@@ -469,9 +470,11 @@ export async function challengeOffchain(
     api.tx.StorageProvider.challenge_offchain({
       bucket_id: bucketId,
       provider: provider.address,
-      // `commitment` is the (mmr_root, start_seq, leaf_count) the provider
-      // signed over in /commit; passed through verbatim so the pallet's
-      // CommitmentPayload reconstruction matches the signature.
+      // `agreement_id` and `commitment` (mmr_root, start_seq, leaf_count)
+      // are what the provider signed over in /commit; passed through
+      // verbatim so the pallet's CommitmentPayload reconstruction matches
+      // the signature.
+      agreement_id: upload.agreementId,
       commitment: {
         mmr_root: asHex(upload.mmrRoot),
         start_seq: BigInt(upload.startSeq),
@@ -522,24 +525,6 @@ export async function challengeCheckpoint(
   ).challenge_id;
 }
 
-/** Submit `response`, as built by `fetchChallengeProof`, for `challengeId`. */
-export async function respondToChallenge(
-  api: ParachainApi,
-  provider: ChainSigner,
-  challengeId: any,
-  response: ChallengeResponse,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.respond_to_challenge({
-      challenge_id: challengeId,
-      response,
-    }),
-    provider.signer,
-    { label: "respond_to_challenge", ...opts },
-  );
-}
-
 export async function cancelChallenge(
   api: ParachainApi,
   challenger: ChainSigner,
@@ -576,18 +561,14 @@ export async function endAgreement(
   client: ChainSigner,
   provider: ChainSigner | { address: string },
   bucketId: bigint,
-  action: string = "Pay",
-  actionValue?: unknown,
+  action: "Pay" | "Burn" = "Pay",
   opts: SubmitOpts = {},
 ) {
   return submitTx(
     api.tx.StorageProvider.end_agreement({
       bucket_id: bucketId,
       provider: provider.address,
-      action:
-        actionValue !== undefined
-          ? Enum(action as never, actionValue as never)
-          : Enum(action as never),
+      action: Enum(action),
     }),
     client.signer,
     { label: `end_agreement(${action})`, ...opts },
@@ -616,30 +597,6 @@ export async function deregisterProvider(
     api.tx.StorageProvider.deregister_provider(),
     provider.signer,
     { label: "deregister_provider", ...opts },
-  );
-}
-
-export async function completeDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.complete_deregister(),
-    provider.signer,
-    { label: "complete_deregister", ...opts },
-  );
-}
-
-export async function cancelDeregister(
-  api: ParachainApi,
-  provider: ChainSigner,
-  opts: SubmitOpts = {},
-) {
-  return submitTx(
-    api.tx.StorageProvider.cancel_deregister(),
-    provider.signer,
-    { label: "cancel_deregister", ...opts },
   );
 }
 
@@ -675,15 +632,26 @@ export async function setMinProviders(
   );
 }
 
+/**
+ * Collect the payment of an expired agreement that its owner did not settle.
+ * Any account can call it, for a bucket that the `claimable_agreements`
+ * runtime API lists: the owner's settlement window has passed. It pays the
+ * provider in full, removes the agreement and releases its bytes from the
+ * provider's `committed_bytes`.
+ */
 export async function claimExpiredAgreement(
   api: ParachainApi,
   caller: ChainSigner,
+  provider: ChainSigner | { address: string },
   bucketId: bigint,
   opts: SubmitOpts = {},
 ) {
   return submitTx(
-    // The runtime derives the provider from the signed origin.
-    api.tx.StorageProvider.claim_expired_agreement({ bucket_id: bucketId }),
+    // Any account can call; the runtime pays `provider`.
+    api.tx.StorageProvider.claim_expired_agreement({
+      bucket_id: bucketId,
+      provider: provider.address,
+    }),
     caller.signer,
     { label: "claim_expired_agreement", ...opts },
   );
@@ -782,8 +750,11 @@ export async function freezeBucket(
 }
 
 /**
- * Delete a bucket that has no agreements and no open challenges (admin only).
- * Releases the bucket's and every member's storage deposit to whoever paid it.
+ * Delete a bucket that has no agreements (admin only). Open challenges do
+ * not block the call. The caller must be the bucket's only member
+ * (`BucketHasMembers` otherwise).
+ * Releases the bucket's and the caller's member storage deposit to whoever
+ * paid it.
  */
 export async function deleteBucket(
   api: ParachainApi,

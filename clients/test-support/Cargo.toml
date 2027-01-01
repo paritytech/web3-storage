@@ -9,7 +9,6 @@ description = "Shared helpers for the integration tests of the client crates"
 publish = false
 
 [dependencies]
-axum = { workspace = true }
 provider-auth = { workspace = true, features = ["test-helpers"] }
 provider-http = { workspace = true }
 provider-storage = { workspace = true, features = ["test-helpers"] }

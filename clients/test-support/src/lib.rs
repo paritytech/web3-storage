@@ -5,7 +5,7 @@
 use provider_auth::{Authenticator, StaticMembershipResolver};
 use provider_http::{create_router, ProviderDeps, ProviderState};
 use provider_storage::temp_rocksdb;
-use sp_core::crypto::Ss58Codec;
+use sp_core::crypto::{SecretString, Ss58Codec};
 use sp_core::Pair;
 use sp_runtime::AccountId32;
 use std::sync::atomic::Ordering;
@@ -290,8 +290,10 @@ async fn start_provider(resolver: StaticMembershipResolver) -> String {
         storage,
         auth: Arc::new(Authenticator::new(resolver)),
         version: "test",
+        genesis_hash: Default::default(),
     };
-    let state = ProviderState::with_seed(deps, "//Alice").expect("//Alice is a valid SURI");
+    let state = ProviderState::with_seed(deps, &SecretString::new("//Alice".to_string()))
+        .expect("//Alice is a valid SURI");
     publish_matching_registration(&state);
     publish_anchor_block(&state);
     let app = create_router(Arc::new(state), None);
@@ -299,9 +301,11 @@ async fn start_provider(resolver: StaticMembershipResolver) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
 
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
+    tokio::spawn(provider_http::server::serve(
+        listener,
+        app,
+        provider_http::server::ServeConfig::default(),
+    ));
 
     tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
     format!("http://{addr}")
@@ -321,11 +325,7 @@ fn publish_anchor_block(state: &ProviderState) {
 /// signing key, as the chain-state coordinator would once the provider is
 /// registered on chain. Signing endpoints refuse without one.
 fn publish_matching_registration(state: &ProviderState) {
-    let public_key = state
-        .signer()
-        .expect("test provider signs with //Alice")
-        .public_key_bytes()
-        .to_vec();
+    let public_key = state.signer().public_key_bytes().to_vec();
     state
         .chain_state()
         .provider_info
@@ -346,7 +346,6 @@ fn publish_matching_registration(state: &ProviderState) {
                 min_agreement_bytes: 0,
             },
             stats: Default::default(),
-            deregister_at: None,
         });
 }
 
