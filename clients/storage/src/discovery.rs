@@ -217,8 +217,7 @@ impl DiscoveryClient {
     /// provider charging above it is still returned, with its score reduced
     /// and [`PartialMatchReason::PriceTooHigh`] set. Callers that need a
     /// budget guarantee must check `info.price_per_byte` themselves. The same
-    /// is true of capacity and duration. Providers that have announced
-    /// deregistration are excluded outright.
+    /// is true of capacity and duration.
     ///
     /// # Parameters
     /// - `requirements`: Storage requirements to match against
@@ -314,7 +313,7 @@ impl DiscoveryClient {
     /// Get providers with sufficient capacity for the given bytes (paginated).
     ///
     /// Only returns providers that are accepting agreements, have enough
-    /// available capacity, and hold stake sufficient to back the extra bytes.
+    /// available capacity for the extra bytes.
     ///
     /// # Parameters
     /// - `bytes_needed`: Storage capacity needed
@@ -464,7 +463,7 @@ impl DiscoveryClient {
     /// Check if a provider can accept additional bytes.
     ///
     /// Returns true if the provider is accepting agreements, has sufficient
-    /// available capacity, and holds stake covering the extra bytes.
+    /// available capacity for the extra bytes.
     pub async fn can_provider_accept(
         &self,
         account: &str,

@@ -41,6 +41,24 @@ impl OnRuntimeUpgrade for RemoveDeregisterAnnouncementPeriodKey {
     }
 }
 
+/// Removes the `:MinStakePerByte:` parameter override key.
+///
+/// The runtime no longer has this parameter, so a value stored under its key has no effect.
+pub struct RemoveMinStakePerByteKey;
+
+impl RemoveMinStakePerByteKey {
+    pub fn key() -> [u8; 16] {
+        Twox128::hash(b":MinStakePerByte:")
+    }
+}
+
+impl OnRuntimeUpgrade for RemoveMinStakePerByteKey {
+    fn on_runtime_upgrade() -> Weight {
+        unhashed::kill(&Self::key());
+        <Runtime as frame_system::Config>::DbWeight::get().writes(1)
+    }
+}
+
 parameter_types! {
     pub StorageProviderName: &'static str = <StorageProvider as PalletInfoAccess>::name();
     pub const PendingChallengesByBucketName: &'static str = "PendingChallengesByBucket";
@@ -65,4 +83,5 @@ pub type Migrations = (
     RemoveDeregisterAnnouncementPeriodKey,
     pallet_storage_provider::migrations::v2::MigrateV1ToV2<Runtime>,
     RemovePendingChallengesByBucket,
+    RemoveMinStakePerByteKey,
 );

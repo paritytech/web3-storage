@@ -547,10 +547,7 @@ pub struct CapacityInfo {
     pub committed_bytes: u64,
     /// Free capacity as the chain reports it; `None` = unlimited.
     pub available_bytes: Option<u64>,
-    /// Staked balance. The pallet requires `MinStakePerByte` times the bytes
-    /// committed by each new agreement, and times `max_capacity` when
-    /// `update_provider_settings` sets a non-zero one. It exposes no
-    /// required-stake figure, so none is reported here.
+    /// Staked balance.
     pub stake: u128,
 }
 

@@ -385,7 +385,7 @@ if let Some(available) = capacity.available_bytes {
     let utilization = capacity.committed_bytes as f64 / max_capacity as f64 * 100.0;
     if utilization > 80.0 {
         println!("Warning: {utilization:.0}% capacity used");
-        // Raise max_capacity (and the stake backing it) or stop accepting agreements
+        // Raise max_capacity or stop accepting agreements
     }
 }
 ```

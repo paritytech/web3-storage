@@ -162,11 +162,6 @@ pub mod pallet {
         #[pallet::constant]
         type BurnPremium: Get<Permill>;
 
-        /// Minimum stake per byte committed (e.g., 1 token per GB = 1e12 per 1e9 bytes).
-        /// Prevents providers from over-committing relative to their collateral.
-        #[pallet::constant]
-        type MinStakePerByte: Get<BalanceOf<Self>>;
-
         /// Maximum length of provider multiaddr.
         #[pallet::constant]
         type MaxMultiaddrLength: Get<u32>;
@@ -756,9 +751,6 @@ pub mod pallet {
         ProviderNotFound,
         /// The stake is below `MinProviderStake`.
         InsufficientStake,
-        /// The provider's stake cannot back the bytes it would commit to
-        /// (`committed_bytes × MinStakePerByte`); add stake or commit less.
-        InsufficientStakeForBytes,
         /// The provider still has committed bytes; its agreements must end
         /// before it can deregister.
         ProviderHasActiveAgreements,
@@ -774,8 +766,6 @@ pub mod pallet {
         /// A new agreement or a top-up would raise the provider's
         /// `committed_bytes` above its `max_capacity`; request fewer bytes.
         CapacityExceeded,
-        /// Stake insufficient to back declared capacity.
-        InsufficientStakeForCapacity,
         /// Provider settings specify `min_duration > max_duration`.
         MinDurationExceedsMaxDuration,
         /// Provider settings specify `min_agreement_bytes > max_capacity` while
@@ -1111,8 +1101,7 @@ pub mod pallet {
         /// minimum agreement size.
         ///
         /// Rejected if `min_duration > max_duration`, if capacity drops below the bytes
-        /// already committed, if the stake cannot back the capacity, or if
-        /// `min_agreement_bytes` exceeds a limited `max_capacity`.
+        /// already committed, or if `min_agreement_bytes` exceeds a limited `max_capacity`.
         #[pallet::call_index(3)]
         #[pallet::weight(T::WeightInfo::update_provider_settings())]
         pub fn update_provider_settings(
@@ -1130,7 +1119,7 @@ pub mod pallet {
                     .as_mut()
                     .ok_or(Error::<T>::ProviderNotFound)?;
 
-                Self::validate_settings(&settings, provider.committed_bytes, provider.stake)?;
+                Self::validate_settings(&settings, provider.committed_bytes)?;
 
                 provider.settings = settings.clone();
                 Ok(())
@@ -1586,9 +1575,9 @@ pub mod pallet {
         /// `extend_agreement` does; the owner can no longer burn that payment.
         /// Actual payment = provider.price_per_byte * additional_bytes * remaining_duration.
         ///
-        /// Fails with `CapacityExceeded` or `InsufficientStakeForBytes` if the
-        /// provider's capacity or stake does not cover the added bytes, and
-        /// with `ArithmeticOverflow` if its `committed_bytes` would overflow.
+        /// Fails with `CapacityExceeded` if the provider's capacity does not
+        /// cover the added bytes, and with `ArithmeticOverflow` if its
+        /// `committed_bytes` would overflow.
         #[pallet::call_index(28)]
         #[pallet::weight(T::WeightInfo::top_up_agreement())]
         pub fn top_up_agreement(

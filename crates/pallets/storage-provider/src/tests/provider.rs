@@ -196,8 +196,6 @@ fn update_provider_settings_with_max_capacity_works() {
     new_test_ext().execute_with(|| {
         let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
 
-        // Register with enough stake for 10000 bytes (stake >= bytes * MinStakePerByte)
-        // MinStakePerByte = 1 in mock, so stake of 200 covers 200 bytes
         assert_ok!(StorageProvider::register_provider(
             RuntimeOrigin::signed(1),
             multiaddr.try_into().unwrap(),
@@ -212,7 +210,7 @@ fn update_provider_settings_with_max_capacity_works() {
             accepting_primary: true,
             replica_sync_price: None,
             accepting_extensions: true,
-            max_capacity: 200, // Up to 200 bytes (within stake limit)
+            max_capacity: 200,
             min_agreement_bytes: 0,
         };
 
@@ -254,7 +252,7 @@ fn update_provider_settings_fails_with_capacity_below_committed() {
 }
 
 #[test]
-fn update_provider_settings_fails_with_insufficient_stake_for_capacity() {
+fn update_provider_settings_does_not_limit_capacity_by_stake() {
     new_test_ext().execute_with(|| {
         let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
 
@@ -266,8 +264,6 @@ fn update_provider_settings_fails_with_insufficient_stake_for_capacity() {
             200
         ));
 
-        // Try to set capacity that requires more stake than available
-        // MinStakePerByte = 1 in mock, so 200 stake only covers 200 bytes
         let new_settings = ProviderSettings {
             min_duration: 10u64,
             max_duration: 1000u64,
@@ -275,13 +271,17 @@ fn update_provider_settings_fails_with_insufficient_stake_for_capacity() {
             accepting_primary: true,
             replica_sync_price: None,
             accepting_extensions: true,
-            max_capacity: 1000, // Requires 1000 stake, but only have 200
+            max_capacity: 1000,
             min_agreement_bytes: 0,
         };
 
-        assert_noop!(
-            StorageProvider::update_provider_settings(RuntimeOrigin::signed(1), new_settings),
-            Error::<Test>::InsufficientStakeForCapacity
+        assert_ok!(StorageProvider::update_provider_settings(
+            RuntimeOrigin::signed(1),
+            new_settings
+        ));
+        assert_eq!(
+            Providers::<Test>::get(1).unwrap().settings.max_capacity,
+            1000
         );
     });
 }
@@ -469,8 +469,7 @@ fn set_extensions_blocked_fails_after_agreement_expires() {
 #[test]
 fn establish_agreement_fails_when_capacity_exceeded() {
     new_test_ext().execute_with(|| {
-        // Setup provider with max_capacity of 50 bytes (stake of 200 can
-        // back this)
+        // Setup provider with max_capacity of 50 bytes
         register_provider_with_settings(
             2,
             200,
@@ -540,8 +539,7 @@ fn establish_agreement_works_with_unlimited_capacity() {
         // Default settings have max_capacity = 0 which means unlimited
         register_provider(2, 200);
 
-        // Agreement for 100 bytes succeeds (capacity is unlimited, stake
-        // of 200 covers 100 bytes)
+        // Agreement for 100 bytes succeeds (capacity is unlimited)
         setup_agreement(2, 1, 100, 10);
 
         let provider = Providers::<Test>::get(2).unwrap();

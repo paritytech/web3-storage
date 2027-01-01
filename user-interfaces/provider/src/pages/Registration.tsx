@@ -59,16 +59,6 @@ function getMinStake(): bigint {
   return (globalThis as any).__minProviderStake ?? 1_000_000_000_000_000n
 }
 
-// Mirror of the runtime's `MinStakePerByte` constant (raw units / byte).
-// The runtime rejects register_provider with `InsufficientStakeForCapacity`
-// if `stake < max_capacity * MIN_STAKE_PER_BYTE`. Hardcoded for now;
-// could be plumbed from chain consts in a follow-up.
-const MIN_STAKE_PER_BYTE = 1_000n
-
-function requiredStakeForCapacity(maxCapacity: bigint): bigint {
-  return maxCapacity * MIN_STAKE_PER_BYTE
-}
-
 // The runtime rejects settings with `min_agreement_bytes > max_capacity` when the
 // capacity is limited (`MinAgreementBytesExceedsMaxCapacity`).
 function minAgreementBytesExceedsCapacity(settings: ProviderSettings): boolean {
@@ -97,8 +87,6 @@ export function Registration() {
 
   // Wizard state
   const [step, setStep] = useState<WizardStep>('connect')
-  // Default stake covers the default 1 TB capacity at MIN_STAKE_PER_BYTE
-  // (2^40 × 1000 ≈ 1099.51 tokens). Rounded up with a small buffer.
   const [stake, setStake] = useState('1200')
   const [multiaddr, setMultiaddr] = useState('/ip4/127.0.0.1/tcp/3000')
   const [settings, setSettings] = useState<ProviderSettings>({
@@ -636,21 +624,6 @@ export function Registration() {
               </p>
             </div>
 
-            {stakeAmount < requiredStakeForCapacity(settings.maxCapacity) && (
-              <div
-                data-testid="registration-stake-too-low"
-                className="flex items-start gap-2 p-3 rounded-md bg-red-500/10 border border-red-500/30"
-              >
-                <AlertCircle className="h-4 w-4 text-red-500 mt-0.5" />
-                <p className="text-sm text-red-400">
-                  Stake of {formatTokens(stakeAmount)} is insufficient for{' '}
-                  {formatBytes(Number(settings.maxCapacity))} capacity. The runtime requires at
-                  least {formatTokens(requiredStakeForCapacity(settings.maxCapacity))}. Go back and
-                  raise the stake or lower the capacity.
-                </p>
-              </div>
-            )}
-
             <div className="flex gap-3">
               <Button variant="outline" onClick={() => setStep('settings')}>
                 <ArrowLeft className="mr-2 h-4 w-4" />
@@ -660,10 +633,7 @@ export function Registration() {
                 data-testid="registration-submit"
                 className="flex-1"
                 onClick={handleRegister}
-                disabled={
-                  isSubmitting ||
-                  stakeAmount < requiredStakeForCapacity(settings.maxCapacity)
-                }
+                disabled={isSubmitting}
               >
                 {isSubmitting ? (
                   <>
