@@ -6,7 +6,7 @@
  * checkpoint.
  */
 
-import { type ParachainApi } from "./address.js";
+import type { ParachainApi } from "./address.js";
 
 export interface CheckpointInfo {
   mmrRoot: string;
@@ -77,10 +77,10 @@ export interface QueryMatchingProvidersParams {
 }
 
 /**
- * Limit for the `providers` runtime API that returns every registered provider. One page for everything: paging over the
- * hash-ordered `Providers` map skips or repeats a provider when a
- * registration or deregistration occurs between two pages, and there is no
- * block handle to pin the pages to.
+ * Limit for the `providers` runtime API that returns every registered
+ * provider. One page for everything: paging over the hash-ordered `Providers`
+ * map skips or repeats a provider when a registration or deregistration
+ * occurs between two pages, and there is no block handle to pin the pages to.
  */
 export const ALL_PROVIDERS = 0xffff_ffff;
 
@@ -192,12 +192,12 @@ export async function findMatchingProviders(
     availableCapacity:
       info.available_capacity == null ? undefined : BigInt(info.available_capacity),
     maxCapacity: BigInt(info.max_capacity),
-    committedBytes: BigInt(info.committed_bytes),
+    committedBytes: info.committed_bytes,
     pricePerByte: info.price_per_byte,
     minDuration: info.min_duration,
     maxDuration: info.max_duration,
     acceptingPrimary: info.accepting_primary,
-    minAgreementBytes: BigInt(info.min_agreement_bytes),
+    minAgreementBytes: info.min_agreement_bytes,
     replicaSyncPrice: info.replica_sync_price ?? undefined,
     acceptingExtensions: info.accepting_extensions,
     registeredAt: info.stats.registered_at,

@@ -436,8 +436,6 @@ impl ChallengerClient {
         let mut challenge_ids = Vec::new();
 
         for ChallengeCandidate { provider, call, .. } in &candidates {
-            // A missing signer fails the call, not each candidate.
-
             // Challenge leaf 0, chunk 0 as a basic liveness check
             let target = ChunkLocation {
                 leaf_index: 0,
