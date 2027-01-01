@@ -77,7 +77,7 @@ Examples in use across the UIs:
 
 **drive-ui** (post PR 1):
 - `connect-button`, `connect-dialog`, `connect-endpoint-input`, `connect-submit`
-- `wallet-button`, `wallet-menu`, `wallet-extension-account-{address}`, `signer-address`, `balance-display`
+- `wallet-button`, `wallet-menu`, `wallet-extension-account-{address}`, `balance-display`
 - `block-number` (chain-connection indicator — present in every UI)
 - `drive-list`, `drive-list-item-{id}`, `drive-list-delete-{id}`
 - `new-drive-dialog`, `new-drive-name`, `new-drive-submit`

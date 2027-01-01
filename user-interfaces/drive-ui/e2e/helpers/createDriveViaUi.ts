@@ -34,8 +34,8 @@ export async function createDriveViaUi(page: Page): Promise<bigint> {
 /**
  * `beforeAll` variant — opens a fresh browser context (with the same
  * mock extension and localStorage seed as the `localPage` fixture: local
- * network + Bob signer), navigates to the app, drives the UI create flow, and closes
- * the context. Returns the new bucket id.
+ * network + Bob signer), navigates to the app, drives the UI create flow, and
+ * closes the context. Returns the new bucket id.
  *
  * Use from `test.beforeAll` when you need a drive created via the UI
  * before any individual test runs.

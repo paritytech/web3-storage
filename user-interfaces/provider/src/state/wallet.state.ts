@@ -3,9 +3,8 @@
 /**
  * Wallet State - active account, balance and registration status.
  *
- * Account selection (browser extensions) lives in
- * `@web3-storage/wallet`. The wallet provider reports the active account
- * through `setActiveAccount`.
+ * `@web3-storage/wallet` implements account selection (browser extensions).
+ * The wallet provider reports the active account through `setActiveAccount`.
  */
 
 import { BehaviorSubject, combineLatest, filter, firstValueFrom, map } from 'rxjs'

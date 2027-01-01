@@ -4,8 +4,9 @@
  * s3-ui Playwright fixtures.
  *
  * Pre-injects the local network selection (ws://127.0.0.1:2222) and a mock
- * browser extension with Bob selected. Bob, not Alice, because the provider node signs as
- * Alice and a test signing as Alice would race with it on the nonce.
+ * browser extension with Bob selected. Bob, not Alice, because the provider
+ * node signs as Alice and a test signing as Alice would race with it on the
+ * nonce.
  */
 import { Bob } from "@web3-storage/test-helpers";
 import {
