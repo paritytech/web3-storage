@@ -100,7 +100,7 @@ async function main() {
     await waitForNextBlock(papi);
 
     // Precondition: provider registered + accepting. Read its locked price.
-    const info: any = await api.query.StorageProvider.Providers.getValue(provider.address, READ_OPTS);
+    const info = await api.query.StorageProvider.Providers.getValue(provider.address, READ_OPTS);
     if (!info) {
       throw new Error(`Provider ${providerSeed} (${provider.address}) is not registered. Run \`just demo\` once to register + accept, then retry.`);
     }
@@ -138,8 +138,8 @@ async function main() {
     const r = await callContract(api, user, deployed.addressBytes, createData, { value });
 
     // 3) Assert on events.
-    const bucketCreated: any = requireOneEvent(r.events, api.event.StorageProvider.BucketCreated, "StorageProvider.BucketCreated");
-    const memberSet: any = requireOneEvent(r.events, api.event.StorageProvider.MemberSet, "StorageProvider.MemberSet");
+    const bucketCreated = requireOneEvent(r.events, api.event.StorageProvider.BucketCreated, "StorageProvider.BucketCreated");
+    const memberSet = requireOneEvent(r.events, api.event.StorageProvider.MemberSet, "StorageProvider.MemberSet");
     const bucketId: bigint = bucketCreated.bucket_id;
     const fs = await w3s.drive(bucketId);
     console.log(`\n[3/3] bucketId=${bucketId}  admin=${bucketCreated.admin}`);

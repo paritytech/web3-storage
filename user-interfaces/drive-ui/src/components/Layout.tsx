@@ -2,14 +2,13 @@
 
 import { useState } from "react";
 import { Outlet } from "react-router-dom";
-import { HardDrive, Plug, PlugZap, User, Wallet, ArrowLeft } from "lucide-react";
+import { HardDrive, Plug, PlugZap, Wallet, ArrowLeft } from "lucide-react";
 
 const LANDING_URL = import.meta.env.DEV ? "http://127.0.0.1:5176/" : "../";
 import {
   useIsConnected,
   useBlockNumber,
   useSignerAddress,
-  useSignerName,
   useBalance,
 } from "@/state";
 import {
@@ -20,21 +19,19 @@ import {
 } from "@/state/network.state";
 import { withNetworkHandoff } from "@web3-storage/network-config";
 import { NetworkPicker } from "@web3-storage/network-picker";
-import { formatUnits, truncateHash } from "@web3-storage/format";
+import { WalletButton } from "@web3-storage/wallet";
+import { formatUnits } from "@web3-storage/format";
 import DriveList from "./DriveList";
 import ConnectDialog from "./ConnectDialog";
-import AccountDialog from "./AccountDialog";
 
 export default function Layout() {
   const connected = useIsConnected();
   const blockNumber = useBlockNumber();
   const signerAddress = useSignerAddress();
-  const signerName = useSignerName();
   const balance = useBalance();
   const selectedNetwork = useSelectedNetwork();
   const networkList = useNetworkList();
   const [showConnect, setShowConnect] = useState(false);
-  const [showAccount, setShowAccount] = useState(false);
 
   return (
     <div className="flex h-screen">
@@ -110,35 +107,16 @@ export default function Layout() {
             )}
           </button>
 
-          <button
-            data-testid="account-button"
-            onClick={() => setShowAccount(true)}
-            className="flex items-center gap-2 w-full rounded-lg px-2 py-1.5 text-xs hover:bg-accent transition-colors"
-          >
-            {connected && signerAddress ? (
-              <>
-                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/10 text-primary text-xs font-semibold">
-                  {signerName ? signerName[0] : <User className="h-3 w-3" />}
-                </div>
-                <div className="flex flex-col items-start min-w-0">
-                  <span data-testid="signer-address" className="font-medium truncate">
-                    {signerName || truncateHash(signerAddress)}
-                  </span>
-                  {balance && (
-                    <span data-testid="balance-display" className="flex items-center gap-1 text-muted-foreground">
-                      <Wallet className="h-3 w-3" />
-                      {formatUnits(balance.free)} tokens
-                    </span>
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                <User className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="text-muted-foreground">Select account</span>
-              </>
-            )}
-          </button>
+          <WalletButton placement="top-start" />
+          {connected && signerAddress && balance && (
+            <span
+              data-testid="balance-display"
+              className="flex items-center gap-1 px-2 text-xs text-muted-foreground"
+            >
+              <Wallet className="h-3 w-3" />
+              {formatUnits(balance.free)} tokens
+            </span>
+          )}
         </div>
       </aside>
 
@@ -149,7 +127,6 @@ export default function Layout() {
       </main>
 
       <ConnectDialog open={showConnect} onOpenChange={setShowConnect} />
-      <AccountDialog open={showAccount} onOpenChange={setShowAccount} />
     </div>
   );
 }

@@ -51,9 +51,9 @@ test("endpoint selection persists across reload", async ({ localPage }) => {
 
 test("account name persists across reload", async ({ localPage }) => {
   // Bob is pre-injected by the fixture's localStorage.
-  await expect(localPage.getByTestId("signer-address")).toHaveText("Bob");
+  await expect(localPage.getByTestId("wallet-account-name")).toHaveText("Bob");
   await localPage.reload();
-  await expect(localPage.getByTestId("signer-address")).toHaveText("Bob");
+  await expect(localPage.getByTestId("wallet-account-name")).toHaveText("Bob");
 });
 
 test("view mode toggle persists across reload", async ({ localPage }) => {

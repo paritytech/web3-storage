@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { updateSs58Prefix } from '@/state/wallet.state'
+
 /**
  * Apply chain-derived configuration after the chain connects. For Photos the
  * only chain-derived setting we need is the SS58 prefix used to encode
@@ -12,9 +14,7 @@ export async function configureFromChain(props: {
   specVersion: number
   genesisHash: string
 }): Promise<{ name: string; version: string; genesisHash: string }> {
-  // Dynamically import to avoid a circular dependency (wallet → chain-client → chain)
-  const { updateSs58Prefix } = await import('@/state/wallet.state')
-  await updateSs58Prefix(props.ss58Prefix)
+  updateSs58Prefix(props.ss58Prefix)
 
   return {
     name: props.specName,

@@ -27,9 +27,7 @@ import {
   getBucketVisibility as getBucketVisibilityQuery,
   setBucketVisibility as setBucketVisibilityTx,
   submitTx,
-  toSs58,
   type ChainSigner,
-  type Keypair,
   type NegotiateRequest,
   type SignedTerms,
   type Visibility,
@@ -129,7 +127,6 @@ export class S3Client {
   private chainClient: PolkadotClient | null = null;
   private signer: Signer | null = null;
   private signerAddress: string | null = null;
-  private keypair: Keypair | null = null;
   private owner: ChainSigner | null = null;
   private w3s: Web3Storage | null = null;
 
@@ -145,7 +142,6 @@ export class S3Client {
         signer: this.signer,
         address: this.signerAddress,
         publicKey: this.signer.publicKey,
-        keypair: this.keypair ?? undefined,
       };
     }
     this.owner = chainSigner;
@@ -160,14 +156,9 @@ export class S3Client {
     }
   }
 
-  setSigner(
-    signer: Signer | null,
-    address: string | null,
-    keypair: Keypair | null,
-  ): void {
+  setSigner(signer: Signer | null, address: string | null): void {
     this.signer = signer;
     this.signerAddress = address;
-    this.keypair = keypair;
     this.rebuild();
   }
 

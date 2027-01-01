@@ -30,7 +30,6 @@ import {
   formatInterval,
 } from '@/state/settings.state'
 import {
-  connectDevAccounts,
   connectExtension,
   disconnectWallet,
   refreshExtensions,
@@ -228,16 +227,6 @@ function WalletMenu({ onClose }: { onClose: () => void }) {
         <p className="px-2 py-1 text-xs text-gray-500">
           Highlight rows involving your accounts. Read-only — nothing is ever signed.
         </p>
-        <button
-          className="block w-full rounded px-2 py-1 text-left text-sm text-gray-300 hover:bg-gray-800"
-          onClick={() => {
-            connectDevAccounts()
-            onClose()
-          }}
-          data-testid="wallet-dev-accounts"
-        >
-          Dev accounts (Alice…Ferdie)
-        </button>
         {extensions.map((name) => (
           <button
             key={name}

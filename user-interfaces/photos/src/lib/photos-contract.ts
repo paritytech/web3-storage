@@ -80,7 +80,7 @@ export async function readLibraryOf(
   const inputData = fromHex(
     encodeFunctionData({ abi: PHOTOS_ABI, functionName: 'libraryOf', args: [userH160] }),
   )
-  const res: any = await api.apis.ReviveApi.call(
+  const res = await api.apis.ReviveApi.call(
     origin,
     contractAddress, // dest: SizedHex<20>
     0n,

@@ -5,19 +5,29 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { Subscribe } from '@react-rxjs/core'
 import App from './App'
-import { connect as connectChain } from '@/state/chain.state'
 import { getParachainWs } from '@/state/network.state'
-import { restoreWalletConnection } from '@/state/wallet.state'
+import { WalletProvider } from '@web3-storage/wallet'
+import { connect as connectChain, useSs58Prefix } from '@/state/chain.state'
+import { setActiveAccount } from '@/state/wallet.state'
 import './index.css'
 
 function AppWithInit() {
+  const ss58Prefix = useSs58Prefix()
+
   useEffect(() => {
-    // Connect to chain and restore wallet in parallel (non-blocking)
     connectChain(getParachainWs()).catch((e) => console.warn('Failed to connect to chain:', e))
-    restoreWalletConnection().catch((e) => console.warn('Failed to restore wallet:', e))
   }, [])
 
-  return <App />
+  return (
+    <WalletProvider
+      appName="Storage Provider Dashboard"
+      storageKeyPrefix="provider-dashboard.wallet."
+      ss58Prefix={ss58Prefix}
+      onAccountChange={setActiveAccount}
+    >
+      <App />
+    </WalletProvider>
+  )
 }
 
 createRoot(document.getElementById('root')!).render(

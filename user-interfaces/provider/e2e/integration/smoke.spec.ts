@@ -14,7 +14,7 @@ test("chain produces blocks (best-block liveness)", async ({ localPage }) => {
 });
 
 test("provider header shows wallet area", async ({ localPage }) => {
-  // Provider auto-connects dev accounts (Alice) when in dev mode.
-  // The header should render the navigation links.
+  // The fixture selects a dev account; the header renders the wallet button and navigation.
+  await expect(localPage.getByTestId("wallet-account-name")).toBeVisible();
   await expect(localPage.locator("nav").first()).toBeVisible();
 });

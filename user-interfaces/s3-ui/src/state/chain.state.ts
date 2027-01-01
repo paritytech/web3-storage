@@ -31,6 +31,7 @@ const endpoint$ = new BehaviorSubject<string>(initialNetwork.config.parachainWs)
 const connectionError$ = new BehaviorSubject<string | undefined>(undefined);
 const client$ = new BehaviorSubject<PolkadotClient | null>(null);
 const api$ = new BehaviorSubject<ParachainApi | null>(null);
+const ss58Prefix$ = new BehaviorSubject<number | undefined>(undefined);
 
 let blockSubscription: Subscription | null = null;
 
@@ -44,6 +45,7 @@ export function getAnchorBlock(): number {
 }
 export const [useEndpoint] = bind(endpoint$, initialNetwork.config.parachainWs);
 export const [useConnectionError] = bind(connectionError$, undefined);
+export const [useSs58Prefix] = bind(ss58Prefix$, undefined);
 export const [useIsConnected] = bind(
   connectionStatus$.pipe(map((s) => s === "connected")),
   false,
@@ -97,10 +99,12 @@ export async function connect(wsEndpoint?: string): Promise<void> {
     client$.next(client);
     api$.next(api);
 
-    // Render addresses with the runtime's SS58 prefix (per-network). Dev-account
-    // addresses are re-derived lazily on every setSigner(), so they pick this up.
+    // Render addresses with the runtime's SS58 prefix (per-network). The wallet
+    // re-encodes the active account's address when the prefix changes.
     try {
-      setSs58Prefix(await api.constants.System.SS58Prefix());
+      const prefix = await api.constants.System.SS58Prefix();
+      setSs58Prefix(prefix);
+      ss58Prefix$.next(prefix);
     } catch {
       /* keep the default prefix */
     }

@@ -37,17 +37,12 @@ export {
   useSignerAddress,
   useSignerName,
   useBalance,
-  useIsSettingSigner,
   useHasSigner,
-  setSigner,
-  selectDevAccount,
-  clearSigner,
+  setActiveAccount,
   refreshBalance,
-  restoreSigner,
   getSignerAddress,
-  DEV_ACCOUNTS,
 } from "./wallet.state";
-export type { DevAccount, AccountBalance } from "./wallet.state";
+export type { AccountBalance } from "./wallet.state";
 
 export {
   useDrives,

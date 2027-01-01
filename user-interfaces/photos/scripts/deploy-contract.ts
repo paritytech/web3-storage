@@ -20,7 +20,7 @@ async function main() {
   console.log(" chain   :", chainWs);
   console.log(" deployer:", deployerSeed);
 
-  const { abi: _abi, bin } = await loadArtifact();
+  const { bin } = await loadArtifact();
   const { papi, api } = connect(chainWs);
   try {
     await waitForChainReady(api);

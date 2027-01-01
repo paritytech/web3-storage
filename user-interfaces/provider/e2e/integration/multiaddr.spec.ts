@@ -7,7 +7,7 @@
  * asserts on-chain `Providers.multiaddr` matches.
  */
 import { firstMatch, READ_OPTS } from "@web3-storage/sdk";
-import { test, expect } from "../fixtures";
+import { test } from "../fixtures";
 import { Eve, getApi } from "@web3-storage/test-helpers";
 
 test.describe.configure({ mode: "serial" });

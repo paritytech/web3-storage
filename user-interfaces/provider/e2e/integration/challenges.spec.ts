@@ -8,7 +8,12 @@
  * node answers every challenge against Alice by itself; the spec checks that
  * the Challenges page shows the challenge as responded.
  */
-import { makeLocalPageFixture, expect } from "@web3-storage/test-helpers/playwright";
+import {
+  expect,
+  installMockExtension,
+  makeLocalPageFixture,
+  savedExtensionEntry,
+} from "@web3-storage/test-helpers/playwright";
 import { Alice, Bob, createBucketViaApi, getApi } from "@web3-storage/test-helpers";
 import {
   challengeCheckpoint,
@@ -23,9 +28,9 @@ const PROVIDER_URL = process.env.PROVIDER_URL ?? "http://127.0.0.1:3333";
 const test = makeLocalPageFixture({
   localStorage: {
     "web3-storage-selected-network": "local",
-    "provider-dashboard-wallet-mode": "dev",
-    "provider-dashboard-wallet-account": Alice.address,
+    ...savedExtensionEntry("provider-dashboard.wallet.", Alice.address),
   },
+  beforeGoto: (page) => installMockExtension(page),
 });
 
 test.setTimeout(240_000);
