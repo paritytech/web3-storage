@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::BucketId;
 use storage_subxt::api::runtime_types::bounded_collections::bounded_vec::BoundedVec;
+use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::{
     Bucket as OnChainBucket, ChallengeId as RuntimeChallengeId,
     ChallengeResponse as RuntimeChallengeResponse, ProviderRole,
@@ -309,34 +310,16 @@ impl SubxtChainClient {
             },
         };
 
-        // Read current on-chain provider info
-        let our_account = self.account();
-        let storage_query = storage_subxt::api::storage()
-            .storage_provider()
-            .providers()
-            .unvalidated();
-
-        let api = match self.api() {
-            Ok(api) => api,
-            Err(e) => {
-                tracing::warn!("Failed to query storage for multiaddr sync: {}", e);
-                return;
-            }
-        };
-        let at = match api.at_current_block().await {
+        let our_account = subxt_account(&self.account());
+        let at = match self.at_current_block().await {
             Ok(at) => at,
             Err(e) => {
-                tracing::warn!("Failed to query storage for multiaddr sync: {}", e);
+                tracing::warn!("Failed to query chain for multiaddr sync: {}", e);
                 return;
             }
         };
-        let result = at
-            .storage()
-            .try_fetch(storage_query, (subxt_account(&our_account),))
-            .await;
-
-        let provider_value = match result {
-            Ok(Some(v)) => v,
+        let provider = match fetch_provider_info(&at, our_account).await {
+            Ok(Some(info)) => info,
             Ok(None) => {
                 tracing::info!("Provider not registered on chain yet, skipping multiaddr sync");
                 return;
@@ -346,17 +329,9 @@ impl SubxtChainClient {
                 return;
             }
         };
+        let current = String::from_utf8_lossy(&provider.multiaddr).to_string();
 
-        let provider = match provider_value.decode() {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!("Could not decode provider value: {}, skipping sync", e);
-                return;
-            }
-        };
-        let current = String::from_utf8_lossy(&provider.multiaddr.0).to_string();
-
-        if provider.multiaddr.0 == expected_multiaddr.as_bytes() {
+        if provider.multiaddr == expected_multiaddr.as_bytes() {
             tracing::info!(
                 "On-chain multiaddr matches advertised address: {}",
                 expected_multiaddr
@@ -406,7 +381,7 @@ impl SubxtChainClient {
     /// Resolve each account to its HTTP endpoint from its on-chain multiaddr.
     /// Skips accounts with no registration, an empty multiaddr, or a multiaddr
     /// that does not convert to an HTTP URL.
-    async fn endpoints_for_accounts(
+    pub(crate) async fn endpoints_for_accounts(
         &self,
         accounts: Vec<subxt::utils::AccountId32>,
     ) -> Result<Vec<String>, ChainClientError> {
@@ -416,22 +391,10 @@ impl SubxtChainClient {
         let at = self.at_current_block().await?;
         let mut endpoints = Vec::new();
         for account in accounts {
-            let providers = storage_subxt::api::storage()
-                .storage_provider()
-                .providers()
-                .unvalidated();
-            let Some(value) = at
-                .storage()
-                .try_fetch(providers, (account,))
-                .await
-                .map_err(|e| ChainClientError::query("provider", e))?
-            else {
+            let Some(provider) = fetch_provider_info(&at, account).await? else {
                 continue;
             };
-            let provider = value
-                .decode()
-                .map_err(|e| ChainClientError::decode("provider", e))?;
-            match provider_endpoint(&provider.multiaddr.0) {
+            match provider_endpoint(&provider.multiaddr) {
                 Ok(endpoint) => endpoints.extend(endpoint),
                 Err(e) => tracing::warn!(
                     provider = %account,
@@ -608,6 +571,26 @@ where
         )
         .await
         .map_err(|e| ChainClientError::query("current anchor block", e))
+}
+
+/// A provider's record through the pallet's `provider_info` runtime API, or
+/// `None` when the account is not registered.
+pub(crate) async fn fetch_provider_info<C>(
+    at: &subxt::client::ClientAtBlock<subxt::PolkadotConfig, C>,
+    account: subxt::utils::AccountId32,
+) -> Result<Option<ProviderInfoResponse>, ChainClientError>
+where
+    C: subxt::client::OnlineClientAtBlockT<subxt::PolkadotConfig>,
+{
+    at.runtime_apis()
+        .call(
+            storage_subxt::api::runtime_apis()
+                .storage_provider_api()
+                .provider_info(account)
+                .unvalidated(),
+        )
+        .await
+        .map_err(|e| ChainClientError::query("provider info", e))
 }
 
 #[async_trait::async_trait]
