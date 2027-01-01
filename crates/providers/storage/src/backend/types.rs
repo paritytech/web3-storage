@@ -10,10 +10,8 @@ use sp_core::H256;
 use std::collections::BTreeMap;
 use storage_primitives::{hash_children, MmrLeaf, DEFAULT_CHUNK_SIZE};
 
-/// Version of the on-disk encoding of the records in this module. Version 2
-/// changed [`RefcountEntry::bytes`] of an internal node from 64 to the chunk
-/// bytes under the node.
-pub const FORMAT_VERSION: u32 = 2;
+/// Version of the on-disk encoding of the records in this module.
+pub const FORMAT_VERSION: u32 = 1;
 
 /// Bytes an internal node counts against the bucket quota: two child hashes.
 pub const INTERNAL_NODE_SIZE: u64 = 2 * H256::len_bytes() as u64;

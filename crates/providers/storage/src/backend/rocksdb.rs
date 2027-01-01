@@ -249,9 +249,7 @@ impl DiskStorage {
     /// column family is empty; otherwise it predates format versioning and
     /// this build's decoders cannot be trusted to read it. A recorded version
     /// that disagrees with [`FORMAT_VERSION`] fails - silently reading its
-    /// buckets as missing would look like data loss, not a format error. The
-    /// exception is a version 1 store without nodes, which is rewritten to
-    /// version 2.
+    /// buckets as missing would look like data loss, not a format error.
     fn check_format_version(db: &TransactionDB) -> Result<(), Error> {
         let cf = db
             .cf_handle(CF_METADATA)
@@ -259,15 +257,9 @@ impl DiskStorage {
 
         match db.get_cf(&cf, KEY_FORMAT_VERSION)? {
             Some(raw) => {
-                let mut stored = u32::from_le_bytes(raw.as_slice().try_into().map_err(|_| {
+                let stored = u32::from_le_bytes(raw.as_slice().try_into().map_err(|_| {
                     Error::IncompatibleFormat("corrupt format_version value".to_string())
                 })?);
-                // Version 2 changed only the refcount rows, so a version 1
-                // store without nodes is a version 2 store.
-                if stored == 1 && Self::cf_is_empty(db, CF_NODE_REFS)? {
-                    stored = 2;
-                    db.put_cf(&cf, KEY_FORMAT_VERSION, stored.to_le_bytes())?;
-                }
                 if stored != FORMAT_VERSION {
                     return Err(Error::IncompatibleFormat(format!(
                         "database format version {stored} is incompatible with this build \
@@ -2082,47 +2074,6 @@ mod tests {
         db.put_cf(&cf, KEY_FORMAT_VERSION, 9999u32.to_le_bytes())
             .unwrap();
         drop(db);
-
-        assert!(matches!(
-            DiskStorage::open(dir.path(), None),
-            Err(Error::IncompatibleFormat(_))
-        ));
-    }
-
-    /// Sets the recorded format version to 1 in the database at `path`.
-    fn record_format_version_1(path: &Path) {
-        let db = open_raw(path);
-        let cf = db.cf_handle(CF_METADATA).unwrap();
-        db.put_cf(&cf, KEY_FORMAT_VERSION, 1u32.to_le_bytes())
-            .unwrap();
-    }
-
-    #[test]
-    fn opening_a_version_1_database_without_nodes_records_the_current_version() {
-        let dir = TempDir::new().unwrap();
-        DiskStorage::open(dir.path(), None)
-            .unwrap()
-            .init_bucket(BUCKET, COMMIT_QUOTA)
-            .unwrap();
-        record_format_version_1(dir.path());
-
-        let storage = DiskStorage::open(dir.path(), None).unwrap();
-
-        assert!(storage.get_bucket(BUCKET).unwrap().is_some());
-        let cf = storage.db.cf_handle(CF_METADATA).unwrap();
-        let raw = storage.db.get_cf(&cf, KEY_FORMAT_VERSION).unwrap().unwrap();
-        assert_eq!(raw, FORMAT_VERSION.to_le_bytes());
-    }
-
-    #[test]
-    fn opening_a_version_1_database_with_nodes_fails() {
-        let dir = TempDir::new().unwrap();
-        {
-            let storage = DiskStorage::open(dir.path(), None).unwrap();
-            storage.init_bucket(BUCKET, COMMIT_QUOTA).unwrap();
-            store_chunk_of_len(&storage, 1, 10);
-        }
-        record_format_version_1(dir.path());
 
         assert!(matches!(
             DiskStorage::open(dir.path(), None),
