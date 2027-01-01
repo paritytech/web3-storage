@@ -83,6 +83,7 @@ fn query_agreement_info_returns_data() {
         let response = StorageProvider::query_agreement_info(bucket_id, &2);
         assert!(response.is_some());
         let response = response.unwrap();
+        assert_eq!(response.agreement_id, agreement_id_of(2, bucket_id));
         assert_eq!(response.max_bytes, 50);
         assert_eq!(response.owner, 1u64.encode());
         assert_eq!(response.provider, 2u64.encode());
@@ -187,18 +188,14 @@ fn query_claimable_agreements_lists_only_what_the_claim_accepts() {
 
         // The extrinsic rejects the bucket that the query does not list.
         assert_noop!(
-            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), long),
+            StorageProvider::claim_expired_agreement(RuntimeOrigin::signed(2), long, 2),
             Error::<Test>::AgreementNotExpired
         );
 
-        // A pending challenge on the bucket blocks the claim.
-        PendingChallengesByBucket::<Test>::insert(short, 2, 1);
-        assert!(all_claimable(2, 10).is_empty());
-        PendingChallengesByBucket::<Test>::remove(short, 2);
-
         assert_ok!(StorageProvider::claim_expired_agreement(
             RuntimeOrigin::signed(2),
-            short
+            short,
+            2
         ));
         assert!(all_claimable(2, 10).is_empty());
     });
@@ -233,7 +230,8 @@ fn query_claimable_agreements_pages_cover_every_agreement_once() {
         // page still starts after it.
         assert_ok!(StorageProvider::claim_expired_agreement(
             RuntimeOrigin::signed(2),
-            page[1]
+            page[1],
+            2
         ));
         let (rest, _) = StorageProvider::query_claimable_agreements(&2, next, 10);
         assert_eq!(rest.len(), 3);
@@ -999,5 +997,97 @@ fn bucket_members_returns_roles_and_respects_limit() {
         assert_eq!(StorageProvider::query_bucket_members(0, None, 1).len(), 1);
         assert!(StorageProvider::query_bucket_members(0, None, 0).is_empty());
         assert!(StorageProvider::query_bucket_members(7, None, 10).is_empty());
+    });
+}
+
+/// A page that starts after an account without a `BucketMembers` entry
+/// contains the members whose storage key is greater than that account's key.
+#[test]
+fn bucket_members_starts_after_a_cursor_that_is_not_a_member() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        for who in 2u64..=8 {
+            assert_ok!(StorageProvider::set_member(
+                RuntimeOrigin::signed(1),
+                0,
+                who,
+                Role::Writer
+            ));
+        }
+        let key = |who: u64| BucketMembers::<Test>::hashed_key_for(0, who);
+        let accounts = |page: Vec<(u64, Role)>| -> Vec<u64> {
+            page.into_iter().map(|(account, _)| account).collect()
+        };
+
+        let all = accounts(StorageProvider::query_bucket_members(0, None, 100));
+
+        // An account without an entry, with a key between member keys.
+        let cursor = (100u64..)
+            .find(|who| key(all[0]) < key(*who) && key(*who) < key(all[7]))
+            .unwrap();
+        let expected: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|account| key(*account) > key(cursor))
+            .collect();
+        assert_eq!(
+            accounts(StorageProvider::query_bucket_members(0, Some(cursor), 100)),
+            expected
+        );
+    });
+}
+
+/// A page contains only members of the requested bucket, also when it reaches
+/// the last member of that bucket.
+#[test]
+fn bucket_members_does_not_return_members_of_another_bucket() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        create_bucket(1, 1);
+        for (bucket_id, who) in [(0, 2u64), (0, 3), (1, 10), (1, 11), (1, 12)] {
+            assert_ok!(StorageProvider::set_member(
+                RuntimeOrigin::signed(1),
+                bucket_id,
+                who,
+                Role::Reader
+            ));
+        }
+
+        for (bucket_id, members) in [(0, vec![1u64, 2, 3]), (1, vec![1, 10, 11, 12])] {
+            let page = StorageProvider::query_bucket_members(bucket_id, None, 100);
+            let mut accounts: Vec<_> = page.iter().map(|(account, _)| *account).collect();
+            accounts.sort();
+            assert_eq!(accounts, members);
+
+            let last = page.last().map(|(account, _)| *account);
+            assert!(StorageProvider::query_bucket_members(bucket_id, last, 100).is_empty());
+        }
+    });
+}
+
+/// A page has exactly `limit` members while more remain, so a page with fewer
+/// is the last one, for any `limit`.
+#[test]
+fn bucket_members_returns_limit_members_while_more_remain() {
+    new_test_ext().execute_with(|| {
+        create_bucket(1, 1);
+        // More members than the mock's `MaxMembers`: written directly.
+        let member = BucketMembers::<Test>::get(0, 1).unwrap();
+        for who in 0..299 {
+            BucketMembers::<Test>::insert(0, 1_000 + who, member.clone());
+        }
+
+        assert_eq!(
+            StorageProvider::query_bucket_members(0, None, 299).len(),
+            299
+        );
+        assert_eq!(
+            StorageProvider::query_bucket_members(0, None, 300).len(),
+            300
+        );
+        assert_eq!(
+            StorageProvider::query_bucket_members(0, None, u32::MAX).len(),
+            300
+        );
     });
 }

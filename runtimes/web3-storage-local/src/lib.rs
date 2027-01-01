@@ -172,7 +172,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     spec_name: Cow::Borrowed("web3-storage-parachain"),
     impl_name: Cow::Borrowed("web3-storage-parachain"),
     authoring_version: 1,
-    spec_version: 4_022,
+    spec_version: 4_023,
     impl_version: 0,
     apis: RUNTIME_API_VERSIONS,
     // Bumped whenever call encoding changes, so offline signers and stale-metadata
@@ -191,8 +191,14 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
     //   `MmrProof`;
     // * 7 for the `ChunkOutOfRange` variant of `ChallengeResponse`, which moves
     //   `Deleted` and `Superseded` to the next variant index;
-    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475).
-    transaction_version: 8,
+    // * 8 for removing `DriveRegistry` and `S3Registry` with all their calls (#475);
+    // * 9 for the `agreement_id` argument of `challenge_offchain`, the
+    //   `provider` argument of `claim_expired_agreement` and the removed
+    //   `remove_slashed`, `complete_deregister` and `cancel_deregister`;
+    // * 10 for `EndAction::Burn`, which lost its `burn_percent` field;
+    // * 11 for `ChallengeResponse::Deleted`, which lost its fields and
+    //   encodes as one byte (#704).
+    transaction_version: 11,
     system_version: 1,
 };
 

@@ -39,16 +39,16 @@ impl<T: Config> Pallet<T> {
                 .any(|p| StorageAgreements::<T>::get(bucket_id, p).is_some_and(|a| &a.owner == who))
     }
 
+    /// The role of `who` if it is a writer or an admin of the bucket,
+    /// `NotBucketWriter` otherwise.
     pub(crate) fn ensure_writer_or_admin(
         who: &T::AccountId,
         bucket_id: BucketId,
-    ) -> DispatchResult {
-        ensure!(
-            BucketMembers::<T>::get(bucket_id, who)
-                .is_some_and(|m| m.role == Role::Admin || m.role == Role::Writer),
-            Error::<T>::NotBucketWriter
-        );
-        Ok(())
+    ) -> Result<Role, DispatchError> {
+        BucketMembers::<T>::get(bucket_id, who)
+            .map(|member| member.role)
+            .filter(|role| matches!(role, Role::Admin | Role::Writer))
+            .ok_or(Error::<T>::NotBucketWriter.into())
     }
 
     /// Add or update a member's role on a bucket (callable from other pallets).

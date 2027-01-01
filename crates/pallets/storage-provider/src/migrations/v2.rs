@@ -2,15 +2,24 @@
 
 //! Migrates storage version 1, written by release v0.5.3-paseo (spec 5003),
 //! to version 2, which ends two-step provider deregistration, adds `kind`
-//! to [`Challenge`] and stores bucket members in [`BucketMembers`] instead of
-//! inside [`Bucket`].
+//! to [`Challenge`], stores bucket members in [`BucketMembers`] instead of
+//! inside [`Bucket`], gives every agreement an id that is unique within its
+//! bucket and adds `amount_burned` to the provider statistics.
 //!
 //! - `ProviderInfo.deregister_at` is dropped. A provider that announced
 //!   deregistration keeps `accepting_primary` and `accepting_extensions` as
 //!   they are, so it does not accept agreements it has not agreed to again.
 //! - The `PendingChallenges` map moves into `ProviderInfo.pending_challenges`
-//!   and the map is cleared. `PendingChallengesByBucket` is unchanged.
-//! - Every open challenge gets a [`ChallengeKind`].
+//!   and the map is cleared.
+//! - Every provider gets `stats.amount_burned = 0`. Version 1 did not record
+//!   burned amounts.
+//! - Every agreement gets an `agreement_id`, counted from 0 within its bucket
+//!   in storage iteration order. Every bucket's `next_agreement_id` is the
+//!   number of its agreements. The deposit of an agreement keeps its amount;
+//!   the migrated record is 4 bytes larger than the footprint the deposit
+//!   paid for.
+//! - Every open challenge gets a [`ChallengeKind`] and the `agreement_id` of
+//!   the challenged provider's agreement.
 //! - `MemberBuckets` changes from a map of account to bucket ids into a
 //!   double map keyed by account and bucket id. The old map and the new double
 //!   map share one storage prefix, so the migration drains the old entries
@@ -37,20 +46,25 @@
 //!   is, so the hold of the depositor does not change.
 //! - `member_count` and `admin_count` of the bucket are set from the members.
 //! - `AgreementOwners` is built from `StorageAgreements`.
+//!
+//! Version 2 also changes the signed payloads, which are not stored. A
+//! commitment signature made before the upgrade does not verify after it.
 
 use crate::{
     BalanceOf, BlockNumberFor, Bucket, BucketMembers, BucketSnapshot, Buckets, Challenge,
     ChallengeKind, Challenges, Config, Member, MemberBuckets, Pallet, ProviderInfo, ProviderRole,
-    ProviderSettings, ProviderStats, Providers, StorageAgreements, TicketOf,
+    ProviderSettings, ProviderStats, Providers, StorageAgreement, StorageAgreements, TicketOf,
 };
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use frame_support::{
     migrations::VersionedMigration, pallet_prelude::*, traits::UncheckedOnRuntimeUpgrade,
 };
+use sp_runtime::traits::Zero;
 #[cfg(feature = "try-runtime")]
 use sp_runtime::Saturating;
-use storage_primitives::{BucketId, ChunkLocation, Commitment, Role, Visibility};
+use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment, Role, Visibility};
 
 /// The version 1 layouts, decoded from what spec 5003 stored.
 pub(crate) mod v1 {
@@ -65,6 +79,36 @@ pub(crate) mod v1 {
         pub settings: ProviderSettings<T>,
         pub stats: ProviderStats<T>,
         pub deregister_at: Option<BlockNumberFor<T>>,
+        pub deposit: TicketOf<T>,
+    }
+
+    /// `ProviderStats` of storage version 1, without `amount_burned`.
+    #[derive(Encode, Decode)]
+    pub struct ProviderStats<T: Config> {
+        pub registered_at: BlockNumberFor<T>,
+        pub agreements_total: u32,
+        pub agreements_extended: u32,
+        pub agreements_not_extended: u32,
+        pub agreements_burned: u32,
+        pub total_bytes_committed: u64,
+        pub challenges_received_authorized: u32,
+        pub challenges_received_public: u32,
+        pub challenges_failed: u32,
+        pub lifetime_revenue: BalanceOf<T>,
+    }
+
+    /// `StorageAgreement` of storage version 1.
+    #[derive(Encode, Decode)]
+    pub struct StorageAgreement<T: Config> {
+        pub owner: T::AccountId,
+        pub max_bytes: u64,
+        pub payment_locked: BalanceOf<T>,
+        pub price_per_byte: BalanceOf<T>,
+        pub expires_at: BlockNumberFor<T>,
+        pub extensions_blocked: bool,
+        pub role: ProviderRole<BalanceOf<T>, BlockNumberFor<T>>,
+        pub started_at: BlockNumberFor<T>,
+        pub depositor: T::AccountId,
         pub deposit: TicketOf<T>,
     }
 
@@ -139,13 +183,16 @@ pub(crate) mod v1 {
 
 /// What `pre_upgrade` records: each provider with its old `PendingChallenges`
 /// count, the challenge count, the bucket member count, the sum of member
-/// deposits and the `MemberBuckets` bucket id count.
+/// deposits, the bucket count, the agreement count and the `MemberBuckets`
+/// bucket id count.
 #[cfg(feature = "try-runtime")]
 type PreUpgradeState<T> = (
     Vec<(<T as frame_system::Config>::AccountId, u32)>,
     u64,
     u64,
     BalanceOf<T>,
+    u64,
+    u64,
     u64,
 );
 
@@ -164,22 +211,68 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 stake: old.stake,
                 committed_bytes: old.committed_bytes,
                 settings: old.settings,
-                stats: old.stats,
+                stats: ProviderStats {
+                    registered_at: old.stats.registered_at,
+                    agreements_total: old.stats.agreements_total,
+                    agreements_extended: old.stats.agreements_extended,
+                    agreements_not_extended: old.stats.agreements_not_extended,
+                    agreements_burned: old.stats.agreements_burned,
+                    amount_burned: Zero::zero(),
+                    total_bytes_committed: old.stats.total_bytes_committed,
+                    challenges_received_authorized: old.stats.challenges_received_authorized,
+                    challenges_received_public: old.stats.challenges_received_public,
+                    challenges_failed: old.stats.challenges_failed,
+                    lifetime_revenue: old.stats.lifetime_revenue,
+                },
                 pending_challenges: v1::PendingChallenges::<T>::get(&who),
                 deposit: old.deposit,
             })
         });
         let cleared = v1::PendingChallenges::<T>::clear(u32::MAX, None);
 
+        // The agreements come first: the challenges below read them in the
+        // version 2 layout.
+        let mut agreements: u64 = 0;
+        let mut next_ids = BTreeMap::<BucketId, u32>::new();
+        StorageAgreements::<T>::translate::<v1::StorageAgreement<T>, _>(|bucket_id, _, old| {
+            agreements += 1;
+            Pallet::<T>::add_agreement_owner(bucket_id, &old.owner);
+            let next = next_ids.entry(bucket_id).or_default();
+            let agreement_id = AgreementId(*next);
+            *next = next.saturating_add(1);
+            Some(StorageAgreement {
+                agreement_id,
+                owner: old.owner,
+                max_bytes: old.max_bytes,
+                payment_locked: old.payment_locked,
+                price_per_byte: old.price_per_byte,
+                expires_at: old.expires_at,
+                extensions_blocked: old.extensions_blocked,
+                role: old.role,
+                started_at: old.started_at,
+                depositor: old.depositor,
+                deposit: old.deposit,
+            })
+        });
+
         let mut challenges: u64 = 0;
         Challenges::<T>::translate::<v1::Challenge<T>, _>(|_, _, old| {
             challenges += 1;
-            let primary = StorageAgreements::<T>::get(old.bucket_id, &old.provider)
+            // Version 1 did not remove an agreement while a challenge on it
+            // was open, so the agreement exists. A challenge without one gets
+            // id 0 and kind `Replica`: only a `Deleted` response reads the
+            // id, and a `Replica` challenge rejects `Deleted`.
+            let agreement = StorageAgreements::<T>::get(old.bucket_id, &old.provider);
+            let primary = agreement
+                .as_ref()
                 .is_some_and(|agreement| matches!(agreement.role, ProviderRole::Primary));
             Some(Challenge {
                 bucket_id: old.bucket_id,
                 provider: old.provider,
                 challenger: old.challenger,
+                agreement_id: agreement
+                    .map(|agreement| agreement.agreement_id)
+                    .unwrap_or_default(),
                 commitment: old.commitment,
                 kind: if primary {
                     ChallengeKind::Offchain
@@ -219,6 +312,9 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
             Some(Bucket {
                 member_count,
                 admin_count,
+                next_agreement_id: AgreementId(
+                    next_ids.get(&bucket_id).copied().unwrap_or_default(),
+                ),
                 visibility: old.visibility,
                 frozen_start_seq: old.frozen_start_seq,
                 min_providers: old.min_providers,
@@ -230,12 +326,6 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 deposit: old.deposit,
             })
         });
-
-        let mut agreements: u64 = 0;
-        for (bucket_id, _provider, agreement) in StorageAgreements::<T>::iter() {
-            agreements += 1;
-            Pallet::<T>::add_agreement_owner(bucket_id, &agreement.owner);
-        }
 
         // The drain must finish before the first write: a new key shares the
         // prefix of the old entries and would be drained as one.
@@ -253,7 +343,8 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         // Each provider costs two reads (the provider and its old
         // `PendingChallenges` entry) and one write. Each challenge costs two
         // reads (the challenge and its agreement) and one write. Each
-        // agreement costs one read and one write. Each `MemberBuckets` account
+        // agreement costs two reads and two writes (the agreement and its
+        // owner's `AgreementOwners` entry). Each `MemberBuckets` account
         // costs one read and one removal, and each of its bucket ids one write.
         T::DbWeight::get().reads_writes(
             providers
@@ -261,14 +352,14 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 .saturating_add(u64::from(cleared.loops))
                 .saturating_add(challenges.saturating_mul(2))
                 .saturating_add(buckets)
-                .saturating_add(agreements)
+                .saturating_add(agreements.saturating_mul(2))
                 .saturating_add(index_accounts),
             providers
                 .saturating_add(u64::from(cleared.unique))
                 .saturating_add(challenges)
                 .saturating_add(buckets)
                 .saturating_add(members)
-                .saturating_add(agreements)
+                .saturating_add(agreements.saturating_mul(2))
                 .saturating_add(index_accounts)
                 .saturating_add(index_keys),
         )
@@ -303,6 +394,8 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
                 deposits = deposits.saturating_add(ticket_amount::<T>(&member.deposit)?);
             }
         }
+        let buckets = v1::Buckets::<T>::iter_keys().count() as u64;
+        let agreements = StorageAgreements::<T>::iter_keys().count() as u64;
         ensure!(
             v1::MemberBuckets::<T>::iter_keys().count()
                 == v1::MemberBuckets::<T>::iter_values().count(),
@@ -311,12 +404,21 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         let member_buckets: u64 = v1::MemberBuckets::<T>::iter_values()
             .map(|bucket_ids| bucket_ids.len() as u64)
             .sum();
-        Ok((pending, challenges, members, deposits, member_buckets).encode())
+        Ok((
+            pending,
+            challenges,
+            members,
+            deposits,
+            buckets,
+            agreements,
+            member_buckets,
+        )
+            .encode())
     }
 
     #[cfg(feature = "try-runtime")]
     fn post_upgrade(state: Vec<u8>) -> Result<(), sp_runtime::TryRuntimeError> {
-        let (pending, challenges, members, deposits, member_buckets): PreUpgradeState<T> =
+        let (pending, challenges, members, deposits, buckets, agreements, member_buckets): PreUpgradeState<T> =
             Decode::decode(&mut &state[..]).map_err(|_| "pre_upgrade state does not decode")?;
         ensure!(
             Providers::<T>::iter_keys().count() == Providers::<T>::iter_values().count(),
@@ -340,6 +442,14 @@ impl<T: Config> UncheckedOnRuntimeUpgrade for InnerMigrateV1ToV2<T> {
         ensure!(
             Challenges::<T>::iter_values().count() as u64 == challenges,
             "a Challenges entry does not decode"
+        );
+        ensure!(
+            Buckets::<T>::iter_values().count() as u64 == buckets,
+            "a Buckets entry does not decode"
+        );
+        ensure!(
+            StorageAgreements::<T>::iter_values().count() as u64 == agreements,
+            "a StorageAgreements entry does not decode"
         );
         ensure!(
             BucketMembers::<T>::iter().count() as u64 == members,

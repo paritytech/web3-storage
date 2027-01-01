@@ -16,7 +16,7 @@ use reqwest::Method;
 use serde_json::{json, Value};
 use sp_core::crypto::Ss58Codec;
 use sp_core::{sr25519, Pair, H256};
-use storage_primitives::{Commitment, CommitmentPayload};
+use storage_primitives::{AgreementId, Commitment, CommitmentPayload};
 
 use server::TestServer;
 
@@ -29,17 +29,10 @@ impl TestServer {
     /// Signing provider (`//Alice`) under the given scheme.
     async fn new_with_scheme(scheme: KeyScheme) -> Self {
         Self::start(move |deps| {
-            ProviderState::with_seed_scheme(deps, server::PROVIDER_SEED, scheme)
+            ProviderState::with_seed_scheme(deps, &server::provider_seed(), scheme)
                 .expect("//Alice is a valid SURI")
         })
         .await
-    }
-
-    /// No signing key, so signing-bound endpoints must answer 503 rather than
-    /// emit zero-byte placeholder signatures.
-    async fn new_unsigned() -> Self {
-        Self::start(|deps| ProviderState::with_provider_id(deps, "0xtest_provider".to_string()))
-            .await
     }
 
     /// Signing provider (`//Alice`) with no on-chain registration published,
@@ -47,7 +40,8 @@ impl TestServer {
     /// the chain does not (yet) know about.
     async fn new_unregistered() -> Self {
         Self::start_unregistered(|deps| {
-            ProviderState::with_seed(deps, server::PROVIDER_SEED).expect("//Alice is a valid SURI")
+            ProviderState::with_seed(deps, &server::provider_seed())
+                .expect("//Alice is a valid SURI")
         })
         .await
     }
@@ -95,9 +89,8 @@ async fn test_info_endpoint() {
     );
     assert_eq!(body["provider_id"], expect_provider_id);
 
-    // `TestServer::new` seeds a signing key and a matching on-chain
-    // registration, so readiness must reflect "can sign and negotiate".
-    assert_eq!(body["readiness"]["signing_configured"], true);
+    // `TestServer::new` publishes an on-chain registration that matches the
+    // signing key, so readiness must reflect "can sign and negotiate".
     assert_eq!(body["readiness"]["provider_info_loaded"], true);
 }
 
@@ -591,7 +584,7 @@ async fn test_full_upload_commit_read_flow() {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Signing security: commit/commitment endpoints must never emit a placeholder
-// 64-zero-byte "signature" when the provider has no keypair configured.
+// 64-zero-byte "signature" when the provider's signer returns an error.
 // They must refuse with 503 Service Unavailable instead.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -684,7 +677,9 @@ async fn commit_returns_valid_sr25519_signature_over_commitment_payload() {
         .as_u64()
         .expect("leaf_count present in /commit response");
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -729,7 +724,9 @@ async fn checkpoint_signature_verifies_with_real_leaf_count() {
     assert_ne!(sig.0, [0u8; 64]);
 
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -757,7 +754,9 @@ async fn commitment_signature_does_not_verify_under_a_different_key() {
         body["provider_signature"].as_str().unwrap(),
     ));
     let encoded = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -794,7 +793,9 @@ async fn commit_signs_with_configured_ed25519_scheme() {
     };
 
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         bucket_id,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq,
@@ -808,86 +809,6 @@ async fn commit_signs_with_configured_ed25519_scheme() {
         ed25519::Pair::verify(&sig, payload.encode(), &alice_ed),
         "Ed25519 signature did not verify under the ed25519 //Alice key"
     );
-}
-
-#[tokio::test]
-async fn commit_returns_503_when_no_signing_key_configured() {
-    // The pre-fix behaviour silently returned 64 zero bytes here. Post-fix,
-    // the handler must refuse with 503 Service Unavailable so callers do not
-    // mistake a placeholder for a real provider commitment.
-    let server = TestServer::new_unsigned().await;
-
-    let data = b"chunk-without-key";
-    let hash = storage_primitives::hash_leaf(data);
-    let hash_hex = format!("{hash:#x}");
-
-    server
-        .client
-        .put(server.url("/node"))
-        .json(&json!({
-            "bucket_id": 1,
-            "hash": hash_hex,
-            "data": BASE64.encode(data),
-            "children": null,
-        }))
-        .send()
-        .await
-        .unwrap();
-
-    let resp = server
-        .client
-        .post(server.url("/commit"))
-        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "signing_unavailable");
-}
-
-#[tokio::test]
-async fn commitment_endpoint_returns_503_when_no_signing_key() {
-    // GET /commitment also signs the response — it must also refuse rather
-    // than emit zero bytes.
-    let server = TestServer::new_unsigned().await;
-
-    // Seed the bucket via storage so the bucket-lookup gate passes and the
-    // handler actually reaches the signing step. Calling /commit on the
-    // unsigned server returns 503 but still mutates storage, which is enough
-    // to make /commitment reach state.sign(...).
-    let data = b"chunk-for-commitment-503";
-    let hash = storage_primitives::hash_leaf(data);
-    let hash_hex = format!("{hash:#x}");
-    server
-        .client
-        .put(server.url("/node"))
-        .json(&json!({
-            "bucket_id": 1,
-            "hash": hash_hex,
-            "data": BASE64.encode(data),
-            "children": null,
-        }))
-        .send()
-        .await
-        .unwrap();
-    server
-        .client
-        .post(server.url("/commit"))
-        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
-        .send()
-        .await
-        .unwrap();
-
-    let resp = server
-        .client
-        .get(server.url("/commitment?bucket_id=1"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "signing_unavailable");
 }
 
 #[tokio::test]
@@ -935,12 +856,49 @@ async fn commitment_endpoint_returns_503_when_registration_not_published() {
     assert_eq!(body["error"], "provider_info_unavailable");
 }
 
+/// A client treats a 200 from `/commit` as the provider's signed acceptance
+/// of the data, so the request must fail when the signer returns an error.
 #[tokio::test]
-async fn delete_endpoint_returns_503_when_no_signing_key() {
-    let server = TestServer::new_unsigned().await;
+async fn commit_returns_503_when_registration_not_published() {
+    let server = TestServer::new_unregistered().await;
 
-    // Seed and commit so the delete handler can reach its sign() call.
-    let data = b"chunk-for-delete-503";
+    let data = b"chunk-for-commit-unregistered";
+    let hash = storage_primitives::hash_leaf(data);
+    let hash_hex = format!("{hash:#x}");
+    server
+        .client
+        .put(server.url("/node"))
+        .json(&json!({
+            "bucket_id": 1,
+            "hash": hash_hex,
+            "data": BASE64.encode(data),
+            "children": null,
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    let resp = server
+        .client
+        .post(server.url("/commit"))
+        .json(&json!({ "bucket_id": 1, "data_roots": [hash_hex] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"], "provider_info_unavailable");
+}
+
+/// `/delete` returns the provider's signature over the commitment after the
+/// deletion, so the request must fail when the signer returns an error. The
+/// `/commit` call answers 503 and still writes to storage, which `/delete`
+/// needs to reach its signing step.
+#[tokio::test]
+async fn delete_endpoint_returns_503_when_registration_not_published() {
+    let server = TestServer::new_unregistered().await;
+
+    let data = b"chunk-for-delete-unregistered";
     let hash = storage_primitives::hash_leaf(data);
     let hash_hex = format!("{hash:#x}");
     server
@@ -966,17 +924,13 @@ async fn delete_endpoint_returns_503_when_no_signing_key() {
     let resp = server
         .client
         .post(server.url("/delete"))
-        .json(&json!({
-            "bucket_id": 1,
-            "new_start_seq": 1,
-            "admin_signature": "0x00",
-        }))
+        .json(&json!({ "bucket_id": 1, "new_start_seq": 1 }))
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "signing_unavailable");
+    assert_eq!(body["error"], "provider_info_unavailable");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1484,7 +1438,9 @@ async fn test_delete_happy_path() {
     assert_ne!(sig.0, [0u8; 64], "delete returned a zeroed placeholder");
 
     let payload = CommitmentPayload::new(
+        server::GENESIS_HASH,
         1,
+        AgreementId(0),
         Commitment {
             mmr_root,
             start_seq: 1,
@@ -1616,44 +1572,6 @@ async fn test_commit_invalid_hex_data_root() {
 }
 
 #[tokio::test]
-async fn test_commit_without_signing_key() {
-    let server = TestServer::new_unsigned().await;
-
-    // Upload a valid node first (upload doesn't need signing)
-    let data = b"commit-no-key";
-    let hash = storage_primitives::hash_leaf(data);
-    let hash_hex = format!("{hash:#x}");
-
-    server
-        .client
-        .put(server.url("/node"))
-        .json(&json!({
-            "bucket_id": 1,
-            "hash": hash_hex,
-            "data": BASE64.encode(data),
-            "children": null,
-        }))
-        .send()
-        .await
-        .unwrap();
-
-    let resp = server
-        .client
-        .post(server.url("/commit"))
-        .json(&json!({
-            "bucket_id": 1,
-            "data_roots": [hash_hex],
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "signing_unavailable");
-}
-
-#[tokio::test]
 async fn test_read_chunks_invalid_hex() {
     let server = TestServer::new().await;
 
@@ -1758,7 +1676,7 @@ async fn test_read_chunks_maps_bytes_to_chunks() {
 async fn test_read_chunks_respects_configured_limits() {
     for (limits, expected) in [((u64::MAX, 2), 2), ((12, u64::MAX), 1)] {
         let server = TestServer::start(|deps| {
-            ProviderState::with_seed(deps, server::PROVIDER_SEED)
+            ProviderState::with_seed(deps, &server::provider_seed())
                 .unwrap()
                 .with_read_limits(provider_http::ReadLimits {
                     max_bytes: limits.0,
@@ -1881,7 +1799,7 @@ async fn metrics_record_requests_and_client_traffic() {
     // Prefixed as the node's registry is.
     let registry = Registry::new_custom(Some("provider".into()), None).unwrap();
     let server = TestServer::start(|deps| {
-        ProviderState::with_seed(deps, server::PROVIDER_SEED)
+        ProviderState::with_seed(deps, &server::provider_seed())
             .expect("//Alice is a valid SURI")
             .with_metrics(Some(
                 provider_http::HttpMetrics::register(&registry).expect("fresh registry"),

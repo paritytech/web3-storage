@@ -370,6 +370,7 @@ mod tests {
                 agreements_extended: 0,
                 agreements_not_extended: 0,
                 agreements_burned: 0,
+                amount_burned: 0,
                 total_bytes_committed: 500,
                 challenges_received_authorized: 2,
                 challenges_received_public: 0,
@@ -889,17 +890,10 @@ mod tests {
         let owner = || Value::from_bytes([2u8; 32]);
         let records = vec![
             event_record(Value::named_variant(
-                "SlashedProviderRemoved",
-                [
-                    ("bucket_id", Value::u128(13)),
-                    ("provider", provider()),
-                    ("payment_returned_to_owner", Value::u128(0)),
-                ],
-            )),
-            event_record(Value::named_variant(
                 "StorageAgreementEstablished",
                 [
                     ("bucket_id", Value::u128(14)),
+                    ("agreement_id", Value::unnamed_composite([Value::u128(0)])),
                     ("provider", provider()),
                     ("owner", owner()),
                     (
@@ -921,6 +915,7 @@ mod tests {
                             ),
                         ]),
                     ),
+                    ("payment_locked", Value::u128(1024)),
                     ("expires_at", Value::u128(150)),
                 ],
             )),
@@ -954,10 +949,7 @@ mod tests {
         ];
         let events = events_with_metadata(METADATA.to_vec(), records).await;
 
-        assert_eq!(
-            membership_changed_bucket_ids(&events),
-            vec![13, 14, 15, 16, 17]
-        );
+        assert_eq!(membership_changed_bucket_ids(&events), vec![14, 15, 16, 17]);
     }
 
     #[tokio::test]

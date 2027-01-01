@@ -1115,9 +1115,8 @@ it is resolved: an over-lock bounded by the challenge.
 (saturating at 0). A physical provider loses its whole held stake, so both
 fields reach 0; a member loses the challenge snapshot's `per_provider_stake`. A voluntary lowering never brings
 `locked_stake` below a live agreement's snapshot; only a slash does. The
-agreement then continues to expiry; the owner decides on payment as usual
-(`end_agreement`). A slash bumps `version` like any stake decrease ("Term
-Pinning"). Every call that snapshots the stake — the three redemption calls,
+agreement then continues to expiry; the owner decides on payment as usual.
+Every call that snapshots the stake — the three redemption calls,
 `extend_agreement`, `create_replacement` — requires `stake >= MinProviderStake`,
 so a provider slashed below it takes no new or extended agreement until it
 raises its stake.
