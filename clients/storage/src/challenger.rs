@@ -17,7 +17,7 @@ use storage_primitives::{AgreementId, BucketId, ChunkLocation, Commitment};
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderRole;
 use storage_subxt::api::storage_provider::events::ChallengeCreated;
-use storage_subxt::runtime_api_binding;
+use storage_subxt::runtime_api_binding::ProviderInfoResponse;
 use subxt::extrinsics::ExtrinsicEvents;
 use subxt::PolkadotConfig;
 
@@ -722,9 +722,9 @@ struct ChallengeCandidate {
 
 /// Keep the providers with reputation below `max_reputation`, worst first.
 fn low_reputation_first<K>(
-    providers: Vec<(K, runtime_api_binding::ProviderInfoResponse)>,
+    providers: Vec<(K, ProviderInfoResponse)>,
     max_reputation: u8,
-) -> Vec<(K, runtime_api_binding::ProviderInfoResponse)> {
+) -> Vec<(K, ProviderInfoResponse)> {
     let mut low: Vec<_> = providers
         .into_iter()
         .filter(|(_, info)| info.stats.reputation < max_reputation)
@@ -746,13 +746,10 @@ mod tests {
         assert_eq!(challenge_status(101, 102), ChallengeStatus::Expired);
     }
 
-    fn provider(
-        byte: u8,
-        reputation: u8,
-    ) -> (SubxtAccountId32, runtime_api_binding::ProviderInfoResponse) {
+    fn provider(byte: u8, reputation: u8) -> (SubxtAccountId32, ProviderInfoResponse) {
         (
             SubxtAccountId32([byte; 32]),
-            runtime_api_binding::ProviderInfoResponse {
+            ProviderInfoResponse {
                 multiaddr: vec![],
                 public_key: vec![],
                 stake: byte.into(),
@@ -784,9 +781,7 @@ mod tests {
         )
     }
 
-    fn accounts(
-        providers: &[(SubxtAccountId32, runtime_api_binding::ProviderInfoResponse)],
-    ) -> Vec<u8> {
+    fn accounts(providers: &[(SubxtAccountId32, ProviderInfoResponse)]) -> Vec<u8> {
         providers.iter().map(|(account, _)| account.0[0]).collect()
     }
 

@@ -10,11 +10,17 @@ use crate::runtime_api::{
     AgreementResponse, BucketResponse, ChallengeResponse, ProviderInfoResponse, ProviderStatsInfo,
 };
 
+type ProviderInfoResponseOf<T> = ProviderInfoResponse<BalanceOf<T>, BlockNumberFor<T>>;
+type AgreementResponseOf<T> =
+    AgreementResponse<<T as frame_system::Config>::AccountId, BalanceOf<T>, BlockNumberFor<T>>;
+type ChallengeResponseOf<T> =
+    ChallengeResponse<<T as frame_system::Config>::AccountId, BalanceOf<T>, BlockNumberFor<T>>;
+
 fn challenge_to_response<T: Config>(
     deadline: BlockNumberFor<T>,
     index: u16,
     c: Challenge<T>,
-) -> ChallengeResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>> {
+) -> ChallengeResponseOf<T> {
     ChallengeResponse {
         bucket_id: c.bucket_id,
         provider: c.provider,
@@ -32,7 +38,7 @@ fn agreement_to_response<T: Config>(
     bucket_id: BucketId,
     provider: &T::AccountId,
     agreement: StorageAgreement<T>,
-) -> AgreementResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>> {
+) -> AgreementResponseOf<T> {
     AgreementResponse {
         bucket_id,
         agreement_id: agreement.agreement_id,
@@ -48,9 +54,7 @@ fn agreement_to_response<T: Config>(
     }
 }
 
-type ProviderResponse<T> = ProviderInfoResponse<BalanceOf<T>, BlockNumberFor<T>>;
-
-fn provider_to_response<T: Config>(info: ProviderInfo<T>) -> ProviderResponse<T> {
+fn provider_to_response<T: Config>(info: ProviderInfo<T>) -> ProviderInfoResponseOf<T> {
     let max_capacity = info.settings.max_capacity;
     let available_capacity = if max_capacity > 0 {
         Some(max_capacity.saturating_sub(info.committed_bytes))
@@ -95,12 +99,15 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Query provider information.
-    pub fn query_provider_info(provider: &T::AccountId) -> Option<ProviderResponse<T>> {
+    pub fn query_provider_info(provider: &T::AccountId) -> Option<ProviderInfoResponseOf<T>> {
         Providers::<T>::get(provider).map(provider_to_response::<T>)
     }
 
     /// Query all providers (paginated).
-    pub fn query_providers(offset: u32, limit: u32) -> Vec<(T::AccountId, ProviderResponse<T>)> {
+    pub fn query_providers(
+        offset: u32,
+        limit: u32,
+    ) -> Vec<(T::AccountId, ProviderInfoResponseOf<T>)> {
         Providers::<T>::iter()
             .skip(offset as usize)
             .take(limit as usize)
@@ -154,15 +161,13 @@ impl<T: Config> Pallet<T> {
     pub fn query_agreement_info(
         bucket_id: BucketId,
         provider: &T::AccountId,
-    ) -> Option<AgreementResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>>> {
+    ) -> Option<AgreementResponseOf<T>> {
         StorageAgreements::<T>::get(bucket_id, provider)
             .map(|agreement| agreement_to_response::<T>(bucket_id, provider, agreement))
     }
 
     /// Query all agreements for a bucket.
-    pub fn query_bucket_agreements(
-        bucket_id: BucketId,
-    ) -> Vec<AgreementResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>>> {
+    pub fn query_bucket_agreements(bucket_id: BucketId) -> Vec<AgreementResponseOf<T>> {
         StorageAgreements::<T>::iter_prefix(bucket_id)
             .map(|(provider, agreement)| {
                 agreement_to_response::<T>(bucket_id, &provider, agreement)
@@ -179,9 +184,7 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Query all agreements for a provider.
-    pub fn query_provider_agreements(
-        provider: &T::AccountId,
-    ) -> Vec<AgreementResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>>> {
+    pub fn query_provider_agreements(provider: &T::AccountId) -> Vec<AgreementResponseOf<T>> {
         StorageAgreements::<T>::iter()
             .filter(|(_, p, _)| p == provider)
             .map(|(bucket_id, _, agreement)| {
@@ -262,18 +265,14 @@ impl<T: Config> Pallet<T> {
 
     /// Query challenges expiring at a specific deadline. `block` is an anchor
     /// block (see [`Self::current_anchor_block`]), not a parachain height.
-    pub fn query_challenges_at(
-        block: BlockNumberFor<T>,
-    ) -> Vec<ChallengeResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>>> {
+    pub fn query_challenges_at(block: BlockNumberFor<T>) -> Vec<ChallengeResponseOf<T>> {
         Challenges::<T>::iter_prefix(block)
             .map(|(index, challenge)| challenge_to_response::<T>(block, index, challenge))
             .collect()
     }
 
     /// Query all challenges for a specific bucket.
-    pub fn query_bucket_challenges(
-        bucket_id: BucketId,
-    ) -> Vec<ChallengeResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>>> {
+    pub fn query_bucket_challenges(bucket_id: BucketId) -> Vec<ChallengeResponseOf<T>> {
         Challenges::<T>::iter()
             .filter(|(_, _, c)| c.bucket_id == bucket_id)
             .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))
@@ -283,9 +282,7 @@ impl<T: Config> Pallet<T> {
     /// Challenges targeting a provider that it can still answer
     /// (`deadline >= current_anchor_block`). Expired ones are omitted; they
     /// wait for `resolve_expired_challenge`.
-    pub fn query_provider_challenges(
-        provider: &T::AccountId,
-    ) -> Vec<ChallengeResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>>> {
+    pub fn query_provider_challenges(provider: &T::AccountId) -> Vec<ChallengeResponseOf<T>> {
         let now = Self::current_anchor_block();
         Challenges::<T>::iter()
             .filter(|(deadline, _, c)| &c.provider == provider && *deadline >= now)
@@ -294,9 +291,7 @@ impl<T: Config> Pallet<T> {
     }
 
     /// Query all challenges created by a specific challenger.
-    pub fn query_challenger_challenges(
-        challenger: &T::AccountId,
-    ) -> Vec<ChallengeResponse<T::AccountId, BalanceOf<T>, BlockNumberFor<T>>> {
+    pub fn query_challenger_challenges(challenger: &T::AccountId) -> Vec<ChallengeResponseOf<T>> {
         Challenges::<T>::iter()
             .filter(|(_, _, c)| &c.challenger == challenger)
             .map(|(deadline, index, c)| challenge_to_response::<T>(deadline, index, c))

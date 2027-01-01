@@ -13,6 +13,7 @@ use crate::substrate::SubstrateClient;
 use sp_core::crypto::Ss58Codec;
 use std::cmp::Ordering;
 use storage_subxt::api;
+use storage_subxt::runtime_api_binding::ProviderInfoResponse;
 
 /// Limit for the `providers` runtime API that returns every registered
 /// provider in one page. Paging over the hash-ordered `Providers` map skips or
@@ -130,8 +131,8 @@ pub struct ProviderInfo {
     pub reputation: u8,
 }
 
-impl From<storage_subxt::runtime_api_binding::ProviderInfoResponse> for ProviderInfo {
-    fn from(p: storage_subxt::runtime_api_binding::ProviderInfoResponse) -> Self {
+impl From<ProviderInfoResponse> for ProviderInfo {
+    fn from(p: ProviderInfoResponse) -> Self {
         Self {
             multiaddr: String::from_utf8_lossy(&p.multiaddr).into_owned(),
             public_key: p.public_key,
