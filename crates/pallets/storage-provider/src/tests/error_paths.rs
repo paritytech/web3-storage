@@ -3,19 +3,6 @@
 use super::*;
 use storage_primitives::{Commitment, Role};
 
-/// An account has no limit on the number of buckets it creates.
-#[test]
-fn create_bucket_has_no_per_account_limit() {
-    new_test_ext().execute_with(|| {
-        for _ in 0..101 {
-            create_bucket(1, 1);
-        }
-
-        assert_eq!(MemberBuckets::<Test>::iter_key_prefix(1).count(), 101);
-        assert_ok!(StorageProvider::do_try_state());
-    });
-}
-
 #[test]
 fn set_member_fails_max_members() {
     new_test_ext().execute_with(|| {

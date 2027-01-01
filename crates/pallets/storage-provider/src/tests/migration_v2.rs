@@ -273,12 +273,12 @@ fn open_challenges_keep_their_fields_and_get_a_kind() {
         put_v1_challenge(101, 1, &v1_challenge(bucket_id, 5));
         put_v1_challenge(150, 0, &v1_challenge(bucket_id, 6));
         put_v1_bucket(bucket_id);
-        let index = put_v1_member_buckets();
+        let member_index = put_v1_member_buckets();
         StorageVersion::new(1).put::<StorageProvider>();
 
         Migration::on_runtime_upgrade();
 
-        assert_eq!(member_bucket_keys(), index);
+        assert_eq!(member_bucket_keys(), member_index);
 
         assert_eq!(StorageProvider::on_chain_storage_version(), 2);
         assert_eq!(
@@ -357,10 +357,8 @@ fn member_buckets_become_one_key_per_bucket() {
 
         Migration::on_runtime_upgrade();
 
-        let mut keys: Vec<(u64, u64)> = MemberBuckets::<Test>::iter_keys().collect();
-        keys.sort();
         assert_eq!(
-            keys,
+            member_bucket_keys(),
             vec![(1, 0), (1, 1), (1, 7), (2, 1), (3, 0), (3, 5_000)]
         );
         assert_eq!(v1::MemberBuckets::<Test>::iter().count(), 0);
@@ -521,12 +519,12 @@ fn backfills_the_agreement_owner_index() {
             bucket.primary_providers = BoundedVec::truncate_from(vec![2]);
             v1::Buckets::<Test>::insert(id, bucket);
         }
-        let index = put_v1_member_buckets();
+        let member_index = put_v1_member_buckets();
         StorageVersion::new(1).put::<StorageProvider>();
 
         Migration::on_runtime_upgrade();
 
-        assert_eq!(member_bucket_keys(), index);
+        assert_eq!(member_bucket_keys(), member_index);
 
         assert_eq!(AgreementOwners::<Test>::get(bucket_id, 1), 2);
         assert_eq!(AgreementOwners::<Test>::get(other, 5), 1);

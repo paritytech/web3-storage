@@ -580,7 +580,7 @@ where
                     .storage_provider_api()
                     .member_buckets(
                         crate::convert::to_subxt_account(account),
-                        start_after.take(),
+                        start_after,
                         MEMBER_BUCKETS_PAGE_LIMIT,
                     ),
             )

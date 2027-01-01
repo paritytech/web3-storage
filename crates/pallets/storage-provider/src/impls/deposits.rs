@@ -15,8 +15,7 @@ impl<T: Config> Pallet<T> {
     }
 
     /// A `BucketMembers` entry together with the `MemberBuckets` key of the
-    /// same membership. Counts one item with the size of an account, a
-    /// `Member` and a bucket id.
+    /// same membership.
     pub fn member_footprint() -> Footprint {
         Footprint::from_parts(
             1,

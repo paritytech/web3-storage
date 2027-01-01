@@ -205,18 +205,16 @@ impl<T: Config> Pallet<T> {
         start_after: Option<BucketId>,
         limit: u32,
     ) -> Vec<BucketId> {
-        let limit = limit.min(crate::runtime_api::MAX_MEMBER_BUCKETS_PAGE) as usize;
-        match start_after {
+        let bucket_ids = match start_after {
             Some(bucket_id) => MemberBuckets::<T>::iter_key_prefix_from(
                 &account,
                 MemberBuckets::<T>::hashed_key_for(&account, bucket_id),
-            )
-            .take(limit)
-            .collect(),
-            None => MemberBuckets::<T>::iter_key_prefix(&account)
-                .take(limit)
-                .collect(),
-        }
+            ),
+            None => MemberBuckets::<T>::iter_key_prefix(&account),
+        };
+        bucket_ids
+            .take(limit.min(crate::runtime_api::MAX_MEMBER_BUCKETS_PAGE) as usize)
+            .collect()
     }
 
     /// Query bucket providers.
