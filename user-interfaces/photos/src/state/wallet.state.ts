@@ -3,16 +3,15 @@
 /**
  * Wallet State - active account and SS58 prefix.
  *
- * Account selection (browser extensions) lives in
- * `@web3-storage/wallet`. The wallet provider reports the active account
- * through `setActiveAccount`.
+ * `@web3-storage/wallet` implements account selection (browser extensions).
+ * The wallet provider reports the active account through `setActiveAccount`.
  */
 
 import { BehaviorSubject } from 'rxjs'
 import { bind } from '@react-rxjs/core'
 import type { InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import type { WalletAccount } from '@web3-storage/wallet'
-import { getSs58Prefix, setSs58Prefix } from '@web3-storage/papi'
+import { setSs58Prefix } from '@web3-storage/papi'
 
 const selectedAccountSubject = new BehaviorSubject<InjectedPolkadotAccount | undefined>(undefined)
 const ss58PrefixSubject = new BehaviorSubject<number | undefined>(undefined)
@@ -34,7 +33,7 @@ export function getSelectedAccount(): InjectedPolkadotAccount | undefined {
 
 /** Called from chain.state after the chain connects. */
 export function updateSs58Prefix(prefix: number): void {
-  if (prefix !== getSs58Prefix()) setSs58Prefix(prefix)
+  setSs58Prefix(prefix)
   ss58PrefixSubject.next(prefix)
 }
 

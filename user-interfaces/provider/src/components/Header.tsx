@@ -101,10 +101,6 @@ export function Header() {
     }
   }
 
-  const closeAllDropdowns = () => {
-    setShowSettings(false)
-  }
-
   return (
     <header className="border-b border-gray-800 bg-gray-900/50 backdrop-blur-sm sticky top-0 z-50">
       <div className="container mx-auto px-4">
@@ -245,9 +241,9 @@ export function Header() {
         </div>
       </div>
 
-      {/* Click outside to close dropdowns */}
+      {/* Click outside to close the settings dropdown */}
       {showSettings && (
-        <div className="fixed inset-0 z-40" onClick={closeAllDropdowns} />
+        <div className="fixed inset-0 z-40" onClick={() => setShowSettings(false)} />
       )}
     </header>
   )
