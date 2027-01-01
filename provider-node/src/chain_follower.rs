@@ -9,7 +9,7 @@
 use crate::chain_connection::{self, ChainHandle, ChainTransport};
 use crate::event_decoding::decode_block_events;
 use crate::runtime_conversions::subxt_account;
-use crate::subxt_client::fetch_current_anchor_block;
+use crate::subxt_client::{fetch_current_anchor_block, fetch_provider_info};
 use provider_coordinator::{
     ChainConnection, ChainFollower, ChainStateChainClient, FinalizedBlock, FinalizedBlocks,
 };
@@ -17,35 +17,32 @@ use provider_types::{ChainClientError, ProviderInfo, ProviderSettings, ProviderS
 use sp_core::H256;
 use sp_runtime::AccountId32;
 use std::time::Duration;
-use storage_subxt::api::runtime_types::pallet_storage_provider::types::ProviderInfo as RuntimeProviderInfo;
+use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ProviderInfoResponse;
 use subxt::{OnlineClient, PolkadotConfig};
 use tokio::sync::watch;
 
-/// Convert the runtime's `ProviderInfo` into the node's view of it.
-///
-/// Mirrors the runtime struct field for field (see
-/// [`provider_types::ProviderInfo`]), resolving the runtime's bounded byte
-/// vectors into the node's `String`/`Vec<u8>`.
+/// Convert the `provider_info` runtime API response into the node's view of
+/// it, resolving the response's byte vectors into `String`/`Vec<u8>`.
 ///
 /// A free function rather than a `From` impl: both types are foreign here
-/// (`RuntimeProviderInfo` comes from `storage-subxt`'s generated bindings,
+/// (`ProviderInfoResponse` comes from `storage-subxt`'s generated bindings,
 /// `ProviderInfo` from `provider-types`), so the orphan rule rules out the
 /// trait impl.
-fn provider_info_from_runtime(info: RuntimeProviderInfo) -> ProviderInfo {
+fn provider_info_from_runtime(info: ProviderInfoResponse) -> ProviderInfo {
     ProviderInfo {
-        multiaddr: String::from_utf8_lossy(&info.multiaddr.0).into_owned(),
-        public_key: info.public_key.0,
+        multiaddr: String::from_utf8_lossy(&info.multiaddr).into_owned(),
+        public_key: info.public_key,
         stake: info.stake,
         committed_bytes: info.committed_bytes,
         settings: ProviderSettings {
-            min_duration: info.settings.min_duration,
-            max_duration: info.settings.max_duration,
-            price_per_byte: info.settings.price_per_byte,
-            accepting_primary: info.settings.accepting_primary,
-            replica_sync_price: info.settings.replica_sync_price,
-            accepting_extensions: info.settings.accepting_extensions,
-            max_capacity: info.settings.max_capacity,
-            min_agreement_bytes: info.settings.min_agreement_bytes,
+            min_duration: info.min_duration,
+            max_duration: info.max_duration,
+            price_per_byte: info.price_per_byte,
+            accepting_primary: info.accepting_primary,
+            replica_sync_price: info.replica_sync_price,
+            accepting_extensions: info.accepting_extensions,
+            max_capacity: info.max_capacity,
+            min_agreement_bytes: info.min_agreement_bytes,
         },
         stats: ProviderStats {
             registered_at: info.stats.registered_at,
@@ -76,28 +73,13 @@ impl ChainStateChainClient for SubxtChainStateClient {
         &self,
         who: &AccountId32,
     ) -> Result<Option<ProviderInfo>, ChainClientError> {
-        // `unvalidated`: see the `storage-subxt` crate docs.
-        let addr = storage_subxt::api::storage()
-            .storage_provider()
-            .providers()
-            .unvalidated();
         let at = self
             .api
             .at_current_block()
             .await
             .map_err(|e| ChainClientError::query("current block", e))?;
-        let Some(value) = at
-            .storage()
-            .try_fetch(addr, (subxt_account(who),))
-            .await
-            .map_err(|e| ChainClientError::query("Providers", e))?
-        else {
-            return Ok(None);
-        };
-        let info = value
-            .decode()
-            .map_err(|e| ChainClientError::decode("Providers", e))?;
-        Ok(Some(provider_info_from_runtime(info)))
+        let info = fetch_provider_info(&at, subxt_account(who)).await?;
+        Ok(info.map(provider_info_from_runtime))
     }
 
     async fn fetch_request_timeout(&self) -> Result<Option<u32>, ChainClientError> {
@@ -338,33 +320,26 @@ mod tests {
         out
     }
 
-    /// A `Providers` storage value built from the generated runtime type, so a
-    /// field added to `ProviderInfo` fails to compile here instead of failing
-    /// to encode at test time.
-    fn runtime_provider_info(replica_sync_price: Option<u128>) -> RuntimeProviderInfo {
-        use storage_subxt::api::runtime_types::{
-            bounded_collections::bounded_vec::BoundedVec,
-            frame_support::traits::tokens::fungible::HoldConsideration,
-            pallet_storage_provider::types::{
-                ProviderSettings as RuntimeProviderSettings, ProviderStats as RuntimeProviderStats,
-            },
-        };
-        RuntimeProviderInfo {
-            multiaddr: BoundedVec(b"/ip4/1.2.3.4/tcp/3333".to_vec()),
-            public_key: BoundedVec(vec![9u8; 32]),
+    /// A `provider_info` runtime API answer built from the generated runtime
+    /// type, so a field added to `ProviderInfoResponse` fails to compile here
+    /// instead of failing to encode at test time.
+    fn provider_info_response(replica_sync_price: Option<u128>) -> ProviderInfoResponse {
+        use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api::ProviderStatsInfo;
+        ProviderInfoResponse {
+            multiaddr: b"/ip4/1.2.3.4/tcp/3333".to_vec(),
+            public_key: vec![9u8; 32],
             stake: 1_000,
             committed_bytes: 500,
-            settings: RuntimeProviderSettings {
-                min_duration: 10,
-                max_duration: 100,
-                price_per_byte: 5,
-                accepting_primary: true,
-                replica_sync_price,
-                accepting_extensions: true,
-                max_capacity: 10_000,
-                min_agreement_bytes: 0,
-            },
-            stats: RuntimeProviderStats {
+            min_duration: 10,
+            max_duration: 100,
+            price_per_byte: 5,
+            accepting_primary: true,
+            replica_sync_price,
+            accepting_extensions: true,
+            max_capacity: 10_000,
+            min_agreement_bytes: 0,
+            available_capacity: Some(9_500),
+            stats: ProviderStatsInfo {
                 registered_at: 1,
                 agreements_total: 3,
                 agreements_extended: 0,
@@ -376,10 +351,24 @@ mod tests {
                 challenges_received_public: 0,
                 challenges_failed: 1,
                 lifetime_revenue: 0,
+                reputation: 100,
             },
-            pending_challenges: 0,
-            deposit: HoldConsideration(100),
         }
+    }
+
+    /// SCALE bytes of the `provider_info` runtime API's `Option` answer, encoded
+    /// against the output type in the tracked metadata.
+    fn encoded_provider_info_answer(
+        md: &subxt::Metadata,
+        info: Option<ProviderInfoResponse>,
+    ) -> Vec<u8> {
+        let ty = md
+            .runtime_api_trait_by_name("StorageProviderApi")
+            .expect("runtime API in metadata")
+            .method_by_name("provider_info")
+            .expect("method in metadata")
+            .output_ty();
+        encode_value(md, ty, &info)
     }
 
     /// Wrap a `StorageProvider` event value in an `EventRecord`.
@@ -531,10 +520,25 @@ mod tests {
         mock_api_with_metadata(METADATA.to_vec(), storage).await
     }
 
+    /// [`mock_api`] whose `provider_info` runtime API answers with `answer`,
+    /// SCALE bytes of the `Option` it returns.
+    async fn mock_api_with_provider_info(answer: Vec<u8>) -> subxt::OnlineClient<PolkadotConfig> {
+        build_mock_api(METADATA.to_vec(), vec![], answer).await
+    }
+
     /// [`mock_api`] serving `metadata` instead of the tracked snapshot.
     async fn mock_api_with_metadata(
         metadata: Vec<u8>,
         storage: Vec<(String, String)>,
+    ) -> subxt::OnlineClient<PolkadotConfig> {
+        // `None`: no provider is registered.
+        build_mock_api(metadata, storage, vec![0]).await
+    }
+
+    async fn build_mock_api(
+        metadata: Vec<u8>,
+        storage: Vec<(String, String)>,
+        provider_info_answer: Vec<u8>,
     ) -> subxt::OnlineClient<PolkadotConfig> {
         let metadata_hex = array_bytes::bytes2hex("0x", &metadata);
         let metadata = Arc::new(metadata);
@@ -545,6 +549,7 @@ mod tests {
             })
             .method_handler("state_call", move |params| {
                 let metadata = Arc::clone(&metadata);
+                let provider_info_answer = provider_info_answer.clone();
                 async move {
                     use codec::Encode;
                     let raw = params.map(|p| p.get().to_string()).unwrap_or_default();
@@ -563,6 +568,7 @@ mod tests {
                         // so a test fails if a decode ever regresses to reading
                         // the parachain height instead of the runtime API.
                         "StorageProviderApi_current_anchor_block" => 4242u32.encode(),
+                        "StorageProviderApi_provider_info" => provider_info_answer,
                         // sp_version::RuntimeVersion, field by field.
                         "Core_version" => (
                             "test".to_string(),           // spec_name
@@ -665,35 +671,37 @@ mod tests {
 
     #[tokio::test]
     async fn provider_info_absent_reads_as_none() {
+        let md = metadata();
         let client = SubxtChainStateClient {
-            api: mock_api(vec![]).await,
+            api: mock_api_with_provider_info(encoded_provider_info_answer(&md, None)).await,
         };
         let info = client
             .get_provider_info(&provider_account())
             .await
-            .expect("storage fetch succeeds");
+            .expect("runtime API call succeeds");
         assert!(info.is_none());
     }
 
-    /// A `Providers` entry whose bytes don't match the runtime type must
-    /// error, not decode to a half-populated `ProviderInfo`. The dynamic
-    /// decoder this replaced silently defaulted `multiaddr`,
-    /// `replica_sync_price` and the two stats counters on a
-    /// field miss, which let a runtime mismatch degrade quietly.
+    /// An answer whose bytes don't match the runtime type must error, not
+    /// decode to a half-populated `ProviderInfo`. The dynamic decoder the node
+    /// once used silently defaulted `multiaddr`, `replica_sync_price` and the
+    /// two stats counters on a field miss, which let a runtime mismatch
+    /// degrade quietly.
     #[tokio::test]
     async fn provider_info_decode_failure_is_an_error() {
+        // `Some` tag followed by too few bytes for the response struct.
         let client = SubxtChainStateClient {
-            api: mock_api(vec![(key_prefix(PALLET_NAME, "Providers"), "0x00".into())]).await,
+            api: mock_api_with_provider_info(vec![1, 0]).await,
         };
         let err = client
             .get_provider_info(&provider_account())
             .await
-            .expect_err("malformed Providers bytes must not decode");
+            .expect_err("malformed provider_info bytes must not decode");
         assert!(
             matches!(
                 err,
-                ChainClientError::Decode {
-                    what: "Providers",
+                ChainClientError::Query {
+                    what: "provider info",
                     ..
                 }
             ),
@@ -704,24 +712,25 @@ mod tests {
     #[tokio::test]
     async fn provider_info_round_trips_through_runtime_types() {
         let md = metadata();
-        let ty = storage_value_type(&md, PALLET_NAME, "Providers");
-        let encoded = encode_value(&md, ty, &runtime_provider_info(Some(7)));
-
+        let encoded = encoded_provider_info_answer(&md, Some(provider_info_response(Some(7))));
         let client = SubxtChainStateClient {
-            api: mock_api(vec![(
-                key_prefix(PALLET_NAME, "Providers"),
-                array_bytes::bytes2hex("0x", &encoded),
-            )])
-            .await,
+            api: mock_api_with_provider_info(encoded).await,
         };
 
         let info = client
             .get_provider_info(&provider_account())
             .await
-            .expect("storage fetch succeeds")
+            .expect("runtime API call succeeds")
             .expect("provider info decodes");
         assert_eq!(info.multiaddr, "/ip4/1.2.3.4/tcp/3333");
+        assert_eq!(info.public_key, vec![9u8; 32]);
         assert_eq!(info.stake, 1_000);
+        assert_eq!(info.committed_bytes, 500);
+        assert_eq!(info.settings.min_duration, 10);
+        assert_eq!(info.settings.max_duration, 100);
+        assert_eq!(info.settings.price_per_byte, 5);
+        assert!(info.settings.accepting_primary);
+        assert!(info.settings.accepting_extensions);
         assert_eq!(info.settings.max_capacity, 10_000);
         assert_eq!(info.settings.replica_sync_price, Some(7));
         // Every `stats` counter is carried across, not just the two the node
@@ -731,6 +740,49 @@ mod tests {
         assert_eq!(info.stats.total_bytes_committed, 500);
         assert_eq!(info.stats.challenges_received_authorized, 2);
         assert_eq!(info.stats.challenges_failed, 1);
+    }
+
+    /// A `SubxtChainClient` over the mocked chain connection, signing as
+    /// `//Alice`.
+    fn chain_client_over(
+        api: subxt::OnlineClient<PolkadotConfig>,
+    ) -> crate::subxt_client::SubxtChainClient {
+        let seed = sp_core::crypto::SecretString::new("//Alice".to_string());
+        let account =
+            provider_types::provider_account_from_seed(&seed).expect("//Alice is a valid seed");
+        let (_tx, rx) = watch::channel(Some(ChainHandle::from_api(api)));
+        crate::subxt_client::SubxtChainClient::new(rx, &seed, &account)
+            .expect("//Alice signs as its own account")
+    }
+
+    /// Replica sync resolves a peer's HTTP endpoint from the multiaddr in its
+    /// `provider_info` answer, and skips a peer with no registration.
+    #[tokio::test]
+    async fn peer_endpoints_come_from_provider_info() {
+        let md = metadata();
+        let peer = subxt::utils::AccountId32([3u8; 32]);
+
+        let registered = chain_client_over(
+            mock_api_with_provider_info(encoded_provider_info_answer(
+                &md,
+                Some(provider_info_response(None)),
+            ))
+            .await,
+        );
+        let endpoints = registered
+            .endpoints_for_accounts(vec![peer])
+            .await
+            .expect("endpoints resolve");
+        assert_eq!(endpoints, vec!["http://1.2.3.4:3333".to_string()]);
+
+        let unregistered = chain_client_over(
+            mock_api_with_provider_info(encoded_provider_info_answer(&md, None)).await,
+        );
+        let endpoints = unregistered
+            .endpoints_for_accounts(vec![peer])
+            .await
+            .expect("endpoints resolve");
+        assert!(endpoints.is_empty());
     }
 
     /// A block with two different provider-lifecycle events, a settings
