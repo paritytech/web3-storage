@@ -96,8 +96,9 @@ interface IWeb3Storage {
     /// Freeze a bucket — append-only, irreversible.
     function freezeBucket(uint64 bucketId) external;
 
-    /// Delete a bucket with no agreements and no open challenges (admin
-    /// only); releases its storage deposits.
+    /// Delete a bucket with no agreements (admin only); releases its
+    /// storage deposits. Open challenges do not block the call. The caller
+    /// must be the bucket's only member.
     function deleteBucket(uint64 bucketId) external;
 
     /// Set bucket read visibility (admin only).
@@ -134,8 +135,9 @@ interface IWeb3Storage {
     /// End an agreement, paying the provider in full.
     function endAgreementPay(uint64 bucketId, bytes32 provider) external;
 
-    /// End an agreement, burning `burnPercent` (0-100) and paying the rest.
-    function endAgreementBurn(uint64 bucketId, bytes32 provider, uint8 burnPercent) external;
+    /// End an agreement and burn its whole locked payment. The caller also
+    /// pays the burn premium from its balance.
+    function endAgreementBurn(uint64 bucketId, bytes32 provider) external;
 
     // --- Challenges ---------------------------------------------------------
 

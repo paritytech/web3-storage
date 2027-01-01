@@ -129,7 +129,7 @@
       </div>
     </div>
 
-    <script id="archify-guided-views-data" type="application/json">[{"id":"stake","label":"Provider stake","focus":["provider_acct","stake","treasury"],"note":"An unanswered challenge slashes the provider's whole held stake to OnSlash. The slash pays the challenger nothing."},{"id":"agreement","label":"Agreement payment","focus":["owner_acct","payment","sync_hold","provider_out","replica_out","treasury","owner_out"],"note":"The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement, extension or refund."},{"id":"challenge","label":"Challenge deposit","focus":["challenger_acct","deposit","provider_out","challenger_out"],"note":"The fixed ChallengeDeposit reimburses the provider's response fee; the rest returns to the challenger."}]</script>
+    <script id="archify-guided-views-data" type="application/json">[{"id":"stake","label":"Provider stake","focus":["provider_acct","stake","treasury"],"note":"An unanswered challenge slashes the provider's whole held stake to OnSlash. The slash pays the challenger nothing."},{"id":"agreement","label":"Agreement payment","focus":["owner_acct","payment","sync_hold","provider_out","replica_out","treasury","owner_out"],"note":"The prepaid fee and a replica's sync_balance are held on the agreement owner until settlement, extension, top-up or refund."},{"id":"challenge","label":"Challenge deposit","focus":["challenger_acct","deposit","provider_out","challenger_out"],"note":"The fixed ChallengeDeposit reimburses the provider's response fee; the rest returns to the challenger."}]</script>
 
     <script src="assets/archify/i18n.js?v=b331908a8a55"></script>
     <div class="guided-views no-print" id="guided-views" hidden aria-label="Guided diagram views">
@@ -674,7 +674,7 @@
         </div>
         <ul>
           <li>&bull; The owner pays price_per_byte × max_bytes × duration at the provider&#39;s current price; expected_version pins that price</li>
-          <li>&bull; EndAction::Pay and claim_expired_agreement pay payment_locked to the provider; extend_agreement and replacement activation pay the elapsed period</li>
+          <li>&bull; EndAction::Pay and claim_expired_agreement pay payment_locked to the provider; extend_agreement, top_up_agreement and replacement activation pay the elapsed period</li>
           <li>&bull; A virtual provider&#39;s payouts go in equal shares to the members the agreement snapshotted</li>
           <li>&bull; EndAction::Burn sends payment_locked to OnBurn; the owner also pays BurnPremium from free balance to OnBurn</li>
           <li>&bull; refund_agreement (provider only) returns the remaining payment to the owner</li>

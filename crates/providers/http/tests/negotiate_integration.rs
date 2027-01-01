@@ -2,9 +2,8 @@
 
 //! Integration tests for the off-chain term negotiation endpoint.
 //!
-//! These spin up a real HTTP server (served *with* `ConnectInfo`, matching
-//! production in `command.rs`, since the `/negotiate` rate-limit middleware
-//! extracts the peer `SocketAddr`) and drive `POST /negotiate` through its
+//! These spin up the production HTTP server (`provider_http::server::serve`)
+//! and drive `POST /negotiate` through its
 //! happy path, validation failures, the signing/info prerequisites, and the
 //! per-IP rate limiter.
 
@@ -15,17 +14,21 @@ use provider_storage::temp_rocksdb;
 use provider_types::{PalletConstants, ProviderInfo, ProviderSettings, ProviderStats};
 use reqwest::Client;
 use serde_json::Value;
+use sp_core::crypto::SecretString;
 use sp_core::{sr25519, Pair};
 use sp_runtime::{AccountId32, MultiSignature};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use storage_primitives::{BucketTarget, ReplicaTerms};
 use tokio::net::TcpListener;
 
 const PROVIDER_SEED: &str = "//Alice";
 
-/// Test server for the negotiate endpoint. Serves with `ConnectInfo` so the
-/// per-IP rate-limit middleware's `SocketAddr` extractor resolves.
+fn provider_seed() -> SecretString {
+    SecretString::new(PROVIDER_SEED.to_string())
+}
+
+/// Test server for the negotiate endpoint.
 struct TestServer {
     addr: SocketAddr,
     client: Client,
@@ -41,6 +44,7 @@ fn test_deps() -> (ProviderDeps, tempfile::TempDir) {
             vec![],
         ))),
         version: "test",
+        genesis_hash: Default::default(),
     };
     (deps, dir)
 }
@@ -49,8 +53,15 @@ impl TestServer {
     /// `//Alice`-signed server whose state advertises `info` on-chain, i.e.
     /// every `/negotiate` prerequisite satisfied.
     async fn ready(info: ProviderInfo) -> Self {
+        Self::ready_trusting(info, Vec::new()).await
+    }
+
+    /// [`Self::ready`], with `trusted_proxies` as the server's reverse
+    /// proxies.
+    async fn ready_trusting(info: ProviderInfo, trusted_proxies: Vec<IpAddr>) -> Self {
         let (deps, dir) = test_deps();
-        let state = ProviderState::with_seed(deps, PROVIDER_SEED).expect("//Alice is a valid SURI");
+        let state =
+            ProviderState::with_seed(deps, &provider_seed()).expect("//Alice is a valid SURI");
         // Simulate what the coordinator does once registration lands: publish
         // constants, then provider_info. Together these satisfy every
         // `/negotiate` prerequisite.
@@ -62,21 +73,31 @@ impl TestServer {
             request_timeout: 200,
         });
         *state.chain_state().provider_info.write() = Some(info);
-        Self::serve(Arc::new(state), dir).await
+        Self::serve_trusting(Arc::new(state), dir, trusted_proxies).await
     }
 
     async fn serve(state: Arc<ProviderState>, dir: tempfile::TempDir) -> Self {
+        Self::serve_trusting(state, dir, Vec::new()).await
+    }
+
+    async fn serve_trusting(
+        state: Arc<ProviderState>,
+        dir: tempfile::TempDir,
+        trusted_proxies: Vec<IpAddr>,
+    ) -> Self {
         let app = create_router(state, None);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-            .unwrap();
-        });
+        tokio::spawn(provider_http::server::serve(
+            listener,
+            app,
+            // The burst test opens 40 connections from loopback at once.
+            provider_http::server::ServeConfig {
+                max_connections_per_ip: 64,
+                trusted_proxies,
+                ..Default::default()
+            },
+        ));
         tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
         Self {
             addr,
@@ -200,7 +221,7 @@ async fn negotiate_valid_until_is_anchor_block_plus_request_timeout() {
     // validity window is anchored to it (a parachain-height-based window
     // would be rejected on-chain as already expired).
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
@@ -224,7 +245,7 @@ async fn negotiate_503_when_anchor_block_unknown() {
     // yet): signing would emit terms whose `valid_until` is meaningless on
     // the pallet's clock, so the handler must refuse.
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     *state.chain_state().constants.write() = Some(PalletConstants {
         request_timeout: 200,
     });
@@ -242,7 +263,7 @@ async fn negotiate_503_when_request_timeout_unknown() {
     // The mirror case: clock known but the RequestTimeout constant not yet
     // fetched — an unbounded validity window must not be signed either.
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
@@ -324,31 +345,12 @@ async fn negotiate_422_replica_requires_bucket() {
 }
 
 #[tokio::test]
-async fn negotiate_503_when_no_signing_key() {
-    // No keypair configured → the handler refuses before doing any work.
-    let (deps, dir) = test_deps();
-    let server = TestServer::serve(
-        Arc::new(ProviderState::with_provider_id(
-            deps,
-            "0xtest_provider".to_string(),
-        )),
-        dir,
-    )
-    .await;
-
-    let resp = server.negotiate(&primary_request()).await;
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"], "signing_unavailable");
-}
-
-#[tokio::test]
 async fn negotiate_503_when_provider_info_unavailable() {
     // Keypair present and chain state ready, but no on-chain registration info
     // loaded (the reconciler never published it): the node cannot validate terms
     // it would be bound to, so it must refuse. `provider_info` defaults to `None`.
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
@@ -391,7 +393,7 @@ async fn negotiate_503_when_registered_key_differs_from_local() {
 #[tokio::test]
 async fn negotiate_transitions_to_info_unavailable_after_deregistration() {
     let (deps, dir) = test_deps();
-    let state = ProviderState::with_seed(deps, PROVIDER_SEED).unwrap();
+    let state = ProviderState::with_seed(deps, &provider_seed()).unwrap();
     state
         .chain_state()
         .current_anchor_block
@@ -561,4 +563,83 @@ async fn negotiate_rate_limited_after_burst() {
         limited > 0,
         "expected the per-IP rate limiter to reject part of a 40-request burst"
     );
+}
+
+/// Statuses of `count` concurrent `/negotiate` requests. Request `index`
+/// sends `forwarded_for(index)` as its `X-Forwarded-For`.
+async fn negotiate_burst(
+    server: &TestServer,
+    count: usize,
+    forwarded_for: impl Fn(usize) -> String,
+) -> Vec<StatusCode> {
+    let requests = (0..count).map(|index| {
+        let request = server
+            .client
+            .post(server.url("/negotiate"))
+            .header("x-forwarded-for", forwarded_for(index))
+            .json(&primary_request());
+        async move { request.send().await.unwrap().status() }
+    });
+    futures::future::join_all(requests).await
+}
+
+/// Behind a reverse proxy every request comes from the proxy's address. A
+/// client that uses up its own bucket must not use up the bucket of the
+/// proxy's other clients.
+#[tokio::test]
+async fn negotiate_rate_limits_each_client_of_a_trusted_proxy() {
+    let loopback = IpAddr::from([127, 0, 0, 1]);
+    let server = TestServer::ready_trusting(provider_info(), vec![loopback]).await;
+
+    let one_client = negotiate_burst(&server, 40, |_| "1.1.1.1".to_string()).await;
+    assert!(one_client.contains(&StatusCode::TOO_MANY_REQUESTS));
+
+    let other_clients = negotiate_burst(&server, 10, |index| format!("2.2.2.{index}")).await;
+    assert_eq!(other_clients, vec![StatusCode::OK; 10]);
+}
+
+/// The rate limit applies to `/negotiate` only: requests to a path no route
+/// matches get 404 and do not use the client's `/negotiate` capacity.
+#[tokio::test]
+async fn unmatched_paths_do_not_use_the_negotiate_rate_limit() {
+    let server = TestServer::ready(provider_info()).await;
+
+    for _ in 0..40 {
+        let response = server
+            .client
+            .get(server.url("/not-a-route"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    // The body limit applies on such a path too.
+    let response = server
+        .client
+        .post(server.url("/not-a-route"))
+        .body(vec![0u8; 8 * 1024 * 1024])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let response = server
+        .client
+        .post(server.url("/negotiate"))
+        .json(&primary_request())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// A client that connects to the node directly chooses its own
+/// `X-Forwarded-For`. It must not get a new bucket for each header value.
+#[tokio::test]
+async fn negotiate_ignores_forwarded_for_from_an_untrusted_peer() {
+    let server = TestServer::ready(provider_info()).await;
+
+    let statuses = negotiate_burst(&server, 40, |index| format!("1.1.1.{index}")).await;
+
+    assert!(statuses.contains(&StatusCode::TOO_MANY_REQUESTS));
 }

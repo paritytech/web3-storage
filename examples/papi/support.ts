@@ -7,7 +7,7 @@
  * @web3-storage/sdk.
  */
 
-import { READ_OPTS, type ParachainApi } from "@web3-storage/sdk";
+import { getBucketMembers, READ_OPTS, type ParachainApi } from "@web3-storage/sdk";
 
 /**
  * Default CLI arguments shared by examples that talk to both the chain and
@@ -33,15 +33,12 @@ export function fmtRole(role: unknown): string {
 }
 
 export async function printBucketMembers(api: ParachainApi, bucketId: bigint, label = "members") {
-  const bucket = (await api.query.StorageProvider.Buckets.getValue(
-    bucketId,
-    READ_OPTS
-  ))!;
+  const members = await getBucketMembers(api, bucketId, READ_OPTS);
   console.log(`  [${label}] bucket ${bucketId}:`);
-  for (const m of bucket.members) {
+  for (const m of members) {
     console.log(`    - ${m.account}  role=${fmtRole(m.role)}`);
   }
-  return bucket.members;
+  return members;
 }
 
 // Signs for arbitrary dev keys — lives with the other test-only powers.

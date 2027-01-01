@@ -600,7 +600,7 @@
         </div>
         <ul>
           <li>&bull; The quote contains no price. Each call that binds the owner to the provider&#39;s terms takes expected_version and fails with ProviderVersionMismatch if the provider&#39;s version changed</li>
-          <li>&bull; top_up_agreement (owner only) raises max_bytes for the remaining duration at the current price, within a non-zero max_capacity</li>
+          <li>&bull; top_up_agreement (owner only) pays the provider for the elapsed period, then raises max_bytes for the remaining duration at the current price, within a non-zero max_capacity</li>
           <li>&bull; extend_agreement (owner only) pays the provider for the elapsed period, holds the payment for additional_duration at the current price and snapshots the provider&#39;s stake again; it fails once the agreement expired</li>
           <li>&bull; The provider rejects extensions with accepting_extensions = false, or for one bucket with set_extensions_blocked</li>
           <li>&bull; transfer_agreement_ownership moves the escrow hold to the new owner; a primary agreement&#39;s new owner must be a bucket admin; the storage deposit and bucket membership stay</li>

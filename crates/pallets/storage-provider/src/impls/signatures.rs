@@ -2,24 +2,9 @@
 
 use crate::*;
 use frame_support::pallet_prelude::*;
-
-/// Verify a signature against a bare account's own key bytes: on
-/// AccountId32 runtimes the SCALE-encoded AccountId IS the public key,
-/// and `MultiSignature::verify` handles every scheme against it.
-/// `false` when the encoding is not 32 bytes - such a runtime has no
-/// plain-account identity to verify against.
-pub(crate) fn plain_account_verifies(
-    signature: &sp_runtime::MultiSignature,
-    message: &[u8],
-    encoded_signer: &[u8],
-) -> bool {
-    use sp_runtime::traits::Verify;
-
-    let Ok(bytes) = <[u8; 32]>::try_from(encoded_signer) else {
-        return false;
-    };
-    signature.verify(message, &sp_runtime::AccountId32::new(bytes))
-}
+use sp_core::H256;
+use sp_runtime::traits::Zero;
+use storage_primitives::{AgreementId, BucketId, Commitment, CommitmentPayload};
 
 impl<T: Config> Pallet<T> {
     /// Derive the `AccountId32` that `MultiSignature::verify` compares
@@ -70,18 +55,25 @@ impl<T: Config> Pallet<T> {
         Ok(())
     }
 
-    /// Verify a signature by an account that may also be a registered
-    /// provider, such as a bucket admin: accept the account's own key or its
-    /// registered provider key.
-    pub(crate) fn verify_account_signature(
-        signature: &sp_runtime::MultiSignature,
-        message: &[u8],
+    /// Hash of this chain's block 0. The commitment and replica sync payloads
+    /// contain it, so a signature made for another chain does not verify.
+    pub(crate) fn genesis_hash() -> H256 {
+        frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::zero())
+    }
+
+    /// Verify `signer`'s signature over the [`CommitmentPayload`] for
+    /// `commitment` under agreement `agreement_id` of `bucket_id` on this
+    /// chain.
+    pub(crate) fn verify_commitment_signature(
+        bucket_id: BucketId,
+        agreement_id: AgreementId,
+        commitment: Commitment,
         signer: &T::AccountId,
-    ) -> bool {
-        plain_account_verifies(signature, message, &signer.encode())
-            || Providers::<T>::get(signer).is_some_and(|provider| {
-                Self::verifies_with_key(signature, message, &provider.public_key).unwrap_or(false)
-            })
+        signature: &sp_runtime::MultiSignature,
+    ) -> DispatchResult {
+        let payload =
+            CommitmentPayload::new(Self::genesis_hash(), bucket_id, agreement_id, commitment);
+        Self::verify_signature(signature, &payload.encode(), signer)
     }
 
     /// Whether `signature` over `message` verifies against `public_key`.
