@@ -677,6 +677,13 @@ bucket limits who can challenge its primaries (see below). The challenge flow:
      from its stake (normal tx fee mechanism)
    - Challenger can cancel anytime before the response (deposit returned, pays
      only the cancel tx fee)
+     DRIFT-023: the code has no deadline check in `cancel_challenge`: the
+     challenger can cancel an expired, unresolved challenge, and the provider
+     is not slashed (test
+     cancel_challenge_after_deadline_settles_without_slash). The design does
+     not state whether a cancel after the deadline is allowed. Proposal:
+     restrict the call to `anchor <= deadline`, or state the cancel after the
+     deadline here and in `cancel_challenge` in the implementation doc.
 
 3. Resolution
    - Valid proof: Challenge rejected. The provider's response fee is reimbursed

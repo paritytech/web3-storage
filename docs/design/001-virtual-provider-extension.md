@@ -22,6 +22,16 @@ A virtual provider mutualizes both: independent physical providers back one logi
 
 ## Model
 
+<!-- DRIFT-024: the code contains nothing of this extension: no `VirtualProviders` /
+`ProviderVirtuals` / `NextVirtualId`, no `ProviderEndpoint` (the code has
+`ProviderInfo.multiaddr`, `update_provider_multiaddr`,
+`ProviderMultiaddrUpdated`), no membership calls or governance approvals, no
+`ProviderSignatures` sets or threshold check, no `virtual_snapshot` /
+`virtual_liability`, no `extend_challenge`, no payment split to members, no
+`approvals` on `set_extensions_blocked`, no `MaxPhysicalMembers` /
+`MaxVirtualsPerProvider` / `MaxCoordChannelLen`, and no coordination between
+member nodes in the provider node. Proposal: implement. -->
+
 A **virtual provider** is a first-class provider identity backed by up to `MaxPhysicalMembers` **physical providers** (its *members*). No chain-enforced minimum: a single provider creates it and it simply does not accept agreements until enough co-members have joined. It has:
 
 - a **synthetic account** (`AccountId` derived from a `PalletId` + a virtual-provider id, like the treasury account), so every existing `AccountId`-keyed extrinsic, agreement, challenge, and runtime-API query addresses it unchanged;

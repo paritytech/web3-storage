@@ -25,6 +25,10 @@ pub const REPLICA_TERM_CONTEXT: &[u8] = b"replica-term-v1:";
 #[derive(
     Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, Debug,
 )]
+// DRIFT-029: the design removes the price from the quote and adds `provider`; the client pins the
+// provider's terms with `expected_version` against `ProviderInfo.version` ("Term Pinning"). The
+// preimage is `blake2_256(context | genesis_hash | SCALE(terms))` with contexts `primary-term-v3:`
+// / `replica-term-v3:`. Proposal: change the code.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AgreementTerms<AccountId, Balance, BlockNumber> {
     /// Owner that will be bound by these terms (must match the extrinsic

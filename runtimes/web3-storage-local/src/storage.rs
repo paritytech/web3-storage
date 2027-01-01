@@ -79,6 +79,8 @@ impl pallet_storage_provider::Config for Runtime {
     type MinStakePerByte = MinStakePerByte;
     type MaxMultiaddrLength = ConstU32<128>;
     type MaxMembers = ConstU32<1000>;
+    // DRIFT-046: the design names this constant `MaxPrimarySlots`. The paseo runtime has the
+    // same name as here. Proposal: rename in the code.
     type MaxPrimaryProviders = ConstU32<8>;
     type MinProviderStake = MinProviderStake;
     type MaxChunkSize = ConstU32<{ storage_primitives::DEFAULT_CHUNK_SIZE }>;
