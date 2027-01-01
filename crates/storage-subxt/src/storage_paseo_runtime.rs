@@ -16139,7 +16139,7 @@ pub mod api {
             #[doc = "minimum agreement size."]
             #[doc = ""]
             #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
-            #[doc = "already committed, if the stake cannot back the capacity, or if"]
+            #[doc = "already committed, or if"]
             #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
             pub struct UpdateProviderSettings {
                 pub settings: update_provider_settings::Settings,
@@ -17317,7 +17317,7 @@ pub mod api {
                     #[doc = "minimum agreement size."]
                     #[doc = ""]
                     #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
-                    #[doc = "already committed, if the stake cannot back the capacity, or if"]
+                    #[doc = "already committed, or if"]
                     #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
                     pub fn update_provider_settings(
                         &self,
@@ -27218,7 +27218,7 @@ pub mod api {
                     #[doc = "minimum agreement size."]
                     #[doc = ""]
                     #[doc = "Rejected if `min_duration > max_duration`, if capacity drops below the bytes"]
-                    #[doc = "already committed, if the stake cannot back the capacity, or if"]
+                    #[doc = "already committed, or if"]
                     #[doc = "`min_agreement_bytes` exceeds a limited `max_capacity`."]
                     update_provider_settings {
                         settings: runtime_types::pallet_storage_provider::types::ProviderSettings,
