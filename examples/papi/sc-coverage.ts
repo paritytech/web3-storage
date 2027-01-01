@@ -26,6 +26,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  getBucketMembers,
   connect,
   ensureProviderRegistered,
   fetchCheckpointSignature,
@@ -160,12 +161,9 @@ async function main() {
       SolRole.Writer,
     ]);
     assertEvent(r.events, "MemberSet", "setMember");
-    const bucket = (await api.query.StorageProvider.Buckets.getValue(
-      bucketA,
-      READ_OPTS
-    ))!;
+    const members = await getBucketMembers(api, bucketA, READ_OPTS);
     assert.ok(
-      bucket.members.some((m: { account: string }) => sameAddress(m.account, member.address)),
+      members.some((m) => sameAddress(m.account, member.address)),
       "Charlie should be in bucket members after setMember"
     );
 
@@ -211,10 +209,10 @@ async function main() {
     assertEvent(r.events, "BucketDeleted", "deleteBucket");
 
     // 7. createBucketWithPrimary (large — for endAgreementBurn) --------
-    // Burn-percent transfers send to the treasury account; the transfer uses
-    // `KeepAlive`, so the burned amount must be ≥ ExistentialDeposit (1
-    // MILLIUNIT = 1e9 atomic). 10% of `1MiB × 100k blocks × 1` ≈ 1e10 atomic,
-    // comfortably above ED.
+    // The burned payment and the 10% premium go to the treasury account. The
+    // runtime drops an amount below ExistentialDeposit (1 MILLIUNIT = 1e9
+    // atomic) while that account does not exist. `1MiB × 100k blocks × 1`
+    // ≈ 1e11 atomic and its premium ≈ 1e10, both above ED.
     console.log("\n[7] IWeb3Storage.createBucketWithPrimary(provider, terms[1MiB×100k], sig)  [burn-sized]");
     const signedB = await negotiateAbiTerms(client, {
       maxBytes: 1n << 20n,
@@ -237,11 +235,10 @@ async function main() {
     console.log("  bucketB =", bucketB.toString());
 
     // 8. endAgreementBurn (early-terminate bucketB) -----------------------
-    console.log("\n[8] IWeb3Storage.endAgreementBurn(bucketB, provider, burn=10%)");
+    console.log("\n[8] IWeb3Storage.endAgreementBurn(bucketB, provider)");
     r = await callPrecompile(api, client, WEB3_STORAGE_ADDR, iWeb3, "endAgreementBurn", [
       bucketB,
       toHex(providerBytes32),
-      10,
     ]);
     assertEvent(r.events, "AgreementEnded", "endAgreementBurn");
 

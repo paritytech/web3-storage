@@ -155,7 +155,7 @@ describe("resolveCreationTerms", () => {
       duration: 100,
       fetchOpts: { fetchImpl: fetchImpl as never },
     });
-    expect(res.provider.address).toBe(account((2)));
+    expect(res.provider.address).toBe(account(2));
     expect(calls[0].url).toBe("http://127.0.0.1:2/negotiate");
   });
 

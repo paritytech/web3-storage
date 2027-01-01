@@ -406,6 +406,8 @@ papi-provider-discovery BYTES="1073741824" DURATION="100" MAX_PRICE="10": papi-s
 # Run comprehensive E2E test suite (all workflows sequentially). Needs the
 # provider node (`just start-provider`) and, for workflows 01, 15 and 16, the second
 # provider node (`just start-second-provider`).
+# Workflow 17 needs the second provider node started with a short claim
+# interval (`CLAIM_INTERVAL=10 just start-second-provider`).
 e2e PROVIDER_URL=PROVIDER_URL SECOND_PROVIDER_URL=SECOND_PROVIDER_URL: papi-setup
     npx c8 --reporter=text --reporter=json --report-dir=examples/papi/coverage \
         --include="examples/papi/**" --include="packages/sdk/src/**" \

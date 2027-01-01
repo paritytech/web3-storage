@@ -15,16 +15,15 @@ use crate::challenge_responder::{
     ChallengeChainClient, ChallengeError, ChallengeResponse, DetectedChallenge,
 };
 use crate::runtime_conversions::{
-    bind_addr_to_multiaddr, bucket_snapshot, detected_challenge, detected_from_response,
-    provider_endpoint, replica_agreements_for_local_buckets, subxt_account, subxt_keypair,
-    to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
+    advertises_loopback, bind_addr_to_multiaddr, bucket_snapshot, detected_challenge,
+    detected_from_response, provider_endpoint, replica_agreements_for_local_buckets, subxt_account,
+    subxt_keypair, to_runtime_hash, to_runtime_mmr_proof, to_runtime_signature, SignerSetupError,
 };
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_replica::{ReplicaSyncChainClient, SignedSyncRoots};
 use provider_types::ChainClientError;
-use sp_core::crypto::Ss58Codec;
+use sp_core::crypto::{SecretString, Ss58Codec};
 use sp_core::H256;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use storage_primitives::BucketId;
@@ -44,6 +43,12 @@ const SUBMIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Agreements per `provider_agreements` request: the runtime's page maximum.
 /// Keep equal to `MAX_PROVIDER_AGREEMENTS_PAGE` in the pallet.
 const AGREEMENTS_PAGE: u32 = 256;
+
+/// The chain at one block, read through the node's connection.
+pub(crate) type BlockClient = subxt::client::ClientAtBlock<
+    subxt::PolkadotConfig,
+    subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
+>;
 
 /// Outcome of one submit-and-watch pass (see
 /// [`SubxtChainClient::submit_and_finalize`]).
@@ -85,13 +90,13 @@ impl SubxtChainClient {
     /// the provider's seed URI (e.g. `//Alice` or a mnemonic), which
     /// reproduces the provider's registered account — the identity every
     /// on-chain action must be signed by. Fails if the seed does not sign as
-    /// `provider_id`.
+    /// `provider_account`.
     pub fn new(
         chain_rx: ChainWatch,
-        seed: &str,
-        provider_id: &str,
+        seed: &SecretString,
+        provider_account: &sp_core::crypto::AccountId32,
     ) -> Result<Self, SignerSetupError> {
-        let signer = subxt_keypair(seed, provider_id)?;
+        let signer = subxt_keypair(seed, provider_account)?;
 
         tracing::info!(
             "Chain client signing as {}",
@@ -121,15 +126,7 @@ impl SubxtChainClient {
     /// The block handle every chain read starts from: the live connection,
     /// resolved to the current block. Both steps report the same failure, so
     /// the mapping lives here rather than at each call site.
-    async fn at_current_block(
-        &self,
-    ) -> Result<
-        subxt::client::ClientAtBlock<
-            subxt::PolkadotConfig,
-            subxt::client::OnlineClientAtBlockImpl<subxt::PolkadotConfig>,
-        >,
-        ChainClientError,
-    > {
+    pub(crate) async fn at_current_block(&self) -> Result<BlockClient, ChainClientError> {
         self.api()
             .map_err(|e| ChainClientError::query("chain connection", e))?
             .at_current_block()
@@ -186,7 +183,7 @@ impl SubxtChainClient {
     ///
     /// Returns the finalized block hash, or `None` when success was inferred
     /// from a duplicate rejection rather than observed directly.
-    async fn submit_and_finalize<C: subxt::tx::Payload>(
+    pub(crate) async fn submit_and_finalize<C: subxt::tx::Payload>(
         &self,
         tx: &C,
         what: &'static str,
@@ -292,26 +289,32 @@ impl SubxtChainClient {
     /// dev). If the provider is registered and its recorded multiaddr differs,
     /// submit an `update_provider_multiaddr` transaction. Reuses this client's
     /// existing connection and signer rather than opening a new one.
-    pub async fn sync_multiaddr(
-        &self,
-        provider_id: &str,
-        bind_addr: &str,
-        public_multiaddr: Option<&str>,
-    ) {
+    pub async fn sync_multiaddr(&self, bind_addr: &str, public_multiaddr: Option<&str>) {
         let expected_multiaddr = match public_multiaddr {
             Some(addr) => addr.to_string(),
-            None => bind_addr_to_multiaddr(bind_addr),
+            None => match bind_addr_to_multiaddr(bind_addr) {
+                Some(multiaddr) => {
+                    if advertises_loopback(bind_addr) {
+                        tracing::warn!(
+                            "The node advertises the loopback multiaddr {multiaddr} for bind \
+                             address {bind_addr}. Clients and providers on other hosts cannot reach it. \
+                             Set --public-multiaddr to the address they can reach."
+                        );
+                    }
+                    multiaddr
+                }
+                None => {
+                    tracing::warn!(
+                        "Cannot derive a multiaddr from bind address {bind_addr}, \
+                         skipping multiaddr sync"
+                    );
+                    return;
+                }
+            },
         };
 
         // Read current on-chain provider info
-        let our_account: sp_core::crypto::AccountId32 =
-            match sp_core::crypto::Ss58Codec::from_ss58check(provider_id) {
-                Ok(a) => a,
-                Err(_) => {
-                    tracing::warn!("Invalid provider SS58 address, skipping multiaddr sync");
-                    return;
-                }
-            };
+        let our_account = self.account();
         let storage_query = storage_subxt::api::storage()
             .storage_provider()
             .providers()
@@ -365,6 +368,26 @@ impl SubxtChainClient {
             return;
         }
 
+        // The chain rejects a longer multiaddr. Report it with the limit
+        // instead of a failed transaction.
+        let max_length = at.constants().entry(
+            storage_subxt::api::constants()
+                .storage_provider()
+                .max_multiaddr_length()
+                .unvalidated(),
+        );
+        if let Ok(max_length) = max_length {
+            if expected_multiaddr.len() > max_length as usize {
+                tracing::error!(
+                    "The multiaddr {expected_multiaddr} has {} bytes and the chain accepts at \
+                     most {max_length}. The node does not register it; set a shorter \
+                     --public-multiaddr.",
+                    expected_multiaddr.len()
+                );
+                return;
+            }
+        }
+
         tracing::info!(
             "On-chain multiaddr mismatch: chain=\"{}\" actual=\"{}\", updating...",
             current,
@@ -385,7 +408,8 @@ impl SubxtChainClient {
     }
 
     /// Resolve each account to its HTTP endpoint from its on-chain multiaddr.
-    /// Skips accounts with no registration or an empty multiaddr.
+    /// Skips accounts with no registration, an empty multiaddr, or a multiaddr
+    /// that does not convert to an HTTP URL.
     async fn endpoints_for_accounts(
         &self,
         accounts: Vec<subxt::utils::AccountId32>,
@@ -411,7 +435,13 @@ impl SubxtChainClient {
             let provider = value
                 .decode()
                 .map_err(|e| ChainClientError::decode("provider", e))?;
-            endpoints.extend(provider_endpoint(&provider.multiaddr.0));
+            match provider_endpoint(&provider.multiaddr.0) {
+                Ok(endpoint) => endpoints.extend(endpoint),
+                Err(e) => tracing::warn!(
+                    provider = %account,
+                    "Skipping a provider with an unusable multiaddr: {e}"
+                ),
+            }
         }
 
         Ok(endpoints)
@@ -454,14 +484,9 @@ impl ReplicaSyncChainClient for SubxtChainClient {
     /// nothing to sync into.
     async fn fetch_replica_agreements(
         &self,
-        provider_account: &str,
+        provider_account: &sp_core::crypto::AccountId32,
         local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
-        // Accepts both SS58 and 0x-prefixed hex, the two forms `--provider-id`
-        // is given in.
-        let account = sp_core::crypto::AccountId32::from_str(provider_account)
-            .map_err(|e| ChainClientError::invalid_account(provider_account, e))?;
-
         // One block for every page: a cursor on a moving block could skip or
         // repeat an agreement.
         let at = self.at_current_block().await?;
@@ -470,7 +495,11 @@ impl ReplicaSyncChainClient for SubxtChainClient {
         loop {
             let payload = storage_subxt::api::runtime_apis()
                 .storage_provider_api()
-                .provider_agreements(subxt_account(&account), start_after, AGREEMENTS_PAGE)
+                .provider_agreements(
+                    subxt_account(provider_account),
+                    start_after,
+                    AGREEMENTS_PAGE,
+                )
                 .unvalidated();
             let page = at
                 .runtime_apis()

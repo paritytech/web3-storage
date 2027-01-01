@@ -4,7 +4,7 @@
 //! reacting to [`BlockEvent`]s fanned out by the chain-state coordinator,
 //! including the bootstrap scan on `Resubscribed` and lag recovery.
 
-use super::{alice_account, proof_source, test_storage_with_data, wait_for, ALICE_SS58};
+use super::{alice_account, alice_signer, proof_source, test_storage_with_data, wait_for};
 use provider_events::BlockEvent;
 use provider_replica::coordinator::{BucketSnapshot, ReplicaAgreementInfo};
 use provider_storage::temp_rocksdb;
@@ -241,7 +241,7 @@ impl ReplicaSyncChainClient for MockReplicaClient {
 
     async fn fetch_replica_agreements(
         &self,
-        _provider_account: &str,
+        _provider_account: &AccountId32,
         _local_buckets: Vec<BucketId>,
     ) -> Result<Vec<ReplicaAgreementInfo>, ChainClientError> {
         self.duty_passes.fetch_add(1, Ordering::SeqCst);
@@ -297,9 +297,10 @@ async fn replica_agreement_event_triggers_duty_pass() {
     let coordinator = ReplicaSyncCoordinator::new(
         config,
         storage.clone(),
-        ALICE_SS58.to_string(),
+        alice_account(),
         Box::new(Arc::clone(&mock)),
-        None,
+        alice_signer(),
+        Default::default(),
     );
 
     let (events_tx, events_rx) = tokio::sync::broadcast::channel(16);
@@ -349,6 +350,7 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
         duty_passes: AtomicUsize::new(0),
         agreement: Some(ReplicaAgreementInfo {
             bucket_id: 7,
+            agreement_id: Default::default(),
             sync_balance: 10,
             sync_price: 1,
             min_sync_interval: 0,
@@ -363,9 +365,10 @@ async fn bucket_checkpointed_event_drives_duty_through_sync_attempt() {
     let coordinator = ReplicaSyncCoordinator::new(
         config,
         storage.clone(),
-        ALICE_SS58.to_string(),
+        alice_account(),
         Box::new(Arc::clone(&mock)),
-        None,
+        alice_signer(),
+        Default::default(),
     );
 
     let results: Arc<Mutex<Vec<storage_provider_node::SyncResult>>> =
