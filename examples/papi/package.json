@@ -14,12 +14,12 @@
   "dependencies": {
     "@polkadot-api/descriptors": "workspace:*",
     "@polkadot-labs/hdkd": "^0.0.34",
-    "@polkadot-labs/hdkd-helpers": "^0.0.36",
+    "@polkadot-labs/hdkd-helpers": "^0.0.37",
     "@web3-storage/sdk": "workspace:*",
     "@web3-storage/test-helpers": "workspace:*",
     "polkadot-api": "^3.3.2",
-    "viem": "^2.58.14",
-    "ws": "^8.23.3"
+    "viem": "^2.58.15",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
