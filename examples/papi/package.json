@@ -19,7 +19,7 @@
     "@web3-storage/test-helpers": "workspace:*",
     "polkadot-api": "^3.3.2",
     "viem": "^2.58.14",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
