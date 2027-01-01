@@ -60,7 +60,8 @@ fn provider_info_from_runtime(info: ProviderInfoResponse) -> ProviderInfo {
 
 // ── chain reads ───────────────────────────────────────────────────────────────
 
-/// Production [`ChainStateChainClient`] running typed storage queries —
+/// Production [`ChainStateChainClient`] running typed runtime API calls and
+/// constant reads —
 /// through the generated `storage-subxt` bindings — on the coordinator's own
 /// subxt connection (shared with the block subscription).
 struct SubxtChainStateClient {
