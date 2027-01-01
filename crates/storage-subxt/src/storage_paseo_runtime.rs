@@ -1356,24 +1356,31 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Get all registered providers (paginated)."]
+                #[doc = " Get one page of registered providers, in storage key order."]
+                #[doc = ""]
+                #[doc = " The page starts after the provider `start_after`, or at the first"]
+                #[doc = " provider when it is `None`. `limit` is clamped to"]
+                #[doc = " [`MAX_PROVIDERS_PAGE`]. A page shorter than `limit` is the last"]
+                #[doc = " one; otherwise pass the last account of the page as `start_after`"]
+                #[doc = " to get the next page. A removed `start_after` still continues"]
+                #[doc = " correctly."]
                 pub fn providers(
                     &self,
-                    offset: providers::Offset,
+                    start_after: providers::StartAfter,
                     limit: providers::Limit,
                 ) -> ::subxt::runtime_apis::StaticPayload<
-                    (providers::Offset, providers::Limit),
+                    (providers::StartAfter, providers::Limit),
                     providers::output::Output,
                 > {
                     ::subxt::runtime_apis::StaticPayload::new_static(
                         "StorageProviderApi",
                         "providers",
-                        (offset, limit),
+                        (start_after, limit),
                         [
-                            118u8, 123u8, 90u8, 73u8, 255u8, 65u8, 58u8, 71u8, 74u8, 174u8, 122u8,
-                            62u8, 72u8, 255u8, 13u8, 127u8, 156u8, 109u8, 211u8, 192u8, 202u8,
-                            49u8, 79u8, 179u8, 34u8, 172u8, 97u8, 234u8, 246u8, 183u8, 108u8,
-                            220u8,
+                            143u8, 3u8, 224u8, 105u8, 235u8, 235u8, 118u8, 197u8, 178u8, 187u8,
+                            46u8, 106u8, 237u8, 181u8, 215u8, 191u8, 32u8, 143u8, 57u8, 220u8,
+                            25u8, 115u8, 184u8, 204u8, 128u8, 0u8, 28u8, 71u8, 36u8, 216u8, 16u8,
+                            232u8,
                         ],
                     )
                 }
@@ -1425,24 +1432,31 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Get all bucket IDs (paginated)."]
+                #[doc = " Get one page of bucket ids, in storage key order."]
+                #[doc = ""]
+                #[doc = " The page starts after the bucket `start_after`, or at the first"]
+                #[doc = " bucket when it is `None`. `limit` is clamped to"]
+                #[doc = " [`MAX_BUCKET_IDS_PAGE`]. A page shorter than `limit` is the last"]
+                #[doc = " one; otherwise pass the last id of the page as `start_after` to"]
+                #[doc = " get the next page. A removed `start_after` still continues"]
+                #[doc = " correctly."]
                 pub fn bucket_ids(
                     &self,
-                    offset: bucket_ids::Offset,
+                    start_after: bucket_ids::StartAfter,
                     limit: bucket_ids::Limit,
                 ) -> ::subxt::runtime_apis::StaticPayload<
-                    (bucket_ids::Offset, bucket_ids::Limit),
+                    (bucket_ids::StartAfter, bucket_ids::Limit),
                     bucket_ids::output::Output,
                 > {
                     ::subxt::runtime_apis::StaticPayload::new_static(
                         "StorageProviderApi",
                         "bucket_ids",
-                        (offset, limit),
+                        (start_after, limit),
                         [
-                            250u8, 238u8, 158u8, 71u8, 229u8, 157u8, 195u8, 152u8, 142u8, 101u8,
-                            92u8, 88u8, 101u8, 71u8, 203u8, 50u8, 214u8, 107u8, 117u8, 139u8, 17u8,
-                            146u8, 146u8, 42u8, 233u8, 226u8, 168u8, 192u8, 91u8, 140u8, 134u8,
-                            184u8,
+                            229u8, 3u8, 123u8, 225u8, 126u8, 130u8, 182u8, 28u8, 106u8, 105u8,
+                            59u8, 42u8, 205u8, 33u8, 119u8, 61u8, 200u8, 151u8, 155u8, 20u8, 210u8,
+                            34u8, 70u8, 179u8, 43u8, 254u8, 202u8, 115u8, 187u8, 191u8, 74u8,
+                            188u8,
                         ],
                     )
                 }
@@ -1504,22 +1518,36 @@ pub mod api {
                         ],
                     )
                 }
-                #[doc = " Get all agreements for a provider."]
+                #[doc = " Get one page of a provider's agreements, in storage key order."]
+                #[doc = ""]
+                #[doc = " The page starts after the agreement for bucket `start_after`, or"]
+                #[doc = " at the first agreement when it is `None`. `limit` is clamped to"]
+                #[doc = " [`MAX_PROVIDER_AGREEMENTS_PAGE`]. A page shorter than `limit` is"]
+                #[doc = " the last one; otherwise pass the `bucket_id` of the last agreement"]
+                #[doc = " of the page as `start_after` to get the next page. A removed"]
+                #[doc = " `start_after` agreement still continues correctly."]
                 pub fn provider_agreements(
                     &self,
                     provider: provider_agreements::Provider,
+                    start_after: provider_agreements::StartAfter,
+                    limit: provider_agreements::Limit,
                 ) -> ::subxt::runtime_apis::StaticPayload<
-                    (provider_agreements::Provider,),
+                    (
+                        provider_agreements::Provider,
+                        provider_agreements::StartAfter,
+                        provider_agreements::Limit,
+                    ),
                     provider_agreements::output::Output,
                 > {
                     ::subxt::runtime_apis::StaticPayload::new_static(
                         "StorageProviderApi",
                         "provider_agreements",
-                        (provider,),
+                        (provider, start_after, limit),
                         [
-                            66u8, 160u8, 44u8, 62u8, 5u8, 238u8, 192u8, 196u8, 226u8, 48u8, 208u8,
-                            227u8, 45u8, 124u8, 203u8, 233u8, 169u8, 93u8, 214u8, 153u8, 223u8,
-                            109u8, 210u8, 194u8, 52u8, 214u8, 32u8, 2u8, 16u8, 242u8, 63u8, 96u8,
+                            91u8, 176u8, 29u8, 10u8, 145u8, 94u8, 249u8, 253u8, 109u8, 91u8, 185u8,
+                            175u8, 80u8, 136u8, 141u8, 150u8, 234u8, 72u8, 49u8, 98u8, 218u8,
+                            224u8, 219u8, 41u8, 177u8, 172u8, 10u8, 41u8, 106u8, 147u8, 71u8,
+                            191u8,
                         ],
                     )
                 }
@@ -1692,7 +1720,7 @@ pub mod api {
             pub mod providers {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Offset = ::core::primitive::u32;
+                pub type StartAfter = ::core::option::Option<::subxt::utils::AccountId32>;
                 pub type Limit = ::core::primitive::u32;
                 pub mod output {
                     use super::runtime_types;
@@ -1730,7 +1758,7 @@ pub mod api {
             pub mod bucket_ids {
                 use super::root_mod;
                 use super::runtime_types;
-                pub type Offset = ::core::primitive::u32;
+                pub type StartAfter = ::core::option::Option<::core::primitive::u64>;
                 pub type Limit = ::core::primitive::u32;
                 pub mod output {
                     use super::runtime_types;
@@ -1773,6 +1801,8 @@ pub mod api {
                 use super::root_mod;
                 use super::runtime_types;
                 pub type Provider = ::subxt::utils::AccountId32;
+                pub type StartAfter = ::core::option::Option<::core::primitive::u64>;
+                pub type Limit = ::core::primitive::u32;
                 pub mod output {
                     use super::runtime_types;
                     pub type Output = ::subxt::alloc::vec::Vec<
@@ -4088,9 +4118,9 @@ pub mod api {
             .hash();
         runtime_metadata_hash
             == [
-                215u8, 12u8, 121u8, 183u8, 136u8, 122u8, 124u8, 166u8, 96u8, 214u8, 229u8, 148u8,
-                242u8, 11u8, 199u8, 168u8, 43u8, 123u8, 152u8, 63u8, 2u8, 214u8, 180u8, 145u8,
-                59u8, 209u8, 5u8, 52u8, 254u8, 224u8, 233u8, 225u8,
+                210u8, 165u8, 31u8, 162u8, 177u8, 37u8, 29u8, 158u8, 63u8, 37u8, 138u8, 64u8, 70u8,
+                165u8, 74u8, 134u8, 75u8, 225u8, 114u8, 133u8, 167u8, 140u8, 30u8, 61u8, 241u8,
+                230u8, 29u8, 233u8, 173u8, 105u8, 196u8, 167u8,
             ]
     }
     pub mod system {
@@ -20949,9 +20979,10 @@ pub mod api {
                         "Revive",
                         "EthBlockBuilderIR",
                         [
-                            62u8, 22u8, 204u8, 180u8, 89u8, 208u8, 118u8, 104u8, 70u8, 79u8, 254u8,
-                            35u8, 81u8, 30u8, 181u8, 91u8, 139u8, 0u8, 140u8, 81u8, 45u8, 123u8,
-                            181u8, 158u8, 118u8, 82u8, 95u8, 24u8, 133u8, 117u8, 33u8, 133u8,
+                            116u8, 252u8, 171u8, 232u8, 171u8, 25u8, 191u8, 131u8, 17u8, 30u8,
+                            43u8, 52u8, 157u8, 0u8, 13u8, 193u8, 199u8, 100u8, 25u8, 242u8, 44u8,
+                            168u8, 162u8, 132u8, 183u8, 30u8, 12u8, 154u8, 225u8, 250u8, 99u8,
+                            89u8,
                         ],
                     )
                 }

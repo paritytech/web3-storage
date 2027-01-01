@@ -15,11 +15,9 @@ use std::cmp::Ordering;
 use storage_subxt::api;
 use storage_subxt::api::runtime_types::pallet_storage_provider::runtime_api as rt_api;
 
-/// Limit for the `providers` runtime API that returns every registered
-/// provider in one page. Paging over the hash-ordered `Providers` map skips or
-/// repeats a provider when a registration or deregistration occurs between two
-/// pages.
-const ALL_PROVIDERS: u32 = u32::MAX;
+/// Providers requested per `providers` runtime API call when listing every
+/// provider. Equal to the runtime's page maximum; a larger limit is clamped.
+const PROVIDERS_PAGE: u32 = 256;
 
 /// Storage requirements for provider matching.
 #[derive(Debug, Clone)]
@@ -562,13 +560,29 @@ impl DiscoveryClient {
         ))
     }
 
-    /// List all registered providers (paginated).
+    /// List one page of registered providers, in the runtime's key order.
+    ///
+    /// The page starts after the provider `start_after` (an SS58 address), or
+    /// at the first provider when it is `None`. The runtime clamps `limit` to
+    /// 256. A page with `limit` entries may have a next page: pass its last
+    /// account as `start_after`.
     pub async fn list_providers(
         &self,
-        offset: u32,
+        start_after: Option<&str>,
         limit: u32,
     ) -> ClientResult<Vec<(String, ProviderInfo)>> {
-        tracing::info!("Listing providers (offset={}, limit={})", offset, limit);
+        tracing::info!(
+            "Listing providers (start_after={:?}, limit={})",
+            start_after,
+            limit
+        );
+
+        let start_after = start_after
+            .map(|account| {
+                SubstrateClient::parse_account(account)
+                    .map(|account_id| convert::to_subxt_account(&account_id))
+            })
+            .transpose()?;
 
         let chain = self.base.chain()?;
         let at = chain.at_current_block().await?;
@@ -578,7 +592,7 @@ impl DiscoveryClient {
             .call(
                 api::runtime_apis()
                     .storage_provider_api()
-                    .providers(offset, limit),
+                    .providers(start_after, limit),
             )
             .await
             .map_err(|e| ClientError::Chain(format!("providers runtime API failed: {e}")))?;
@@ -594,8 +608,19 @@ impl DiscoveryClient {
             .collect())
     }
 
+    /// Every registered provider, read page by page with a cursor, so a
+    /// registration or removal between two pages cannot skip or repeat one.
     async fn all_providers(&self) -> ClientResult<Vec<(String, ProviderInfo)>> {
-        self.list_providers(0, ALL_PROVIDERS).await
+        let mut providers: Vec<(String, ProviderInfo)> = Vec::new();
+        loop {
+            let start_after = providers.last().map(|(account, _)| account.as_str());
+            let page = self.list_providers(start_after, PROVIDERS_PAGE).await?;
+            let full = page.len() == PROVIDERS_PAGE as usize;
+            providers.extend(page);
+            if !full {
+                return Ok(providers);
+            }
+        }
     }
 
     async fn min_stake_per_byte(&self) -> ClientResult<u128> {

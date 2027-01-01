@@ -193,7 +193,7 @@ describe("discoverAcceptingProvider", () => {
     await discoverAcceptingProvider(api, { ...want, readOpts: { at: "best" } });
     const call = (api as { apis: { StorageProviderApi: { providers: { mock: { calls: unknown[][] } } } } })
       .apis.StorageProviderApi.providers.mock.calls[0];
-    expect(call).toEqual([0, 0xffff_ffff, { at: "best" }]);
+    expect(call).toEqual([undefined, 256, { at: "best" }]);
   });
 
   it("skips ineligible providers and applies the URL override", async () => {

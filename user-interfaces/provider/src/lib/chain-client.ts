@@ -12,7 +12,7 @@
 import { type PolkadotClient, type Transaction, type TxFinalizedPayload } from 'polkadot-api'
 import { type InjectedPolkadotAccount } from 'polkadot-api/pjs-signer'
 import { BehaviorSubject } from 'rxjs'
-import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx } from '@web3-storage/sdk'
+import { getBucketMembers, getSs58Prefix, isSameAddress, submitTx, toSs58 } from '@web3-storage/sdk'
 import { collectClaimableBuckets } from '@/lib/claimable-pages'
 import {
   clientReady$,
@@ -362,34 +362,49 @@ export async function getAccountBalance(address: string): Promise<{
   }
 }
 
+/** Agreements per `provider_agreements` request: the runtime's page maximum. */
+const AGREEMENTS_PAGE = 256
+
 export async function getProviderAgreements(address: string): Promise<OnChainAgreement[]> {
-  const entries = await requireApi().query.StorageProvider.StorageAgreements.getEntries()
+  const client = requireClient()
+  const api = requireApi()
+  // Every page is read at one finalized block so the pages join without
+  // gaps or duplicates.
+  const at = (await client.getFinalizedBlock()).hash
   // expires_at is on the pallet's anchor clock, so the comparison must be too.
   const anchorBlock = anchorBlock$.getValue() || 0
   const out: OnChainAgreement[] = []
-  for (const { keyArgs, value } of entries) {
-    const [bucketIdRaw, providerAddr] = keyArgs
-    if (!isSameAddress(providerAddr, address)) continue
-    const bucketId = Number(bucketIdRaw)
-    const expiresAt = value.expires_at
-    let status: 'active' | 'expired' | 'terminated' = 'active'
-    if (value.extensions_blocked) status = 'terminated'
-    else if (anchorBlock > expiresAt && expiresAt > 0) status = 'expired'
-    out.push({
-      id: bucketId,
-      bucketId,
-      provider: providerAddr,
-      user: value.owner,
-      maxBytes: value.max_bytes,
-      pricePerByte: value.price_per_byte,
-      paymentLocked: value.payment_locked,
-      startBlock: value.started_at,
-      endBlock: expiresAt,
-      isPrimary: value.role.type === 'Primary',
-      status,
-    })
+  let startAfter: bigint | undefined
+  for (;;) {
+    const page = await api.apis.StorageProviderApi.provider_agreements(
+      address,
+      startAfter,
+      AGREEMENTS_PAGE,
+      { at },
+    )
+    for (const value of page) {
+      const bucketId = Number(value.bucket_id)
+      const expiresAt = value.expires_at
+      let status: 'active' | 'expired' | 'terminated' = 'active'
+      if (value.extensions_blocked) status = 'terminated'
+      else if (anchorBlock > expiresAt && expiresAt > 0) status = 'expired'
+      out.push({
+        id: bucketId,
+        bucketId,
+        provider: address,
+        user: toSs58(value.owner),
+        maxBytes: value.max_bytes,
+        pricePerByte: value.price_per_byte,
+        paymentLocked: value.payment_locked,
+        startBlock: value.started_at,
+        endBlock: expiresAt,
+        isPrimary: value.role.type === 'Primary',
+        status,
+      })
+    }
+    if (page.length < AGREEMENTS_PAGE) return out
+    startAfter = page[page.length - 1].bucket_id
   }
-  return out
 }
 
 /**

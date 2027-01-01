@@ -112,14 +112,22 @@ impl<T: Config> Pallet<T> {
         })
     }
 
-    /// Query all providers (paginated).
+    /// Query one page of providers, in storage key order.
+    ///
+    /// The page starts after the provider `start_after`, or at the first
+    /// provider when it is `None`. `start_after` can be a removed provider.
+    /// `limit` is clamped to [`crate::runtime_api::MAX_PROVIDERS_PAGE`].
     pub fn query_providers(
-        offset: u32,
+        start_after: Option<T::AccountId>,
         limit: u32,
     ) -> Vec<(T::AccountId, crate::runtime_api::ProviderInfoResponse)> {
-        Providers::<T>::iter()
-            .skip(offset as usize)
-            .take(limit as usize)
+        let limit = limit.min(crate::runtime_api::MAX_PROVIDERS_PAGE) as usize;
+        let providers = match start_after {
+            Some(account) => Providers::<T>::iter_from(Providers::<T>::hashed_key_for(account)),
+            None => Providers::<T>::iter(),
+        };
+        providers
+            .take(limit)
             .map(|(account, info)| {
                 let max_capacity = info.settings.max_capacity;
                 let available_capacity = if max_capacity > 0 {
@@ -222,24 +230,61 @@ impl<T: Config> Pallet<T> {
             .collect()
     }
 
-    /// Query all bucket IDs (paginated).
-    pub fn query_bucket_ids(offset: u32, limit: u32) -> Vec<BucketId> {
-        Buckets::<T>::iter_keys()
-            .skip(offset as usize)
-            .take(limit as usize)
-            .collect()
+    /// Query one page of bucket ids, in storage key order.
+    ///
+    /// The page starts after the bucket `start_after`, or at the first
+    /// bucket when it is `None`. `start_after` can be a removed bucket. `limit`
+    /// is clamped to [`crate::runtime_api::MAX_BUCKET_IDS_PAGE`].
+    pub fn query_bucket_ids(start_after: Option<BucketId>, limit: u32) -> Vec<BucketId> {
+        let limit = limit.min(crate::runtime_api::MAX_BUCKET_IDS_PAGE) as usize;
+        let keys = match start_after {
+            Some(bucket_id) => {
+                Buckets::<T>::iter_keys_from(Buckets::<T>::hashed_key_for(bucket_id))
+            }
+            None => Buckets::<T>::iter_keys(),
+        };
+        keys.take(limit).collect()
     }
 
-    /// Query all agreements for a provider.
+    /// Query one page of a provider's agreements, in `StorageAgreements` key
+    /// order.
+    ///
+    /// The page starts after the agreement for bucket `start_after`, or at
+    /// the first agreement when it is `None`. `start_after` can be the bucket
+    /// of a removed agreement. `limit` is clamped to
+    /// [`crate::runtime_api::MAX_PROVIDER_AGREEMENTS_PAGE`].
     pub fn query_provider_agreements(
         provider: &T::AccountId,
+        start_after: Option<BucketId>,
+        limit: u32,
     ) -> Vec<crate::runtime_api::AgreementResponse> {
-        StorageAgreements::<T>::iter()
-            .filter(|(_, p, _)| p == provider)
-            .map(|(bucket_id, _, agreement)| {
+        let limit = limit.min(crate::runtime_api::MAX_PROVIDER_AGREEMENTS_PAGE) as usize;
+        Self::provider_agreements_from(provider, start_after)
+            .take(limit)
+            .map(|(bucket_id, agreement)| {
                 agreement_to_response::<T>(bucket_id, provider, agreement)
             })
             .collect()
+    }
+
+    /// A provider's agreements, in `StorageAgreements` key order, starting
+    /// after the agreement for `(start_after, provider)`.
+    fn provider_agreements_from(
+        provider: &T::AccountId,
+        start_after: Option<BucketId>,
+    ) -> impl Iterator<Item = (BucketId, StorageAgreement<T>)> + '_ {
+        // TODO(#507): this iterates the agreements of every provider and
+        // filters by `provider`. Iterate the provider's buckets from the
+        // `ProviderBuckets` index instead.
+        let agreements = match start_after {
+            Some(bucket_id) => StorageAgreements::<T>::iter_from(
+                StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
+            ),
+            None => StorageAgreements::<T>::iter(),
+        };
+        agreements
+            .filter(move |(_, p, _)| p == provider)
+            .map(|(bucket_id, _, agreement)| (bucket_id, agreement))
     }
 
     /// Check that `agreement` can be claimed now: the owner's settlement
@@ -284,30 +329,20 @@ impl<T: Config> Pallet<T> {
         limit: u32,
     ) -> (Vec<BucketId>, Option<BucketId>) {
         let limit = limit.clamp(1, crate::runtime_api::MAX_CLAIMABLE_AGREEMENTS_PAGE) as usize;
-        // TODO(#507): this iterates the agreements of every provider and
-        // filters by `provider`. Iterate the provider's buckets from the
-        // `ProviderBuckets` index instead.
-        let agreements = match start_after {
-            Some(bucket_id) => StorageAgreements::<T>::iter_from(
-                StorageAgreements::<T>::hashed_key_for(bucket_id, provider),
-            ),
-            None => StorageAgreements::<T>::iter(),
-        };
-        let page: Vec<_> = agreements
-            .filter(|(_, p, _)| p == provider)
+        let page: Vec<_> = Self::provider_agreements_from(provider, start_after)
             .take(limit)
             .collect();
         let next = (page.len() == limit)
-            .then(|| page.last().map(|(bucket_id, _, _)| *bucket_id))
+            .then(|| page.last().map(|(bucket_id, _)| *bucket_id))
             .flatten();
         let anchor_block = Self::current_anchor_block();
         let settlement_timeout = T::SettlementTimeout::get();
         let claimable = page
             .into_iter()
-            .filter(|(_, _, agreement)| {
+            .filter(|(_, agreement)| {
                 Self::ensure_claimable_at(agreement, anchor_block, settlement_timeout).is_ok()
             })
-            .map(|(bucket_id, _, _)| bucket_id)
+            .map(|(bucket_id, _)| bucket_id)
             .collect();
         (claimable, next)
     }

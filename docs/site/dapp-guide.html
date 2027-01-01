@@ -82,7 +82,7 @@ bucket://42/fs/my_website/logo.png    mutable: path in the latest snapshot</code
 <ol class="steps">
   <li>
     <h3>Choose providers</h3>
-    <p>The runtime API has no provider search. Page all providers with <code>providers(offset, limit)</code> and filter and rank them in the client; <code>provider_info(provider)</code> returns one provider. Each entry contains the settings (price, duration limits, accepting flags), <code>stake</code> (applied to new agreements), <code>locked_stake</code>, <code>version</code> and <code>stats</code>. Keep the <code>version</code>: you pass it as <code>expected_version</code> later.</p>
+    <p>The runtime API has no provider search. Page all providers with <code>providers(start_after, limit)</code>, passing the last account of a page as <code>start_after</code> for the next page, and filter and rank them in the client; <code>provider_info(provider)</code> returns one provider. Each entry contains the settings (price, duration limits, accepting flags), <code>stake</code> (applied to new agreements), <code>locked_stake</code>, <code>version</code> and <code>stats</code>. Keep the <code>version</code>: you pass it as <code>expected_version</code> later.</p>
     <p>Compare stake, extended vs. burned and refunded agreements, and <code>challenges_failed</code>. Do not mix high- and low-stake providers in one bucket: the low-stake one can copy from the other and risk little.</p>
   </li>
   <li>
