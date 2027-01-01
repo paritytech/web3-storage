@@ -3,8 +3,8 @@
 use crate::cli::GlobalArgs;
 use anyhow::{bail, Context, Result};
 use clap::Args;
-use sp_core::crypto::Ss58Codec;
-use sp_runtime::AccountId32;
+use provider_types::KeyScheme;
+use sp_core::crypto::{ExposeSecret, Ss58Codec};
 use std::path::{Path, PathBuf};
 use storage_client::{ClientConfig, Signer};
 
@@ -20,7 +20,9 @@ pub struct ClientKey {
     #[arg(long, value_name = "SURI")]
     pub client_suri: Option<String>,
 
-    /// File whose contents are the client account's SURI.
+    /// File with the client account's SURI, or the JSON keyfile `provider
+    /// generate-key` writes. It must not be group- or world-readable
+    /// (permissions <= 0600 on Unix).
     #[arg(long, value_name = "FILE")]
     pub client_keyfile: Option<PathBuf>,
 }
@@ -39,8 +41,9 @@ pub struct ProviderKey {
     #[arg(long, value_name = "SURI")]
     pub provider_suri: Option<String>,
 
-    /// File whose contents are the provider account's SURI: the file the
-    /// provider node's `--keyfile` reads.
+    /// File with the provider account's SURI, or the JSON keyfile `provider
+    /// generate-key` writes: the file the provider node's `--keyfile` reads.
+    /// It must not be group- or world-readable (permissions <= 0600 on Unix).
     #[arg(long, value_name = "FILE")]
     pub provider_keyfile: Option<PathBuf>,
 }
@@ -52,21 +55,28 @@ impl ProviderKey {
             self.provider_keyfile.as_deref(),
         )
     }
+
+    /// The secret and the scheme of the provider's signing key. The scheme
+    /// is the `keyScheme` of a JSON keyfile, else `key_scheme_flag`, else
+    /// sr25519. A flag that differs from the keyfile's `keyScheme` is an
+    /// error.
+    pub fn signing_key(&self, key_scheme_flag: Option<KeyScheme>) -> Result<(String, KeyScheme)> {
+        if let (None, Some(path)) = (&self.provider_suri, &self.provider_keyfile) {
+            let keyfile = provider_types::read_keyfile(path, key_scheme_flag)?;
+            return Ok((keyfile.seed.expose_secret().clone(), keyfile.key_scheme));
+        }
+        Ok((self.suri()?, key_scheme_flag.unwrap_or_default()))
+    }
 }
 
-/// The SURI given inline, or else the trimmed contents of the keyfile.
+/// The SURI given inline, or else the secret in the keyfile.
 fn resolve_suri(suri: Option<&str>, keyfile: Option<&Path>) -> Result<String> {
     match (suri, keyfile) {
         (Some(suri), _) => Ok(suri.to_string()),
-        (None, Some(path)) => {
-            let contents = std::fs::read_to_string(path)
-                .with_context(|| format!("failed to read keyfile {}", path.display()))?;
-            let suri = contents.trim().to_string();
-            if suri.is_empty() {
-                bail!("keyfile {} is empty", path.display());
-            }
-            Ok(suri)
-        }
+        (None, Some(path)) => Ok(provider_types::read_keyfile(path, None)?
+            .seed
+            .expose_secret()
+            .clone()),
         (None, None) => bail!("no SURI or keyfile given"),
     }
 }
@@ -87,13 +97,86 @@ pub fn signer_from_suri(suri: &str) -> Result<Signer> {
 
 /// The SS58 address of the signer's account.
 pub fn account_ss58(signer: &Signer) -> String {
-    AccountId32::from(signer.keypair().public_key().0).to_ss58check()
+    signer.account_id().to_ss58check()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
+
+    /// A `ProviderKey` with only `--provider-keyfile` set.
+    pub(crate) fn provider_keyfile(path: PathBuf) -> ProviderKey {
+        ProviderKey {
+            provider_suri: None,
+            provider_keyfile: Some(path),
+        }
+    }
+
+    /// Write `contents` with the permissions a keyfile flag requires.
+    fn write_keyfile(path: &Path, contents: &str) {
+        std::fs::write(path, contents).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+
+    /// `--provider-keyfile` reads the JSON keyfile the provider node's
+    /// `--keyfile` reads, so an operator passes the same file to both
+    /// programs.
+    #[test]
+    fn provider_key_reads_json_keyfile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provider.json");
+        write_keyfile(
+            &path,
+            r#"{"secretPhrase": "//Dave", "ss58Address": "5abc"}"#,
+        );
+        assert_eq!(provider_keyfile(path).suri().unwrap(), "//Dave");
+    }
+
+    /// `register` writes the key of this scheme on chain and the node signs
+    /// with the scheme of the same keyfile, so `register` must not select
+    /// another scheme than the keyfile records. An inline SURI records no
+    /// scheme: the flag applies, else sr25519.
+    #[test]
+    fn signing_key_scheme_is_the_keyfile_value_else_the_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provider.json");
+        write_keyfile(&path, r#"{"secretPhrase": "//Dave", "keyScheme": "ecdsa"}"#);
+        let key = provider_keyfile(path);
+        assert_eq!(
+            key.signing_key(None).unwrap(),
+            ("//Dave".to_string(), KeyScheme::Ecdsa)
+        );
+        let err = key
+            .signing_key(Some(KeyScheme::Eth))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("differs from --key-scheme"), "{err}");
+
+        let key = ProviderKey {
+            provider_suri: Some("//Dave".to_string()),
+            provider_keyfile: None,
+        };
+        assert_eq!(key.signing_key(None).unwrap().1, KeyScheme::Sr25519);
+        assert_eq!(
+            key.signing_key(Some(KeyScheme::Eth)).unwrap().1,
+            KeyScheme::Eth
+        );
+    }
+
+    /// The printed address is the signer's account under the generic prefix.
+    #[test]
+    fn account_ss58_is_the_signer_account() {
+        let signer = Signer::from_seed("//Alice").unwrap();
+        assert_eq!(
+            account_ss58(&signer),
+            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+        );
+    }
 
     #[test]
     fn returns_inline_suri() {
@@ -122,7 +205,7 @@ mod tests {
         let path = std::env::temp_dir().join("storage-cli-resolve-suri-does-not-exist");
         let err = resolve_suri(None, Some(&path)).unwrap_err().to_string();
         assert!(
-            err.contains("failed to read keyfile"),
+            err.contains("cannot read keyfile"),
             "unexpected error: {err}"
         );
     }

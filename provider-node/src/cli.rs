@@ -5,7 +5,6 @@
 use crate::chain_connection::{ChainTransport, SpecSource};
 use clap::Parser;
 use provider_storage::StorageBackendSpec;
-use sp_core::crypto::{ExposeSecret, SecretString};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -37,6 +36,9 @@ impl StorageBackendKind {
 pub struct Cli {
     #[clap(flatten)]
     pub storage: StorageParams,
+
+    #[clap(flatten)]
+    pub chain: ChainParams,
 
     #[clap(flatten)]
     pub rpc: RpcParams,
@@ -82,7 +84,7 @@ impl StorageParams {
     }
 }
 
-/// Parameters for network endpoints.
+/// Parameters for the HTTP server.
 #[derive(Debug, clap::Args)]
 pub struct RpcParams {
     /// Address to bind the HTTP server to.
@@ -93,52 +95,6 @@ pub struct RpcParams {
         env = "BIND_ADDR"
     )]
     pub bind_addr: String,
-
-    /// WebSocket URL for the parachain RPC.
-    #[arg(
-        long,
-        value_name = "URL",
-        default_value = "ws://127.0.0.1:2222",
-        env = "CHAIN_RPC"
-    )]
-    pub chain_rpc: String,
-
-    /// How to talk to the chain: an external RPC node or the embedded smoldot
-    /// light client (which needs no operated RPC infrastructure).
-    #[arg(
-        long,
-        value_enum,
-        value_name = "TRANSPORT",
-        default_value_t = TransportKind::Rpc,
-        env = "CHAIN_TRANSPORT"
-    )]
-    pub chain_transport: TransportKind,
-
-    /// Time limit, in seconds, for connecting to the chain. If the limit
-    /// passes at startup, the node exits; on a reconnect, the node retries.
-    #[arg(
-        long,
-        value_name = "SECONDS",
-        default_value_t = 300,
-        value_parser = clap::value_parser!(u64).range(1..),
-        env = "CHAIN_CONNECT_TIMEOUT"
-    )]
-    pub chain_connect_timeout: u64,
-
-    /// Relay-chain spec for the light transport: a spec file path (a raw
-    /// spec with reachable boot nodes — the trust-preserving option), or a
-    /// ws:// / wss:// node URL to fetch it from at startup (dev convenience;
-    /// trusts that node).
-    #[arg(long, value_name = "FILE|WS_URL", env = "RELAY_CHAIN_SPEC")]
-    pub relay_chain_spec: Option<String>,
-
-    /// Parachain spec for the light transport: a spec file path (a raw spec
-    /// with boot nodes serving the light request-response protocols), or a
-    /// ws:// / wss:// node URL to fetch it from. Required when
-    /// --relay-chain-spec is a file; otherwise defaults to fetching from
-    /// --chain-rpc.
-    #[arg(long, value_name = "FILE|WS_URL", env = "PARA_CHAIN_SPEC")]
-    pub para_chain_spec: Option<String>,
 
     /// Public multiaddr to advertise on chain instead of the bind-derived one.
     ///
@@ -200,6 +156,56 @@ pub struct RpcParams {
         value_delimiter = ','
     )]
     pub cors_allowed_origins: Option<Vec<String>>,
+}
+
+/// Parameters for the chain connection.
+#[derive(Debug, clap::Args)]
+pub struct ChainParams {
+    /// WebSocket URL for the parachain RPC.
+    #[arg(
+        long,
+        value_name = "URL",
+        default_value = "ws://127.0.0.1:2222",
+        env = "CHAIN_RPC"
+    )]
+    pub chain_rpc: String,
+
+    /// How to talk to the chain: an external RPC node or the embedded smoldot
+    /// light client (which needs no operated RPC infrastructure).
+    #[arg(
+        long,
+        value_enum,
+        value_name = "TRANSPORT",
+        default_value_t = TransportKind::Rpc,
+        env = "CHAIN_TRANSPORT"
+    )]
+    pub chain_transport: TransportKind,
+
+    /// Time limit, in seconds, for connecting to the chain. If the limit
+    /// passes at startup, the node exits; on a reconnect, the node retries.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 300,
+        value_parser = clap::value_parser!(u64).range(1..),
+        env = "CHAIN_CONNECT_TIMEOUT"
+    )]
+    pub chain_connect_timeout: u64,
+
+    /// Relay-chain spec for the light transport: a spec file path (a raw
+    /// spec with reachable boot nodes — the trust-preserving option), or a
+    /// ws:// / wss:// node URL to fetch it from at startup (dev convenience;
+    /// trusts that node).
+    #[arg(long, value_name = "FILE|WS_URL", env = "RELAY_CHAIN_SPEC")]
+    pub relay_chain_spec: Option<String>,
+
+    /// Parachain spec for the light transport: a spec file path (a raw spec
+    /// with boot nodes serving the light request-response protocols), or a
+    /// ws:// / wss:// node URL to fetch it from. Required when
+    /// --relay-chain-spec is a file; otherwise defaults to fetching from
+    /// --chain-rpc.
+    #[arg(long, value_name = "FILE|WS_URL", env = "PARA_CHAIN_SPEC")]
+    pub para_chain_spec: Option<String>,
 }
 
 /// Parameters for the Prometheus `/metrics` exporter, named as on a Polkadot
@@ -269,7 +275,7 @@ fn spec_source(value: &str) -> SpecSource {
     }
 }
 
-impl RpcParams {
+impl ChainParams {
     /// Resolve the CLI flags into a concrete [`ChainTransport`].
     ///
     /// Errors when the light transport has no relay spec source, or has a
@@ -310,68 +316,30 @@ impl RpcParams {
 /// Parameters for provider identity and signing keys.
 #[derive(Debug, clap::Args)]
 pub struct KeyParams {
-    /// Path to a file containing the secret seed phrase or derivation path
-    /// (e.g., "//Alice"). The file must not be group- or world-readable
+    /// Path to the keyfile: the JSON file `storage-cli provider
+    /// generate-key` writes, or a plain secret seed phrase or derivation
+    /// path (e.g., "//Alice"). The file must not be group- or world-readable
     /// (permissions <= 0600 on Unix). Required: the node signs commitments
     /// and challenge responses with this key.
     #[arg(long, value_name = "FILE")]
     pub keyfile: PathBuf,
 
     /// Signature scheme for the signing keypair derived from --keyfile — must
-    /// match the scheme of the `public_key` registered on-chain. The
-    /// extrinsic-submission account stays sr25519 regardless.
-    #[arg(long, value_enum, default_value_t = provider_types::KeyScheme::Sr25519)]
-    pub key_scheme: provider_types::KeyScheme,
+    /// match the scheme of the `public_key` registered on-chain. Defaults to
+    /// the `keyScheme` of a JSON keyfile, else sr25519. A value that differs
+    /// from the keyfile's `keyScheme` is an error. The extrinsic-submission
+    /// account stays sr25519 regardless.
+    #[arg(long, value_enum)]
+    pub key_scheme: Option<provider_types::KeyScheme>,
 }
 
 impl KeyParams {
-    /// Read the signing seed from `--keyfile`, with permission checks.
-    pub fn load_seed(&self) -> Result<SecretString, String> {
-        read_secret_file(&self.keyfile)
+    /// Read the signing seed and scheme from `--keyfile`, with permission
+    /// checks.
+    pub fn load(&self) -> Result<provider_types::Keyfile, String> {
+        provider_types::read_keyfile(&self.keyfile, self.key_scheme)
+            .map_err(|error| error.to_string())
     }
-}
-
-/// Read a secret from a file, rejecting insecure permissions on Unix.
-///
-/// Checks the permissions on the open handle (Unix), trims the contents and
-/// rejects an empty file. The function puts the contents in a
-/// [`SecretString`] before it checks the read result, so a failed read also
-/// clears the memory on drop.
-fn read_secret_file(path: &std::path::Path) -> Result<SecretString, String> {
-    use std::io::Read;
-
-    let mut file = std::fs::File::open(path)
-        .map_err(|e| format!("Failed to open keyfile {}: {e}", path.display()))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = file
-            .metadata()
-            .map_err(|e| format!("Cannot read keyfile metadata: {e}"))?
-            .permissions()
-            .mode();
-        if mode & 0o077 != 0 {
-            return Err(format!(
-                "Keyfile {} has insecure permissions {:o}. Run: chmod 600 {}",
-                path.display(),
-                mode & 0o777,
-                path.display(),
-            ));
-        }
-    }
-
-    let mut contents = String::new();
-    let read_result = file.read_to_string(&mut contents);
-    let contents = SecretString::new(contents);
-    read_result.map_err(|e| format!("Failed to read keyfile {}: {e}", path.display()))?;
-
-    let seed = contents.expose_secret().trim();
-    if seed.is_empty() {
-        return Err(format!("Keyfile {} is empty", path.display()));
-    }
-
-    Ok(SecretString::new(seed.to_string()))
 }
 
 /// Parameters for authentication and authorization.
@@ -540,6 +508,7 @@ impl Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sp_core::crypto::ExposeSecret;
 
     const KEYFILE: &str = "/tmp/test-key";
 
@@ -629,8 +598,8 @@ mod tests {
         ));
         assert_eq!(cli.storage.storage_path, PathBuf::from("./provider-data"));
         assert_eq!(cli.rpc.bind_addr, "0.0.0.0:3333");
-        assert_eq!(cli.rpc.chain_rpc, "ws://127.0.0.1:2222");
-        assert_eq!(cli.rpc.chain_connect_timeout, 300);
+        assert_eq!(cli.chain.chain_rpc, "ws://127.0.0.1:2222");
+        assert_eq!(cli.chain.chain_connect_timeout, 300);
         assert_eq!(
             cli.rpc.http_max_connections as usize,
             provider_http::server::ServeConfig::DEFAULT_MAX_CONNECTIONS
@@ -718,7 +687,7 @@ mod tests {
     #[test]
     fn chain_connect_timeout_parses_and_rejects_zero() {
         let cli = parse(["--chain-connect-timeout", "900"]).unwrap();
-        assert_eq!(cli.rpc.chain_connect_timeout, 900);
+        assert_eq!(cli.chain.chain_connect_timeout, 900);
         assert!(parse(["--chain-connect-timeout", "0"]).is_err());
     }
 
@@ -792,7 +761,7 @@ mod tests {
         ));
         assert_eq!(cli.storage.storage_path, PathBuf::from("/data"));
         assert_eq!(cli.rpc.bind_addr, "127.0.0.1:4444");
-        assert_eq!(cli.rpc.chain_rpc, "ws://example.com:9944");
+        assert_eq!(cli.chain.chain_rpc, "ws://example.com:9944");
         assert_eq!(
             cli.prometheus.listen_addr(),
             Some(SocketAddr::from(([0, 0, 0, 0], 9621)))
@@ -826,8 +795,8 @@ mod tests {
     #[test]
     fn transport_defaults_to_rpc() {
         let cli = parse([]).unwrap();
-        assert!(matches!(cli.rpc.chain_transport, TransportKind::Rpc));
-        let transport = cli.rpc.chain_transport().unwrap();
+        assert!(matches!(cli.chain.chain_transport, TransportKind::Rpc));
+        let transport = cli.chain.chain_transport().unwrap();
         assert!(matches!(transport, ChainTransport::Rpc { url } if url == "ws://127.0.0.1:2222"));
     }
 
@@ -846,7 +815,7 @@ mod tests {
         let ChainTransport::LightClient {
             relay_spec,
             para_spec,
-        } = cli.rpc.chain_transport().unwrap()
+        } = cli.chain.chain_transport().unwrap()
         else {
             panic!("expected light transport");
         };
@@ -869,7 +838,7 @@ mod tests {
         let ChainTransport::LightClient {
             relay_spec,
             para_spec,
-        } = cli.rpc.chain_transport().unwrap()
+        } = cli.chain.chain_transport().unwrap()
         else {
             panic!("expected light transport");
         };
@@ -888,28 +857,74 @@ mod tests {
             "/specs/relay.json",
         ])
         .unwrap();
-        let err = cli.rpc.chain_transport().unwrap_err();
+        let err = cli.chain.chain_transport().unwrap_err();
         assert!(err.contains("--para-chain-spec"), "unexpected error: {err}");
     }
 
     #[test]
     fn light_transport_without_relay_source_errors() {
         let cli = parse(["--chain-transport", "light"]).unwrap();
-        let err = cli.rpc.chain_transport().unwrap_err();
+        let err = cli.chain.chain_transport().unwrap_err();
         assert!(
             err.contains("--relay-chain-spec"),
             "unexpected error: {err}"
         );
     }
 
+    fn key_params(keyfile: PathBuf) -> KeyParams {
+        KeyParams {
+            keyfile,
+            key_scheme: None,
+        }
+    }
+
+    /// The node must sign with the scheme of the key registered on chain.
+    /// `storage-cli provider register` reads that scheme from the keyfile, so
+    /// the node reads it from the same keyfile and stops at startup when
+    /// `--key-scheme` differs from it.
+    #[test]
+    fn key_scheme_is_the_keyfile_value_else_the_flag() {
+        use provider_types::KeyScheme;
+
+        let path = std::env::temp_dir().join("cli-test-key-scheme-keyfile");
+        let write_keyfile = |contents: &str| {
+            std::fs::write(&path, contents).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+        };
+        let load = |flags: &[&str]| {
+            let keyfile = ["storage-provider-node", "--keyfile", path.to_str().unwrap()];
+            Cli::try_parse_from([&keyfile, flags].concat())
+                .unwrap()
+                .key
+                .load()
+                .map(|keyfile| keyfile.key_scheme)
+        };
+
+        write_keyfile(r#"{"secretPhrase": "//Dave", "keyScheme": "ecdsa"}"#);
+        assert_eq!(load(&[]).unwrap(), KeyScheme::Ecdsa);
+        let err = load(&["--key-scheme", "eth"]).unwrap_err();
+        assert!(
+            err.contains("differs from --key-scheme"),
+            "unexpected error: {err}"
+        );
+
+        write_keyfile("//Dave");
+        assert_eq!(load(&[]).unwrap(), KeyScheme::Sr25519);
+        assert_eq!(load(&["--key-scheme", "eth"]).unwrap(), KeyScheme::Eth);
+    }
+
     #[test]
     fn load_seed_missing_file() {
-        let params = KeyParams {
-            keyfile: PathBuf::from("/nonexistent/path/to/keyfile"),
-            key_scheme: provider_types::KeyScheme::Sr25519,
-        };
-        let err = params.load_seed().unwrap_err();
-        assert!(err.contains("Failed to open"), "unexpected error: {err}");
+        let params = key_params(PathBuf::from("/nonexistent/path/to/keyfile"));
+        let err = params.load().unwrap_err();
+        assert!(
+            err.contains("cannot read keyfile"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -923,11 +938,7 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        let params = KeyParams {
-            keyfile: path,
-            key_scheme: provider_types::KeyScheme::Sr25519,
-        };
-        let err = params.load_seed().unwrap_err();
+        let err = key_params(path).load().unwrap_err();
         assert!(err.contains("empty"), "unexpected error: {err}");
     }
 
@@ -944,12 +955,11 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        let params = KeyParams {
-            keyfile: path,
-            key_scheme: provider_types::KeyScheme::Sr25519,
-        };
-        let err = params.load_seed().unwrap_err();
-        assert!(err.contains("Failed to read"), "unexpected error: {err}");
+        let err = key_params(path).load().unwrap_err();
+        assert!(
+            err.contains("cannot read keyfile"),
+            "unexpected error: {err}"
+        );
     }
 
     /// An editor adds a newline at the end of the file. A mnemonic with that
@@ -966,11 +976,28 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
 
-        let params = KeyParams {
-            keyfile: path,
-            key_scheme: provider_types::KeyScheme::Sr25519,
-        };
-        assert_eq!(params.load_seed().unwrap().expose_secret(), "//Charlie");
+        let key = key_params(path).load().unwrap();
+        assert_eq!(key.seed.expose_secret(), "//Charlie");
+    }
+
+    /// The node reads the JSON keyfile `storage-cli provider generate-key`
+    /// writes, so an operator passes the same file to both programs.
+    #[test]
+    fn load_seed_from_json_keyfile() {
+        let path = std::env::temp_dir().join("cli-test-json-keyfile");
+        std::fs::write(
+            &path,
+            r#"{"secretPhrase": "//Dave", "ss58Address": "5abc"}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        let key = key_params(path).load().unwrap();
+        assert_eq!(key.seed.expose_secret(), "//Dave");
     }
 
     #[cfg(unix)]
@@ -982,11 +1009,7 @@ mod tests {
         std::fs::write(&path, "//Alice").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        let params = KeyParams {
-            keyfile: path,
-            key_scheme: provider_types::KeyScheme::Sr25519,
-        };
-        let err = params.load_seed().unwrap_err();
+        let err = key_params(path).load().unwrap_err();
         assert!(
             err.contains("insecure permissions"),
             "unexpected error: {err}"

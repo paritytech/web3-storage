@@ -70,7 +70,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // channel. The chain-state coordinator owns the sender and rebuilds the
     // connection on loss or stall; every consumer (HTTP auth, the signing
     // client, coordinators) borrows the current handle from the receiver.
-    let transport = cli.rpc.chain_transport()?;
+    let transport = cli.chain.chain_transport()?;
     let (chain_tx, chain_rx) = watch::channel::<Option<ChainHandle>>(None);
     // Per-block event fan-out from the chain-state coordinator to the
     // background coordinators.
@@ -78,7 +78,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Connect first: the store is checked against the chain when it opens,
     // and auth lookups and the multiaddr sync need the connection.
-    let connect_timeout = Duration::from_secs(cli.rpc.chain_connect_timeout);
+    let connect_timeout = Duration::from_secs(cli.chain.chain_connect_timeout);
     let handle = chain_connection::connect(&transport, connect_timeout).await?;
     let genesis_hash = H256(handle.api.genesis_hash().0);
     let storage = open_storage(&cli.storage, genesis_hash)?;
@@ -86,7 +86,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // The provider identity, resolved once: the sr25519 submission account
     // derived from the seed, whatever the signing scheme.
-    let seed = cli.key.load_seed()?;
+    let provider_types::Keyfile { seed, key_scheme } = cli.key.load()?;
     let provider_account = provider_types::provider_account_from_seed(&seed)?;
 
     // Membership-based auth over the chain's bucket member sets, resolved
@@ -136,14 +136,14 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let state = Arc::new(
-        ProviderState::with_seed_scheme(deps, &seed, cli.key.key_scheme)?
+        ProviderState::with_seed_scheme(deps, &seed, key_scheme)?
             .with_read_limits(cli.read_limits)
             .with_metrics(http_metrics.clone()),
     );
     tracing::info!(
         "Signing as account {} (scheme: {:?})",
         provider_account,
-        cli.key.key_scheme
+        key_scheme
     );
 
     // The signing chain client shared by every coordinator: one signer (the

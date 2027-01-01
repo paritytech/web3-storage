@@ -4,6 +4,7 @@
 
 mod chain;
 mod chain_state;
+mod keyfile;
 mod keys;
 mod provider_info;
 mod runtime_type;
@@ -11,6 +12,7 @@ mod signer;
 
 pub use chain::ChainClientError;
 pub use chain_state::{ChainState, PalletConstants};
+pub use keyfile::{read_keyfile, Keyfile, KeyfileError};
 pub use keys::{
     pair_from_seed, provider_account_from_seed, KeyScheme, ProviderKeypair, SigningRefused,
 };

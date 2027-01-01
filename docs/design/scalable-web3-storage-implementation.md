@@ -1363,9 +1363,10 @@ verifies against a longer key, so any other length is rejected at
 registration (`InvalidPublicKey`) instead of registering a provider that
 could never pass verification.
 
-The provider node signs with any of the four schemes (`--key-scheme`,
-default sr25519) and emits every signature as SCALE-encoded `MultiSignature`
-hex, so the scheme tag travels with the signature on every wire path.
+The provider node signs with any of the four schemes (the `keyScheme` of a
+JSON keyfile, else `--key-scheme`, default sr25519) and emits every signature
+as SCALE-encoded `MultiSignature` hex, so the scheme tag travels with the
+signature on every wire path.
 
 Besides the quote (`AgreementTerms`, signed with a flavour context prefix) and
 the governance approvals of a virtual provider (below), two on-chain signed
