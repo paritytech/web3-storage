@@ -313,7 +313,7 @@ impl DiscoveryClient {
     /// Get providers with sufficient capacity for the given bytes (paginated).
     ///
     /// Only returns providers that are accepting agreements, have enough
-    /// available capacity, and hold stake sufficient to back the extra bytes.
+    /// available capacity for the extra bytes.
     ///
     /// # Parameters
     /// - `bytes_needed`: Storage capacity needed
@@ -463,7 +463,7 @@ impl DiscoveryClient {
     /// Check if a provider can accept additional bytes.
     ///
     /// Returns true if the provider is accepting agreements, has sufficient
-    /// available capacity, and holds stake covering the extra bytes.
+    /// available capacity for the extra bytes.
     pub async fn can_provider_accept(
         &self,
         account: &str,

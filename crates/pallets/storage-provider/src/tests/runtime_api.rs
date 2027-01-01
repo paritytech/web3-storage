@@ -317,7 +317,7 @@ fn can_accept_bytes_checks_capacity() {
             },
         );
 
-        // Can accept 50 bytes (well within capacity and stake covers it)
+        // Can accept 50 bytes (well within capacity)
         assert!(StorageProvider::query_can_accept_bytes(&2, 50));
 
         // Can accept 100 bytes (at capacity limit)

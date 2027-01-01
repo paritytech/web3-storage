@@ -252,7 +252,7 @@ fn update_provider_settings_fails_with_capacity_below_committed() {
 }
 
 #[test]
-fn update_provider_settings_fails_with_insufficient_stake_for_capacity() {
+fn update_provider_settings_does_not_limit_capacity_by_stake() {
     new_test_ext().execute_with(|| {
         let multiaddr = b"/ip4/127.0.0.1/tcp/3000".to_vec();
 
@@ -471,8 +471,7 @@ fn set_extensions_blocked_fails_after_agreement_expires() {
 #[test]
 fn establish_agreement_fails_when_capacity_exceeded() {
     new_test_ext().execute_with(|| {
-        // Setup provider with max_capacity of 50 bytes (stake of 200 can
-        // back this)
+        // Setup provider with max_capacity of 50 bytes
         register_provider_with_settings(
             2,
             200,
@@ -542,8 +541,7 @@ fn establish_agreement_works_with_unlimited_capacity() {
         // Default settings have max_capacity = 0 which means unlimited
         register_provider(2, 200);
 
-        // Agreement for 100 bytes succeeds (capacity is unlimited, stake
-        // of 200 covers 100 bytes)
+        // Agreement for 100 bytes succeeds (capacity is unlimited)
         setup_agreement(2, 1, 100, 10);
 
         let provider = Providers::<Test>::get(2).unwrap();

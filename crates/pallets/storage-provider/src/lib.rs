@@ -1101,7 +1101,7 @@ pub mod pallet {
         /// minimum agreement size.
         ///
         /// Rejected if `min_duration > max_duration`, if capacity drops below the bytes
-        /// already committed, if the stake cannot back the capacity, or if
+        /// already committed, or if
         /// `min_agreement_bytes` exceeds a limited `max_capacity`.
         #[pallet::call_index(3)]
         #[pallet::weight(T::WeightInfo::update_provider_settings())]
